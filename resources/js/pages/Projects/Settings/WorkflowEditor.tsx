@@ -1,0 +1,884 @@
+import { Head, Link, router } from '@inertiajs/react';
+import { GitFork, Plus, Save, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useTranslation } from '@/i18n';
+import { AppShell } from '@/layouts/AppShell';
+import { ProjectLayout } from '@/layouts/ProjectLayout';
+import type { TransitionFieldConfig, WorkflowDto, WorkflowStatusDto, WorkflowTransitionDto } from '@/types/board';
+import type { ResolutionDto, StatusCategory, StatusDto } from '@/types/issue';
+import type { FieldScreenDto } from '@/types/m3';
+import type { GroupDto, Project, ProjectRole } from '@/types/org';
+
+const SCREEN_FIELDS = ['resolution_id', 'assignee_id', 'priority_id', 'story_points', 'due_date', 'team_id'];
+
+export default function WorkflowEditorPage({
+    project,
+    selectedWorkflowId,
+    workflows,
+    statuses,
+    roles,
+    groups,
+    resolutions,
+    fieldScreens = [],
+    canManage,
+}: {
+    project: Project | null;
+    selectedWorkflowId: number | null;
+    workflows: WorkflowDto[];
+    statuses: StatusDto[];
+    roles: ProjectRole[];
+    groups: GroupDto[];
+    resolutions: ResolutionDto[];
+    fieldScreens?: FieldScreenDto[];
+    canManage: boolean;
+}) {
+    const { t } = useTranslation();
+    const initialWf =
+        workflows.find((w) => w.id === selectedWorkflowId) ?? workflows.find((w) => w.is_default) ?? workflows[0];
+
+    const [activeWfId, setActiveWfId] = useState<number>(initialWf?.id ?? 0);
+    const activeWf = useMemo(() => workflows.find((w) => w.id === activeWfId) ?? workflows[0], [workflows, activeWfId]);
+
+    const [wfName, setWfName] = useState(activeWf?.name ?? '');
+    const [nodes, setNodes] = useState<WorkflowStatusDto[]>(activeWf?.statuses ?? []);
+    const [transitions, setTransitions] = useState<WorkflowTransitionDto[]>(activeWf?.transitions ?? []);
+    const [selectedTransIdx, setSelectedTransIdx] = useState<number | null>(null);
+    const [saving, setSaving] = useState(false);
+
+    // Modals for creating workflow, creating status, adding transition
+    const [createWfOpen, setCreateWfOpen] = useState(false);
+    const [newWfName, setNewWfName] = useState('');
+    const [createStatusOpen, setCreateStatusOpen] = useState(false);
+    const [newStatusName, setNewStatusName] = useState('');
+    const [newStatusCat, setNewStatusCat] = useState<StatusCategory>('in_progress');
+    const [addTransOpen, setAddTransOpen] = useState(false);
+    const [newTransFrom, setNewTransFrom] = useState<string>('any');
+    const [newTransTo, setNewTransTo] = useState<string>(String(statuses[0]?.id ?? ''));
+    const [newTransName, setNewTransName] = useState('');
+
+    // Dragging state for canvas nodes
+    const canvasRef = useRef<HTMLDivElement | null>(null);
+    const draggingRef = useRef<{ statusId: number; offsetX: number; offsetY: number } | null>(null);
+
+    useEffect(() => {
+        if (activeWf) {
+            setWfName(activeWf.name);
+            setNodes(activeWf.statuses);
+            setTransitions(activeWf.transitions);
+            setSelectedTransIdx(activeWf.transitions.length > 0 ? 0 : null);
+        }
+    }, [activeWf]);
+
+    const addStatusNode = (statusIdStr: string) => {
+        const sid = Number(statusIdStr);
+        const st = statuses.find((s) => s.id === sid);
+        if (!st || nodes.some((n) => n.status_id === sid)) return;
+        setNodes((prev) => [
+            ...prev,
+            {
+                id: Date.now(),
+                workflow_id: activeWf?.id ?? 0,
+                status_id: sid,
+                pos_x: 120 + prev.length * 160,
+                pos_y: 160,
+                is_initial: prev.length === 0,
+                status: st,
+            },
+        ]);
+    };
+
+    const setInitialNode = (statusId: number) => {
+        setNodes((prev) => prev.map((n) => ({ ...n, is_initial: n.status_id === statusId })));
+    };
+
+    const removeNode = (statusId: number) => {
+        setNodes((prev) => prev.filter((n) => n.status_id !== statusId));
+        setTransitions((prev) => prev.filter((tr) => tr.from_status_id !== statusId && tr.to_status_id !== statusId));
+        setSelectedTransIdx(null);
+    };
+
+    const handleAddTransition = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!newTransName.trim() || !newTransTo || !activeWf) return;
+        const fromId = newTransFrom === 'any' ? null : Number(newTransFrom);
+        const toId = Number(newTransTo);
+        const created: WorkflowTransitionDto = {
+            id: Date.now(),
+            workflow_id: activeWf.id,
+            from_status_id: fromId,
+            to_status_id: toId,
+            name: newTransName.trim(),
+            description: null,
+            transition_fields: [],
+            conditions: [],
+            validators: [],
+            post_functions: [],
+        };
+        setTransitions((prev) => {
+            const next = [...prev, created];
+            setSelectedTransIdx(next.length - 1);
+            return next;
+        });
+        setNewTransName('');
+        setAddTransOpen(false);
+    };
+
+    const selectedTransition = selectedTransIdx !== null ? (transitions[selectedTransIdx] ?? null) : null;
+
+    const updateSelectedTransition = (updater: (tr: WorkflowTransitionDto) => WorkflowTransitionDto) => {
+        if (selectedTransIdx === null) return;
+        setTransitions((prev) => prev.map((tr, i) => (i === selectedTransIdx ? updater(tr) : tr)));
+    };
+
+    const toggleTransitionField = (field: string, required: boolean) => {
+        updateSelectedTransition((tr) => {
+            const exists = tr.transition_fields.some((f) => f.field === field);
+            const nextFields: TransitionFieldConfig[] = exists
+                ? tr.transition_fields.filter((f) => f.field !== field)
+                : [...tr.transition_fields, { field, required }];
+            return { ...tr, transition_fields: nextFields };
+        });
+    };
+
+    const toggleCondition = (condType: string, extra?: Record<string, unknown>) => {
+        updateSelectedTransition((tr) => {
+            const exists = tr.conditions.some((c) => c.type === condType);
+            const next = exists
+                ? tr.conditions.filter((c) => c.type !== condType)
+                : [...tr.conditions, { type: condType, ...extra }];
+            return { ...tr, conditions: next };
+        });
+    };
+
+    const toggleValidatorRequiredField = (field: string) => {
+        updateSelectedTransition((tr) => {
+            const reqEntry = tr.validators.find((v) => v.type === 'required_fields');
+            const currentFields = Array.isArray(reqEntry?.fields) ? (reqEntry.fields as string[]) : [];
+            const nextFields = currentFields.includes(field)
+                ? currentFields.filter((f) => f !== field)
+                : [...currentFields, field];
+            const others = tr.validators.filter((v) => v.type !== 'required_fields');
+            const next = nextFields.length > 0 ? [...others, { type: 'required_fields', fields: nextFields }] : others;
+            return { ...tr, validators: next };
+        });
+    };
+
+    const toggleRequiredComment = () => {
+        updateSelectedTransition((tr) => {
+            const exists = tr.validators.some((v) => v.type === 'required_comment');
+            const next = exists
+                ? tr.validators.filter((v) => v.type !== 'required_comment')
+                : [...tr.validators, { type: 'required_comment' }];
+            return { ...tr, validators: next };
+        });
+    };
+
+    const togglePostFunction = (pfType: string, extra?: Record<string, unknown>) => {
+        updateSelectedTransition((tr) => {
+            const exists = tr.post_functions.some((pf) => pf.type === pfType);
+            const next = exists
+                ? tr.post_functions.filter((pf) => pf.type !== pfType)
+                : [...tr.post_functions, { type: pfType, ...extra }];
+            return { ...tr, post_functions: next };
+        });
+    };
+
+    const saveWorkflow = () => {
+        if (!activeWf) return;
+        setSaving(true);
+        router.patch(
+            `/organizations/workflows/${activeWf.id}`,
+            {
+                name: wfName,
+                statuses: nodes.map((n) => ({
+                    status_id: n.status_id,
+                    pos_x: n.pos_x,
+                    pos_y: n.pos_y,
+                    is_initial: n.is_initial,
+                })) as never,
+                transitions: transitions.map((tr) => ({
+                    from_status_id: tr.from_status_id,
+                    to_status_id: tr.to_status_id,
+                    name: tr.name,
+                    description: tr.description,
+                    transition_fields: tr.transition_fields,
+                    conditions: tr.conditions,
+                    validators: tr.validators,
+                    post_functions: tr.post_functions,
+                    field_screen_id: tr.field_screen_id ?? null,
+                })) as never,
+            },
+            {
+                preserveScroll: true,
+                onFinish: () => setSaving(false),
+            },
+        );
+    };
+
+    const createWorkflow = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!newWfName.trim()) return;
+        router.post(
+            '/organizations/workflows',
+            { name: newWfName.trim() },
+            {
+                onSuccess: () => {
+                    setNewWfName('');
+                    setCreateWfOpen(false);
+                },
+            },
+        );
+    };
+
+    const createStatus = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!newStatusName.trim()) return;
+        router.post(
+            '/organizations/statuses',
+            { name: newStatusName.trim(), category: newStatusCat },
+            {
+                onSuccess: () => {
+                    setNewStatusName('');
+                    setCreateStatusOpen(false);
+                },
+            },
+        );
+    };
+
+    const content = (
+        <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h1 className="text-2xl font-bold tracking-tight" data-testid="workflow-editor-title">
+                        {t('m2.workflows.title')}
+                    </h1>
+                    <p className="text-sm text-[var(--text-muted)]">
+                        Design statuses, transitions, conditions, validators, screens, and post-functions.
+                    </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                        href={
+                            project
+                                ? `/organizations/workflow-schemes?project_id=${project.id}`
+                                : '/organizations/workflow-schemes'
+                        }
+                    >
+                        <Button type="button" size="sm" variant="outline" className="gap-1.5">
+                            <GitFork className="h-3.5 w-3.5" />
+                            <span>{t('m2.workflows.schemesTitle')}</span>
+                        </Button>
+                    </Link>
+                    {canManage && (
+                        <>
+                            <Button type="button" size="sm" variant="outline" onClick={() => setCreateStatusOpen(true)}>
+                                <Plus className="h-3.5 w-3.5 mr-1" />
+                                {t('m2.workflows.createStatus')}
+                            </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setCreateWfOpen(true)}
+                                data-testid="create-workflow-btn"
+                            >
+                                <Plus className="h-3.5 w-3.5 mr-1" />
+                                {t('m2.workflows.createWorkflow')}
+                            </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                disabled={saving || !activeWf}
+                                onClick={saveWorkflow}
+                                data-testid="save-workflow-btn"
+                                className="gap-1.5"
+                            >
+                                <Save className="h-3.5 w-3.5" />
+                                <span>{saving ? t('common.saving') : t('m2.workflows.saveWorkflow')}</span>
+                            </Button>
+                        </>
+                    )}
+                </div>
+            </div>
+
+            {/* Workflow selector */}
+            <div className="flex flex-wrap items-center gap-3">
+                <Select value={String(activeWf?.id ?? '')} onValueChange={(v) => setActiveWfId(Number(v))}>
+                    <SelectTrigger className="w-64 h-9 text-sm" data-testid="workflow-select">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {workflows.map((w) => (
+                            <SelectItem key={w.id} value={String(w.id)}>
+                                {w.name} {w.is_default ? '(Default)' : ''}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+
+                <Input
+                    disabled={!canManage}
+                    value={wfName}
+                    onChange={(e) => setWfName(e.target.value)}
+                    className="w-64 h-9 text-sm font-medium"
+                />
+
+                {canManage && (
+                    <div className="flex items-center gap-2 ml-auto">
+                        <Select value="" onValueChange={addStatusNode}>
+                            <SelectTrigger className="w-48 h-8 text-xs">
+                                <SelectValue placeholder={t('m2.workflows.addStatusToCanvas')} />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {statuses
+                                    .filter((s) => !nodes.some((n) => n.status_id === s.id))
+                                    .map((s) => (
+                                        <SelectItem key={s.id} value={String(s.id)}>
+                                            {s.name} ({s.category})
+                                        </SelectItem>
+                                    ))}
+                            </SelectContent>
+                        </Select>
+
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setAddTransOpen(true)}
+                            data-testid="add-transition-btn"
+                            className="h-8 text-xs"
+                        >
+                            <Plus className="h-3.5 w-3.5 mr-1" />
+                            {t('m2.workflows.addTransition')}
+                        </Button>
+                    </div>
+                )}
+            </div>
+
+            <div className="grid gap-5 lg:grid-cols-3">
+                {/* Visual Canvas */}
+                <Card className="lg:col-span-2 overflow-hidden">
+                    <CardHeader className="py-2.5 px-4 border-b border-[var(--border-default)] flex flex-row items-center justify-between">
+                        <CardTitle className="text-sm">Diagram Canvas</CardTitle>
+                        <span className="text-[11px] text-[var(--text-muted)]">
+                            Drag nodes to arrange · Click a transition edge or row to configure rules
+                        </span>
+                    </CardHeader>
+                    <div
+                        ref={canvasRef}
+                        onPointerMove={(e) => {
+                            if (!draggingRef.current || !canvasRef.current || !canManage) return;
+                            const rect = canvasRef.current.getBoundingClientRect();
+                            const x = Math.max(
+                                12,
+                                Math.min(rect.width - 170, e.clientX - rect.left - draggingRef.current.offsetX),
+                            );
+                            const y = Math.max(
+                                12,
+                                Math.min(rect.height - 70, e.clientY - rect.top - draggingRef.current.offsetY),
+                            );
+                            const sid = draggingRef.current.statusId;
+                            setNodes((prev) =>
+                                prev.map((n) =>
+                                    n.status_id === sid ? { ...n, pos_x: Math.round(x), pos_y: Math.round(y) } : n,
+                                ),
+                            );
+                        }}
+                        onPointerUp={() => {
+                            draggingRef.current = null;
+                        }}
+                        className="relative h-[420px] w-full overflow-auto bg-[var(--bg-surface)] select-none"
+                        data-testid="workflow-canvas"
+                    >
+                        <svg className="pointer-events-none absolute inset-0 h-full w-full">
+                            <defs>
+                                <marker
+                                    id="wf-arrow"
+                                    viewBox="0 0 10 10"
+                                    refX="8"
+                                    refY="5"
+                                    markerWidth="6"
+                                    markerHeight="6"
+                                    orient="auto-start-reverse"
+                                >
+                                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#0C66E4" />
+                                </marker>
+                            </defs>
+                            {transitions.map((tr, idx) => {
+                                if (!tr.from_status_id) return null;
+                                const fromNode = nodes.find((n) => n.status_id === tr.from_status_id);
+                                const toNode = nodes.find((n) => n.status_id === tr.to_status_id);
+                                if (!fromNode || !toNode) return null;
+                                const x1 = fromNode.pos_x + 80;
+                                const y1 = fromNode.pos_y + 28;
+                                const x2 = toNode.pos_x + 80;
+                                const y2 = toNode.pos_y + 28;
+                                const selected = selectedTransIdx === idx;
+                                return (
+                                    <line
+                                        key={`${tr.id}-${idx}`}
+                                        x1={x1}
+                                        y1={y1}
+                                        x2={x2}
+                                        y2={y2}
+                                        stroke={selected ? '#E56910' : '#0C66E4'}
+                                        strokeWidth={selected ? 2.5 : 1.5}
+                                        markerEnd="url(#wf-arrow)"
+                                    />
+                                );
+                            })}
+                        </svg>
+
+                        {nodes.map((node) => {
+                            const catColor =
+                                node.status.category === 'done'
+                                    ? 'border-[#1F845A] bg-[#DCFFF1] text-[#1F845A] dark:bg-[#164B35] dark:text-[#7EE2B8]'
+                                    : node.status.category === 'in_progress'
+                                      ? 'border-[#0C66E4] bg-[#E9F2FF] text-[#0C66E4] dark:bg-[#09326C] dark:text-[#85B8FF]'
+                                      : 'border-[#626F86] bg-[#F1F2F4] text-[#44546F] dark:bg-[#2C333A] dark:text-[#B6C2CF]';
+                            return (
+                                <div
+                                    key={node.status_id}
+                                    style={{ left: node.pos_x, top: node.pos_y }}
+                                    onPointerDown={(e) => {
+                                        if (!canManage) return;
+                                        const rect = e.currentTarget.getBoundingClientRect();
+                                        draggingRef.current = {
+                                            statusId: node.status_id,
+                                            offsetX: e.clientX - rect.left,
+                                            offsetY: e.clientY - rect.top,
+                                        };
+                                    }}
+                                    className={`absolute w-40 rounded-lg border-2 p-2.5 shadow-sm cursor-move ${catColor}`}
+                                    data-testid={`workflow-node-${node.status.slug}`}
+                                >
+                                    <div className="flex items-center justify-between gap-1">
+                                        <span className="truncate text-xs font-bold">{node.status.name}</span>
+                                        {canManage && nodes.length > 1 && (
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    removeNode(node.status_id);
+                                                }}
+                                                className="text-[10px] opacity-70 hover:opacity-100 cursor-pointer"
+                                            >
+                                                ×
+                                            </button>
+                                        )}
+                                    </div>
+                                    <div className="mt-1 flex items-center justify-between text-[10px]">
+                                        <span>{node.status.category}</span>
+                                        {node.is_initial ? (
+                                            <Badge variant="outline" className="text-[9px] px-1 py-0">
+                                                Initial
+                                            </Badge>
+                                        ) : (
+                                            canManage && (
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        setInitialNode(node.status_id);
+                                                    }}
+                                                    className="underline cursor-pointer"
+                                                >
+                                                    {t('m2.workflows.setInitial')}
+                                                </button>
+                                            )
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </Card>
+
+                {/* Transitions & Rule Inspector */}
+                <Card>
+                    <CardHeader className="py-3 px-4 border-b border-[var(--border-default)]">
+                        <CardTitle className="text-sm">Transitions & Rules</CardTitle>
+                    </CardHeader>
+                    <CardContent className="p-3 space-y-4">
+                        <div className="space-y-1 max-h-44 overflow-y-auto">
+                            {transitions.map((tr, idx) => {
+                                const fromName = tr.from_status_id
+                                    ? (statuses.find((s) => s.id === tr.from_status_id)?.name ?? '?')
+                                    : 'Any';
+                                const toName = statuses.find((s) => s.id === tr.to_status_id)?.name ?? '?';
+                                const selected = selectedTransIdx === idx;
+                                return (
+                                    <div
+                                        key={`${tr.id}-${idx}`}
+                                        onClick={() => setSelectedTransIdx(idx)}
+                                        data-testid={`workflow-transition-row-${idx}`}
+                                        className={`flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs cursor-pointer ${
+                                            selected
+                                                ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]'
+                                                : 'border-[var(--border-subtle)] hover:bg-[var(--bg-surface)]'
+                                        }`}
+                                    >
+                                        <div className="min-w-0">
+                                            <p className="font-semibold truncate">{tr.name}</p>
+                                            <p className="text-[10px] text-[var(--text-muted)]">
+                                                {fromName} → {toName}
+                                            </p>
+                                        </div>
+                                        {canManage && (
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setTransitions((prev) => prev.filter((_, i) => i !== idx));
+                                                    setSelectedTransIdx(null);
+                                                }}
+                                                className="text-[var(--danger-fg)] cursor-pointer"
+                                            >
+                                                <Trash2 className="h-3.5 w-3.5" />
+                                            </button>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+
+                        {selectedTransition && (
+                            <div className="space-y-4 border-t border-[var(--border-default)] pt-3 text-xs">
+                                <div className="space-y-1">
+                                    <Label className="text-xs">{t('m2.workflows.transitionName')}</Label>
+                                    <Input
+                                        disabled={!canManage}
+                                        value={selectedTransition.name}
+                                        onChange={(e) =>
+                                            updateSelectedTransition((tr) => ({ ...tr, name: e.target.value }))
+                                        }
+                                        className="h-8 text-xs"
+                                    />
+                                </div>
+
+                                {/* Conditions */}
+                                <div className="space-y-1.5">
+                                    <p className="font-semibold text-[var(--text-secondary)]">
+                                        {t('m2.workflows.conditions')}
+                                    </p>
+                                    <label className="flex items-center gap-2">
+                                        <Checkbox
+                                            disabled={!canManage}
+                                            checked={selectedTransition.conditions.some(
+                                                (c) => c.type === 'only_assignee',
+                                            )}
+                                            onCheckedChange={() => toggleCondition('only_assignee')}
+                                        />
+                                        <span>{t('m2.workflows.condOnlyAssignee')}</span>
+                                    </label>
+                                    <label className="flex items-center gap-2">
+                                        <Checkbox
+                                            disabled={!canManage}
+                                            checked={selectedTransition.conditions.some(
+                                                (c) => c.type === 'only_reporter',
+                                            )}
+                                            onCheckedChange={() => toggleCondition('only_reporter')}
+                                        />
+                                        <span>{t('m2.workflows.condOnlyReporter')}</span>
+                                    </label>
+                                    {roles.length > 0 && (
+                                        <div className="flex items-center gap-2">
+                                            <Checkbox
+                                                disabled={!canManage}
+                                                checked={selectedTransition.conditions.some(
+                                                    (c) => c.type === 'project_role',
+                                                )}
+                                                onCheckedChange={() =>
+                                                    toggleCondition('project_role', { project_role_id: roles[0].id })
+                                                }
+                                            />
+                                            <span>{t('m2.workflows.condProjectRole')}</span>
+                                        </div>
+                                    )}
+                                    {groups.length > 0 && (
+                                        <div className="flex items-center gap-2">
+                                            <Checkbox
+                                                disabled={!canManage}
+                                                checked={selectedTransition.conditions.some(
+                                                    (c) => c.type === 'user_in_group',
+                                                )}
+                                                onCheckedChange={() =>
+                                                    toggleCondition('user_in_group', { group_id: groups[0].id })
+                                                }
+                                            />
+                                            <span>{t('m2.workflows.condUserGroup')}</span>
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Validators & Screen Fields */}
+                                <div className="space-y-1.5">
+                                    <p className="font-semibold text-[var(--text-secondary)]">
+                                        {t('m2.workflows.transitionScreenFields')} & {t('m2.workflows.validators')}
+                                    </p>
+                                    {fieldScreens.length > 0 && (
+                                        <div className="space-y-1 pb-1">
+                                            <Label className="text-[11px] text-[var(--text-muted)]">
+                                                {t('nav.fieldScreens')}
+                                            </Label>
+                                            <Select
+                                                disabled={!canManage}
+                                                value={
+                                                    selectedTransition.field_screen_id
+                                                        ? String(selectedTransition.field_screen_id)
+                                                        : 'none'
+                                                }
+                                                onValueChange={(val) =>
+                                                    updateSelectedTransition((tr) => ({
+                                                        ...tr,
+                                                        field_screen_id: val === 'none' ? null : Number(val),
+                                                    }))
+                                                }
+                                            >
+                                                <SelectTrigger className="h-8 text-xs">
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="none">{t('common.none')}</SelectItem>
+                                                    {fieldScreens.map((fs) => (
+                                                        <SelectItem key={fs.id} value={String(fs.id)}>
+                                                            {fs.name}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                    )}
+                                    <label className="flex items-center gap-2">
+                                        <Checkbox
+                                            disabled={!canManage}
+                                            checked={selectedTransition.validators.some(
+                                                (v) => v.type === 'required_comment',
+                                            )}
+                                            onCheckedChange={toggleRequiredComment}
+                                        />
+                                        <span>{t('m2.workflows.valRequiredComment')}</span>
+                                    </label>
+                                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                                        {SCREEN_FIELDS.map((field) => {
+                                            const onScreen = selectedTransition.transition_fields.some(
+                                                (f) => f.field === field,
+                                            );
+                                            const reqEntry = selectedTransition.validators.find(
+                                                (v) => v.type === 'required_fields',
+                                            );
+                                            const isReq =
+                                                Array.isArray(reqEntry?.fields) &&
+                                                (reqEntry.fields as string[]).includes(field);
+                                            return (
+                                                <div
+                                                    key={field}
+                                                    className="flex items-center justify-between rounded border border-[var(--border-subtle)] px-2 py-1"
+                                                >
+                                                    <label className="flex items-center gap-1.5 cursor-pointer">
+                                                        <Checkbox
+                                                            disabled={!canManage}
+                                                            checked={onScreen}
+                                                            onCheckedChange={() => toggleTransitionField(field, isReq)}
+                                                        />
+                                                        <span className="truncate">{field}</span>
+                                                    </label>
+                                                    <button
+                                                        type="button"
+                                                        disabled={!canManage}
+                                                        onClick={() => toggleValidatorRequiredField(field)}
+                                                        className={`text-[9px] px-1 rounded cursor-pointer ${
+                                                            isReq
+                                                                ? 'bg-[var(--danger-fg)]/15 text-[var(--danger-fg)] font-semibold'
+                                                                : 'text-[var(--text-muted)]'
+                                                        }`}
+                                                        title="Toggle required validator"
+                                                    >
+                                                        {isReq ? 'REQ' : 'opt'}
+                                                    </button>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+
+                                {/* Post-functions */}
+                                <div className="space-y-1.5">
+                                    <p className="font-semibold text-[var(--text-secondary)]">
+                                        {t('m2.workflows.postFunctions')}
+                                    </p>
+                                    {[
+                                        {
+                                            type: 'set_resolution',
+                                            label: t('m2.workflows.pfSetResolution'),
+                                            extra: { resolution_id: resolutions[0]?.id },
+                                        },
+                                        { type: 'clear_resolution', label: t('m2.workflows.pfClearResolution') },
+                                        {
+                                            type: 'assign_to_current_user',
+                                            label: t('m2.workflows.pfAssignCurrentUser'),
+                                        },
+                                        { type: 'assign_to_lead', label: t('m2.workflows.pfAssignLead') },
+                                        { type: 'set_resolved_at', label: t('m2.workflows.pfSetResolvedAt') },
+                                    ].map((pf) => (
+                                        <label key={pf.type} className="flex items-center gap-2">
+                                            <Checkbox
+                                                disabled={!canManage}
+                                                checked={selectedTransition.post_functions.some(
+                                                    (p) => p.type === pf.type,
+                                                )}
+                                                onCheckedChange={() => togglePostFunction(pf.type, pf.extra)}
+                                            />
+                                            <span>{pf.label}</span>
+                                        </label>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+            </div>
+
+            <Dialog open={createWfOpen} onOpenChange={setCreateWfOpen}>
+                <DialogContent className="max-w-sm">
+                    <DialogHeader>
+                        <DialogTitle>{t('m2.workflows.createWorkflow')}</DialogTitle>
+                    </DialogHeader>
+                    <form onSubmit={createWorkflow} className="space-y-3">
+                        <Input
+                            value={newWfName}
+                            onChange={(e) => setNewWfName(e.target.value)}
+                            placeholder="e.g. Strict Review Workflow"
+                            required
+                        />
+                        <div className="flex justify-end gap-2">
+                            <Button type="button" variant="ghost" onClick={() => setCreateWfOpen(false)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit">{t('common.create')}</Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={createStatusOpen} onOpenChange={setCreateStatusOpen}>
+                <DialogContent className="max-w-sm">
+                    <DialogHeader>
+                        <DialogTitle>{t('m2.workflows.createStatus')}</DialogTitle>
+                    </DialogHeader>
+                    <form onSubmit={createStatus} className="space-y-3">
+                        <div className="space-y-1">
+                            <Label>{t('m2.workflows.statusName')}</Label>
+                            <Input
+                                value={newStatusName}
+                                onChange={(e) => setNewStatusName(e.target.value)}
+                                placeholder="In Review"
+                                required
+                            />
+                        </div>
+                        <div className="space-y-1">
+                            <Label>{t('m2.workflows.statusCategory')}</Label>
+                            <Select value={newStatusCat} onValueChange={(v: StatusCategory) => setNewStatusCat(v)}>
+                                <SelectTrigger>
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="to_do">To Do</SelectItem>
+                                    <SelectItem value="in_progress">In Progress</SelectItem>
+                                    <SelectItem value="done">Done</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <div className="flex justify-end gap-2">
+                            <Button type="button" variant="ghost" onClick={() => setCreateStatusOpen(false)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit">{t('common.create')}</Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={addTransOpen} onOpenChange={setAddTransOpen}>
+                <DialogContent className="max-w-sm">
+                    <DialogHeader>
+                        <DialogTitle>{t('m2.workflows.addTransition')}</DialogTitle>
+                    </DialogHeader>
+                    <form onSubmit={handleAddTransition} className="space-y-3">
+                        <div className="space-y-1">
+                            <Label>{t('m2.workflows.transitionName')}</Label>
+                            <Input
+                                value={newTransName}
+                                onChange={(e) => setNewTransName(e.target.value)}
+                                placeholder="Send to Review"
+                                required
+                            />
+                        </div>
+                        <div className="space-y-1">
+                            <Label>{t('m2.workflows.fromStatus')}</Label>
+                            <Select value={newTransFrom} onValueChange={setNewTransFrom}>
+                                <SelectTrigger>
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="any">{t('m2.workflows.fromAnyStatus')}</SelectItem>
+                                    {nodes.map((n) => (
+                                        <SelectItem key={n.status_id} value={String(n.status_id)}>
+                                            {n.status.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <div className="space-y-1">
+                            <Label>{t('m2.workflows.toStatus')}</Label>
+                            <Select value={newTransTo} onValueChange={setNewTransTo}>
+                                <SelectTrigger>
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {nodes.map((n) => (
+                                        <SelectItem key={n.status_id} value={String(n.status_id)}>
+                                            {n.status.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <div className="flex justify-end gap-2">
+                            <Button type="button" variant="ghost" onClick={() => setAddTransOpen(false)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit">{t('common.add')}</Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
+        </div>
+    );
+
+    if (project) {
+        return (
+            <ProjectLayout project={project} wide>
+                <Head title={`${project.key} · ${t('m2.workflows.title')}`} />
+                {content}
+            </ProjectLayout>
+        );
+    }
+
+    return (
+        <AppShell>
+            <Head title={t('m2.workflows.title')} />
+            {content}
+        </AppShell>
+    );
+}

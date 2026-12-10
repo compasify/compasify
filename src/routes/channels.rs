@@ -1,5 +1,60 @@
-use laravel::broadcast::Channels;
+use laravel::broadcast::{Channels, Member};
+use laravel::prelude::*;
+use serde_json::json;
+
+use crate::models::{ImportJob, ImportJobPolicy, Issue, IssuePolicy, Project, ProjectPolicy, User};
 
 pub fn routes(channel: &mut Channels) {
-    channel.private("example-channel", async || true);
+    channel.presence("issues.{issue}", issue_presence);
+    channel.private("issues.{issue}", issue_private);
+    channel.private("users.{user}", user_private);
+    channel.presence("projects.{project}.board", board_presence);
+    channel.private("projects.{project}.board", board_private);
+    channel.private("imports.{import_job}", import_private);
+}
+
+async fn issue_presence(issue: Issue, user: Authenticated<User>) -> laravel::Result<Option<Member>> {
+    if !user.can(IssuePolicy::view, &issue).await? {
+        return Ok(None);
+    }
+
+    Ok(Some(Member::new(
+        user.id.to_string(),
+        json!({
+            "id": user.id,
+            "name": user.name,
+            "avatar_url": user.avatar_url(),
+        }),
+    )?))
+}
+
+async fn issue_private(issue: Issue, user: Authenticated<User>) -> laravel::Result<bool> {
+    user.can(IssuePolicy::view, &issue).await
+}
+
+async fn user_private(Params(target_user_id): Params<u64>, user: Authenticated<User>) -> bool {
+    user.id == target_user_id
+}
+
+async fn board_presence(project: Project, user: Authenticated<User>) -> laravel::Result<Option<Member>> {
+    if !user.can(ProjectPolicy::browse, &project).await? {
+        return Ok(None);
+    }
+
+    Ok(Some(Member::new(
+        user.id.to_string(),
+        json!({
+            "id": user.id,
+            "name": user.name,
+            "avatar_url": user.avatar_url(),
+        }),
+    )?))
+}
+
+async fn board_private(project: Project, user: Authenticated<User>) -> laravel::Result<bool> {
+    user.can(ProjectPolicy::browse, &project).await
+}
+
+async fn import_private(import: ImportJob, user: Authenticated<User>) -> laravel::Result<bool> {
+    user.can(ImportJobPolicy::view, &import).await
 }

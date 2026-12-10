@@ -1,0 +1,587 @@
+import { Link, router, useForm } from '@inertiajs/react';
+import { FolderPlus, Layers } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { TipTapEditor } from '@/components/editor/TipTapEditor';
+import { CustomFieldInput } from '@/components/issues/CustomFieldRenderer';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Textarea } from '@/components/ui/textarea';
+import { useTranslation } from '@/i18n';
+import type { UserSummary } from '@/types/auth';
+import type { IssueTypeDto, PriorityDto } from '@/types/issue';
+import type { CustomFieldDto, IssueSecurityLevelDto } from '@/types/m3';
+import type { Project, TeamDto } from '@/types/org';
+
+interface CreateMetaResponse {
+    projects: Project[];
+    issueTypes: IssueTypeDto[];
+    priorities: PriorityDto[];
+    users: UserSummary[];
+    teams: TeamDto[];
+    epics: { id: number; project_id: number; key: string; summary: string }[];
+    parentCandidates: { id: number; project_id: number; key: string; summary: string }[];
+    customFields?: CustomFieldDto[];
+    securityLevels?: IssueSecurityLevelDto[];
+}
+
+export function GlobalCreateModal({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+    const { t } = useTranslation();
+    const [tab, setTab] = useState<'issue' | 'project'>('issue');
+    const [meta, setMeta] = useState<CreateMetaResponse | null>(null);
+    const [loadingMeta, setLoadingMeta] = useState(false);
+
+    const projectForm = useForm({
+        name: '',
+        key: '',
+        description: '',
+        template: 'scrum',
+        avatar_color: '#0C66E4',
+    });
+
+    const [issueProjectId, setIssueProjectId] = useState('');
+    const [issueTypeId, setIssueTypeId] = useState('');
+    const [priorityId, setPriorityId] = useState('');
+    const [summary, setSummary] = useState('');
+    const [descriptionJson, setDescriptionJson] = useState<Record<string, unknown> | null>(null);
+    const [assigneeId, setAssigneeId] = useState('unassigned');
+    const [teamId, setTeamId] = useState('none');
+    const [epicId, setEpicId] = useState('none');
+    const [parentId, setParentId] = useState('none');
+    const [labelsText, setLabelsText] = useState('');
+    const [storyPoints, setStoryPoints] = useState('');
+    const [originalEstimate, setOriginalEstimate] = useState('');
+    const [startDate, setStartDate] = useState('');
+    const [dueDate, setDueDate] = useState('');
+    const [securityLevelId, setSecurityLevelId] = useState('none');
+    const [customFieldValues, setCustomFieldValues] = useState<Record<string, unknown>>({});
+    const [submittingIssue, setSubmittingIssue] = useState(false);
+    const [issueError, setIssueError] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (!open) return;
+        let cancelled = false;
+        setLoadingMeta(true);
+        void fetch('/issues/create-meta', { headers: { Accept: 'application/json' } })
+            .then(async (res) => {
+                if (!res.ok) return;
+                const data = (await res.json()) as CreateMetaResponse;
+                if (cancelled) return;
+                setMeta(data);
+                if (data.projects.length > 0 && !issueProjectId) {
+                    setIssueProjectId(String(data.projects[0].id));
+                }
+                if (data.projects.length === 0) {
+                    setTab('project');
+                }
+                if (data.issueTypes.length > 0) {
+                    const story = data.issueTypes.find((it) => it.slug === 'task') ?? data.issueTypes[0];
+                    setIssueTypeId((prev) => prev || String(story.id));
+                }
+                if (data.priorities.length > 0) {
+                    const defPrio = data.priorities.find((p) => p.is_default) ?? data.priorities[0];
+                    setPriorityId((prev) => prev || String(defPrio.id));
+                }
+            })
+            .finally(() => {
+                if (!cancelled) setLoadingMeta(false);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [open, issueProjectId]);
+
+    const selectedType = meta?.issueTypes.find((it) => String(it.id) === issueTypeId);
+    const selectedProject = meta?.projects.find((p) => String(p.id) === issueProjectId);
+    const isSubtask = Boolean(selectedType?.is_subtask || selectedType?.hierarchy_level === 0);
+    const isEpic = Boolean(selectedType && selectedType.hierarchy_level >= 2);
+    const projectEpics = (meta?.epics ?? []).filter((e) => String(e.project_id) === issueProjectId);
+    const projectParents = (meta?.parentCandidates ?? []).filter((p) => String(p.project_id) === issueProjectId);
+
+    const projectSecurityLevels = (meta?.securityLevels ?? []).filter(
+        (lv) =>
+            selectedProject?.issue_security_scheme_id &&
+            lv.issue_security_scheme_id === selectedProject.issue_security_scheme_id,
+    );
+
+    const applicableCustomFields = (meta?.customFields ?? []).filter((cf) => {
+        const ctxs = cf.contexts ?? [];
+        if (ctxs.length === 0) return true;
+        const pid = Number(issueProjectId);
+        const tid = Number(issueTypeId);
+        return ctxs.some((ctx) => {
+            const pOk = !ctx.project_ids || ctx.project_ids.length === 0 || ctx.project_ids.includes(pid);
+            const tOk = !ctx.issue_type_ids || ctx.issue_type_ids.length === 0 || ctx.issue_type_ids.includes(tid);
+            return pOk && tOk;
+        });
+    });
+
+    const submitProject = (e: React.FormEvent) => {
+        e.preventDefault();
+        projectForm.post('/projects', {
+            onSuccess: () => {
+                projectForm.reset();
+                onOpenChange(false);
+            },
+        });
+    };
+
+    const submitIssue = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!issueProjectId || !issueTypeId || !summary.trim()) return;
+        setSubmittingIssue(true);
+        setIssueError(null);
+
+        const labels = labelsText
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+
+        router.post(
+            `/projects/${issueProjectId}/issues`,
+            {
+                issue_type_id: Number(issueTypeId),
+                priority_id: priorityId ? Number(priorityId) : null,
+                summary: summary.trim(),
+                description_json: descriptionJson,
+                assignee_id: assigneeId !== 'unassigned' ? Number(assigneeId) : null,
+                team_id: teamId !== 'none' ? Number(teamId) : null,
+                epic_id: !isEpic && !isSubtask && epicId !== 'none' ? Number(epicId) : null,
+                parent_id: isSubtask && parentId !== 'none' ? Number(parentId) : null,
+                labels,
+                story_points: storyPoints ? Number(storyPoints) : null,
+                original_estimate: originalEstimate.trim() || null,
+                start_date: startDate || null,
+                due_date: dueDate || null,
+                security_level_id: securityLevelId !== 'none' ? Number(securityLevelId) : null,
+                custom_fields: customFieldValues,
+            } as never,
+            {
+                onSuccess: () => {
+                    setSummary('');
+                    setDescriptionJson(null);
+                    setLabelsText('');
+                    setStoryPoints('');
+                    setOriginalEstimate('');
+                    setStartDate('');
+                    setDueDate('');
+                    setSecurityLevelId('none');
+                    setCustomFieldValues({});
+                    setParentId('none');
+                    setEpicId('none');
+                    onOpenChange(false);
+                },
+                onError: (errors) => {
+                    const first = Object.values(errors)[0];
+                    setIssueError(typeof first === 'string' ? first : 'Could not create issue.');
+                },
+                onFinish: () => setSubmittingIssue(false),
+            },
+        );
+    };
+
+    return (
+        <Dialog open={open} onOpenChange={onOpenChange}>
+            <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto" data-testid="global-create-modal">
+                <DialogHeader>
+                    <DialogTitle>{t('globalCreate.title')}</DialogTitle>
+                    <DialogDescription>{t('globalCreate.subtitle')}</DialogDescription>
+                </DialogHeader>
+
+                <Tabs value={tab} onValueChange={(v) => setTab(v as 'issue' | 'project')}>
+                    <TabsList className="w-full">
+                        <TabsTrigger value="issue" className="flex-1 gap-1.5" data-testid="global-create-issue-tab">
+                            <Layers className="h-3.5 w-3.5" />
+                            <span>{t('globalCreate.issueTab')}</span>
+                        </TabsTrigger>
+                        <TabsTrigger value="project" className="flex-1 gap-1.5" data-testid="global-create-project-tab">
+                            <FolderPlus className="h-3.5 w-3.5" />
+                            <span>{t('globalCreate.projectTab')}</span>
+                        </TabsTrigger>
+                    </TabsList>
+
+                    <TabsContent value="issue" className="pt-2">
+                        {loadingMeta && !meta ? (
+                            <div className="py-8 text-center text-xs text-[var(--text-muted)]">
+                                {t('common.loading')}
+                            </div>
+                        ) : !meta || meta.projects.length === 0 ? (
+                            <div className="rounded-md border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] p-5 text-center space-y-3">
+                                <p className="text-sm text-[var(--text-secondary)]">{t('globalCreate.issueM1Hint')}</p>
+                                <Button type="button" variant="outline" size="sm" onClick={() => setTab('project')}>
+                                    {t('projects.createProject')}
+                                </Button>
+                            </div>
+                        ) : (
+                            <form onSubmit={submitIssue} className="space-y-3.5">
+                                {issueError && (
+                                    <div className="rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]">
+                                        {issueError}
+                                    </div>
+                                )}
+                                <div className="grid gap-3 sm:grid-cols-2">
+                                    <div className="space-y-1">
+                                        <Label>{t('globalCreate.projectLabel')}</Label>
+                                        <Select
+                                            value={issueProjectId}
+                                            onValueChange={(nextProjectId) => {
+                                                setIssueProjectId(nextProjectId);
+                                                setEpicId('none');
+                                                setParentId('none');
+                                                setSecurityLevelId('none');
+                                                setCustomFieldValues({});
+                                            }}
+                                        >
+                                            <SelectTrigger data-testid="create-issue-project">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {meta.projects.map((p) => (
+                                                    <SelectItem key={p.id} value={String(p.id)}>
+                                                        {p.name} ({p.key})
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+
+                                    <div className="space-y-1">
+                                        <Label>{t('globalCreate.issueTypeLabel')}</Label>
+                                        <Select value={issueTypeId} onValueChange={setIssueTypeId}>
+                                            <SelectTrigger data-testid="create-issue-type">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {meta.issueTypes.map((it) => (
+                                                    <SelectItem key={it.id} value={String(it.id)}>
+                                                        {it.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                </div>
+
+                                <div className="space-y-1">
+                                    <Label htmlFor="gi-summary">{t('globalCreate.summaryLabel')}</Label>
+                                    <Input
+                                        id="gi-summary"
+                                        data-testid="create-issue-summary"
+                                        value={summary}
+                                        onChange={(e) => setSummary(e.target.value)}
+                                        placeholder={t('globalCreate.summaryPlaceholder')}
+                                        required
+                                    />
+                                </div>
+
+                                <div className="space-y-1">
+                                    <Label>{t('globalCreate.descriptionLabel')}</Label>
+                                    <TipTapEditor
+                                        value={descriptionJson}
+                                        onChange={setDescriptionJson}
+                                        placeholder={t('issues.descriptionPlaceholder')}
+                                        minHeight="100px"
+                                        testId="create-issue-description"
+                                    />
+                                </div>
+
+                                <div className="grid gap-3 sm:grid-cols-3">
+                                    <div className="space-y-1">
+                                        <Label>{t('globalCreate.priorityLabel')}</Label>
+                                        <Select value={priorityId} onValueChange={setPriorityId}>
+                                            <SelectTrigger>
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {meta.priorities.map((pr) => (
+                                                    <SelectItem key={pr.id} value={String(pr.id)}>
+                                                        {pr.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+
+                                    <div className="space-y-1">
+                                        <Label>{t('globalCreate.assigneeLabel')}</Label>
+                                        <Select value={assigneeId} onValueChange={setAssigneeId}>
+                                            <SelectTrigger>
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="unassigned">
+                                                    {t('globalCreate.unassigned')}
+                                                </SelectItem>
+                                                {meta.users.map((u) => (
+                                                    <SelectItem key={u.id} value={String(u.id)}>
+                                                        {u.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+
+                                    <div className="space-y-1">
+                                        <Label>{t('globalCreate.teamLabel')}</Label>
+                                        <Select value={teamId} onValueChange={setTeamId}>
+                                            <SelectTrigger>
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="none">{t('globalCreate.noTeam')}</SelectItem>
+                                                {meta.teams.map((tm) => (
+                                                    <SelectItem key={tm.id} value={String(tm.id)}>
+                                                        {tm.name} (@{tm.handle})
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                </div>
+
+                                <div className="grid gap-3 sm:grid-cols-2">
+                                    {isSubtask ? (
+                                        <div className="space-y-1">
+                                            <Label>{t('globalCreate.parentLabel')}</Label>
+                                            <Select value={parentId} onValueChange={setParentId}>
+                                                <SelectTrigger>
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="none">{t('globalCreate.noParent')}</SelectItem>
+                                                    {projectParents.map((p) => (
+                                                        <SelectItem key={p.id} value={String(p.id)}>
+                                                            {p.key} — {p.summary}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                    ) : (
+                                        !isEpic && (
+                                            <div className="space-y-1">
+                                                <Label>{t('globalCreate.epicLabel')}</Label>
+                                                <Select value={epicId} onValueChange={setEpicId}>
+                                                    <SelectTrigger>
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="none">{t('globalCreate.noEpic')}</SelectItem>
+                                                        {projectEpics.map((ep) => (
+                                                            <SelectItem key={ep.id} value={String(ep.id)}>
+                                                                {ep.key} — {ep.summary}
+                                                            </SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
+                                            </div>
+                                        )
+                                    )}
+
+                                    <div className="space-y-1">
+                                        <Label htmlFor="gi-labels">{t('globalCreate.labelsLabel')}</Label>
+                                        <Input
+                                            id="gi-labels"
+                                            value={labelsText}
+                                            onChange={(e) => setLabelsText(e.target.value)}
+                                            placeholder={t('globalCreate.labelsPlaceholder')}
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="grid gap-3 sm:grid-cols-4">
+                                    <div className="space-y-1">
+                                        <Label htmlFor="gi-sp">{t('globalCreate.storyPointsLabel')}</Label>
+                                        <Input
+                                            id="gi-sp"
+                                            type="number"
+                                            step="0.5"
+                                            min="0"
+                                            value={storyPoints}
+                                            onChange={(e) => setStoryPoints(e.target.value)}
+                                        />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <Label htmlFor="gi-est">{t('globalCreate.originalEstimateLabel')}</Label>
+                                        <Input
+                                            id="gi-est"
+                                            value={originalEstimate}
+                                            onChange={(e) => setOriginalEstimate(e.target.value)}
+                                            placeholder="2h 30m"
+                                        />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <Label htmlFor="gi-start">{t('globalCreate.startDateLabel')}</Label>
+                                        <Input
+                                            id="gi-start"
+                                            type="date"
+                                            value={startDate}
+                                            onChange={(e) => setStartDate(e.target.value)}
+                                        />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <Label htmlFor="gi-due">{t('globalCreate.dueDateLabel')}</Label>
+                                        <Input
+                                            id="gi-due"
+                                            type="date"
+                                            value={dueDate}
+                                            onChange={(e) => setDueDate(e.target.value)}
+                                        />
+                                    </div>
+                                </div>
+
+                                {projectSecurityLevels.length > 0 && (
+                                    <div className="space-y-1">
+                                        <Label>{t('m3.admin.securityLevel')}</Label>
+                                        <Select value={securityLevelId} onValueChange={setSecurityLevelId}>
+                                            <SelectTrigger>
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="none">{t('m3.admin.noSecurityLevel')}</SelectItem>
+                                                {projectSecurityLevels.map((lv) => (
+                                                    <SelectItem key={lv.id} value={String(lv.id)}>
+                                                        {lv.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                )}
+
+                                {applicableCustomFields.length > 0 && (
+                                    <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-3">
+                                        {applicableCustomFields.map((cf) => (
+                                            <div key={cf.id} className="space-y-1">
+                                                <Label className="text-xs">
+                                                    {cf.name}
+                                                    {cf.contexts?.some((c) => c.is_required) && (
+                                                        <span className="ml-1 text-rose-500">*</span>
+                                                    )}
+                                                </Label>
+                                                <CustomFieldInput
+                                                    field={cf}
+                                                    value={customFieldValues[`cf_${cf.id}`]}
+                                                    users={meta?.users ?? []}
+                                                    onChange={(val) =>
+                                                        setCustomFieldValues((prev) => ({
+                                                            ...prev,
+                                                            [`cf_${cf.id}`]: val,
+                                                        }))
+                                                    }
+                                                />
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+
+                                <div className="flex justify-end gap-2 pt-2">
+                                    <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+                                        {t('common.cancel')}
+                                    </Button>
+                                    <Button type="submit" disabled={submittingIssue} data-testid="create-issue-submit">
+                                        {submittingIssue ? t('common.creating') : t('globalCreate.createIssueButton')}
+                                    </Button>
+                                </div>
+                            </form>
+                        )}
+                    </TabsContent>
+
+                    <TabsContent value="project" className="pt-2">
+                        <form onSubmit={submitProject} className="space-y-3.5">
+                            <div className="space-y-1">
+                                <Label htmlFor="gc-name">{t('projects.nameLabel')}</Label>
+                                <Input
+                                    id="gc-name"
+                                    value={projectForm.data.name}
+                                    onChange={(e) => {
+                                        const name = e.target.value;
+                                        projectForm.setData((prev) => ({
+                                            ...prev,
+                                            name,
+                                            key:
+                                                prev.key ||
+                                                name
+                                                    .replace(/[^A-Za-z0-9]/g, '')
+                                                    .slice(0, 4)
+                                                    .toUpperCase(),
+                                        }));
+                                    }}
+                                    placeholder="Apollo Delivery"
+                                    required
+                                />
+                                {projectForm.errors.name && (
+                                    <p className="text-xs text-[var(--danger-fg)]">{projectForm.errors.name}</p>
+                                )}
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-3">
+                                <div className="space-y-1">
+                                    <Label htmlFor="gc-key">{t('projects.keyLabel')}</Label>
+                                    <Input
+                                        id="gc-key"
+                                        value={projectForm.data.key}
+                                        onChange={(e) => projectForm.setData('key', e.target.value.toUpperCase())}
+                                        placeholder="APOLLO"
+                                        maxLength={10}
+                                        required
+                                    />
+                                    {projectForm.errors.key && (
+                                        <p className="text-xs text-[var(--danger-fg)]">{projectForm.errors.key}</p>
+                                    )}
+                                </div>
+
+                                <div className="space-y-1">
+                                    <Label>{t('projects.templateLabel')}</Label>
+                                    <Select
+                                        value={projectForm.data.template}
+                                        onValueChange={(val) => projectForm.setData('template', val)}
+                                    >
+                                        <SelectTrigger>
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="scrum">{t('projects.scrum')}</SelectItem>
+                                            <SelectItem value="kanban">{t('projects.kanban')}</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                            </div>
+
+                            <div className="space-y-1">
+                                <Label htmlFor="gc-desc">{t('projects.descriptionLabel')}</Label>
+                                <Textarea
+                                    id="gc-desc"
+                                    value={projectForm.data.description}
+                                    onChange={(e) => projectForm.setData('description', e.target.value)}
+                                    rows={2}
+                                />
+                            </div>
+
+                            <div className="flex items-center justify-between pt-2">
+                                <Link
+                                    href="/projects/create"
+                                    onClick={() => onOpenChange(false)}
+                                    className="text-xs font-medium text-[var(--accent-fg)] hover:underline"
+                                >
+                                    {t('globalCreate.goToCreateProject')}
+                                </Link>
+                                <div className="flex gap-2">
+                                    <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+                                        {t('common.cancel')}
+                                    </Button>
+                                    <Button type="submit" disabled={projectForm.processing}>
+                                        {projectForm.processing ? t('common.creating') : t('common.create')}
+                                    </Button>
+                                </div>
+                            </div>
+                        </form>
+                    </TabsContent>
+                </Tabs>
+            </DialogContent>
+        </Dialog>
+    );
+}

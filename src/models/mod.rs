@@ -1,3 +1,81 @@
+mod automation;
+mod board;
+mod collaboration;
+mod custom_field;
+mod dashboard;
+mod dev_integration;
+mod enterprise;
+mod filter;
+mod group;
+mod importer;
+mod issue;
+mod metadata;
+mod notification;
+mod organization;
+mod permission_scheme;
+mod personal_api_token;
+mod project;
+mod security_scheme;
+mod sprint;
+mod team;
 mod user;
+mod workflow;
 
-pub use user::{User, UserFactory};
+pub use automation::{
+    AutomationRule, AutomationRuleFactory, AutomationRulePolicy, AutomationRuleRun, AutomationRunStatus,
+};
+pub use board::{Board, BoardColumn, BoardFactory, BoardQuickFilter, BoardType, IssueStatusHistory, SwimlaneBy};
+
+pub use collaboration::{
+    ActivityAction, Attachment, Comment, CommentFactory, CommentPolicy, CommentReaction, IssueActivity, IssueLink,
+    IssueLinkType, IssueVote, IssueWatcher, Worklog, WorklogFactory, WorklogPolicy,
+};
+pub use custom_field::{
+    CustomField, CustomFieldContext, CustomFieldFactory, CustomFieldType, FieldScreen, FieldScreenFactory,
+    FieldScreenScheme, IssueCustomFieldValue,
+};
+pub use dashboard::{
+    Dashboard, DashboardFactory, DashboardGadget, DashboardGadgetFactory, DashboardLayout, DashboardPolicy,
+    DashboardShareScope, GadgetType,
+};
+pub use dev_integration::{DevIntegration, DevIntegrationPolicy, DevLinkKind, DevProvider, IssueDevLink};
+pub use enterprise::{AuditLog, Webhook, WebhookDelivery, WebhookPolicy};
+pub use filter::{
+    FilterFavorite, FilterShareScope, FilterSubscription, SavedFilter, SavedFilterFactory, SavedFilterPolicy,
+    SubscriptionFrequency, SubscriptionRecipientType,
+};
+pub use group::{Group, GroupFactory, GroupMember, GroupMemberFactory};
+pub use importer::{ImportJob, ImportJobPolicy, ImportJobStatus, ImportSourceType};
+pub use issue::{Issue, IssueFactory, IssueKeyRedirect, IssuePolicy};
+pub use metadata::{
+    Component, ComponentFactory, IssueType, IssueTypeFactory, Label, LabelFactory, Priority, PriorityFactory,
+    Resolution, ResolutionFactory, Status, StatusCategory, StatusFactory, Version, VersionFactory, VersionStatus,
+};
+pub use notification::{
+    Notification, NotificationChannel, NotificationEventType, NotificationFactory, NotificationRecipientType,
+    NotificationScheme, NotificationSchemeFactory, NotificationSchemeRule, NotificationSchemeRuleFactory,
+};
+pub use organization::{
+    OrgRole, Organization, OrganizationFactory, OrganizationInvitation, OrganizationMember, OrganizationMemberFactory,
+    OrganizationPolicy,
+};
+pub use permission_scheme::{
+    GranteeType, PermissionScheme, PermissionSchemeFactory, PermissionSchemeGrant, PermissionSchemeGrantFactory,
+    ProjectPermission, ProjectRole, ProjectRoleFactory,
+};
+pub use personal_api_token::{PersonalApiToken, PersonalApiTokenFactory};
+pub use project::{
+    DefaultAssignee, Project, ProjectCategory, ProjectCategoryFactory, ProjectFactory, ProjectPolicy,
+    ProjectRoleAssignment, ProjectRoleAssignmentFactory, ProjectTemplate, SubjectType,
+};
+pub use security_scheme::{
+    IssueSecurityLevel, IssueSecurityLevelFactory, IssueSecurityLevelMember, IssueSecurityScheme,
+    IssueSecuritySchemeFactory, SecurityMemberType,
+};
+pub use sprint::{Sprint, SprintEvent, SprintEventType, SprintFactory, SprintPolicy, SprintState};
+pub use team::{Team, TeamFactory, TeamMember, TeamMemberFactory, TeamPolicy, TeamRole};
+pub use user::{User, UserFactory, UserSummary};
+pub use workflow::{
+    Workflow, WorkflowFactory, WorkflowScheme, WorkflowSchemeEntry, WorkflowSchemeFactory, WorkflowStatus,
+    WorkflowTransition, WorkflowTransitionFactory,
+};

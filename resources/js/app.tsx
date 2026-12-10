@@ -1,10 +1,29 @@
 import '../css/app.css';
-import { createInertiaApp, router } from '@inertiajs/react';
+import { createInertiaApp, router, socketId } from '@inertiajs/react';
+import { echo as liveEcho } from '@inertiajs/react/echo';
+import { configureEcho, echo, echoIsConfigured } from '@laravel/echo-react';
+
+if (typeof window !== 'undefined') {
+    const reverbKey = import.meta.env.VITE_REVERB_APP_KEY || 'compasify-key';
+    configureEcho({
+        broadcaster: 'reverb',
+        namespace: false,
+        key: reverbKey,
+        wsHost: import.meta.env.VITE_REVERB_HOST || window.location.hostname || 'localhost',
+        wsPort: Number(import.meta.env.VITE_REVERB_PORT || 8080),
+        wssPort: Number(import.meta.env.VITE_REVERB_PORT || 8080),
+        forceTLS: (import.meta.env.VITE_REVERB_SCHEME || 'http') === 'https',
+        enabledTransports: ['ws', 'wss'],
+    });
+
+    socketId.resolveUsing(() => (echoIsConfigured() ? echo().socketId() : undefined));
+}
 
 void createInertiaApp({
     serverHead: true,
+    ...(typeof window !== 'undefined' ? { live: liveEcho() } : {}),
     progress: {
-        color: '#F53003',
+        color: '#0C66E4',
     },
 });
 

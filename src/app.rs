@@ -1,7 +1,8 @@
+use laravel::cookie::EncryptCookies;
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 
-use crate::http::middleware::{HandleInertiaRequests, example_middleware};
+use crate::http::middleware::{HandleInertiaRequests, ensure_active_user, example_middleware};
 use crate::models::User;
 use crate::routes;
 
@@ -14,16 +15,24 @@ pub fn configure() -> ApplicationBuilder {
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })
-        .with_routing(|routing, _| {
+        .with_routing(|routing, config| {
             routing
                 .web(routes::web::routes)
                 .api(routes::api::routes)
+                .api_prefix("/api/v1")
+                .routes(routes::webhooks::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
+
+            if config.app.debug {
+                routing.routes(routes::dev::routes);
+            }
         })
         .with_middleware(|middleware, _| {
+            middleware.replace(EncryptCookies::except(["theme", "locale"]));
             middleware.web(|web| {
-                web.append(inertia::middleware(HandleInertiaRequests))
+                web.append(ensure_active_user::ensure_active_user)
+                    .append(inertia::middleware(HandleInertiaRequests))
                     .append(example_middleware);
             });
         })

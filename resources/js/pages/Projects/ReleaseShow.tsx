@@ -1,0 +1,226 @@
+import { Head, Link, router } from '@inertiajs/react';
+import { ArrowLeft, Check, Copy } from 'lucide-react';
+import { useState } from 'react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { useTranslation } from '@/i18n';
+import { ProjectLayout } from '@/layouts/ProjectLayout';
+import type { UserSummary } from '@/types/auth';
+import type { IssueTypeDto, StatusCategory, VersionDto } from '@/types/issue';
+import type { Project } from '@/types/org';
+
+interface ReleaseIssueItem {
+    id: number;
+    key: string;
+    summary: string;
+    status_name: string;
+    status_category: StatusCategory;
+    priority_name: string;
+    assignee: UserSummary | null;
+}
+
+interface ReleaseNoteGroup {
+    issue_type: IssueTypeDto;
+    issues: ReleaseIssueItem[];
+}
+
+export default function ReleaseShow({
+    project,
+    version,
+    progress,
+    issues,
+    releaseNotes,
+    canAdminister,
+}: {
+    project: Project;
+    version: VersionDto;
+    progress: { total: number; to_do: number; in_progress: number; done: number };
+    issues: ReleaseIssueItem[];
+    releaseNotes: ReleaseNoteGroup[];
+    canAdminister: boolean;
+}) {
+    const { t } = useTranslation();
+    const [copied, setCopied] = useState(false);
+
+    const copyMarkdown = () => {
+        const lines: string[] = [`# ${project.name} - ${version.name}`, ''];
+        if (version.description) lines.push(version.description, '');
+        for (const group of releaseNotes) {
+            lines.push(`## ${group.issue_type.name}`);
+            for (const iss of group.issues) {
+                lines.push(`- **${iss.key}** ${iss.summary} (${iss.status_name})`);
+            }
+            lines.push('');
+        }
+        void navigator.clipboard?.writeText(lines.join('\n'));
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1800);
+    };
+
+    const donePct = progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
+
+    return (
+        <ProjectLayout project={project}>
+            <Head title={`${project.key} · ${version.name}`} />
+            <div className="space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-1">
+                        <Link
+                            href={`/projects/${project.id}/releases`}
+                            className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)] hover:underline"
+                        >
+                            <ArrowLeft className="h-3.5 w-3.5" />
+                            <span>{t('m2.releases.title')}</span>
+                        </Link>
+                        <div className="flex items-center gap-2.5">
+                            <h1 className="text-2xl font-bold tracking-tight" data-testid="release-detail-title">
+                                {version.name}
+                            </h1>
+                            <Badge variant={version.status === 'released' ? 'success' : 'primary'}>
+                                {version.status}
+                            </Badge>
+                        </div>
+                        {version.description && (
+                            <p className="text-sm text-[var(--text-muted)]">{version.description}</p>
+                        )}
+                    </div>
+
+                    {canAdminister && version.status !== 'released' && (
+                        <Button
+                            type="button"
+                            size="sm"
+                            onClick={() =>
+                                router.patch(`/projects/${project.id}/releases/${version.id}`, { status: 'released' })
+                            }
+                        >
+                            {t('m2.releases.markReleased')}
+                        </Button>
+                    )}
+                </div>
+
+                {/* Progress summary */}
+                <Card>
+                    <CardContent className="p-4 space-y-3">
+                        <div className="flex items-center justify-between text-xs">
+                            <span className="font-semibold">{t('m2.releases.progress')}</span>
+                            <span className="text-[var(--text-muted)]">
+                                {progress.done} / {progress.total} ({donePct}%)
+                            </span>
+                        </div>
+                        <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)] flex">
+                            <div
+                                className="h-full bg-[#1F845A]"
+                                style={{
+                                    width: `${progress.total > 0 ? (progress.done / progress.total) * 100 : 0}%`,
+                                }}
+                            />
+                            <div
+                                className="h-full bg-[#0C66E4]"
+                                style={{
+                                    width: `${progress.total > 0 ? (progress.in_progress / progress.total) * 100 : 0}%`,
+                                }}
+                            />
+                        </div>
+                        <div className="flex gap-4 text-xs text-[var(--text-muted)]">
+                            <span>To Do: {progress.to_do}</span>
+                            <span>In Progress: {progress.in_progress}</span>
+                            <span>Done: {progress.done}</span>
+                        </div>
+                    </CardContent>
+                </Card>
+
+                {/* Generated Release Notes */}
+                <Card data-testid="release-notes-card">
+                    <CardHeader className="flex flex-row items-center justify-between py-3 px-4 border-b border-[var(--border-default)]">
+                        <CardTitle className="text-base">{t('m2.releases.releaseNotes')}</CardTitle>
+                        <Button type="button" size="sm" variant="outline" onClick={copyMarkdown} className="gap-1.5">
+                            {copied ? (
+                                <Check className="h-3.5 w-3.5 text-[#1F845A]" />
+                            ) : (
+                                <Copy className="h-3.5 w-3.5" />
+                            )}
+                            <span>{copied ? t('common.copied') : t('m2.releases.copyMarkdown')}</span>
+                        </Button>
+                    </CardHeader>
+                    <CardContent className="p-4 space-y-4">
+                        {releaseNotes.length === 0 ? (
+                            <p className="text-sm text-[var(--text-muted)]">{t('common.noResults')}</p>
+                        ) : (
+                            releaseNotes.map((group) => (
+                                <div key={group.issue_type.id} className="space-y-1.5">
+                                    <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                                        <span
+                                            className="h-2.5 w-2.5 rounded-sm"
+                                            style={{ backgroundColor: group.issue_type.color }}
+                                        />
+                                        <span>
+                                            {group.issue_type.name} ({group.issues.length})
+                                        </span>
+                                    </h3>
+                                    <ul className="space-y-1 pl-4 text-sm">
+                                        {group.issues.map((iss) => (
+                                            <li key={iss.id} className="flex items-center gap-2">
+                                                <Link
+                                                    href={`/browse/${iss.key}`}
+                                                    className="font-mono text-xs font-semibold text-[var(--accent-fg)] hover:underline"
+                                                >
+                                                    [{iss.key}]
+                                                </Link>
+                                                <span>{iss.summary}</span>
+                                                <Badge variant="outline" className="text-[10px]">
+                                                    {iss.status_name}
+                                                </Badge>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </div>
+                            ))
+                        )}
+                    </CardContent>
+                </Card>
+
+                {/* Issues table */}
+                {issues.length > 0 && (
+                    <Card className="overflow-hidden">
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-left text-sm">
+                                <thead className="border-b border-[var(--border-default)] bg-[var(--bg-surface)] text-xs font-semibold uppercase text-[var(--text-muted)]">
+                                    <tr>
+                                        <th className="px-4 py-2.5">Key</th>
+                                        <th className="px-4 py-2.5">{t('globalCreate.summaryLabel')}</th>
+                                        <th className="px-4 py-2.5">{t('issues.status')}</th>
+                                        <th className="px-4 py-2.5">{t('issues.assignee')}</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-[var(--border-subtle)]">
+                                    {issues.map((iss) => (
+                                        <tr key={iss.id}>
+                                            <td className="px-4 py-2.5 font-mono text-xs font-semibold">
+                                                <Link
+                                                    href={`/browse/${iss.key}`}
+                                                    className="text-[var(--accent-fg)] hover:underline"
+                                                >
+                                                    {iss.key}
+                                                </Link>
+                                            </td>
+                                            <td className="px-4 py-2.5">{iss.summary}</td>
+                                            <td className="px-4 py-2.5">
+                                                <Badge variant="outline" className="text-[10px]">
+                                                    {iss.status_name}
+                                                </Badge>
+                                            </td>
+                                            <td className="px-4 py-2.5 text-xs text-[var(--text-muted)]">
+                                                {iss.assignee?.name ?? t('globalCreate.unassigned')}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </Card>
+                )}
+            </div>
+        </ProjectLayout>
+    );
+}

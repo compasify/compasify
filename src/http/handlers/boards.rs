@@ -1,0 +1,424 @@
+use std::collections::{HashMap, HashSet};
+
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use serde::Serialize;
+use serde_json::json;
+
+use crate::actions::organizations::bootstrap::ensure_organization_metadata_defaults;
+use crate::actions::projects::create::ensure_project_default_board;
+use crate::models::{
+    BoardColumn, BoardQuickFilter, BoardType, Component, CustomField, Issue, IssueDevLink, IssueLink, IssueLinkType,
+    IssueType, Label, OrganizationMember, Priority, Project, ProjectPolicy, Resolution, Sprint, SprintState, Status,
+    SwimlaneBy, Team, User, UserSummary, Version,
+};
+use crate::services::board_filters::{BoardFilterContext, eval_jql_matching_ids, matches_filter_spec};
+use crate::services::issue_security::IssueSecurityService;
+use crate::services::workflow_engine::{AvailableTransitionDto, WorkflowEngine};
+
+#[derive(Clone, Serialize)]
+pub struct EpicSummaryMini {
+    pub id: u64,
+    pub key: String,
+    pub summary: String,
+    pub color: String,
+}
+
+#[derive(Serialize)]
+pub struct BoardIssueDto {
+    pub id: u64,
+    pub key: String,
+    pub summary: String,
+    pub description_text: Option<String>,
+    pub issue_type_id: u64,
+    pub status_id: u64,
+    pub priority_id: u64,
+    pub resolution_id: Option<u64>,
+    pub assignee_id: Option<u64>,
+    pub team_id: Option<u64>,
+    pub reporter_id: u64,
+    pub parent_id: Option<u64>,
+    pub epic_id: Option<u64>,
+    pub sprint_id: Option<u64>,
+    pub rank: String,
+    pub story_points: Option<f64>,
+    pub due_date: Option<laravel::time::civil::Date>,
+    pub start_date: Option<laravel::time::civil::Date>,
+    pub updated_at: laravel::time::Timestamp,
+    pub issue_type: IssueType,
+    pub status: Status,
+    pub priority: Priority,
+    pub assignee: Option<UserSummary>,
+    pub labels: Vec<Label>,
+    pub components: Vec<Component>,
+    pub fix_versions: Vec<Version>,
+    pub epic: Option<EpicSummaryMini>,
+    pub is_blocked: bool,
+    pub subtask_count: usize,
+    pub dev_links: Vec<IssueDevLink>,
+    pub available_transitions: Vec<AvailableTransitionDto>,
+}
+
+#[laravel::query]
+pub struct BoardShowQuery {
+    pub qf: Option<String>,
+    pub q: Option<String>,
+}
+
+pub async fn build_board_issue_dtos(
+    user: &User,
+    project: &Project,
+    issues: Vec<Issue>,
+    epics_map: &HashMap<u64, EpicSummaryMini>,
+    blocked_ids: &HashSet<u64>,
+    subtask_counts: &HashMap<u64, usize>,
+) -> laravel::Result<Vec<BoardIssueDto>> {
+    let issue_ids: Vec<u64> = issues.iter().map(|i| i.id).collect();
+    let mut dev_links_by_issue: HashMap<u64, Vec<IssueDevLink>> = HashMap::new();
+    if !issue_ids.is_empty() {
+        let links = IssueDevLink::query()
+            .filter(IssueDevLink::issue_id.is_in(&issue_ids))
+            .order_by(IssueDevLink::occurred_at.desc())
+            .get()
+            .await?;
+        for dl in links {
+            dev_links_by_issue.entry(dl.issue_id).or_default().push(dl);
+        }
+    }
+
+    let mut out = Vec::with_capacity(issues.len());
+    for mut iss in issues {
+        iss.load((
+            Issue::issue_type,
+            Issue::status,
+            Issue::priority,
+            Issue::assignee,
+            Issue::labels,
+            Issue::components,
+            Issue::fix_versions,
+        ))
+        .await?;
+
+        let transitions = WorkflowEngine::available_transitions(user, project, &iss).await?;
+        let epic = iss.epic_id.and_then(|eid| epics_map.get(&eid).cloned());
+        let is_blocked =
+            blocked_ids.contains(&iss.id) || iss.labels.iter().any(|l| l.name.eq_ignore_ascii_case("blocked"));
+        let subtask_count = subtask_counts.get(&iss.id).copied().unwrap_or(0);
+
+        out.push(BoardIssueDto {
+            id: iss.id,
+            key: iss.key,
+            summary: iss.summary,
+            description_text: iss.description_text,
+            issue_type_id: iss.issue_type_id,
+            status_id: iss.status_id,
+            priority_id: iss.priority_id,
+            resolution_id: iss.resolution_id,
+            assignee_id: iss.assignee_id,
+            team_id: iss.team_id,
+            reporter_id: iss.reporter_id,
+            parent_id: iss.parent_id,
+            epic_id: iss.epic_id,
+            sprint_id: iss.sprint_id,
+            rank: iss.rank,
+            story_points: iss.story_points,
+            due_date: iss.due_date,
+            start_date: iss.start_date,
+            updated_at: iss.updated_at,
+            issue_type: (*iss.issue_type).clone(),
+            status: (*iss.status).clone(),
+            priority: (*iss.priority).clone(),
+            assignee: iss.assignee.as_ref().map(User::to_summary),
+            labels: iss.labels.to_vec(),
+            components: iss.components.to_vec(),
+            fix_versions: iss.fix_versions.to_vec(),
+            epic,
+            is_blocked,
+            subtask_count,
+            dev_links: dev_links_by_issue.remove(&iss.id).unwrap_or_default(),
+            available_transitions: transitions,
+        });
+    }
+    Ok(out)
+}
+
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    Query(query): Query<BoardShowQuery>,
+) -> laravel::Result<Page> {
+    user.authorize(ProjectPolicy::browse, &project).await?;
+    ensure_organization_metadata_defaults(project.organization_id).await?;
+
+    let board = ensure_project_default_board(&project).await?;
+    let columns = BoardColumn::query()
+        .filter(BoardColumn::board_id.eq(board.id))
+        .order_by(BoardColumn::position.asc())
+        .order_by(BoardColumn::id.asc())
+        .get()
+        .await?;
+    let quick_filters = BoardQuickFilter::query()
+        .filter(BoardQuickFilter::board_id.eq(board.id))
+        .order_by(BoardQuickFilter::position.asc())
+        .order_by(BoardQuickFilter::id.asc())
+        .get()
+        .await?;
+
+    let active_sprint = if board.board_type == BoardType::Scrum {
+        Sprint::first_where(Sprint::project_id.eq(project.id) & Sprint::state.eq(SprintState::Active)).await?
+    } else {
+        None
+    };
+
+    let future_sprints = if board.board_type == BoardType::Scrum {
+        Sprint::query()
+            .filter(Sprint::project_id.eq(project.id) & Sprint::state.eq(SprintState::Future))
+            .order_by(Sprint::position.asc())
+            .order_by(Sprint::id.asc())
+            .get()
+            .await?
+    } else {
+        Vec::new()
+    };
+
+    let issue_types = IssueType::query()
+        .filter(IssueType::organization_id.eq(project.organization_id))
+        .order_by(IssueType::hierarchy_level.desc())
+        .order_by(IssueType::id)
+        .get()
+        .await?;
+    let epic_type_ids: HashSet<u64> = issue_types
+        .iter()
+        .filter(|t| t.hierarchy_level >= 2)
+        .map(|t| t.id)
+        .collect();
+
+    let raw_all_project_issues = Issue::query()
+        .filter(Issue::project_id.eq(project.id))
+        .with((Issue::issue_type, Issue::status, Issue::priority, Issue::labels))
+        .order_by(Issue::rank.asc())
+        .order_by(Issue::id.asc())
+        .get()
+        .await?;
+    let all_project_issues =
+        IssueSecurityService::filter_visible_issues(&user, project.organization_id, raw_all_project_issues).await?;
+
+    let mut epics_map: HashMap<u64, EpicSummaryMini> = HashMap::new();
+    let mut subtask_counts: HashMap<u64, usize> = HashMap::new();
+    for iss in &all_project_issues {
+        if epic_type_ids.contains(&iss.issue_type_id) {
+            epics_map.insert(
+                iss.id,
+                EpicSummaryMini {
+                    id: iss.id,
+                    key: iss.key.clone(),
+                    summary: iss.summary.clone(),
+                    color: iss.issue_type.color.clone(),
+                },
+            );
+        }
+        if let Some(pid) = iss.parent_id {
+            *subtask_counts.entry(pid).or_insert(0) += 1;
+        }
+    }
+
+    let raw_board_issues: Vec<Issue> = all_project_issues
+        .into_iter()
+        .filter(|i| !epic_type_ids.contains(&i.issue_type_id))
+        .filter(|i| match board.board_type {
+            BoardType::Scrum => active_sprint.as_ref().is_some_and(|sp| i.sprint_id == Some(sp.id)),
+            BoardType::Kanban => true,
+        })
+        .collect();
+
+    let raw_ids: Vec<u64> = raw_board_issues.iter().map(|i| i.id).collect();
+    let filter_ctx = BoardFilterContext::load_for_issues(user.id, &raw_ids).await?;
+
+    let active_qf_ids: HashSet<u64> = query
+        .qf
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .filter_map(|s| s.trim().parse::<u64>().ok())
+        .collect();
+    let active_qfs: Vec<&BoardQuickFilter> = quick_filters
+        .iter()
+        .filter(|qf| active_qf_ids.contains(&qf.id))
+        .collect();
+    let search_q = query.q.as_deref().map(str::trim).unwrap_or("").to_lowercase();
+
+    let mut qf_eval_sets: HashMap<u64, HashSet<u64>> = HashMap::new();
+    for qf in &active_qfs {
+        if let Some(ref jql_str) = qf.jql
+            && !jql_str.trim().is_empty()
+            && let Some(set) = eval_jql_matching_ids(&user, project.organization_id, project.id, jql_str).await?
+        {
+            qf_eval_sets.insert(qf.id, set);
+        }
+    }
+
+    let filtered_issues: Vec<Issue> = raw_board_issues
+        .into_iter()
+        .filter(|iss| {
+            if !search_q.is_empty()
+                && !iss.key.to_lowercase().contains(&search_q)
+                && !iss.summary.to_lowercase().contains(&search_q)
+            {
+                return false;
+            }
+            for qf in &active_qfs {
+                if let Some(set) = qf_eval_sets.get(&qf.id) {
+                    if !set.contains(&iss.id) {
+                        return false;
+                    }
+                } else if !matches_filter_spec(iss, &qf.filter_spec, &filter_ctx) {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+
+    // Precompute query swimlane matches if swimlane_by == Query
+    let mut query_swimlanes: Vec<serde_json::Value> = Vec::new();
+    if board.swimlane_by == SwimlaneBy::Query
+        && let Some(queries) = board.swimlane_queries.as_array()
+    {
+        for q in queries {
+            let name = q.get("name").and_then(|v| v.as_str()).unwrap_or("Lane");
+            let jql_opt = q.get("jql").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
+            let spec = q.get("filter_spec").unwrap_or(&serde_json::Value::Null);
+            let jql_set = if let Some(jql_str) = jql_opt {
+                eval_jql_matching_ids(&user, project.organization_id, project.id, jql_str).await?
+            } else {
+                None
+            };
+            let matched_ids: Vec<u64> = if let Some(set) = jql_set {
+                filtered_issues
+                    .iter()
+                    .filter(|iss| set.contains(&iss.id))
+                    .map(|iss| iss.id)
+                    .collect()
+            } else {
+                filtered_issues
+                    .iter()
+                    .filter(|iss| matches_filter_spec(iss, spec, &filter_ctx))
+                    .map(|iss| iss.id)
+                    .collect()
+            };
+            query_swimlanes.push(json!({
+                "name": name,
+                "issue_ids": matched_ids,
+            }));
+        }
+    }
+
+    let blocked_ids: HashSet<u64> = if raw_ids.is_empty() {
+        HashSet::new()
+    } else {
+        IssueLink::query()
+            .filter(IssueLink::target_issue_id.is_in(&raw_ids) & IssueLink::link_type.eq(IssueLinkType::Blocks))
+            .pluck(IssueLink::target_issue_id)
+            .await?
+            .into_iter()
+            .collect()
+    };
+
+    let board_issues = build_board_issue_dtos(
+        &user,
+        &project,
+        filtered_issues,
+        &epics_map,
+        &blocked_ids,
+        &subtask_counts,
+    )
+    .await?;
+
+    let statuses = Status::query()
+        .filter(Status::organization_id.eq(project.organization_id))
+        .order_by(Status::id)
+        .get()
+        .await?;
+    let priorities = Priority::query()
+        .filter(Priority::organization_id.eq(project.organization_id))
+        .order_by(Priority::rank)
+        .get()
+        .await?;
+    let resolutions = Resolution::query()
+        .filter(Resolution::organization_id.eq(project.organization_id))
+        .order_by(Resolution::id)
+        .get()
+        .await?;
+    let org_members = OrganizationMember::query()
+        .filter(OrganizationMember::organization_id.eq(project.organization_id))
+        .with(OrganizationMember::user)
+        .get()
+        .await?;
+    let users: Vec<UserSummary> = org_members.into_iter().map(|m| m.user.to_summary()).collect();
+    let teams = Team::query()
+        .filter(Team::organization_id.eq(project.organization_id))
+        .order_by(Team::name)
+        .get()
+        .await?;
+    let components = Component::query()
+        .filter(Component::project_id.eq(project.id))
+        .order_by(Component::name)
+        .get()
+        .await?;
+    let versions = Version::query()
+        .filter(Version::project_id.eq(project.id))
+        .order_by(Version::id.desc())
+        .get()
+        .await?;
+    let labels = Label::query()
+        .filter(Label::organization_id.eq(project.organization_id))
+        .order_by(Label::name)
+        .get()
+        .await?;
+
+    let custom_fields = CustomField::query()
+        .filter(CustomField::organization_id.eq(project.organization_id))
+        .order_by(CustomField::id)
+        .get()
+        .await?;
+
+    let epics_list: Vec<EpicSummaryMini> = epics_map.into_values().collect();
+    let permissions = json!({
+        "canCreate": user.can(ProjectPolicy::create_issues, &project).await?,
+        "canEdit": user.can(ProjectPolicy::edit_issues, &project).await?,
+        "canTransition": user.can(ProjectPolicy::transition_issues, &project).await?,
+        "canAssign": user.can(ProjectPolicy::assign_issues, &project).await?,
+        "canManageSprints": user.can(ProjectPolicy::manage_sprints, &project).await?,
+        "canAdminister": user.can(ProjectPolicy::administer, &project).await?,
+    });
+
+    Ok(inertia::render(
+        "Projects/Board",
+        props! {
+            "project" => project,
+            "board" => board,
+            "columns" => columns,
+            "quickFilters" => quick_filters,
+            "activeSprint" => active_sprint,
+            "futureSprints" => future_sprints,
+            "issues" => board_issues,
+            "querySwimlanes" => query_swimlanes,
+            "activeQuickFilterIds" => active_qf_ids.into_iter().collect::<Vec<u64>>(),
+            "searchQuery" => query.q.unwrap_or_default(),
+            "permissions" => permissions,
+            "metadata" => json!({
+                "issueTypes": issue_types,
+                "statuses": statuses,
+                "priorities": priorities,
+                "resolutions": resolutions,
+                "users": users,
+                "teams": teams,
+                "epics": epics_list,
+                "components": components,
+                "versions": versions,
+                "labels": labels,
+                "customFields": custom_fields,
+            }),
+        },
+    ))
+}

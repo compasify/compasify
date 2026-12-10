@@ -1,0 +1,187 @@
+use laravel::auth::{Auth, EmailVerification};
+use laravel::db::{self, col};
+use laravel::hash::Password;
+use laravel::http::UploadedFile;
+use laravel::inertia::{self, Page, props};
+use laravel::model::update;
+use laravel::prelude::*;
+use laravel::storage::{self, FileResponse};
+use laravel::time::Timestamp;
+use laravel::validation::{Sometimes, ValidatesRequest, invalid};
+use serde::Serialize;
+
+use crate::models::{PersonalApiToken, User};
+use crate::services::dev_mailbox;
+
+#[derive(Debug, db::FromRow, Serialize)]
+pub struct ActiveSessionRow {
+    pub id: String,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
+    pub last_activity: Timestamp,
+}
+
+#[laravel::input(fills = User)]
+#[validate(authenticated)]
+pub struct UpdateProfileInput {
+    #[validate(required, max_length(255))]
+    pub name: Sometimes<String>,
+    #[transform(lowercase)]
+    #[validate(required, email, max_length(255))]
+    pub email: Sometimes<String>,
+    #[validate(max_length(120))]
+    pub job_title: Sometimes<Option<String>>,
+    #[validate(max_length(120))]
+    pub department: Sometimes<Option<String>>,
+    #[validate(required, max_length(64))]
+    pub timezone: Sometimes<String>,
+}
+
+#[laravel::input]
+pub struct UpdatePasswordInput {
+    pub current_password: Option<Password>,
+    #[validate(required, password, confirmed)]
+    pub password: Password,
+}
+
+impl ValidatesRequest for UpdatePasswordInput {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        request.authenticated().await
+    }
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UploadAvatarInput {
+    #[validate(required, image, max_kilobytes(2048))]
+    pub avatar: UploadedFile,
+}
+
+pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let uid = user.id as i64;
+    let sessions: Vec<ActiveSessionRow> = db::table("sessions")
+        .select(["id", "ip_address", "user_agent", "last_activity"])
+        .filter(col("user_id").eq(uid))
+        .order_by(col("last_activity").desc())
+        .get()
+        .await
+        .unwrap_or_default();
+
+    let api_tokens = PersonalApiToken::query()
+        .filter(PersonalApiToken::user_id.eq(user.id))
+        .order_by(PersonalApiToken::created_at.desc())
+        .get()
+        .await?;
+
+    Ok(inertia::render(
+        "Profile/Settings",
+        props! {
+            "profile" => user.to_summary(),
+            "sessions" => sessions,
+            "apiTokens" => api_tokens,
+        },
+    ))
+}
+
+pub async fn update(
+    Authenticated(mut user): Authenticated<User>,
+    verification: EmailVerification<User>,
+    Valid(input): Valid<UpdateProfileInput>,
+) -> laravel::Result<Redirect> {
+    let mut email_changed = false;
+
+    if let Sometimes::Present(new_email) = &input.email
+        && new_email != &user.email
+    {
+        let taken = User::query()
+            .filter(User::email.eq(new_email) & User::id.ne(user.id))
+            .exists()
+            .await?;
+        if taken {
+            invalid!(email => "This email address is already taken.");
+        }
+        email_changed = true;
+    }
+
+    update!(user { ..input }).await?;
+
+    if email_changed {
+        update!(user {
+            email_verified_at: None,
+        })
+        .await?;
+        verification.send_link(&user).await?;
+        if let Ok(verify_url) = verification.url(&user) {
+            dev_mailbox::record(
+                &user.email,
+                "Verify your email address",
+                "verification",
+                Some(verify_url.clone()),
+                None,
+                format!("Verify your email for Compasify: {verify_url}"),
+            );
+        }
+    }
+
+    inertia::flash("toast", "Profile updated.")?;
+    Ok(Redirect::back())
+}
+
+pub async fn update_password(
+    auth: Auth<User>,
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<UpdatePasswordInput>,
+) -> laravel::Result<Redirect> {
+    if let Some(existing_hash) = &user.password {
+        let Some(current) = &input.current_password else {
+            invalid!(current_password => "The current password field is required.");
+        };
+        if !laravel::hash::check(current, existing_hash).await {
+            invalid!(current_password => "The provided password does not match your current password.");
+        }
+    }
+
+    auth.update_password(&input.password).await?;
+    inertia::flash("toast", "Password updated.")?;
+
+    Ok(Redirect::back())
+}
+
+pub async fn upload_avatar(
+    Authenticated(mut user): Authenticated<User>,
+    Valid(input): Valid<UploadAvatarInput>,
+) -> laravel::Result<Redirect> {
+    let ext = input.avatar.extension().unwrap_or("png");
+    let filename = format!("{}-{}.{ext}", user.id, laravel::str::random(8));
+    let new_path = input.avatar.store_as("avatars", &filename).disk("local").await?;
+
+    if let Some(old_path) = user.avatar_path.clone()
+        && old_path != new_path
+    {
+        let _ = storage::disk("local")?.delete(&old_path).await;
+    }
+
+    update!(user {
+        avatar_path: Some(new_path),
+    })
+    .await?;
+
+    inertia::flash("toast", "Avatar updated.")?;
+    Ok(Redirect::back())
+}
+
+pub async fn avatar(Authenticated(viewer): Authenticated<User>, target: User) -> laravel::Result<FileResponse> {
+    if viewer.id != target.id {
+        let viewer_orgs = db::table("organization_members")
+            .select(["organization_id"])
+            .filter(col("user_id").eq(viewer.id as i64));
+        let shares_org = db::table("organization_members")
+            .filter(col("user_id").eq(target.id as i64) & col("organization_id").is_in(viewer_orgs))
+            .exists()
+            .await?;
+        laravel::abort_unless(shares_org, 404)?;
+    }
+
+    let path = target.avatar_path.or_abort(404)?;
+    storage::disk("local")?.response(&path)
+}

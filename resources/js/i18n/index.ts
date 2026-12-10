@@ -1,0 +1,46 @@
+import { usePage } from '@inertiajs/react';
+import { useCallback } from 'react';
+import type { Locale, SharedPageProps } from '@/types/auth';
+import { en, type TranslationDict } from './en';
+import { vi } from './vi';
+
+const dictionaries: Record<Locale, TranslationDict> = { en, vi };
+
+type NestedKeyOf<T> = {
+    [K in keyof T & string]: T[K] extends Record<string, unknown> ? `${K}.${NestedKeyOf<T[K]>}` : K;
+}[keyof T & string];
+
+export type TranslationKey = NestedKeyOf<TranslationDict>;
+
+function resolveKey(obj: Record<string, unknown>, path: string): string {
+    const parts = path.split('.');
+    let current: unknown = obj;
+    for (const part of parts) {
+        if (current && typeof current === 'object' && part in current) {
+            current = (current as Record<string, unknown>)[part];
+        } else {
+            return path;
+        }
+    }
+    return typeof current === 'string' ? current : path;
+}
+
+export function useTranslation() {
+    const { locale } = usePage<SharedPageProps>().props;
+    const dict = dictionaries[locale] ?? en;
+
+    const t = useCallback(
+        (key: TranslationKey, params?: Record<string, string | number>): string => {
+            let text = resolveKey(dict as unknown as Record<string, unknown>, key);
+            if (params) {
+                for (const [k, v] of Object.entries(params)) {
+                    text = text.replaceAll(`{${k}}`, String(v));
+                }
+            }
+            return text;
+        },
+        [dict],
+    );
+
+    return { t, locale };
+}

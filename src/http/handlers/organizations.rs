@@ -1,0 +1,129 @@
+use laravel::inertia::{self, Page, props};
+use laravel::model::update;
+use laravel::prelude::*;
+use laravel::validation::{Sometimes, invalid};
+use serde::Serialize;
+
+use crate::actions::organizations::bootstrap::{create_organization_with_defaults, ensure_user_has_organization};
+use crate::models::{OrgRole, Organization, OrganizationMember, OrganizationPolicy, User};
+
+#[derive(Serialize)]
+pub struct OrgListEntry {
+    pub id: u64,
+    pub name: String,
+    pub slug: String,
+    pub role: OrgRole,
+    pub member_count: u64,
+    pub is_active: bool,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct CreateOrganizationInput {
+    #[validate(required, max_length(120))]
+    pub name: String,
+    #[validate(max_length(80), alpha_dash)]
+    pub slug: Option<String>,
+}
+
+#[laravel::input(fills = Organization)]
+#[validate(authenticated)]
+pub struct UpdateOrganizationInput {
+    #[validate(required, max_length(120))]
+    pub name: Sometimes<String>,
+    #[validate(required, max_length(80), alpha_dash)]
+    pub slug: Sometimes<String>,
+}
+
+pub async fn index(Authenticated(mut user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
+    let active_org = ensure_user_has_organization(&mut user).await?;
+    let memberships = OrganizationMember::query()
+        .filter(OrganizationMember::user_id.eq(user.id))
+        .with(OrganizationMember::organization)
+        .get()
+        .await?;
+
+    let mut entries = Vec::with_capacity(memberships.len());
+    for m in memberships {
+        let member_count = OrganizationMember::query()
+            .filter(OrganizationMember::organization_id.eq(m.organization.id))
+            .count()
+            .await?;
+        entries.push(OrgListEntry {
+            id: m.organization.id,
+            name: m.organization.name.clone(),
+            slug: m.organization.slug.clone(),
+            role: m.role,
+            member_count,
+            is_active: m.organization.id == active_org.id,
+        });
+    }
+
+    if request.wants_json() {
+        return Ok(Json(entries).into_response());
+    }
+
+    Ok(Redirect::to("/organizations/settings").into_response())
+}
+
+pub async fn store(
+    Authenticated(mut user): Authenticated<User>,
+    Valid(input): Valid<CreateOrganizationInput>,
+) -> laravel::Result<Redirect> {
+    if let Some(slug) = input.slug.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let normalized = slug.to_lowercase();
+        let taken = Organization::query()
+            .filter(Organization::slug.eq(&normalized))
+            .exists()
+            .await?;
+        if taken {
+            invalid!(slug => "This organization slug is already taken.");
+        }
+    }
+
+    let org = create_organization_with_defaults(&user, &input.name, input.slug.as_deref()).await?;
+    update!(user {
+        active_organization_id: Some(org.id),
+    })
+    .await?;
+
+    inertia::flash("toast", "Organization created.")?;
+    Ok(Redirect::to("/organizations/settings"))
+}
+
+pub async fn settings(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Page> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    user.authorize(OrganizationPolicy::view, &org).await?;
+    let can_manage = user.can(OrganizationPolicy::update, &org).await?;
+
+    Ok(inertia::render(
+        "Organizations/Settings",
+        props! {
+            "organization" => org,
+            "canManage" => can_manage,
+        },
+    ))
+}
+
+pub async fn update(
+    Authenticated(mut user): Authenticated<User>,
+    Valid(input): Valid<UpdateOrganizationInput>,
+) -> laravel::Result<Redirect> {
+    let mut org = ensure_user_has_organization(&mut user).await?;
+    user.authorize(OrganizationPolicy::update, &org).await?;
+
+    if let Sometimes::Present(slug) = &input.slug {
+        let normalized = slug.trim().to_lowercase();
+        let taken = Organization::query()
+            .filter(Organization::slug.eq(&normalized) & Organization::id.ne(org.id))
+            .exists()
+            .await?;
+        if taken {
+            invalid!(slug => "This organization slug is already taken.");
+        }
+    }
+
+    update!(org { ..input }).await?;
+    inertia::flash("toast", "Organization settings updated.")?;
+    Ok(Redirect::back())
+}

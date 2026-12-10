@@ -1,0 +1,1072 @@
+use std::collections::HashMap;
+
+use laravel::http::{Created, Response};
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use laravel::time::civil::Date;
+use laravel::validation::{Sometimes, ValidRequest};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::actions::issues::create::{CreateIssueParams, create_issue_with_options};
+use crate::actions::issues::update::{UpdateIssueParams, update_description_optimistic, update_issue};
+use crate::actions::issues::worklog::parse_jira_duration;
+use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defaults, ensure_user_has_organization};
+use crate::models::{
+    ActivityAction, Attachment, Comment, Component, CustomField, Issue, IssueActivity, IssueDevLink, IssueKeyRedirect,
+    IssueLink, IssueLinkType, IssuePolicy, IssueSecurityLevel, IssueType, IssueVote, IssueWatcher, Label,
+    OrganizationMember, Priority, Project, ProjectPermission, ProjectPolicy, Resolution, Sprint, SprintState, Status,
+    Team, User, UserSummary, Version, Worklog,
+};
+use crate::services::custom_fields::CustomFieldService;
+use crate::services::issue_security::IssueSecurityService;
+use crate::services::permissions::PermissionService;
+use crate::services::tiptap;
+use crate::services::workflow_engine::WorkflowEngine;
+
+#[derive(Serialize)]
+pub struct IssueSummaryDto {
+    pub id: u64,
+    pub key: String,
+    pub summary: String,
+    pub issue_type: IssueType,
+    pub status: Status,
+    pub priority: Priority,
+    pub assignee: Option<UserSummary>,
+    pub story_points: Option<f64>,
+    pub parent_id: Option<u64>,
+    pub epic_id: Option<u64>,
+    pub updated_at: Timestamp,
+}
+
+#[derive(Serialize)]
+pub struct CommentReactionGroupDto {
+    pub emoji: String,
+    pub count: usize,
+    pub reacted_by_me: bool,
+    pub user_names: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct CommentDto {
+    pub id: u64,
+    pub issue_id: u64,
+    pub author: UserSummary,
+    pub body_json: Value,
+    pub body_text: String,
+    pub edited_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub reactions: Vec<CommentReactionGroupDto>,
+    pub can_edit: bool,
+    pub can_delete: bool,
+}
+
+#[derive(Serialize)]
+pub struct ActivityDto {
+    pub id: u64,
+    pub actor: Option<UserSummary>,
+    pub action: ActivityAction,
+    pub field_name: Option<String>,
+    pub old_display: Option<String>,
+    pub new_display: Option<String>,
+    pub created_at: Timestamp,
+}
+
+#[derive(Serialize)]
+pub struct AttachmentDto {
+    pub id: u64,
+    pub filename: String,
+    pub mime_type: String,
+    pub size_bytes: i64,
+    pub uploader: UserSummary,
+    pub url: String,
+    pub download_url: String,
+    pub created_at: Timestamp,
+}
+
+#[derive(Serialize)]
+pub struct IssueLinkDto {
+    pub id: u64,
+    pub direction: &'static str,
+    pub link_type: IssueLinkType,
+    pub label: &'static str,
+    pub related_issue: IssueSummaryDto,
+}
+
+#[derive(Serialize)]
+pub struct WorklogDto {
+    pub id: u64,
+    pub author: UserSummary,
+    pub time_spent_minutes: i32,
+    pub started_at: Timestamp,
+    pub description: Option<String>,
+    pub created_at: Timestamp,
+    pub can_delete: bool,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct StoreIssueInput {
+    pub issue_type_id: u64,
+    pub status_id: Option<u64>,
+    pub priority_id: Option<u64>,
+    #[validate(required, max_length(500))]
+    pub summary: String,
+    pub description_json: Option<Value>,
+    pub description_text: Option<String>,
+    pub assignee_id: Option<u64>,
+    pub team_id: Option<u64>,
+    pub parent_id: Option<u64>,
+    pub epic_id: Option<u64>,
+    pub sprint_id: Option<u64>,
+    pub redirect_back: Option<bool>,
+    pub story_points: Option<f64>,
+    pub original_estimate: Option<String>,
+    pub original_estimate_minutes: Option<i32>,
+    pub start_date: Option<Date>,
+    pub due_date: Option<Date>,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub component_ids: Vec<u64>,
+    #[serde(default)]
+    pub fix_version_ids: Vec<u64>,
+    #[serde(default)]
+    pub affects_version_ids: Vec<u64>,
+    pub security_level_id: Option<u64>,
+    #[serde(default)]
+    pub custom_fields: serde_json::Map<String, Value>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateIssueInput {
+    #[validate(required, max_length(500))]
+    pub summary: Sometimes<String>,
+    pub issue_type_id: Sometimes<u64>,
+    pub status_id: Sometimes<u64>,
+    pub priority_id: Sometimes<u64>,
+    pub resolution_id: Sometimes<Option<u64>>,
+    pub assignee_id: Sometimes<Option<u64>>,
+    pub team_id: Sometimes<Option<u64>>,
+    pub parent_id: Sometimes<Option<u64>>,
+    pub epic_id: Sometimes<Option<u64>>,
+    pub sprint_id: Sometimes<Option<u64>>,
+    pub story_points: Sometimes<Option<f64>>,
+    pub original_estimate_minutes: Sometimes<Option<i32>>,
+    pub remaining_estimate_minutes: Sometimes<Option<i32>>,
+    pub start_date: Sometimes<Option<Date>>,
+    pub due_date: Sometimes<Option<Date>>,
+    pub labels: Sometimes<Vec<String>>,
+    pub component_ids: Sometimes<Vec<u64>>,
+    pub fix_version_ids: Sometimes<Vec<u64>>,
+    pub affects_version_ids: Sometimes<Vec<u64>>,
+    pub security_level_id: Sometimes<Option<u64>>,
+    #[serde(default)]
+    pub custom_fields: Sometimes<serde_json::Map<String, Value>>,
+    pub description_json: Option<Value>,
+    pub expected_description_version: Option<i32>,
+}
+
+pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Page> {
+    user.authorize(ProjectPolicy::browse, &project).await?;
+    ensure_organization_metadata_defaults(project.organization_id).await?;
+
+    let raw_issues = Issue::query()
+        .filter(Issue::project_id.eq(project.id))
+        .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
+        .order_by(Issue::issue_number.desc())
+        .get()
+        .await?;
+    let issues = IssueSecurityService::filter_visible_issues(&user, project.organization_id, raw_issues).await?;
+
+    let issue_dtos: Vec<IssueSummaryDto> = issues.into_iter().map(to_summary_dto).collect();
+    let can_create = user.can(ProjectPolicy::create_issues, &project).await?;
+
+    let issue_types = IssueType::query()
+        .filter(IssueType::organization_id.eq(project.organization_id))
+        .order_by(IssueType::hierarchy_level.desc())
+        .order_by(IssueType::id)
+        .get()
+        .await?;
+    let statuses = Status::query()
+        .filter(Status::organization_id.eq(project.organization_id))
+        .order_by(Status::id)
+        .get()
+        .await?;
+    let priorities = Priority::query()
+        .filter(Priority::organization_id.eq(project.organization_id))
+        .order_by(Priority::rank)
+        .get()
+        .await?;
+
+    Ok(inertia::render(
+        "Projects/Issues",
+        props! {
+            "project" => project,
+            "issues" => issue_dtos,
+            "canCreate" => can_create,
+            "issueTypes" => issue_types,
+            "statuses" => statuses,
+            "priorities" => priorities,
+        },
+    ))
+}
+
+pub async fn create_meta(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Json<Value>> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    ensure_organization_metadata_defaults(org.id).await?;
+
+    let all_browsable = PermissionService::browsable_projects(&user, org.id).await?;
+    let mut creatable_projects = Vec::new();
+    for p in all_browsable {
+        if PermissionService::can_project(&user, &p, ProjectPermission::CreateIssues).await? {
+            creatable_projects.push(p);
+        }
+    }
+
+    let issue_types = IssueType::query()
+        .filter(IssueType::organization_id.eq(org.id))
+        .order_by(IssueType::hierarchy_level.desc())
+        .order_by(IssueType::id)
+        .get()
+        .await?;
+    let statuses = Status::query()
+        .filter(Status::organization_id.eq(org.id))
+        .order_by(Status::id)
+        .get()
+        .await?;
+    let priorities = Priority::query()
+        .filter(Priority::organization_id.eq(org.id))
+        .order_by(Priority::rank)
+        .get()
+        .await?;
+    let labels = Label::query()
+        .filter(Label::organization_id.eq(org.id))
+        .order_by(Label::name)
+        .get()
+        .await?;
+
+    let org_members = OrganizationMember::query()
+        .filter(OrganizationMember::organization_id.eq(org.id))
+        .with(OrganizationMember::user)
+        .get()
+        .await?;
+    let users: Vec<UserSummary> = org_members.into_iter().map(|m| m.user.to_summary()).collect();
+
+    let teams = Team::query()
+        .filter(Team::organization_id.eq(org.id))
+        .order_by(Team::name)
+        .get()
+        .await?;
+
+    let epic_type_ids: Vec<u64> = issue_types
+        .iter()
+        .filter(|t| t.hierarchy_level >= 2)
+        .map(|t| t.id)
+        .collect();
+    let subtask_type_ids: Vec<u64> = issue_types
+        .iter()
+        .filter(|t| t.is_subtask || t.hierarchy_level == 0)
+        .map(|t| t.id)
+        .collect();
+
+    let project_ids: Vec<u64> = creatable_projects.iter().map(|p| p.id).collect();
+    let project_issues = if project_ids.is_empty() {
+        Vec::new()
+    } else {
+        let raw = Issue::query()
+            .filter(Issue::project_id.is_in(&project_ids))
+            .order_by(Issue::issue_number.desc())
+            .limit(200)
+            .get()
+            .await?;
+        IssueSecurityService::filter_visible_issues(&user, org.id, raw).await?
+    };
+
+    let custom_fields = CustomField::query()
+        .filter(CustomField::organization_id.eq(org.id))
+        .with(CustomField::contexts)
+        .order_by(CustomField::id)
+        .get()
+        .await?;
+    let scheme_ids: Vec<u64> = creatable_projects
+        .iter()
+        .filter_map(|p| p.issue_security_scheme_id)
+        .collect();
+    let security_levels = if scheme_ids.is_empty() {
+        Vec::new()
+    } else {
+        IssueSecurityLevel::query()
+            .filter(IssueSecurityLevel::issue_security_scheme_id.is_in(scheme_ids))
+            .order_by(IssueSecurityLevel::id)
+            .get()
+            .await?
+    };
+
+    let epics: Vec<Value> = project_issues
+        .iter()
+        .filter(|i| epic_type_ids.contains(&i.issue_type_id))
+        .map(|i| json!({ "id": i.id, "project_id": i.project_id, "key": i.key, "summary": i.summary }))
+        .collect();
+
+    let parent_candidates: Vec<Value> = project_issues
+        .iter()
+        .filter(|i| !subtask_type_ids.contains(&i.issue_type_id))
+        .map(|i| json!({ "id": i.id, "project_id": i.project_id, "key": i.key, "summary": i.summary }))
+        .collect();
+
+    Ok(Json(json!({
+        "projects": creatable_projects,
+        "issueTypes": issue_types,
+        "statuses": statuses,
+        "priorities": priorities,
+        "users": users,
+        "teams": teams,
+        "labels": labels,
+        "epics": epics,
+        "parentCandidates": parent_candidates,
+        "customFields": custom_fields,
+        "securityLevels": security_levels,
+    })))
+}
+
+pub async fn show_by_key(
+    Authenticated(mut user): Authenticated<User>,
+    Params(key): Params<String>,
+) -> laravel::Result<Response> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    let upper_key = key.trim().to_uppercase();
+
+    if let Some(issue) = Issue::first_where(Issue::organization_id.eq(org.id) & Issue::key.eq(&upper_key)).await? {
+        user.authorize(IssuePolicy::view, &issue).await?;
+        let page = render_issue_show(&user, issue).await?;
+        return Ok(page.into_response());
+    }
+
+    if let Some(redir) = IssueKeyRedirect::first_where(
+        IssueKeyRedirect::organization_id.eq(org.id) & IssueKeyRedirect::old_key.eq(&upper_key),
+    )
+    .await?
+        && let Some(target) = Issue::find(redir.issue_id).await?
+    {
+        user.authorize(IssuePolicy::view, &target).await?;
+        return Ok(Redirect::to(format!("/browse/{}", target.key)).into_response());
+    }
+
+    // Search across all organizations the user belongs to (never an unfiltered global lookup)
+    let member_org_ids: Vec<u64> = OrganizationMember::query()
+        .filter(OrganizationMember::user_id.eq(user.id))
+        .pluck(OrganizationMember::organization_id)
+        .await?;
+
+    if !member_org_ids.is_empty() {
+        if let Some(member_issue) =
+            Issue::first_where(Issue::organization_id.is_in(&member_org_ids) & Issue::key.eq(&upper_key)).await?
+        {
+            user.authorize(IssuePolicy::view, &member_issue).await?;
+            let page = render_issue_show(&user, member_issue).await?;
+            return Ok(page.into_response());
+        }
+
+        if let Some(redir) = IssueKeyRedirect::query()
+            .filter(IssueKeyRedirect::organization_id.is_in(&member_org_ids) & IssueKeyRedirect::old_key.eq(&upper_key))
+            .order_by(IssueKeyRedirect::id.desc())
+            .first()
+            .await?
+            && let Some(target) = Issue::find(redir.issue_id).await?
+        {
+            user.authorize(IssuePolicy::view, &target).await?;
+            return Ok(Redirect::to(format!("/browse/{}", target.key)).into_response());
+        }
+    }
+
+    Err(laravel::abort(404))
+}
+
+async fn render_issue_show(user: &User, issue: Issue) -> laravel::Result<Page> {
+    Box::pin(render_issue_show_inner(user, issue)).await
+}
+
+async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Result<Page> {
+    issue
+        .load((
+            Issue::project,
+            Issue::issue_type,
+            Issue::status,
+            Issue::priority,
+            Issue::resolution,
+            Issue::assignee,
+        ))
+        .await?;
+    issue
+        .load((
+            Issue::team,
+            Issue::reporter,
+            Issue::sprint,
+            Issue::labels,
+            Issue::components,
+            Issue::fix_versions,
+            Issue::affects_versions,
+        ))
+        .await?;
+
+    let parent_dto = if let Some(pid) = issue.parent_id {
+        if let Some(parent_issue) = Issue::query()
+            .filter(Issue::id.eq(pid))
+            .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
+            .first()
+            .await?
+            && user.can(IssuePolicy::view, &parent_issue).await?
+        {
+            Some(to_summary_dto(parent_issue))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let epic_dto = if let Some(eid) = issue.epic_id {
+        if Some(eid) == issue.parent_id {
+            parent_dto
+                .as_ref()
+                .map(|p| json!({ "id": p.id, "key": p.key, "summary": p.summary }))
+        } else if let Some(epic_issue) = Issue::find(eid).await?
+            && user.can(IssuePolicy::view, &epic_issue).await?
+        {
+            Some(json!({ "id": epic_issue.id, "key": epic_issue.key, "summary": epic_issue.summary }))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let subtasks_raw = IssueSecurityService::filter_visible_issues(
+        user,
+        issue.organization_id,
+        Issue::query()
+            .filter(Issue::parent_id.eq(issue.id))
+            .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
+            .order_by(Issue::issue_number)
+            .get()
+            .await?,
+    )
+    .await?;
+    let subtasks: Vec<IssueSummaryDto> = subtasks_raw.into_iter().map(to_summary_dto).collect();
+
+    let epic_children_raw = IssueSecurityService::filter_visible_issues(
+        user,
+        issue.organization_id,
+        Issue::query()
+            .filter(Issue::epic_id.eq(issue.id) & Issue::id.ne(issue.id))
+            .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
+            .order_by(Issue::issue_number)
+            .get()
+            .await?,
+    )
+    .await?;
+    let epic_children: Vec<IssueSummaryDto> = epic_children_raw
+        .into_iter()
+        .filter(|child| child.parent_id != Some(issue.id) || child.issue_type.hierarchy_level >= 1)
+        .map(to_summary_dto)
+        .collect();
+
+    let raw_comments = Comment::query()
+        .filter(Comment::issue_id.eq(issue.id))
+        .with((Comment::author, Comment::reactions))
+        .order_by(Comment::created_at)
+        .get()
+        .await?;
+
+    let mut reaction_user_ids = Vec::new();
+    for c in &raw_comments {
+        for r in c.reactions.iter() {
+            if !reaction_user_ids.contains(&r.user_id) {
+                reaction_user_ids.push(r.user_id);
+            }
+        }
+    }
+    let reaction_users_map: HashMap<u64, String> = if reaction_user_ids.is_empty() {
+        HashMap::new()
+    } else {
+        User::find_many(reaction_user_ids)
+            .await?
+            .into_iter()
+            .map(|u| (u.id, u.name))
+            .collect()
+    };
+
+    let can_edit_all_comments = user.can(ProjectPolicy::edit_all_comments, &issue.project).await?;
+    let can_edit_own_comments = user.can(ProjectPolicy::edit_own_comments, &issue.project).await?;
+    let can_delete_all_comments = user.can(ProjectPolicy::delete_all_comments, &issue.project).await?;
+    let can_delete_own_comments = user.can(ProjectPolicy::delete_own_comments, &issue.project).await?;
+
+    let comments: Vec<CommentDto> = raw_comments
+        .into_iter()
+        .map(|c| {
+            let mut groups: Vec<(String, Vec<u64>)> = Vec::new();
+            for r in c.reactions.iter() {
+                if let Some(entry) = groups.iter_mut().find(|(emoji, _)| emoji == &r.emoji) {
+                    entry.1.push(r.user_id);
+                } else {
+                    groups.push((r.emoji.clone(), vec![r.user_id]));
+                }
+            }
+            let reactions = groups
+                .into_iter()
+                .map(|(emoji, uids)| CommentReactionGroupDto {
+                    emoji,
+                    count: uids.len(),
+                    reacted_by_me: uids.contains(&user.id),
+                    user_names: uids
+                        .iter()
+                        .filter_map(|uid| reaction_users_map.get(uid).cloned())
+                        .collect(),
+                })
+                .collect();
+
+            let is_owner = c.author_id == user.id;
+            CommentDto {
+                id: c.id,
+                issue_id: c.issue_id,
+                author: c.author.to_summary(),
+                body_json: c.body_json,
+                body_text: c.body_text,
+                edited_at: c.edited_at,
+                created_at: c.created_at,
+                updated_at: c.updated_at,
+                reactions,
+                can_edit: can_edit_all_comments || (is_owner && can_edit_own_comments),
+                can_delete: can_delete_all_comments || (is_owner && can_delete_own_comments),
+            }
+        })
+        .collect();
+
+    let raw_activities = IssueActivity::query()
+        .filter(IssueActivity::issue_id.eq(issue.id))
+        .with(IssueActivity::actor)
+        .order_by(IssueActivity::created_at.desc())
+        .order_by(IssueActivity::id.desc())
+        .get()
+        .await?;
+    let activities: Vec<ActivityDto> = raw_activities
+        .into_iter()
+        .map(|a| ActivityDto {
+            id: a.id,
+            actor: a.actor.as_ref().map(User::to_summary),
+            action: a.action,
+            field_name: a.field_name,
+            old_display: a.old_display,
+            new_display: a.new_display,
+            created_at: a.created_at,
+        })
+        .collect();
+
+    let raw_attachments = Attachment::query()
+        .filter(Attachment::issue_id.eq(issue.id))
+        .with(Attachment::uploader)
+        .order_by(Attachment::created_at.desc())
+        .get()
+        .await?;
+    let attachments: Vec<AttachmentDto> = raw_attachments
+        .into_iter()
+        .map(|att| AttachmentDto {
+            id: att.id,
+            filename: att.filename,
+            mime_type: att.mime_type,
+            size_bytes: att.size_bytes,
+            uploader: att.uploader.to_summary(),
+            url: format!("/attachments/{}", att.id),
+            download_url: format!("/attachments/{}?download=1", att.id),
+            created_at: att.created_at,
+        })
+        .collect();
+
+    let outgoing_links = IssueLink::query()
+        .filter(IssueLink::source_issue_id.eq(issue.id))
+        .get()
+        .await?;
+    let incoming_links = IssueLink::query()
+        .filter(IssueLink::target_issue_id.eq(issue.id))
+        .get()
+        .await?;
+
+    let mut link_issue_ids = Vec::new();
+    for l in &outgoing_links {
+        link_issue_ids.push(l.target_issue_id);
+    }
+    for l in &incoming_links {
+        link_issue_ids.push(l.source_issue_id);
+    }
+    let linked_map: HashMap<u64, Issue> = if link_issue_ids.is_empty() {
+        HashMap::new()
+    } else {
+        let raw_linked = Issue::query()
+            .filter(Issue::id.is_in(link_issue_ids))
+            .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
+            .get()
+            .await?;
+        IssueSecurityService::filter_visible_issues(user, issue.organization_id, raw_linked)
+            .await?
+            .into_iter()
+            .map(|i| (i.id, i))
+            .collect()
+    };
+
+    let mut links = Vec::new();
+    for l in outgoing_links {
+        if let Some(target) = linked_map.get(&l.target_issue_id).cloned() {
+            let label = match l.link_type {
+                IssueLinkType::Blocks => "blocks",
+                IssueLinkType::Clones => "clones",
+                IssueLinkType::Duplicates => "duplicates",
+                IssueLinkType::RelatesTo => "relates to",
+                IssueLinkType::Causes => "causes",
+            };
+            links.push(IssueLinkDto {
+                id: l.id,
+                direction: "outward",
+                link_type: l.link_type,
+                label,
+                related_issue: to_summary_dto(target),
+            });
+        }
+    }
+    for l in incoming_links {
+        if let Some(source) = linked_map.get(&l.source_issue_id).cloned() {
+            let label = match l.link_type {
+                IssueLinkType::Blocks => "is blocked by",
+                IssueLinkType::Clones => "is cloned by",
+                IssueLinkType::Duplicates => "is duplicated by",
+                IssueLinkType::RelatesTo => "relates to",
+                IssueLinkType::Causes => "is caused by",
+            };
+            links.push(IssueLinkDto {
+                id: l.id,
+                direction: "inward",
+                link_type: l.link_type,
+                label,
+                related_issue: to_summary_dto(source),
+            });
+        }
+    }
+
+    let can_administer = user.can(ProjectPolicy::administer, &issue.project).await?;
+    let can_work = user.can(IssuePolicy::work, &issue).await?;
+    let raw_worklogs = Worklog::query()
+        .filter(Worklog::issue_id.eq(issue.id))
+        .with(Worklog::author)
+        .order_by(Worklog::started_at.desc())
+        .get()
+        .await?;
+    let worklogs: Vec<WorklogDto> = raw_worklogs
+        .into_iter()
+        .map(|w| {
+            let can_del = can_administer || (w.author_id == user.id && can_work);
+            WorklogDto {
+                id: w.id,
+                author: w.author.to_summary(),
+                time_spent_minutes: w.time_spent_minutes,
+                started_at: w.started_at,
+                description: w.description,
+                created_at: w.created_at,
+                can_delete: can_del,
+            }
+        })
+        .collect();
+
+    let watcher_ids = IssueWatcher::watcher_ids(issue.id).await?;
+    let watchers: Vec<UserSummary> = if watcher_ids.is_empty() {
+        Vec::new()
+    } else {
+        User::find_many(watcher_ids)
+            .await?
+            .into_iter()
+            .map(|u| u.to_summary())
+            .collect()
+    };
+
+    let voter_ids = IssueVote::voter_ids(issue.id).await?;
+    let voters: Vec<UserSummary> = if voter_ids.is_empty() {
+        Vec::new()
+    } else {
+        User::find_many(voter_ids)
+            .await?
+            .into_iter()
+            .map(|u| u.to_summary())
+            .collect()
+    };
+
+    let org_id = issue.organization_id;
+    let issue_types = IssueType::query()
+        .filter(IssueType::organization_id.eq(org_id))
+        .order_by(IssueType::hierarchy_level.desc())
+        .order_by(IssueType::id)
+        .get()
+        .await?;
+    let statuses = Status::query()
+        .filter(Status::organization_id.eq(org_id))
+        .order_by(Status::id)
+        .get()
+        .await?;
+    let priorities = Priority::query()
+        .filter(Priority::organization_id.eq(org_id))
+        .order_by(Priority::rank)
+        .get()
+        .await?;
+    let resolutions = Resolution::query()
+        .filter(Resolution::organization_id.eq(org_id))
+        .order_by(Resolution::id)
+        .get()
+        .await?;
+    let org_labels = Label::query()
+        .filter(Label::organization_id.eq(org_id))
+        .order_by(Label::name)
+        .get()
+        .await?;
+    let project_components = Component::query()
+        .filter(Component::project_id.eq(issue.project_id))
+        .order_by(Component::name)
+        .get()
+        .await?;
+    let project_versions = Version::query()
+        .filter(Version::project_id.eq(issue.project_id))
+        .order_by(Version::id.desc())
+        .get()
+        .await?;
+    let project_sprints = Sprint::query()
+        .filter(Sprint::project_id.eq(issue.project_id) & Sprint::state.ne(SprintState::Closed))
+        .order_by(Sprint::state.asc())
+        .order_by(Sprint::position.asc())
+        .get()
+        .await?;
+    let available_transitions = WorkflowEngine::available_transitions(user, &issue.project, &issue).await?;
+
+    let org_members = OrganizationMember::query()
+        .filter(OrganizationMember::organization_id.eq(org_id))
+        .with(OrganizationMember::user)
+        .get()
+        .await?;
+    let users: Vec<UserSummary> = org_members.into_iter().map(|m| m.user.to_summary()).collect();
+
+    let teams = Team::query()
+        .filter(Team::organization_id.eq(org_id))
+        .order_by(Team::name)
+        .get()
+        .await?;
+
+    let movable_projects = PermissionService::browsable_projects(user, org_id).await?;
+
+    let epic_type_ids: Vec<u64> = issue_types
+        .iter()
+        .filter(|t| t.hierarchy_level >= 2)
+        .map(|t| t.id)
+        .collect();
+    let project_epics = if epic_type_ids.is_empty() {
+        Vec::new()
+    } else {
+        let raw_epics = Issue::query()
+            .filter(Issue::project_id.eq(issue.project_id) & Issue::issue_type_id.is_in(epic_type_ids))
+            .order_by(Issue::issue_number.desc())
+            .get()
+            .await?;
+        IssueSecurityService::filter_visible_issues(user, org_id, raw_epics)
+            .await?
+            .into_iter()
+            .map(|e| json!({ "id": e.id, "key": e.key, "summary": e.summary }))
+            .collect()
+    };
+
+    let permissions = json!({
+        "canEdit": user.can(IssuePolicy::update, &issue).await?,
+        "canAssign": user.can(IssuePolicy::assign, &issue).await?,
+        "canTransition": user.can(IssuePolicy::transition, &issue).await?,
+        "canDelete": user.can(IssuePolicy::delete, &issue).await?,
+        "canComment": user.can(IssuePolicy::comment, &issue).await?,
+        "canWork": can_work,
+        "canLink": user.can(IssuePolicy::link, &issue).await?,
+        "canManageWatchers": user.can(IssuePolicy::manage_watchers, &issue).await?,
+    });
+
+    let custom_fields_applicable =
+        CustomFieldService::applicable_fields(org_id, issue.project_id, issue.issue_type_id).await?;
+    let all_org_custom_fields = CustomField::query()
+        .filter(CustomField::organization_id.eq(org_id))
+        .order_by(CustomField::id)
+        .get()
+        .await?;
+    let security_levels = if let Some(scheme_id) = issue.project.issue_security_scheme_id {
+        IssueSecurityLevel::query()
+            .filter(IssueSecurityLevel::issue_security_scheme_id.eq(scheme_id))
+            .order_by(IssueSecurityLevel::id)
+            .get()
+            .await?
+    } else {
+        Vec::new()
+    };
+    let edit_screen_fields = CustomFieldService::resolve_project_screen_fields(&issue.project, "edit").await?;
+    let view_screen_fields = CustomFieldService::resolve_project_screen_fields(&issue.project, "view").await?;
+
+    let mut issue_dto = json!({
+        "id": issue.id,
+        "organization_id": issue.organization_id,
+        "project_id": issue.project_id,
+        "key": issue.key,
+        "issue_number": issue.issue_number,
+        "summary": issue.summary,
+        "description_json": issue.description_json,
+        "description_text": issue.description_text,
+        "description_version": issue.description_version,
+        "issue_type_id": issue.issue_type_id,
+        "status_id": issue.status_id,
+        "priority_id": issue.priority_id,
+        "resolution_id": issue.resolution_id,
+        "assignee_id": issue.assignee_id,
+        "team_id": issue.team_id,
+        "reporter_id": issue.reporter_id,
+        "parent_id": issue.parent_id,
+        "epic_id": issue.epic_id,
+        "story_points": issue.story_points,
+        "original_estimate_minutes": issue.original_estimate_minutes,
+        "remaining_estimate_minutes": issue.remaining_estimate_minutes,
+        "time_spent_minutes": issue.time_spent_minutes,
+        "start_date": issue.start_date,
+        "due_date": issue.due_date,
+        "resolved_at": issue.resolved_at,
+        "created_at": issue.created_at,
+        "updated_at": issue.updated_at,
+        "project": *issue.project,
+        "issue_type": *issue.issue_type,
+        "status": *issue.status,
+        "priority": *issue.priority,
+        "resolution": *issue.resolution,
+        "assignee": issue.assignee.as_ref().map(User::to_summary),
+        "team": *issue.team,
+        "reporter": issue.reporter.to_summary(),
+        "parent": parent_dto,
+        "epic": epic_dto,
+        "labels": *issue.labels,
+        "components": *issue.components,
+        "fix_versions": *issue.fix_versions,
+        "affects_versions": *issue.affects_versions,
+    });
+    if let Some(obj) = issue_dto.as_object_mut() {
+        obj.insert("sprint_id".to_owned(), json!(issue.sprint_id));
+        obj.insert("sprint".to_owned(), json!(*issue.sprint));
+        obj.insert("custom_fields".to_owned(), issue.custom_fields.clone());
+        obj.insert("security_level_id".to_owned(), json!(issue.security_level_id));
+        obj.insert(
+            "security_level".to_owned(),
+            json!(
+                issue
+                    .security_level_id
+                    .and_then(|lid| security_levels.iter().find(|l| l.id == lid).cloned())
+            ),
+        );
+    }
+
+    let is_watching = watchers.iter().any(|w| w.id == user.id);
+    let has_voted = voters.iter().any(|v| v.id == user.id);
+    let dev_links = IssueDevLink::query()
+        .filter(IssueDevLink::issue_id.eq(issue.id))
+        .with(IssueDevLink::dev_integration)
+        .order_by(IssueDevLink::occurred_at.desc())
+        .get()
+        .await?;
+
+    Ok(inertia::render(
+        "Issues/Show",
+        props! {
+            "issue" => issue_dto,
+            "subtasks" => subtasks,
+            "epicChildren" => epic_children,
+            "comments" => comments,
+            "activities" => activities,
+            "attachments" => attachments,
+            "links" => links,
+            "worklogs" => worklogs,
+            "watchers" => watchers,
+            "voters" => voters,
+            "devLinks" => dev_links,
+            "isWatching" => is_watching,
+            "hasVoted" => has_voted,
+            "permissions" => permissions,
+            "availableTransitions" => available_transitions,
+            "metadata" => json!({
+                "issueTypes": issue_types,
+                "statuses": statuses,
+                "priorities": priorities,
+                "resolutions": resolutions,
+                "labels": org_labels,
+                "components": project_components,
+                "versions": project_versions,
+                "sprints": project_sprints,
+                "users": users,
+                "teams": teams,
+                "projects": movable_projects,
+                "epics": project_epics,
+                "customFields": custom_fields_applicable,
+                "allCustomFields": all_org_custom_fields,
+                "securityLevels": security_levels,
+                "editScreenFields": edit_screen_fields,
+                "viewScreenFields": view_screen_fields,
+            }),
+        },
+    ))
+}
+
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    input: ValidRequest<StoreIssueInput>,
+) -> laravel::Result<Response> {
+    user.authorize(ProjectPolicy::create_issues, &project).await?;
+    let (form, request) = input.into_parts();
+
+    let description_json = match (form.description_json, form.description_text) {
+        (Some(doc), _) => Some(doc),
+        (None, Some(text)) if !text.trim().is_empty() => Some(tiptap::plain_text_to_doc(&text)),
+        _ => None,
+    };
+
+    let orig_minutes = form
+        .original_estimate_minutes
+        .or_else(|| form.original_estimate.as_deref().and_then(parse_jira_duration));
+
+    let issue = create_issue_with_options(
+        CreateIssueParams {
+            project,
+            reporter: user,
+            issue_type_id: form.issue_type_id,
+            status_id: form.status_id,
+            priority_id: form.priority_id,
+            summary: form.summary,
+            description_json,
+            assignee_id: form.assignee_id,
+            team_id: form.team_id,
+            parent_id: form.parent_id,
+            epic_id: form.epic_id,
+            story_points: form.story_points,
+            original_estimate_minutes: orig_minutes,
+            start_date: form.start_date,
+            due_date: form.due_date,
+            labels: form.labels,
+            component_ids: form.component_ids,
+            fix_version_ids: form.fix_version_ids,
+            affects_version_ids: form.affects_version_ids,
+            automation_depth: 0,
+        },
+        form.sprint_id,
+        form.custom_fields,
+        form.security_level_id,
+    )
+    .await?;
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Created(json!({
+            "id": issue.id,
+            "key": issue.key,
+            "url": format!("/browse/{}", issue.key),
+        }))
+        .into_response());
+    }
+
+    inertia::flash("toast", format!("Issue {} created.", issue.key))?;
+    if form.redirect_back == Some(true) {
+        return Ok(Redirect::back().into_response());
+    }
+    Ok(Redirect::to(format!("/browse/{}", issue.key)).into_response())
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    issue: Issue,
+    input: ValidRequest<UpdateIssueInput>,
+) -> laravel::Result<Response> {
+    user.authorize(IssuePolicy::update, &issue).await?;
+    let (form, request) = input.into_parts();
+
+    if form.assignee_id.present().is_some() || form.team_id.present().is_some() {
+        user.authorize(IssuePolicy::assign, &issue).await?;
+    }
+    if form.status_id.present().is_some_and(|&sid| sid != issue.status_id) {
+        user.authorize(IssuePolicy::transition, &issue).await?;
+    }
+
+    let mut current_issue = issue;
+
+    if let (Some(desc_json), Some(expected_ver)) = (form.description_json, form.expected_description_version) {
+        match update_description_optimistic(current_issue, &user, Some(desc_json), expected_ver).await? {
+            Ok(updated) => current_issue = updated,
+            Err(conflict) => {
+                return Ok((StatusCode::CONFLICT, Json(conflict)).into_response());
+            }
+        }
+    }
+
+    let updated = Box::pin(update_issue(
+        current_issue,
+        &user,
+        UpdateIssueParams {
+            summary: form.summary,
+            issue_type_id: form.issue_type_id,
+            status_id: form.status_id,
+            priority_id: form.priority_id,
+            resolution_id: form.resolution_id,
+            assignee_id: form.assignee_id,
+            team_id: form.team_id,
+            parent_id: form.parent_id,
+            epic_id: form.epic_id,
+            sprint_id: form.sprint_id,
+            story_points: form.story_points,
+            original_estimate_minutes: form.original_estimate_minutes,
+            remaining_estimate_minutes: form.remaining_estimate_minutes,
+            start_date: form.start_date,
+            due_date: form.due_date,
+            labels: form.labels,
+            component_ids: form.component_ids,
+            fix_version_ids: form.fix_version_ids,
+            affects_version_ids: form.affects_version_ids,
+            security_level_id: form.security_level_id,
+            custom_fields: form.custom_fields,
+        },
+        0,
+    ))
+    .await?;
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(updated).into_response());
+    }
+
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn destroy(Authenticated(user): Authenticated<User>, issue: Issue) -> laravel::Result<Redirect> {
+    user.authorize(IssuePolicy::delete, &issue).await?;
+    let project_id = issue.project_id;
+    let key = issue.key.clone();
+    issue.delete().await?;
+
+    inertia::flash("toast", format!("Issue {key} deleted."))?;
+    Ok(Redirect::to(format!("/projects/{project_id}/issues")))
+}
+
+fn to_summary_dto(i: Issue) -> IssueSummaryDto {
+    IssueSummaryDto {
+        id: i.id,
+        key: i.key,
+        summary: i.summary,
+        issue_type: (*i.issue_type).clone(),
+        status: (*i.status).clone(),
+        priority: (*i.priority).clone(),
+        assignee: i.assignee.as_ref().map(User::to_summary),
+        story_points: i.story_points,
+        parent_id: i.parent_id,
+        epic_id: i.epic_id,
+        updated_at: i.updated_at,
+    }
+}

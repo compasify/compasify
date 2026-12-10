@@ -1,0 +1,130 @@
+import { Head, Link, router } from '@inertiajs/react';
+import type { EChartsOption } from 'echarts';
+import { ArrowLeft } from 'lucide-react';
+import { useMemo } from 'react';
+import { EChart } from '@/components/charts/EChart';
+import { Badge } from '@/components/ui/badge';
+import { Card, CardContent } from '@/components/ui/card';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useTranslation } from '@/i18n';
+import { ProjectLayout } from '@/layouts/ProjectLayout';
+import type { Project } from '@/types/org';
+
+interface CreatedResolvedPoint {
+    date: string;
+    created: number;
+    resolved: number;
+    cumulative_unresolved: number;
+}
+
+interface CreatedVsResolvedReport {
+    days: number;
+    total_created: number;
+    total_resolved: number;
+    series: CreatedResolvedPoint[];
+}
+
+export default function CreatedVsResolvedReportPage({
+    project,
+    report,
+}: {
+    project: Project;
+    report: CreatedVsResolvedReport;
+}) {
+    const { t } = useTranslation();
+
+    const option = useMemo<EChartsOption>(
+        () => ({
+            tooltip: { trigger: 'axis' },
+            legend: {
+                data: [t('m2.reports.createdSeries'), t('m2.reports.resolvedSeries'), t('m2.reports.unresolvedSeries')],
+                bottom: 0,
+            },
+            grid: { left: 48, right: 48, top: 24, bottom: 48 },
+            xAxis: { type: 'category', data: report.series.map((p) => p.date) },
+            yAxis: [
+                { type: 'value', min: 0 },
+                { type: 'value', min: 0 },
+            ],
+            series: [
+                {
+                    name: t('m2.reports.createdSeries'),
+                    type: 'line',
+                    data: report.series.map((p) => p.created),
+                    itemStyle: { color: '#C9372C' },
+                },
+                {
+                    name: t('m2.reports.resolvedSeries'),
+                    type: 'line',
+                    data: report.series.map((p) => p.resolved),
+                    itemStyle: { color: '#1F845A' },
+                },
+                {
+                    name: t('m2.reports.unresolvedSeries'),
+                    type: 'bar',
+                    yAxisIndex: 1,
+                    data: report.series.map((p) => p.cumulative_unresolved),
+                    itemStyle: { color: 'rgba(12, 102, 228, 0.25)' },
+                },
+            ],
+        }),
+        [report.series, t],
+    );
+
+    return (
+        <ProjectLayout project={project}>
+            <Head title={`${project.key} · ${t('m2.reports.createdResolvedTitle')}`} />
+            <div className="space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <Link
+                            href={`/projects/${project.id}/reports`}
+                            className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)] hover:underline"
+                        >
+                            <ArrowLeft className="h-3.5 w-3.5" />
+                            <span>{t('m2.reports.title')}</span>
+                        </Link>
+                        <h1 className="text-2xl font-bold tracking-tight" data-testid="created-resolved-title">
+                            {t('m2.reports.createdResolvedTitle')}
+                        </h1>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                        <Badge variant="danger">
+                            {t('m2.reports.createdSeries')}: {report.total_created}
+                        </Badge>
+                        <Badge variant="success">
+                            {t('m2.reports.resolvedSeries')}: {report.total_resolved}
+                        </Badge>
+                        <Select
+                            value={String(report.days)}
+                            onValueChange={(d) =>
+                                router.get(
+                                    `/projects/${project.id}/reports/created-vs-resolved`,
+                                    { days: Number(d) },
+                                    { replace: true },
+                                )
+                            }
+                        >
+                            <SelectTrigger className="w-32 h-8 text-xs">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="14">14 days</SelectItem>
+                                <SelectItem value="30">30 days</SelectItem>
+                                <SelectItem value="60">60 days</SelectItem>
+                                <SelectItem value="90">90 days</SelectItem>
+                            </SelectContent>
+                        </Select>
+                    </div>
+                </div>
+
+                <Card>
+                    <CardContent className="pt-5">
+                        <EChart option={option} height={380} testId="created-resolved-chart" />
+                    </CardContent>
+                </Card>
+            </div>
+        </ProjectLayout>
+    );
+}

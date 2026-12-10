@@ -1,0 +1,16 @@
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    <h1>{{ issue_key }} — {{ title }}</h1>
+    <p>
+        <strong>{{ actor_name }}</strong> triggered an update on <strong>{{ issue_key }}</strong>.
+    </p>
+    <p>{{ body }}</p>
+
+    {{ mail.button("View issue", issue_url) }}
+
+    <p>
+        You are receiving this alert based on your project notification scheme.
+    </p>
+{% endblock %}

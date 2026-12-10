@@ -1,0 +1,41 @@
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    <h1>{{ filter_name }}</h1>
+    <p>
+        Scheduled JQL subscription report: <strong>{{ total_count }}</strong> matching issue(s).
+    </p>
+    <p><code>{{ jql }}</code></p>
+
+    {% if issues %}
+        {% call mail.table() %}
+            <table>
+                <thead>
+                    <tr>
+                        <th align="left">Key</th>
+                        <th align="left">Summary</th>
+                        <th align="left">Status</th>
+                        <th align="left">Priority</th>
+                        <th align="left">Assignee</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in issues %}
+                        <tr>
+                            <td><a href="{{ item.url }}">{{ item.key }}</a></td>
+                            <td>{{ item.summary }}</td>
+                            <td>{{ item.status_name }}</td>
+                            <td>{{ item.priority_name }}</td>
+                            <td>{{ item.assignee_name }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        {% endcall %}
+    {% else %}
+        <p>No matching issues at this time.</p>
+    {% endif %}
+
+    {{ mail.button("Open in Issue Navigator", filter_url) }}
+{% endblock %}

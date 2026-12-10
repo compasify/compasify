@@ -1,0 +1,296 @@
+import type { UserSummary } from './auth';
+import type { AvailableTransitionDto, SprintDto } from './board';
+import type { CustomFieldDto, IssueSecurityLevelDto, ScreenFieldEntryDto } from './m3';
+import type { Project, TeamDto } from './org';
+
+export type StatusCategory = 'to_do' | 'in_progress' | 'done';
+
+export interface IssueTypeDto {
+    id: number;
+    organization_id: number;
+    name: string;
+    slug: string;
+    description: string | null;
+    icon: string;
+    color: string;
+    hierarchy_level: number;
+    is_subtask: boolean;
+    is_system: boolean;
+}
+
+export interface StatusDto {
+    id: number;
+    organization_id: number;
+    name: string;
+    slug: string;
+    category: StatusCategory;
+    description: string | null;
+    is_system: boolean;
+}
+
+export interface PriorityDto {
+    id: number;
+    organization_id: number;
+    name: string;
+    slug: string;
+    rank: number;
+    color: string;
+    icon: string;
+    is_default: boolean;
+}
+
+export interface ResolutionDto {
+    id: number;
+    organization_id: number;
+    name: string;
+    slug: string;
+    description: string | null;
+    is_default: boolean;
+}
+
+export interface LabelDto {
+    id: number;
+    organization_id: number;
+    name: string;
+    color: string | null;
+}
+
+export interface ComponentDto {
+    id: number;
+    project_id: number;
+    name: string;
+    description: string | null;
+    lead_id: number | null;
+    lead?: UserSummary | null;
+    default_assignee_type?: string;
+    issue_count?: number;
+}
+
+export interface VersionDto {
+    id: number;
+    project_id: number;
+    name: string;
+    description: string | null;
+    status: 'unreleased' | 'released' | 'archived';
+    start_date?: string | null;
+    release_date?: string | null;
+    released_at?: string | null;
+}
+
+export interface IssueSummaryDto {
+    id: number;
+    key: string;
+    summary: string;
+    issue_type: IssueTypeDto;
+    status: StatusDto;
+    priority: PriorityDto;
+    assignee: UserSummary | null;
+    story_points: number | null;
+    parent_id: number | null;
+    epic_id: number | null;
+    updated_at: string;
+}
+
+export interface IssueDetailDto {
+    id: number;
+    organization_id: number;
+    project_id: number;
+    key: string;
+    issue_number: number;
+    summary: string;
+    description_json: Record<string, unknown> | null;
+    description_text: string | null;
+    description_version: number;
+    issue_type_id: number;
+    status_id: number;
+    priority_id: number;
+    resolution_id: number | null;
+    assignee_id: number | null;
+    team_id: number | null;
+    reporter_id: number;
+    parent_id: number | null;
+    epic_id: number | null;
+    sprint_id?: number | null;
+    story_points: number | null;
+    original_estimate_minutes: number | null;
+    remaining_estimate_minutes: number | null;
+    time_spent_minutes: number;
+    start_date: string | null;
+    due_date: string | null;
+    resolved_at: string | null;
+    created_at: string;
+    updated_at: string;
+    project: Project;
+    issue_type: IssueTypeDto;
+    status: StatusDto;
+    priority: PriorityDto;
+    resolution: ResolutionDto | null;
+    assignee: UserSummary | null;
+    team: TeamDto | null;
+    reporter: UserSummary;
+    parent: IssueSummaryDto | null;
+    epic: { id: number; key: string; summary: string } | null;
+    sprint?: SprintDto | null;
+    custom_fields?: Record<string, unknown>;
+    security_level_id?: number | null;
+    security_level?: IssueSecurityLevelDto | null;
+    labels: LabelDto[];
+    components: ComponentDto[];
+    fix_versions: VersionDto[];
+    affects_versions: VersionDto[];
+}
+
+export interface CommentReactionGroupDto {
+    emoji: string;
+    count: number;
+    reacted_by_me: boolean;
+    user_names: string[];
+}
+
+export interface CommentDto {
+    id: number;
+    issue_id: number;
+    author: UserSummary;
+    body_json: Record<string, unknown>;
+    body_text: string;
+    edited_at: string | null;
+    created_at: string;
+    updated_at: string;
+    reactions: CommentReactionGroupDto[];
+    can_edit: boolean;
+    can_delete: boolean;
+}
+
+export interface ActivityDto {
+    id: number;
+    actor: UserSummary | null;
+    action: 'created' | 'updated' | 'commented' | 'worklog' | 'linked' | 'attached' | 'moved';
+    field_name: string | null;
+    old_display: string | null;
+    new_display: string | null;
+    created_at: string;
+}
+
+export interface AttachmentDto {
+    id: number;
+    filename: string;
+    mime_type: string;
+    size_bytes: number;
+    uploader: UserSummary;
+    url: string;
+    download_url: string;
+    created_at: string;
+}
+
+export type IssueLinkType = 'blocks' | 'clones' | 'duplicates' | 'relates_to' | 'causes';
+
+export interface IssueLinkDto {
+    id: number;
+    direction: 'inward' | 'outward';
+    link_type: IssueLinkType;
+    label: string;
+    related_issue: IssueSummaryDto;
+}
+
+export interface WorklogDto {
+    id: number;
+    author: UserSummary;
+    time_spent_minutes: number;
+    started_at: string;
+    description: string | null;
+    created_at: string;
+    can_delete: boolean;
+}
+
+export interface NotificationDto {
+    id: number;
+    organization_id: number;
+    user_id: number;
+    issue_id: number | null;
+    actor_id: number | null;
+    event_type: string;
+    title: string;
+    body: string;
+    url: string;
+    read_at: string | null;
+    created_at: string;
+}
+
+export interface IssuePermissions {
+    canEdit: boolean;
+    canAssign: boolean;
+    canTransition: boolean;
+    canDelete: boolean;
+    canComment: boolean;
+    canWork: boolean;
+    canLink: boolean;
+    canManageWatchers: boolean;
+}
+
+export interface IssueMetadata {
+    issueTypes: IssueTypeDto[];
+    statuses: StatusDto[];
+    priorities: PriorityDto[];
+    resolutions: ResolutionDto[];
+    labels: LabelDto[];
+    components: ComponentDto[];
+    versions: VersionDto[];
+    sprints?: SprintDto[];
+    users: UserSummary[];
+    teams: TeamDto[];
+    projects: Project[];
+    epics: { id: number; key: string; summary: string }[];
+    availableTransitions?: AvailableTransitionDto[];
+    customFields?: CustomFieldDto[];
+    allCustomFields?: CustomFieldDto[];
+    securityLevels?: IssueSecurityLevelDto[];
+    editScreenFields?: ScreenFieldEntryDto[];
+    viewScreenFields?: ScreenFieldEntryDto[];
+}
+
+export interface IssuePreviewDto {
+    id: number;
+    key: string;
+    summary: string;
+    status: StatusDto;
+    priority: PriorityDto;
+    issue_type: IssueTypeDto;
+    assignee: UserSummary | null;
+    url: string;
+}
+
+export interface DescriptionConflictPayload {
+    conflict: true;
+    current_description_version: number;
+    current_description_json: Record<string, unknown> | null;
+    updated_by: string | null;
+    updated_at: string;
+}
+
+export interface PresenceMember {
+    id: number | string;
+    name: string;
+    avatar_url?: string | null;
+}
+
+export interface MentionUserItem {
+    id: number;
+    mention_id: string;
+    name: string;
+    email: string;
+    avatar_url: string | null;
+    job_title: string | null;
+}
+
+export interface MentionTeamItem {
+    id: number;
+    mention_id: string;
+    name: string;
+    handle: string;
+    avatar_color: string;
+}
+
+export interface MentionSearchResponse {
+    users: MentionUserItem[];
+    teams: MentionTeamItem[];
+}

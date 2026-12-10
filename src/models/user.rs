@@ -1,21 +1,106 @@
-use laravel::auth::{Authenticatable, RememberToken};
+use laravel::auth::social::Provider;
+use laravel::auth::{Authenticatable, MustVerifyEmail, RememberToken};
 use laravel::hash::PasswordHash;
-use laravel::model::{Faker, IntoCreate, create, factory, model};
+use laravel::mail::Address;
+use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
+use laravel::notification::ReceivesMail;
 use laravel::time::Timestamp;
+use serde::Serialize;
+
+use crate::models::{GroupMember, Organization, OrganizationMember, PersonalApiToken, TeamMember};
 
 #[model]
-#[derive(Authenticatable)]
+#[derive(Authenticatable, MustVerifyEmail)]
 pub struct User {
     pub id: u64,
     pub name: String,
     pub email: String,
     pub email_verified_at: Option<Timestamp>,
     #[serde(skip)]
-    pub password: PasswordHash,
+    pub password: Option<PasswordHash>,
     #[serde(skip)]
     pub remember_token: Option<RememberToken>,
+    pub avatar_path: Option<String>,
+    pub job_title: Option<String>,
+    pub department: Option<String>,
+    #[default]
+    pub timezone: String,
+    #[default]
+    pub locale: String,
+    #[default]
+    pub theme: String,
+    pub provider: Option<Provider>,
+    pub provider_id: Option<String>,
+    pub suspended_at: Option<Timestamp>,
+    pub active_organization_id: Option<u64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+
+    #[belongs_to(foreign_key = "active_organization_id")]
+    pub active_organization: BelongsTo<Option<Organization>>,
+    #[has_many]
+    pub personal_api_tokens: HasMany<PersonalApiToken>,
+    #[has_many]
+    pub organization_memberships: HasMany<OrganizationMember>,
+    #[has_many]
+    pub group_memberships: HasMany<GroupMember>,
+    #[has_many]
+    pub team_memberships: HasMany<TeamMember>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct UserSummary {
+    pub id: u64,
+    pub name: String,
+    pub email: String,
+    pub avatar_url: Option<String>,
+    pub job_title: Option<String>,
+    pub department: Option<String>,
+    pub timezone: String,
+    pub locale: String,
+    pub theme: String,
+    pub email_verified_at: Option<Timestamp>,
+    pub active_organization_id: Option<u64>,
+    pub has_password: bool,
+    pub provider: Option<Provider>,
+}
+
+impl User {
+    pub fn avatar_url(&self) -> Option<String> {
+        self.avatar_path
+            .as_ref()
+            .map(|_| format!("/profile/avatar/{}", self.id))
+    }
+
+    pub fn to_summary(&self) -> UserSummary {
+        UserSummary {
+            id: self.id,
+            name: self.name.clone(),
+            email: self.email.clone(),
+            avatar_url: self.avatar_url(),
+            job_title: self.job_title.clone(),
+            department: self.department.clone(),
+            timezone: self.timezone.clone(),
+            locale: self.locale.clone(),
+            theme: self.theme.clone(),
+            email_verified_at: self.email_verified_at,
+            active_organization_id: self.active_organization_id,
+            has_password: self.password.is_some(),
+            provider: self.provider.clone(),
+        }
+    }
+}
+
+impl From<&User> for Address {
+    fn from(user: &User) -> Self {
+        Address::new(&user.email).with_name(&user.name)
+    }
+}
+
+impl ReceivesMail for User {
+    fn mail_address(&self) -> Option<Address> {
+        Some(Address::from(self))
+    }
 }
 
 #[factory(User)]
@@ -28,10 +113,23 @@ impl UserFactory {
             email: fake.unique().email(),
             email_verified_at: laravel::now(),
             password: "password",
+            timezone: "UTC",
+            locale: "en",
+            theme: "system",
         })
     }
 
     pub fn unverified(self) -> Self {
         self.state(|user, _| user.email_verified_at(None::<Timestamp>))
+    }
+
+    pub fn locale(self, locale: impl Into<String>) -> Self {
+        let locale = locale.into();
+        self.state(move |user, _| user.locale(&locale))
+    }
+
+    pub fn theme(self, theme: impl Into<String>) -> Self {
+        let theme = theme.into();
+        self.state(move |user, _| user.theme(&theme))
     }
 }

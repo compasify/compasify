@@ -1,0 +1,467 @@
+use laravel::inertia::{self, Page, props};
+use laravel::model::update;
+use laravel::prelude::*;
+use laravel::validation::{Sometimes, invalid};
+use serde::Serialize;
+
+use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defaults, ensure_user_has_organization};
+use crate::actions::projects::create::{CreateProjectParams, create_project};
+use crate::models::{
+    DefaultAssignee, FieldScreenScheme, Group, IssueSecurityScheme, IssueType, NotificationScheme, OrganizationMember,
+    OrganizationPolicy, PermissionScheme, Project, ProjectCategory, ProjectPolicy, ProjectRole, ProjectRoleAssignment,
+    ProjectTemplate, SubjectType, User, WorkflowScheme,
+};
+use crate::services::audit_logger::AuditLogger;
+use crate::services::permissions::PermissionService;
+
+#[derive(Serialize)]
+pub struct ProjectListItem {
+    pub id: u64,
+    pub key: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub template: ProjectTemplate,
+    pub avatar_color: String,
+    pub lead_name: Option<String>,
+    pub category_name: Option<String>,
+    pub permission_scheme_id: u64,
+    pub notification_scheme_id: Option<u64>,
+    pub archived_at: Option<laravel::time::Timestamp>,
+}
+
+#[derive(Serialize)]
+pub struct RoleAssignmentDto {
+    pub id: u64,
+    pub project_role_id: u64,
+    pub role_name: String,
+    pub subject_type: SubjectType,
+    pub subject_id: u64,
+    pub subject_label: String,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct CreateProjectInput {
+    #[transform(uppercase)]
+    #[validate(required, min_length(2), max_length(10), alpha_num)]
+    pub key: String,
+    #[validate(required, max_length(120))]
+    pub name: String,
+    #[validate(max_length(1000))]
+    pub description: Option<String>,
+    #[serde(default = "default_template")]
+    pub template: ProjectTemplate,
+    pub lead_id: Option<u64>,
+    #[serde(default = "default_assignee")]
+    pub default_assignee: DefaultAssignee,
+    #[validate(max_length(24))]
+    pub avatar_color: Option<String>,
+    pub permission_scheme_id: Option<u64>,
+    pub category_id: Option<u64>,
+    pub notification_scheme_id: Option<u64>,
+}
+
+fn default_template() -> ProjectTemplate {
+    ProjectTemplate::Scrum
+}
+
+fn default_assignee() -> DefaultAssignee {
+    DefaultAssignee::Unassigned
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateProjectSettingsInput {
+    #[validate(required, max_length(120))]
+    pub name: Sometimes<String>,
+    #[validate(max_length(1000))]
+    pub description: Sometimes<Option<String>>,
+    pub lead_id: Sometimes<Option<u64>>,
+    pub default_assignee: Sometimes<DefaultAssignee>,
+    #[validate(max_length(24))]
+    pub avatar_color: Sometimes<String>,
+    pub permission_scheme_id: Sometimes<u64>,
+    pub category_id: Sometimes<Option<u64>>,
+    pub notification_scheme_id: Sometimes<Option<u64>>,
+    pub workflow_scheme_id: Sometimes<Option<u64>>,
+    pub field_screen_scheme_id: Sometimes<Option<u64>>,
+    pub issue_security_scheme_id: Sometimes<Option<u64>>,
+}
+
+pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Page> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    let projects = Project::query()
+        .filter(Project::organization_id.eq(org.id))
+        .order_by(Project::name)
+        .get()
+        .await?;
+
+    let mut items = Vec::new();
+    for mut p in projects {
+        if !PermissionService::can_project(&user, &p, crate::models::ProjectPermission::BrowseProjects).await? {
+            continue;
+        }
+        p.load((Project::lead, Project::category)).await?;
+        items.push(ProjectListItem {
+            id: p.id,
+            key: p.key,
+            name: p.name,
+            description: p.description,
+            template: p.template,
+            avatar_color: p.avatar_color,
+            lead_name: p.lead.as_ref().map(|l| l.name.clone()),
+            category_name: p.category.as_ref().map(|c| c.name.clone()),
+            permission_scheme_id: p.permission_scheme_id,
+            notification_scheme_id: p.notification_scheme_id,
+            archived_at: p.archived_at,
+        });
+    }
+
+    Ok(inertia::render(
+        "Projects/Index",
+        props! {
+            "organization" => org,
+            "projects" => items,
+        },
+    ))
+}
+
+pub async fn create(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Page> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    user.authorize(OrganizationPolicy::create_project, &org).await?;
+    ensure_organization_metadata_defaults(org.id).await?;
+
+    let schemes = PermissionScheme::query()
+        .filter(PermissionScheme::organization_id.eq(org.id))
+        .order_by(PermissionScheme::id)
+        .get()
+        .await?;
+
+    let categories = ProjectCategory::query()
+        .filter(ProjectCategory::organization_id.eq(org.id))
+        .order_by(ProjectCategory::name)
+        .get()
+        .await?;
+
+    let notification_schemes = NotificationScheme::query()
+        .filter(NotificationScheme::organization_id.eq(org.id))
+        .order_by(NotificationScheme::id)
+        .get()
+        .await?;
+
+    let org_members = OrganizationMember::query()
+        .filter(OrganizationMember::organization_id.eq(org.id))
+        .with(OrganizationMember::user)
+        .get()
+        .await?;
+    let users: Vec<_> = org_members.into_iter().map(|m| m.user.to_summary()).collect();
+
+    Ok(inertia::render(
+        "Projects/Create",
+        props! {
+            "organization" => org,
+            "schemes" => schemes,
+            "categories" => categories,
+            "notificationSchemes" => notification_schemes,
+            "users" => users,
+        },
+    ))
+}
+
+pub async fn store(
+    Authenticated(mut user): Authenticated<User>,
+    Valid(input): Valid<CreateProjectInput>,
+) -> laravel::Result<Redirect> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    user.authorize(OrganizationPolicy::create_project, &org).await?;
+
+    let project = create_project(CreateProjectParams {
+        organization: &org,
+        creator: &user,
+        key: &input.key,
+        name: &input.name,
+        description: input.description.as_deref(),
+        template: input.template,
+        lead_id: input.lead_id,
+        default_assignee: input.default_assignee,
+        avatar_color: input.avatar_color.as_deref(),
+        permission_scheme_id: input.permission_scheme_id,
+        category_id: input.category_id,
+        notification_scheme_id: input.notification_scheme_id,
+    })
+    .await?;
+
+    let _ = AuditLogger::record(
+        org.id,
+        Some(user.id),
+        "projects",
+        "project.created",
+        Some("Project"),
+        Some(project.id),
+        format!("Created project {} ({})", project.name, project.key),
+        serde_json::json!({ "key": project.key }),
+        None,
+    )
+    .await;
+
+    inertia::flash("toast", format!("Project {} created.", project.key))?;
+    Ok(redirect!(settings, &project))
+}
+
+pub async fn settings(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Page> {
+    user.authorize(ProjectPolicy::browse, &project).await?;
+    ensure_organization_metadata_defaults(project.organization_id).await?;
+    let can_administer = user.can(ProjectPolicy::administer, &project).await?;
+
+    let schemes = PermissionScheme::query()
+        .filter(PermissionScheme::organization_id.eq(project.organization_id))
+        .order_by(PermissionScheme::id)
+        .get()
+        .await?;
+
+    let categories = ProjectCategory::query()
+        .filter(ProjectCategory::organization_id.eq(project.organization_id))
+        .order_by(ProjectCategory::name)
+        .get()
+        .await?;
+
+    let notification_schemes = NotificationScheme::query()
+        .filter(NotificationScheme::organization_id.eq(project.organization_id))
+        .order_by(NotificationScheme::id)
+        .get()
+        .await?;
+
+    let workflow_schemes = WorkflowScheme::query()
+        .filter(WorkflowScheme::organization_id.eq(project.organization_id))
+        .order_by(WorkflowScheme::id)
+        .get()
+        .await?;
+
+    let field_screen_schemes = FieldScreenScheme::query()
+        .filter(FieldScreenScheme::organization_id.eq(project.organization_id))
+        .order_by(FieldScreenScheme::id)
+        .get()
+        .await?;
+
+    let issue_security_schemes = IssueSecurityScheme::query()
+        .filter(IssueSecurityScheme::organization_id.eq(project.organization_id))
+        .order_by(IssueSecurityScheme::id)
+        .get()
+        .await?;
+
+    let issue_types = IssueType::query()
+        .filter(IssueType::organization_id.eq(project.organization_id))
+        .order_by(IssueType::hierarchy_level.desc())
+        .order_by(IssueType::id)
+        .get()
+        .await?;
+
+    let roles = ProjectRole::query()
+        .filter(ProjectRole::organization_id.eq(project.organization_id))
+        .order_by(ProjectRole::id)
+        .get()
+        .await?;
+
+    let groups = Group::query()
+        .filter(Group::organization_id.eq(project.organization_id))
+        .order_by(Group::name)
+        .get()
+        .await?;
+
+    let org_members = OrganizationMember::query()
+        .filter(OrganizationMember::organization_id.eq(project.organization_id))
+        .with(OrganizationMember::user)
+        .get()
+        .await?;
+    let users: Vec<_> = org_members.into_iter().map(|m| m.user.to_summary()).collect();
+
+    let assignments = ProjectRoleAssignment::query()
+        .filter(ProjectRoleAssignment::project_id.eq(project.id))
+        .with(ProjectRoleAssignment::project_role)
+        .get()
+        .await?;
+
+    let assignment_dtos: Vec<RoleAssignmentDto> = assignments
+        .into_iter()
+        .map(|a| {
+            let subject_label = match a.subject_type {
+                SubjectType::User => users
+                    .iter()
+                    .find(|u| u.id == a.subject_id)
+                    .map(|u| format!("{} ({})", u.name, u.email))
+                    .unwrap_or_else(|| format!("User #{}", a.subject_id)),
+                SubjectType::Group => groups
+                    .iter()
+                    .find(|g| g.id == a.subject_id)
+                    .map(|g| g.name.clone())
+                    .unwrap_or_else(|| format!("Group #{}", a.subject_id)),
+            };
+            RoleAssignmentDto {
+                id: a.id,
+                project_role_id: a.project_role_id,
+                role_name: a.project_role.name.clone(),
+                subject_type: a.subject_type,
+                subject_id: a.subject_id,
+                subject_label,
+            }
+        })
+        .collect();
+
+    let permissions = PermissionService::project_permissions_map(&user, &project).await?;
+
+    Ok(inertia::render(
+        "Projects/Settings",
+        props! {
+            "project" => project,
+            "schemes" => schemes,
+            "categories" => categories,
+            "notificationSchemes" => notification_schemes,
+            "workflowSchemes" => workflow_schemes,
+            "fieldScreenSchemes" => field_screen_schemes,
+            "issueSecuritySchemes" => issue_security_schemes,
+            "issueTypes" => issue_types,
+            "roles" => roles,
+            "groups" => groups,
+            "users" => users,
+            "roleAssignments" => assignment_dtos,
+            "canAdminister" => can_administer,
+            "grantedPermissions" => permissions,
+        },
+    ))
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    mut project: Project,
+    Valid(input): Valid<UpdateProjectSettingsInput>,
+) -> laravel::Result<Redirect> {
+    user.authorize(ProjectPolicy::administer, &project).await?;
+
+    if let Sometimes::Present(name) = &input.name {
+        update!(project { name: name.trim() }).await?;
+    }
+    if let Sometimes::Present(desc) = &input.description {
+        update!(project {
+            description: desc.as_deref(),
+        })
+        .await?;
+    }
+    if let Sometimes::Present(lead_id) = input.lead_id {
+        if let Some(lid) = lead_id {
+            let in_org = OrganizationMember::query()
+                .filter(
+                    OrganizationMember::organization_id.eq(project.organization_id)
+                        & OrganizationMember::user_id.eq(lid),
+                )
+                .exists()
+                .await?;
+            if !in_org {
+                invalid!(lead_id => "Project lead must belong to this organization.");
+            }
+        }
+        update!(project { lead_id }).await?;
+    }
+    if let Sometimes::Present(default_assignee) = input.default_assignee {
+        update!(project { default_assignee }).await?;
+    }
+    if let Sometimes::Present(avatar_color) = &input.avatar_color {
+        update!(project { avatar_color }).await?;
+    }
+    if let Sometimes::Present(scheme_id) = input.permission_scheme_id {
+        let valid_scheme = PermissionScheme::query()
+            .filter(PermissionScheme::id.eq(scheme_id) & PermissionScheme::organization_id.eq(project.organization_id))
+            .exists()
+            .await?;
+        if !valid_scheme {
+            invalid!(permission_scheme_id => "Invalid permission scheme.");
+        }
+        update!(project {
+            permission_scheme_id: scheme_id,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(category_id) = input.category_id {
+        if let Some(cid) = category_id {
+            let valid_cat = ProjectCategory::query()
+                .filter(ProjectCategory::id.eq(cid) & ProjectCategory::organization_id.eq(project.organization_id))
+                .exists()
+                .await?;
+            if !valid_cat {
+                invalid!(category_id => "Invalid project category.");
+            }
+        }
+        update!(project { category_id }).await?;
+    }
+    if let Sometimes::Present(notification_scheme_id) = input.notification_scheme_id {
+        if let Some(nsid) = notification_scheme_id {
+            let valid_ns = NotificationScheme::query()
+                .filter(
+                    NotificationScheme::id.eq(nsid) & NotificationScheme::organization_id.eq(project.organization_id),
+                )
+                .exists()
+                .await?;
+            if !valid_ns {
+                invalid!(notification_scheme_id => "Invalid notification scheme.");
+            }
+        }
+        update!(project { notification_scheme_id }).await?;
+    }
+    if let Sometimes::Present(workflow_scheme_id) = input.workflow_scheme_id {
+        if let Some(wsid) = workflow_scheme_id {
+            let valid_ws = WorkflowScheme::query()
+                .filter(WorkflowScheme::id.eq(wsid) & WorkflowScheme::organization_id.eq(project.organization_id))
+                .exists()
+                .await?;
+            if !valid_ws {
+                invalid!(workflow_scheme_id => "Invalid workflow scheme.");
+            }
+        }
+        update!(project { workflow_scheme_id }).await?;
+    }
+    if let Sometimes::Present(field_screen_scheme_id) = input.field_screen_scheme_id {
+        if let Some(fsid) = field_screen_scheme_id {
+            let valid_fs = FieldScreenScheme::query()
+                .filter(FieldScreenScheme::id.eq(fsid) & FieldScreenScheme::organization_id.eq(project.organization_id))
+                .exists()
+                .await?;
+            if !valid_fs {
+                invalid!(field_screen_scheme_id => "Invalid field screen scheme.");
+            }
+        }
+        update!(project { field_screen_scheme_id }).await?;
+    }
+    if let Sometimes::Present(issue_security_scheme_id) = input.issue_security_scheme_id {
+        if let Some(issid) = issue_security_scheme_id {
+            let valid_iss = IssueSecurityScheme::query()
+                .filter(
+                    IssueSecurityScheme::id.eq(issid)
+                        & IssueSecurityScheme::organization_id.eq(project.organization_id),
+                )
+                .exists()
+                .await?;
+            if !valid_iss {
+                invalid!(issue_security_scheme_id => "Invalid issue security scheme.");
+            }
+        }
+        update!(project {
+            issue_security_scheme_id
+        })
+        .await?;
+    }
+
+    let _ = AuditLogger::record(
+        project.organization_id,
+        Some(user.id),
+        "projects",
+        "project.updated",
+        Some("Project"),
+        Some(project.id),
+        format!("Updated settings for project {}", project.key),
+        serde_json::json!({}),
+        None,
+    )
+    .await;
+
+    inertia::flash("toast", "Project settings saved.")?;
+    Ok(Redirect::back())
+}

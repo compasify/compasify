@@ -1,0 +1,268 @@
+use laravel::db;
+use laravel::http::Created;
+use laravel::inertia::{self, Page, props};
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use laravel::validation::{Sometimes, ValidRequest, invalid};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defaults, ensure_user_has_organization};
+use crate::models::{CustomField, CustomFieldContext, CustomFieldType, IssueType, OrganizationPolicy, Project, User};
+
+#[derive(Serialize)]
+pub struct CustomFieldDto {
+    pub id: u64,
+    pub organization_id: u64,
+    pub name: String,
+    pub field_key: String,
+    pub field_type: CustomFieldType,
+    pub description: Option<String>,
+    pub options: Value,
+    pub contexts: Vec<CustomFieldContext>,
+    pub created_at: laravel::time::Timestamp,
+    pub updated_at: laravel::time::Timestamp,
+}
+
+#[laravel::input]
+#[derive(Clone, Debug)]
+pub struct CustomFieldContextInput {
+    pub project_ids: Option<Value>,
+    pub issue_type_ids: Option<Value>,
+    pub default_value: Option<Value>,
+    #[serde(default)]
+    pub is_required: bool,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct StoreCustomFieldInput {
+    #[validate(required, max_length(120))]
+    pub name: String,
+    #[validate(max_length(80))]
+    pub field_key: Option<String>,
+    pub field_type: CustomFieldType,
+    #[validate(max_length(500))]
+    pub description: Option<String>,
+    #[serde(default = "empty_array")]
+    pub options: Value,
+    #[serde(default)]
+    pub contexts: Vec<CustomFieldContextInput>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateCustomFieldInput {
+    #[validate(required, max_length(120))]
+    pub name: Sometimes<String>,
+    #[validate(max_length(500))]
+    pub description: Sometimes<Option<String>>,
+    pub options: Sometimes<Value>,
+    pub contexts: Option<Vec<CustomFieldContextInput>>,
+}
+
+fn empty_array() -> Value {
+    json!([])
+}
+
+pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Page> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    user.authorize(OrganizationPolicy::view, &org).await?;
+    ensure_organization_metadata_defaults(org.id).await?;
+
+    let can_manage = user.can(OrganizationPolicy::manage_schemes, &org).await?;
+
+    let fields = CustomField::query()
+        .filter(CustomField::organization_id.eq(org.id))
+        .with(CustomField::contexts)
+        .order_by(CustomField::id)
+        .get()
+        .await?;
+    let field_dtos: Vec<CustomFieldDto> = fields
+        .into_iter()
+        .map(|f| CustomFieldDto {
+            id: f.id,
+            organization_id: f.organization_id,
+            name: f.name,
+            field_key: f.field_key,
+            field_type: f.field_type,
+            description: f.description,
+            options: f.options,
+            contexts: f.contexts.to_vec(),
+            created_at: f.created_at,
+            updated_at: f.updated_at,
+        })
+        .collect();
+
+    let projects = Project::query()
+        .filter(Project::organization_id.eq(org.id))
+        .order_by(Project::name)
+        .get()
+        .await?;
+    let issue_types = IssueType::query()
+        .filter(IssueType::organization_id.eq(org.id))
+        .order_by(IssueType::hierarchy_level.desc())
+        .order_by(IssueType::id)
+        .get()
+        .await?;
+
+    Ok(inertia::render(
+        "Admin/CustomFields",
+        props! {
+            "organization" => org,
+            "customFields" => field_dtos,
+            "projects" => projects,
+            "issueTypes" => issue_types,
+            "canManage" => can_manage,
+        },
+    ))
+}
+
+pub async fn store(
+    Authenticated(mut user): Authenticated<User>,
+    input: ValidRequest<StoreCustomFieldInput>,
+) -> laravel::Result<Response> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
+    let (form, request) = input.into_parts();
+
+    let name = form.name.trim().to_owned();
+    let base_key = form
+        .field_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            let slug = name.slug().replace('-', "_");
+            if slug.is_empty() {
+                "custom_field".to_owned()
+            } else {
+                slug
+            }
+        });
+
+    let exists = CustomField::query()
+        .filter(CustomField::organization_id.eq(org.id) & CustomField::field_key.eq(&base_key))
+        .exists()
+        .await?;
+    if exists {
+        invalid!(field_key => format!("A custom field with key '{base_key}' already exists."));
+    }
+
+    let cf = db::transaction(async |_| {
+        let cf = create!(CustomField {
+            organization_id: org.id,
+            name: &name,
+            field_key: &base_key,
+            field_type: form.field_type,
+            description: form.description.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            options: form.options.clone(),
+        })
+        .await?;
+
+        for ctx in &form.contexts {
+            create!(CustomFieldContext {
+                custom_field_id: cf.id,
+                project_ids: ctx.project_ids.clone(),
+                issue_type_ids: ctx.issue_type_ids.clone(),
+                default_value: ctx.default_value.clone(),
+                is_required: ctx.is_required,
+            })
+            .await?;
+        }
+
+        Ok(cf)
+    })
+    .await?;
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        let mut loaded = CustomField::find_or_fail(cf.id).await?;
+        loaded.load(CustomField::contexts).await?;
+        return Ok(Created(json!({
+            "id": loaded.id,
+            "name": loaded.name,
+            "field_key": loaded.field_key,
+            "field_type": loaded.field_type,
+            "contexts": *loaded.contexts,
+        }))
+        .into_response());
+    }
+
+    inertia::flash("toast", format!("Custom field '{}' created.", cf.name))?;
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn update(
+    Authenticated(mut user): Authenticated<User>,
+    mut custom_field: CustomField,
+    input: ValidRequest<UpdateCustomFieldInput>,
+) -> laravel::Result<Response> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    if custom_field.organization_id != org.id {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
+    let (form, request) = input.into_parts();
+
+    db::transaction(async |_| {
+        if let Sometimes::Present(ref name) = form.name {
+            update!(custom_field { name: name.trim() }).await?;
+        }
+        if let Sometimes::Present(ref desc) = form.description {
+            update!(custom_field {
+                description: desc.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            })
+            .await?;
+        }
+        if let Sometimes::Present(ref opts) = form.options {
+            update!(custom_field { options: opts.clone() }).await?;
+        }
+        if let Some(ref contexts) = form.contexts {
+            let cfid = custom_field.id as i64;
+            db::query!("DELETE FROM custom_field_contexts WHERE custom_field_id = {cfid}")
+                .delete()
+                .await?;
+            for ctx in contexts {
+                create!(CustomFieldContext {
+                    custom_field_id: custom_field.id,
+                    project_ids: ctx.project_ids.clone(),
+                    issue_type_ids: ctx.issue_type_ids.clone(),
+                    default_value: ctx.default_value.clone(),
+                    is_required: ctx.is_required,
+                })
+                .await?;
+            }
+        }
+        Ok(())
+    })
+    .await?;
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(json!({ "id": custom_field.id, "updated": true })).into_response());
+    }
+
+    inertia::flash("toast", "Custom field updated.")?;
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn destroy(
+    Authenticated(mut user): Authenticated<User>,
+    custom_field: CustomField,
+    request: Request,
+) -> laravel::Result<Response> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    if custom_field.organization_id != org.id {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
+
+    custom_field.delete().await?;
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(json!({ "deleted": true })).into_response());
+    }
+
+    inertia::flash("toast", "Custom field deleted.")?;
+    Ok(Redirect::back().into_response())
+}

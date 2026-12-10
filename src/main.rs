@@ -5,5 +5,11 @@ use std::process::ExitCode;
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() -> ExitCode {
-    app::configure().run()
+    std::thread::Builder::new()
+        .name("app-main".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| app::configure().run())
+        .expect("failed to spawn app-main thread")
+        .join()
+        .expect("app-main thread panicked")
 }

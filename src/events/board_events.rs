@@ -1,0 +1,24 @@
+use laravel::event::Event;
+use laravel::queue::Queueable;
+
+#[derive(Clone, Debug, Event, Queueable)]
+#[event(broadcast(private = "projects.{project_id}.board"))]
+pub struct BoardCardMoved {
+    pub project_id: u64,
+    pub issue_id: u64,
+    pub issue_key: String,
+    pub status_id: u64,
+    pub sprint_id: Option<u64>,
+    pub rank: String,
+    pub actor_id: u64,
+}
+
+#[derive(Clone, Debug, Event, Queueable)]
+#[event(broadcast(private = "projects.{project_id}.board"))]
+pub struct SprintUpdated {
+    pub project_id: u64,
+    pub sprint_id: u64,
+    pub state: String,
+    pub action: String,
+    pub actor_id: u64,
+}

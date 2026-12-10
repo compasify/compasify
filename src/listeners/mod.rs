@@ -1,3 +1,6 @@
+pub mod automation_triggers;
+pub mod issue_notifications;
+
 use laravel::event::{Event, listener};
 
 use crate::events::ExampleEvent;

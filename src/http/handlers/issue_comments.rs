@@ -1,0 +1,240 @@
+use laravel::auth::Access;
+use laravel::broadcast;
+use laravel::db;
+use laravel::http::{Created, Response};
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use laravel::validation::{ValidRequest, invalid};
+use serde_json::{Value, json};
+
+use crate::actions::issues::create::resolve_mentioned_targets;
+use crate::events::{IssueCommented, IssueUpdated};
+use crate::models::{ActivityAction, Comment, CommentPolicy, Issue, IssueActivity, IssuePolicy, IssueWatcher, User};
+use crate::services::tiptap;
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct StoreCommentInput {
+    pub body_json: Option<Value>,
+    pub body_text: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateCommentInput {
+    pub comment_id: Option<u64>,
+    pub body_json: Option<Value>,
+    pub body_text: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct DeleteCommentInput {
+    pub comment_id: u64,
+}
+
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    issue: Issue,
+    input: ValidRequest<StoreCommentInput>,
+) -> laravel::Result<Response> {
+    user.authorize(IssuePolicy::comment, &issue).await?;
+    let (form, request) = input.into_parts();
+
+    let (body_json, body_text) = normalize_comment_body(form.body_json, form.body_text)?;
+    let mentions = tiptap::extract_mentions(&body_json);
+    let (mentioned_user_ids, mentioned_team_ids) = resolve_mentioned_targets(issue.organization_id, &mentions).await?;
+
+    let excerpt: String = body_text.chars().take(180).collect();
+
+    let comment = db::transaction(async |_| {
+        let comment = create!(Comment {
+            issue_id: issue.id,
+            author_id: user.id,
+            body_json: body_json.clone(),
+            body_text: &body_text,
+        })
+        .await?;
+
+        IssueWatcher::watch(issue.id, user.id).await?;
+        for &uid in &mentioned_user_ids {
+            if let Some(candidate) = User::find(uid).await?
+                && IssuePolicy::view(&candidate, &issue).await? == Access::allow()
+            {
+                IssueWatcher::watch(issue.id, uid).await?;
+            }
+        }
+
+        create!(IssueActivity {
+            issue_id: issue.id,
+            actor_id: Some(user.id),
+            action: ActivityAction::Commented,
+            field_name: Some("comment"),
+            new_value: Some(json!(comment.id)),
+            new_display: Some(excerpt.clone()),
+            created_at: laravel::now(),
+        })
+        .await?;
+
+        Ok(comment)
+    })
+    .await?;
+
+    let _ = broadcast::event(IssueCommented {
+        issue_id: issue.id,
+        comment_id: comment.id,
+        organization_id: issue.organization_id,
+        project_id: issue.project_id,
+        issue_key: issue.key.clone(),
+        actor_id: user.id,
+        excerpt,
+        mentioned_user_ids,
+        mentioned_team_ids,
+        automation_depth: 0,
+    })
+    .to_others()
+    .await;
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Created(comment).into_response());
+    }
+
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    issue: Issue,
+    input: ValidRequest<UpdateCommentInput>,
+) -> laravel::Result<Response> {
+    let (form, request) = input.into_parts();
+    let comment_id = form.comment_id.or_abort(422)?;
+    let comment = Comment::first_where(Comment::id.eq(comment_id) & Comment::issue_id.eq(issue.id))
+        .await?
+        .or_abort(404)?;
+    perform_update(user, issue, comment, form.body_json, form.body_text, &request).await
+}
+
+pub async fn update_by_id(
+    Authenticated(user): Authenticated<User>,
+    issue: Issue,
+    comment: Comment,
+    input: ValidRequest<UpdateCommentInput>,
+) -> laravel::Result<Response> {
+    if comment.issue_id != issue.id {
+        return Err(laravel::abort(404));
+    }
+    let (form, request) = input.into_parts();
+    perform_update(user, issue, comment, form.body_json, form.body_text, &request).await
+}
+
+async fn perform_update(
+    user: User,
+    issue: Issue,
+    mut comment: Comment,
+    body_json: Option<Value>,
+    body_text: Option<String>,
+    request: &Request,
+) -> laravel::Result<Response> {
+    user.authorize(CommentPolicy::update, &comment).await?;
+
+    let (next_json, next_text) = normalize_comment_body(body_json, body_text)?;
+    let now = laravel::now();
+    update!(comment {
+        body_json: next_json,
+        body_text: &next_text,
+        edited_at: Some(now),
+    })
+    .await?;
+
+    let _ = broadcast::event(IssueUpdated {
+        issue_id: issue.id,
+        organization_id: issue.organization_id,
+        project_id: issue.project_id,
+        issue_key: issue.key,
+        actor_id: user.id,
+        updated_fields: vec!["comment".into()],
+        description_version: issue.description_version,
+        assignee_changed: false,
+        mentioned_user_ids: Vec::new(),
+        mentioned_team_ids: Vec::new(),
+        automation_depth: 0,
+    })
+    .to_others()
+    .await;
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(comment).into_response());
+    }
+
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn destroy(
+    Authenticated(user): Authenticated<User>,
+    issue: Issue,
+    input: ValidRequest<DeleteCommentInput>,
+) -> laravel::Result<Response> {
+    let (form, request) = input.into_parts();
+    let comment = Comment::first_where(Comment::id.eq(form.comment_id) & Comment::issue_id.eq(issue.id))
+        .await?
+        .or_abort(404)?;
+    perform_delete(user, issue, comment, &request).await
+}
+
+pub async fn destroy_by_id(
+    Authenticated(user): Authenticated<User>,
+    issue: Issue,
+    comment: Comment,
+    request: Request,
+) -> laravel::Result<Response> {
+    if comment.issue_id != issue.id {
+        return Err(laravel::abort(404));
+    }
+    perform_delete(user, issue, comment, &request).await
+}
+
+async fn perform_delete(user: User, issue: Issue, comment: Comment, request: &Request) -> laravel::Result<Response> {
+    user.authorize(CommentPolicy::delete, &comment).await?;
+    comment.delete().await?;
+
+    let _ = broadcast::event(IssueUpdated {
+        issue_id: issue.id,
+        organization_id: issue.organization_id,
+        project_id: issue.project_id,
+        issue_key: issue.key,
+        actor_id: user.id,
+        updated_fields: vec!["comment".into()],
+        description_version: issue.description_version,
+        assignee_changed: false,
+        mentioned_user_ids: Vec::new(),
+        mentioned_team_ids: Vec::new(),
+        automation_depth: 0,
+    })
+    .to_others()
+    .await;
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(json!({ "deleted": true })).into_response());
+    }
+
+    Ok(Redirect::back().into_response())
+}
+
+fn normalize_comment_body(body_json: Option<Value>, body_text: Option<String>) -> laravel::Result<(Value, String)> {
+    match (body_json, body_text) {
+        (Some(doc), _) => {
+            let text = tiptap::extract_text(&doc);
+            if text.trim().is_empty() {
+                invalid!(body_json => "Comment cannot be empty.");
+            }
+            Ok((doc, text))
+        }
+        (None, Some(text)) if !text.trim().is_empty() => {
+            let trimmed = text.trim().to_owned();
+            let doc = tiptap::plain_text_to_doc(&trimmed);
+            Ok((doc, trimmed))
+        }
+        _ => invalid!(body_json => "Comment cannot be empty."),
+    }
+}

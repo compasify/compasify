@@ -1,0 +1,16 @@
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    <h1>Join {{ organization_name }} on Compasify</h1>
+    <p>
+        <strong>{{ inviter_name }}</strong> invited you to collaborate in
+        <strong>{{ organization_name }}</strong> as a <strong>{{ role }}</strong>.
+    </p>
+
+    {{ mail.button("Accept invitation", accept_url) }}
+
+    <p>
+        If you weren't expecting this invitation, you can safely ignore this email.
+    </p>
+{% endblock %}

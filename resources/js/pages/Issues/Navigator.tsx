@@ -1,0 +1,1001 @@
+import { Head, Link, router, usePage } from '@inertiajs/react';
+import { flexRender } from '@tanstack/react-table';
+import { type LegacyColumnDef, getCoreRowModel, getSortedRowModel, useLegacyTable } from '@tanstack/react-table/legacy';
+import {
+    BookmarkPlus,
+    Columns,
+    Download,
+    ExternalLink,
+    LayoutList,
+    Lock,
+    PanelRight,
+    SlidersHorizontal,
+    Sparkles,
+} from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { formatCustomFieldDisplay } from '@/components/issues/CustomFieldRenderer';
+import { JqlSearchBar } from '@/components/jql/JqlSearchBar';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { AppShell } from '@/layouts/AppShell';
+import { buildJsonHeaders } from '@/lib/http';
+import { useTranslation } from '@/i18n';
+import type { SharedPageProps } from '@/types/auth';
+import type { Organization } from '@/types/org';
+import type {
+    AutocompleteSchemaDto,
+    NavigatorIssueDto,
+    NavigatorMetadataDto,
+    PaginatedResult,
+    SavedFilterDto,
+} from '@/types/m3';
+
+interface NavigatorProps extends SharedPageProps {
+    organization: Organization;
+    jql: string;
+    jqlError: string | null;
+    viewMode: string;
+    selectedKey: string | null;
+    activeFilter: SavedFilterDto | null;
+    savedFilters: SavedFilterDto[];
+    favoriteFilterIds: number[];
+    results: PaginatedResult<NavigatorIssueDto>;
+    autocompleteSchema: AutocompleteSchemaDto;
+    metadata: NavigatorMetadataDto;
+}
+
+type BulkOp = 'edit' | 'transition' | 'move' | 'watch' | 'unwatch' | 'delete';
+
+export default function IssuesNavigator() {
+    const { t } = useTranslation();
+    const {
+        jql: initialJql,
+        jqlError,
+        viewMode: initialViewMode,
+        selectedKey: initialSelectedKey,
+        activeFilter,
+        savedFilters,
+        results,
+        autocompleteSchema,
+        metadata,
+    } = usePage<NavigatorProps>().props;
+
+    const [jql, setJql] = useState(initialJql ?? '');
+    const [viewMode, setViewMode] = useState<'list' | 'split'>(initialViewMode === 'split' ? 'split' : 'list');
+    const [selectedIssueKey, setSelectedIssueKey] = useState<string | null>(
+        initialSelectedKey ?? results.data[0]?.key ?? null,
+    );
+    const [columnVisibility, setColumnVisibility] = useState<Record<string, boolean>>({});
+    const [showColumnsMenu, setShowColumnsMenu] = useState(false);
+    const [selectedIds, setSelectedIds] = useState<number[]>([]);
+
+    // Save Filter modal state
+    const [saveOpen, setSaveOpen] = useState(false);
+    const [filterName, setFilterName] = useState(activeFilter?.name ?? '');
+    const [filterDesc, setFilterDesc] = useState('');
+    const [filterScope, setFilterScope] = useState<'private' | 'organization'>('private');
+
+    // Bulk modal state
+    const [bulkOpen, setBulkOpen] = useState(false);
+    const [bulkOp, setBulkOp] = useState<BulkOp>('edit');
+    const [bulkBusy, setBulkBusy] = useState(false);
+    const [bulkFeedback, setBulkFeedback] = useState<string | null>(null);
+    const [bulkPriorityId, setBulkPriorityId] = useState('');
+    const [bulkAssigneeId, setBulkAssigneeId] = useState('');
+    const [bulkStoryPoints, setBulkStoryPoints] = useState('');
+    const [bulkLabels, setBulkLabels] = useState('');
+    const [bulkSecurityId, setBulkSecurityId] = useState('');
+    const [bulkToStatusId, setBulkToStatusId] = useState('');
+    const [bulkResolutionId, setBulkResolutionId] = useState('');
+    const [bulkTargetProjectId, setBulkTargetProjectId] = useState('');
+    const [bulkTargetTypeId, setBulkTargetTypeId] = useState('');
+    const [bulkStatusMap, setBulkStatusMap] = useState<Record<number, string>>({});
+
+    const navigateWithJql = (nextJql: string, page = 1, nextView = viewMode) => {
+        router.get(
+            '/issues',
+            {
+                jql: nextJql || undefined,
+                page: page > 1 ? page : undefined,
+                view: nextView,
+            },
+            { preserveState: true, preserveScroll: true },
+        );
+    };
+
+    const toggleRow = (id: number) => {
+        setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    };
+
+    const toggleAllOnPage = () => {
+        const pageIds = results.data.map((r) => r.id);
+        const allSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id));
+        if (allSelected) {
+            setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)));
+        } else {
+            setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+        }
+    };
+
+    const selectedIssues = useMemo(
+        () => results.data.filter((r) => selectedIds.includes(r.id)),
+        [results.data, selectedIds],
+    );
+
+    const distinctSelectedStatuses = useMemo(() => {
+        const map = new Map<number, string>();
+        for (const iss of selectedIssues) {
+            if (iss.status) map.set(iss.status.id, iss.status.name);
+        }
+        return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+    }, [selectedIssues]);
+
+    const columns = useMemo<LegacyColumnDef<NavigatorIssueDto>[]>(() => {
+        const base: LegacyColumnDef<NavigatorIssueDto>[] = [
+            {
+                id: 'select',
+                header: () => (
+                    <input
+                        type="checkbox"
+                        checked={results.data.length > 0 && results.data.every((item) => selectedIds.includes(item.id))}
+                        onChange={toggleAllOnPage}
+                        aria-label="Select all"
+                    />
+                ),
+                cell: ({ row }) => (
+                    <input
+                        type="checkbox"
+                        checked={selectedIds.includes(row.original.id)}
+                        onChange={() => toggleRow(row.original.id)}
+                        aria-label={`Select ${row.original.key}`}
+                    />
+                ),
+            },
+            {
+                accessorKey: 'key',
+                header: 'Key',
+                cell: ({ row }) => (
+                    <div className="flex items-center gap-1.5">
+                        <Link
+                            href={`/browse/${row.original.key}`}
+                            className="font-mono text-xs font-semibold text-[var(--accent-fg)] hover:underline"
+                        >
+                            {row.original.key}
+                        </Link>
+                        {row.original.security_level_id && (
+                            <span title={row.original.security_level_name ?? 'Restricted'}>
+                                <Lock className="h-3 w-3 text-amber-500" />
+                            </span>
+                        )}
+                    </div>
+                ),
+            },
+            {
+                accessorKey: 'summary',
+                header: 'Summary',
+                cell: ({ row }) => (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (viewMode === 'split') setSelectedIssueKey(row.original.key);
+                            else router.visit(`/browse/${row.original.key}`);
+                        }}
+                        className="max-w-md truncate text-left text-xs font-medium text-[var(--text-primary)] hover:underline"
+                    >
+                        {row.original.summary}
+                    </button>
+                ),
+            },
+            {
+                id: 'issue_type',
+                header: 'Type',
+                accessorFn: (row) => row.issue_type?.name ?? '',
+                cell: ({ row }) => (
+                    <span className="text-xs text-[var(--text-secondary)]">{row.original.issue_type?.name}</span>
+                ),
+            },
+            {
+                id: 'status',
+                header: 'Status',
+                accessorFn: (row) => row.status?.name ?? '',
+                cell: ({ row }) => (
+                    <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)]">
+                        {row.original.status?.name}
+                    </span>
+                ),
+            },
+            {
+                id: 'priority',
+                header: 'Priority',
+                accessorFn: (row) => row.priority?.name ?? '',
+                cell: ({ row }) => (
+                    <span className="text-xs text-[var(--text-secondary)]">{row.original.priority?.name}</span>
+                ),
+            },
+            {
+                id: 'assignee',
+                header: 'Assignee',
+                accessorFn: (row) => row.assignee?.name ?? 'Unassigned',
+                cell: ({ row }) => (
+                    <span className="text-xs text-[var(--text-secondary)]">
+                        {row.original.assignee?.name ?? t('m3.bulk.unassigned')}
+                    </span>
+                ),
+            },
+            {
+                accessorKey: 'story_points',
+                header: 'Points',
+                cell: ({ row }) => (
+                    <span className="font-mono text-xs text-[var(--text-muted)]">
+                        {row.original.story_points ?? '—'}
+                    </span>
+                ),
+            },
+            {
+                accessorKey: 'updated_at',
+                header: 'Updated',
+                cell: ({ row }) => (
+                    <span className="text-xs text-[var(--text-muted)]">
+                        {String(row.original.updated_at).slice(0, 10)}
+                    </span>
+                ),
+            },
+        ];
+
+        for (const cf of metadata.customFields.slice(0, 6)) {
+            base.push({
+                id: `cf_${cf.id}`,
+                header: cf.name,
+                accessorFn: (row) => row.custom_fields?.[`cf_${cf.id}`] ?? null,
+                cell: ({ row }) => (
+                    <span className="text-xs text-[var(--text-secondary)]">
+                        {formatCustomFieldDisplay(cf, row.original.custom_fields?.[`cf_${cf.id}`], metadata.users)}
+                    </span>
+                ),
+            });
+        }
+        return base;
+    }, [results.data, selectedIds, viewMode, metadata.customFields, metadata.users, t]);
+
+    const table = useLegacyTable({
+        data: results.data,
+        columns,
+        state: { columnVisibility },
+        onColumnVisibilityChange: setColumnVisibility,
+        getCoreRowModel: getCoreRowModel(),
+        getSortedRowModel: getSortedRowModel(),
+    });
+
+    const activeSplitIssue = useMemo(
+        () => results.data.find((i) => i.key === selectedIssueKey) ?? results.data[0] ?? null,
+        [results.data, selectedIssueKey],
+    );
+
+    const handleSaveFilter = () => {
+        if (!filterName.trim()) return;
+        router.post(
+            '/filters',
+            {
+                name: filterName.trim(),
+                description: filterDesc.trim() || null,
+                jql: jql || 'ORDER BY updated DESC',
+                share_scope: filterScope,
+            },
+            {
+                onSuccess: () => {
+                    setSaveOpen(false);
+                },
+            },
+        );
+    };
+
+    const handleExecuteBulk = async () => {
+        if (selectedIds.length === 0) return;
+        setBulkBusy(true);
+        setBulkFeedback(null);
+        try {
+            const payload: Record<string, unknown> = {
+                operation: bulkOp,
+                issue_ids: selectedIds,
+            };
+
+            if (bulkOp === 'edit') {
+                const edit: Record<string, unknown> = {};
+                if (bulkPriorityId) edit.priority_id = Number(bulkPriorityId);
+                if (bulkAssigneeId === '__unassigned__') edit.assignee_id = null;
+                else if (bulkAssigneeId) edit.assignee_id = Number(bulkAssigneeId);
+                if (bulkStoryPoints !== '') edit.story_points = Number(bulkStoryPoints);
+                if (bulkLabels.trim()) {
+                    edit.labels = bulkLabels
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                }
+                if (bulkSecurityId === '__clear__') edit.security_level_id = null;
+                else if (bulkSecurityId) edit.security_level_id = Number(bulkSecurityId);
+                payload.edit = edit;
+            } else if (bulkOp === 'transition') {
+                payload.transition = {
+                    to_status_id: bulkToStatusId ? Number(bulkToStatusId) : null,
+                    resolution_id: bulkResolutionId ? Number(bulkResolutionId) : null,
+                };
+            } else if (bulkOp === 'move') {
+                const mapping: Record<number, number> = {};
+                for (const [srcId, dstId] of Object.entries(bulkStatusMap)) {
+                    if (dstId) mapping[Number(srcId)] = Number(dstId);
+                }
+                payload.move = {
+                    target_project_id: Number(bulkTargetProjectId),
+                    target_issue_type_id: bulkTargetTypeId ? Number(bulkTargetTypeId) : null,
+                    status_mapping: mapping,
+                };
+            }
+
+            const res = await fetch('/issues/bulk', {
+                method: 'POST',
+                headers: buildJsonHeaders(),
+                body: JSON.stringify(payload),
+            });
+            const body = (await res.json().catch(() => ({}))) as {
+                succeeded_ids?: number[];
+                requested?: number;
+                failed?: { issue_id: number; reason: string }[];
+                error?: string;
+                message?: string;
+            };
+            if (!res.ok) {
+                setBulkFeedback(body.error ?? body.message ?? `Bulk operation failed (${res.status})`);
+                return;
+            }
+            const okCount = body.succeeded_ids?.length ?? 0;
+            const failCount = body.failed?.length ?? 0;
+            setBulkFeedback(
+                t('m3.bulk.resultSummary')
+                    .replace('{ok}', String(okCount))
+                    .replace('{total}', String(body.requested ?? selectedIds.length))
+                    .replace('{failed}', String(failCount)),
+            );
+            setSelectedIds([]);
+            router.reload({ only: ['results'] });
+        } finally {
+            setBulkBusy(false);
+        }
+    };
+
+    const exportHref = (format: 'csv' | 'json') => {
+        const params = new URLSearchParams();
+        if (jql) params.set('jql', jql);
+        params.set('format', format);
+        return `/issues/export?${params.toString()}`;
+    };
+
+    return (
+        <AppShell>
+            <Head title={t('m3.navigator.title')} />
+
+            <div className="mx-auto max-w-[1440px] space-y-4 px-4 py-6 sm:px-6">
+                {/* Header */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h1 className="text-xl font-semibold text-[var(--text-primary)]">{t('m3.navigator.title')}</h1>
+                        <p className="text-xs text-[var(--text-muted)]">{t('m3.navigator.subtitle')}</p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                        {/* Saved Filters quick picker */}
+                        {savedFilters.length > 0 && (
+                            <select
+                                value={activeFilter?.id ?? ''}
+                                onChange={(e) => {
+                                    const fid = e.target.value;
+                                    if (!fid) return;
+                                    const f = savedFilters.find((x) => x.id === Number(fid));
+                                    if (f) {
+                                        setJql(f.jql);
+                                        router.get('/issues', { filter: f.id, view: viewMode });
+                                    }
+                                }}
+                                className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)]"
+                            >
+                                <option value="">{t('m3.filters.title')}...</option>
+                                {savedFilters.map((f) => (
+                                    <option key={f.id} value={f.id}>
+                                        {f.name}
+                                    </option>
+                                ))}
+                            </select>
+                        )}
+
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setSaveOpen(true)}
+                            className="h-8 gap-1.5 text-xs"
+                        >
+                            <BookmarkPlus className="h-3.5 w-3.5" />
+                            {t('m3.navigator.saveFilter')}
+                        </Button>
+
+                        <a
+                            href={exportHref('csv')}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        >
+                            <Download className="h-3.5 w-3.5" />
+                            {t('m3.navigator.exportCsv')}
+                        </a>
+                        <a
+                            href={exportHref('json')}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        >
+                            <Download className="h-3.5 w-3.5" />
+                            {t('m3.navigator.exportJson')}
+                        </a>
+
+                        {/* Columns picker */}
+                        <div className="relative">
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setShowColumnsMenu((v) => !v)}
+                                className="h-8 gap-1.5 text-xs"
+                            >
+                                <Columns className="h-3.5 w-3.5" />
+                                {t('m3.navigator.columns')}
+                            </Button>
+                            {showColumnsMenu && (
+                                <div className="absolute right-0 top-full z-40 mt-1 w-52 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 shadow-lg">
+                                    {table
+                                        .getAllLeafColumns()
+                                        .filter((c) => c.id !== 'select')
+                                        .map((col) => (
+                                            <label
+                                                key={col.id}
+                                                className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs hover:bg-[var(--bg-hover)]"
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    checked={col.getIsVisible()}
+                                                    onChange={col.getToggleVisibilityHandler()}
+                                                />
+                                                <span className="truncate">
+                                                    {String(col.columnDef.header ?? col.id)}
+                                                </span>
+                                            </label>
+                                        ))}
+                                </div>
+                            )}
+                        </div>
+
+                        {/* View mode switch */}
+                        <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-0.5">
+                            <button
+                                type="button"
+                                onClick={() => setViewMode('list')}
+                                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${
+                                    viewMode === 'list'
+                                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                                        : 'text-[var(--text-muted)]'
+                                }`}
+                            >
+                                <LayoutList className="h-3.5 w-3.5" />
+                                {t('m3.navigator.viewList')}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setViewMode('split')}
+                                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${
+                                    viewMode === 'split'
+                                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                                        : 'text-[var(--text-muted)]'
+                                }`}
+                            >
+                                <PanelRight className="h-3.5 w-3.5" />
+                                {t('m3.navigator.viewSplit')}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                {/* JQL Search Bar */}
+                <JqlSearchBar
+                    value={jql}
+                    onChange={setJql}
+                    onSubmit={(nextJql) => navigateWithJql(nextJql, 1)}
+                    metadata={metadata}
+                    schema={autocompleteSchema}
+                    serverError={jqlError}
+                />
+
+                {/* Status / Bulk Action Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+                    <span>{t('m3.navigator.totalResults').replace('{count}', String(results.total))}</span>
+
+                    {selectedIds.length > 0 && (
+                        <div className="flex items-center gap-2 rounded-lg border border-[var(--accent-fg)]/30 bg-[var(--accent-subtle)] px-3 py-1.5 text-[var(--accent-fg)]">
+                            <span className="font-medium">
+                                {t('m3.navigator.selectedCount').replace('{count}', String(selectedIds.length))}
+                            </span>
+                            <Button
+                                size="sm"
+                                onClick={() => {
+                                    setBulkFeedback(null);
+                                    setBulkOpen(true);
+                                }}
+                                className="h-7 gap-1 text-xs"
+                            >
+                                <SlidersHorizontal className="h-3 w-3" />
+                                {t('m3.bulk.title')}
+                            </Button>
+                        </div>
+                    )}
+                </div>
+
+                {/* Results Table / Split Container */}
+                <div className={viewMode === 'split' ? 'grid grid-cols-1 gap-4 lg:grid-cols-12' : ''}>
+                    <div
+                        className={`overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xs ${
+                            viewMode === 'split' ? 'lg:col-span-7' : ''
+                        }`}
+                    >
+                        <table className="w-full border-collapse text-left text-xs">
+                            <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                                {table.getHeaderGroups().map((hg) => (
+                                    <tr key={hg.id}>
+                                        {hg.headers.map((header) => (
+                                            <th
+                                                key={header.id}
+                                                onClick={header.column.getToggleSortingHandler()}
+                                                className="cursor-pointer whitespace-nowrap px-3 py-2.5 font-medium select-none"
+                                            >
+                                                {header.isPlaceholder
+                                                    ? null
+                                                    : flexRender(header.column.columnDef.header, header.getContext())}
+                                            </th>
+                                        ))}
+                                    </tr>
+                                ))}
+                            </thead>
+                            <tbody className="divide-y divide-[var(--border-subtle)]">
+                                {table.getRowModel().rows.length === 0 ? (
+                                    <tr>
+                                        <td
+                                            colSpan={table.getVisibleLeafColumns().length}
+                                            className="px-4 py-12 text-center text-sm text-[var(--text-muted)]"
+                                        >
+                                            {t('m3.navigator.noResults')}
+                                        </td>
+                                    </tr>
+                                ) : (
+                                    table.getRowModel().rows.map((row) => {
+                                        const isActiveSplit =
+                                            viewMode === 'split' && activeSplitIssue?.id === row.original.id;
+                                        return (
+                                            <tr
+                                                key={row.id}
+                                                className={`transition-colors hover:bg-[var(--bg-hover)] ${
+                                                    isActiveSplit ? 'bg-[var(--accent-subtle)]/50' : ''
+                                                }`}
+                                            >
+                                                {row.getVisibleCells().map((cell) => (
+                                                    <td key={cell.id} className="whitespace-nowrap px-3 py-2.5">
+                                                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                                                    </td>
+                                                ))}
+                                            </tr>
+                                        );
+                                    })
+                                )}
+                            </tbody>
+                        </table>
+
+                        {/* Pagination */}
+                        {results.last_page > 1 && (
+                            <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-3 py-2.5 text-xs">
+                                <span className="text-[var(--text-muted)]">
+                                    Page {results.current_page} / {results.last_page}
+                                </span>
+                                <div className="flex items-center gap-1">
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={results.current_page <= 1}
+                                        onClick={() => navigateWithJql(jql, results.current_page - 1)}
+                                        className="h-7 text-xs"
+                                    >
+                                        Prev
+                                    </Button>
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={results.current_page >= results.last_page}
+                                        onClick={() => navigateWithJql(jql, results.current_page + 1)}
+                                        className="h-7 text-xs"
+                                    >
+                                        Next
+                                    </Button>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {viewMode === 'split' && (
+                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-xs lg:col-span-5">
+                            {activeSplitIssue ? (
+                                <div className="space-y-4">
+                                    <div className="flex items-start justify-between gap-2">
+                                        <div>
+                                            <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                                                <span className="font-mono font-semibold text-[var(--accent-fg)]">
+                                                    {activeSplitIssue.key}
+                                                </span>
+                                                <span>·</span>
+                                                <span>{activeSplitIssue.project_name}</span>
+                                                {activeSplitIssue.security_level_name && (
+                                                    <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                                                        <Lock className="h-3 w-3" />
+                                                        {activeSplitIssue.security_level_name}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <h2 className="mt-1 text-base font-semibold text-[var(--text-primary)]">
+                                                {activeSplitIssue.summary}
+                                            </h2>
+                                        </div>
+                                        <Link
+                                            href={`/browse/${activeSplitIssue.key}`}
+                                            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                                        >
+                                            <ExternalLink className="h-3.5 w-3.5" />
+                                            {t('m3.navigator.openFullIssue')}
+                                        </Link>
+                                    </div>
+
+                                    {activeSplitIssue.description_text && (
+                                        <p className="whitespace-pre-wrap rounded-lg bg-[var(--bg-subtle)] p-3 text-xs text-[var(--text-secondary)]">
+                                            {activeSplitIssue.description_text}
+                                        </p>
+                                    )}
+
+                                    <div className="grid grid-cols-2 gap-3 text-xs">
+                                        <div>
+                                            <div className="text-[var(--text-muted)]">Status</div>
+                                            <div className="mt-0.5 font-medium">{activeSplitIssue.status?.name}</div>
+                                        </div>
+                                        <div>
+                                            <div className="text-[var(--text-muted)]">Priority</div>
+                                            <div className="mt-0.5 font-medium">{activeSplitIssue.priority?.name}</div>
+                                        </div>
+                                        <div>
+                                            <div className="text-[var(--text-muted)]">Assignee</div>
+                                            <div className="mt-0.5 font-medium">
+                                                {activeSplitIssue.assignee?.name ?? t('m3.bulk.unassigned')}
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <div className="text-[var(--text-muted)]">Reporter</div>
+                                            <div className="mt-0.5 font-medium">{activeSplitIssue.reporter?.name}</div>
+                                        </div>
+                                        <div>
+                                            <div className="text-[var(--text-muted)]">Story Points</div>
+                                            <div className="mt-0.5 font-medium">
+                                                {activeSplitIssue.story_points ?? '—'}
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <div className="text-[var(--text-muted)]">Sprint</div>
+                                            <div className="mt-0.5 font-medium">
+                                                {activeSplitIssue.sprint?.name ?? '—'}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {metadata.customFields.length > 0 && (
+                                        <div className="border-t border-[var(--border-subtle)] pt-3">
+                                            <h3 className="mb-2 text-xs font-semibold text-[var(--text-muted)]">
+                                                {t('nav.customFields')}
+                                            </h3>
+                                            <div className="grid grid-cols-2 gap-2 text-xs">
+                                                {metadata.customFields.map((cf) => {
+                                                    const val = activeSplitIssue.custom_fields?.[`cf_${cf.id}`];
+                                                    if (val === undefined || val === null) return null;
+                                                    return (
+                                                        <div key={cf.id}>
+                                                            <div className="text-[var(--text-muted)]">{cf.name}</div>
+                                                            <div className="mt-0.5 font-medium">
+                                                                {formatCustomFieldDisplay(cf, val, metadata.users)}
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            ) : (
+                                <p className="py-12 text-center text-xs text-[var(--text-muted)]">
+                                    {t('m3.navigator.selectIssuePrompt')}
+                                </p>
+                            )}
+                        </div>
+                    )}
+                </div>
+            </div>
+
+            {/* Save Filter Dialog */}
+            <Dialog open={saveOpen} onOpenChange={setSaveOpen}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>{t('m3.navigator.saveFilter')}</DialogTitle>
+                    </DialogHeader>
+                    <div className="space-y-3 text-xs">
+                        <div>
+                            <label className="mb-1 block font-medium">{t('m3.filters.name')}</label>
+                            <Input value={filterName} onChange={(e) => setFilterName(e.target.value)} />
+                        </div>
+                        <div>
+                            <label className="mb-1 block font-medium">{t('m3.filters.description')}</label>
+                            <Input value={filterDesc} onChange={(e) => setFilterDesc(e.target.value)} />
+                        </div>
+                        <div>
+                            <label className="mb-1 block font-medium">{t('m3.filters.jql')}</label>
+                            <Input value={jql} onChange={(e) => setJql(e.target.value)} className="font-mono" />
+                        </div>
+                        <div>
+                            <label className="mb-1 block font-medium">{t('m3.filters.sharing')}</label>
+                            <select
+                                value={filterScope}
+                                onChange={(e) => setFilterScope(e.target.value as 'private' | 'organization')}
+                                className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs"
+                            >
+                                <option value="private">{t('m3.filters.sharePrivate')}</option>
+                                <option value="organization">{t('m3.filters.shareOrg')}</option>
+                            </select>
+                        </div>
+                        <div className="flex justify-end gap-2 pt-2">
+                            <Button variant="outline" size="sm" onClick={() => setSaveOpen(false)}>
+                                Cancel
+                            </Button>
+                            <Button size="sm" onClick={handleSaveFilter}>
+                                {t('m3.navigator.saveFilter')}
+                            </Button>
+                        </div>
+                    </div>
+                </DialogContent>
+            </Dialog>
+
+            {/* Bulk Operations Wizard Modal */}
+            <Dialog open={bulkOpen} onOpenChange={setBulkOpen}>
+                <DialogContent className="max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2">
+                            <Sparkles className="h-4 w-4 text-[var(--accent-fg)]" />
+                            {t('m3.bulk.title')}
+                        </DialogTitle>
+                    </DialogHeader>
+
+                    <div className="space-y-3 text-xs">
+                        <p className="text-[var(--text-muted)]">
+                            {t('m3.bulk.subtitle').replace('{count}', String(selectedIds.length))}
+                        </p>
+
+                        <div>
+                            <label className="mb-1 block font-medium">{t('m3.bulk.operation')}</label>
+                            <select
+                                value={bulkOp}
+                                onChange={(e) => setBulkOp(e.target.value as BulkOp)}
+                                className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs"
+                            >
+                                <option value="edit">{t('m3.bulk.opEdit')}</option>
+                                <option value="transition">{t('m3.bulk.opTransition')}</option>
+                                <option value="move">{t('m3.bulk.opMove')}</option>
+                                <option value="watch">{t('m3.bulk.opWatch')}</option>
+                                <option value="unwatch">{t('m3.bulk.opUnwatch')}</option>
+                                <option value="delete">{t('m3.bulk.opDelete')}</option>
+                            </select>
+                        </div>
+
+                        {bulkOp === 'edit' && (
+                            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                                <div>
+                                    <label className="mb-1 block font-medium">{t('m3.bulk.setPriority')}</label>
+                                    <select
+                                        value={bulkPriorityId}
+                                        onChange={(e) => setBulkPriorityId(e.target.value)}
+                                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                    >
+                                        <option value="">{t('m3.bulk.leaveUnchanged')}</option>
+                                        {metadata.priorities.map((p) => (
+                                            <option key={p.id} value={p.id}>
+                                                {p.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+
+                                <div>
+                                    <label className="mb-1 block font-medium">{t('m3.bulk.setAssignee')}</label>
+                                    <select
+                                        value={bulkAssigneeId}
+                                        onChange={(e) => setBulkAssigneeId(e.target.value)}
+                                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                    >
+                                        <option value="">{t('m3.bulk.leaveUnchanged')}</option>
+                                        <option value="__unassigned__">{t('m3.bulk.unassigned')}</option>
+                                        {metadata.users.map((u) => (
+                                            <option key={u.id} value={u.id}>
+                                                {u.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+
+                                <div>
+                                    <label className="mb-1 block font-medium">{t('m3.bulk.setStoryPoints')}</label>
+                                    <Input
+                                        type="number"
+                                        step="any"
+                                        value={bulkStoryPoints}
+                                        onChange={(e) => setBulkStoryPoints(e.target.value)}
+                                        placeholder={t('m3.bulk.leaveUnchanged')}
+                                        className="h-8 text-xs"
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="mb-1 block font-medium">{t('m3.bulk.setSecurityLevel')}</label>
+                                    <select
+                                        value={bulkSecurityId}
+                                        onChange={(e) => setBulkSecurityId(e.target.value)}
+                                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                    >
+                                        <option value="">{t('m3.bulk.leaveUnchanged')}</option>
+                                        <option value="__clear__">{t('m3.bulk.clearSecurityLevel')}</option>
+                                        {metadata.securityLevels.map((lv) => (
+                                            <option key={lv.id} value={lv.id}>
+                                                {lv.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+
+                                <div className="sm:col-span-2">
+                                    <label className="mb-1 block font-medium">{t('m3.bulk.setLabels')}</label>
+                                    <Input
+                                        value={bulkLabels}
+                                        onChange={(e) => setBulkLabels(e.target.value)}
+                                        placeholder="backend, urgent"
+                                        className="h-8 text-xs"
+                                    />
+                                </div>
+                            </div>
+                        )}
+
+                        {bulkOp === 'transition' && (
+                            <div className="space-y-2.5">
+                                <div>
+                                    <label className="mb-1 block font-medium">{t('m3.bulk.targetStatus')}</label>
+                                    <select
+                                        value={bulkToStatusId}
+                                        onChange={(e) => setBulkToStatusId(e.target.value)}
+                                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                    >
+                                        <option value="">—</option>
+                                        {metadata.statuses.map((s) => (
+                                            <option key={s.id} value={s.id}>
+                                                {s.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="mb-1 block font-medium">{t('m3.bulk.setResolution')}</label>
+                                    <select
+                                        value={bulkResolutionId}
+                                        onChange={(e) => setBulkResolutionId(e.target.value)}
+                                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                    >
+                                        <option value="">—</option>
+                                        {metadata.resolutions.map((r) => (
+                                            <option key={r.id} value={r.id}>
+                                                {r.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            </div>
+                        )}
+
+                        {bulkOp === 'move' && (
+                            <div className="space-y-2.5">
+                                <div>
+                                    <label className="mb-1 block font-medium">{t('m3.bulk.targetProject')}</label>
+                                    <select
+                                        value={bulkTargetProjectId}
+                                        onChange={(e) => setBulkTargetProjectId(e.target.value)}
+                                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                    >
+                                        <option value="">—</option>
+                                        {metadata.projects.map((p) => (
+                                            <option key={p.id} value={p.id}>
+                                                {p.key} — {p.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="mb-1 block font-medium">{t('m3.bulk.targetIssueType')}</label>
+                                    <select
+                                        value={bulkTargetTypeId}
+                                        onChange={(e) => setBulkTargetTypeId(e.target.value)}
+                                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                    >
+                                        <option value="">{t('m3.bulk.leaveUnchanged')}</option>
+                                        {metadata.issueTypes.map((it) => (
+                                            <option key={it.id} value={it.id}>
+                                                {it.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                                {distinctSelectedStatuses.length > 0 && (
+                                    <div className="space-y-1.5 rounded-lg bg-[var(--bg-subtle)] p-2.5">
+                                        <div className="font-medium">{t('m3.bulk.statusMapping')}</div>
+                                        {distinctSelectedStatuses.map((src) => (
+                                            <div key={src.id} className="flex items-center justify-between gap-2">
+                                                <span className="truncate">{src.name} →</span>
+                                                <select
+                                                    value={bulkStatusMap[src.id] ?? ''}
+                                                    onChange={(e) =>
+                                                        setBulkStatusMap((prev) => ({
+                                                            ...prev,
+                                                            [src.id]: e.target.value,
+                                                        }))
+                                                    }
+                                                    className="h-7 w-44 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 text-xs"
+                                                >
+                                                    <option value="">{t('m3.bulk.leaveUnchanged')}</option>
+                                                    {metadata.statuses.map((st) => (
+                                                        <option key={st.id} value={st.id}>
+                                                            {st.name}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {bulkOp === 'delete' && (
+                            <p className="rounded-lg bg-rose-500/10 p-2.5 text-rose-600 dark:text-rose-400">
+                                {t('m3.bulk.deleteConfirm')}
+                            </p>
+                        )}
+
+                        {bulkFeedback && (
+                            <p className="rounded-lg bg-[var(--bg-subtle)] p-2.5 font-medium text-[var(--text-primary)]">
+                                {bulkFeedback}
+                            </p>
+                        )}
+
+                        <div className="flex justify-end gap-2 pt-2">
+                            <Button variant="outline" size="sm" onClick={() => setBulkOpen(false)}>
+                                Close
+                            </Button>
+                            <Button
+                                size="sm"
+                                variant={bulkOp === 'delete' ? 'destructive' : 'default'}
+                                disabled={bulkBusy || (bulkOp === 'move' && !bulkTargetProjectId)}
+                                onClick={handleExecuteBulk}
+                            >
+                                {bulkBusy ? t('m3.bulk.running') : t('m3.bulk.runAction')}
+                            </Button>
+                        </div>
+                    </div>
+                </DialogContent>
+            </Dialog>
+        </AppShell>
+    );
+}

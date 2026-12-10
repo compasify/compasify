@@ -1,3 +1,4 @@
+pub mod ensure_active_user;
 mod handle_inertia_requests;
 
 use laravel::http::{Next, middleware};
