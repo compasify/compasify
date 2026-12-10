@@ -26,7 +26,8 @@ function resolveKey(obj: Record<string, unknown>, path: string): string {
 }
 
 export function useTranslation() {
-    const { locale } = usePage<SharedPageProps>().props;
+    const page = usePage<SharedPageProps>();
+    const locale: Locale = page.props?.locale === 'vi' ? 'vi' : 'en';
     const dict = dictionaries[locale] ?? en;
 
     const t = useCallback(

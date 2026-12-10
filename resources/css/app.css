@@ -21,15 +21,22 @@
     --bg-elevated: #ffffff;
     --bg-subtle: #f1f2f4;
     --bg-hover: #e9ebee;
+    --bg-overlay: rgba(9, 30, 66, 0.54);
     --text-primary: #172b4d;
     --text-secondary: #44546f;
     --text-muted: #626f86;
     --border-default: #dfe1e6;
     --border-subtle: #ebecf0;
+    --border-strong: #b3b9c4;
+    --focus-ring: #388bff;
     --accent-primary: #0c66e4;
     --accent-primary-hover: #0055cc;
     --accent-subtle: #e9f2ff;
     --accent-fg: #0c66e4;
+
+    --shadow-sm: 0 1px 2px rgba(9, 30, 66, 0.08);
+    --shadow-md: 0 4px 12px rgba(9, 30, 66, 0.12), 0 0 1px rgba(9, 30, 66, 0.18);
+    --shadow-lg: 0 12px 28px rgba(9, 30, 66, 0.18), 0 0 1px rgba(9, 30, 66, 0.2);
 
     --status-todo-bg: #dfe1e6;
     --status-todo-fg: #44546f;
@@ -38,10 +45,18 @@
     --status-done-bg: #dcfff1;
     --status-done-fg: #1f845a;
 
+    --success-bg: #dcfff1;
+    --success-fg: #1f845a;
+    --info-bg: #e9f2ff;
+    --info-fg: #0c66e4;
     --danger-bg: #ffeceb;
     --danger-fg: #ae2e24;
     --warning-bg: #fff7d6;
     --warning-fg: #a54800;
+
+    --density-row-py: 0.625rem;
+    --density-card-p: 0.75rem;
+    --density-gap: 0.75rem;
 }
 
 .dark {
@@ -50,15 +65,22 @@
     --bg-elevated: #282e33;
     --bg-subtle: #2c333a;
     --bg-hover: #38414a;
+    --bg-overlay: rgba(16, 18, 20, 0.72);
     --text-primary: #dee4ea;
     --text-secondary: #b6c2cf;
     --text-muted: #8c9bab;
     --border-default: #38414a;
     --border-subtle: #2c333a;
+    --border-strong: #596773;
+    --focus-ring: #579dff;
     --accent-primary: #579dff;
     --accent-primary-hover: #85b8ff;
     --accent-subtle: #1c2b41;
     --accent-fg: #579dff;
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
+    --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.44), 0 0 1px rgba(255, 255, 255, 0.08);
+    --shadow-lg: 0 16px 36px rgba(0, 0, 0, 0.56), 0 0 1px rgba(255, 255, 255, 0.1);
 
     --status-todo-bg: #2c333a;
     --status-todo-fg: #b6c2cf;
@@ -67,10 +89,20 @@
     --status-done-bg: #1c3329;
     --status-done-fg: #4bce97;
 
+    --success-bg: #1c3329;
+    --success-fg: #4bce97;
+    --info-bg: #1c2b41;
+    --info-fg: #579dff;
     --danger-bg: #42221f;
     --danger-fg: #f87168;
     --warning-bg: #332e1b;
     --warning-fg: #f5cd47;
+}
+
+html.density-compact {
+    --density-row-py: 0.325rem;
+    --density-card-p: 0.5rem;
+    --density-gap: 0.45rem;
 }
 
 body {

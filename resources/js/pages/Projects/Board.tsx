@@ -1,11 +1,11 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Columns3, Plus, Search, Settings, SlidersHorizontal } from 'lucide-react';
+import { Plus, Search, Settings, SlidersHorizontal } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { IssueSlideOver } from '@/components/boards/IssueSlideOver';
 import { KanbanBoard } from '@/components/boards/KanbanBoard';
+import { EmptyState } from '@/components/empty/EmptyState';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -246,18 +246,32 @@ export default function ProjectBoard({
                 )}
 
                 {board.board_type === 'scrum' && !activeSprint ? (
-                    <Card>
-                        <CardContent className="flex flex-col items-center justify-center py-14 text-center gap-3">
-                            <Columns3 className="h-10 w-10 text-[var(--text-muted)]" />
-                            <h2 className="text-base font-semibold">{t('m2.board.noActiveSprintTitle')}</h2>
-                            <p className="max-w-md text-sm text-[var(--text-muted)]">
-                                {t('m2.board.noActiveSprintDesc')}
-                            </p>
-                            <Link href={`/projects/${project.id}/backlog`}>
-                                <Button size="sm">{t('m2.board.goToBacklog')}</Button>
-                            </Link>
-                        </CardContent>
-                    </Card>
+                    <EmptyState
+                        variant="board"
+                        title={t('m2.board.noActiveSprintTitle')}
+                        description={t('m2.board.noActiveSprintDesc')}
+                        actionLabel={t('m2.board.goToBacklog')}
+                        actionHref={`/projects/${project.id}/backlog`}
+                    />
+                ) : issues.length === 0 && activeQuickFilterIds.length === 0 && !searchQuery ? (
+                    <div className="space-y-4">
+                        <KanbanBoard
+                            projectId={project.id}
+                            board={board}
+                            columns={columns}
+                            initialIssues={issues}
+                            querySwimlanes={querySwimlanes}
+                            metadata={metadata}
+                            permissions={permissions}
+                            onSelectIssue={(iss) => setSelectedIssueId(iss.id)}
+                            onError={(msg) => setErrorBanner(msg)}
+                        />
+                        <EmptyState
+                            variant="board"
+                            actionLabel={permissions.canCreate ? t('empty.board.cta') : undefined}
+                            onAction={permissions.canCreate ? () => setQuickCreateOpen(true) : undefined}
+                        />
+                    </div>
                 ) : (
                     <KanbanBoard
                         projectId={project.id}

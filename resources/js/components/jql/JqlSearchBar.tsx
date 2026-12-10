@@ -2,6 +2,7 @@ import { AlertCircle, CheckCircle2, Code2, ListFilter, Search, X } from 'lucide-
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import type { AutocompleteSchemaDto, JqlSuggestion, NavigatorMetadataDto } from '@/types/m3';
 
@@ -287,97 +288,117 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                             className="h-8 w-48 text-xs"
                         />
 
-                        <select
-                            value={basicProject}
-                            onChange={(e) => {
-                                const v = e.target.value;
+                        <Select
+                            value={basicProject || '__all__'}
+                            onValueChange={(raw) => {
+                                const v = raw === '__all__' ? '' : raw;
                                 setBasicProject(v);
                                 const j = buildBasicJql({ project: v });
                                 onSubmit(j);
                             }}
-                            className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)]"
                         >
-                            <option value="">{t('m3.navigator.allProjects')}</option>
-                            {metadata.projects.map((p) => (
-                                <option key={p.id} value={p.key}>
-                                    {p.key} — {p.name}
-                                </option>
-                            ))}
-                        </select>
+                            <SelectTrigger className="h-8 w-auto min-w-[140px] text-xs">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="__all__">{t('m3.navigator.allProjects')}</SelectItem>
+                                {metadata.projects.map((p) => (
+                                    <SelectItem key={p.id} value={p.key}>
+                                        {p.key} — {p.name}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
 
-                        <select
-                            value={basicType}
-                            onChange={(e) => {
-                                const v = e.target.value;
+                        <Select
+                            value={basicType || '__all__'}
+                            onValueChange={(raw) => {
+                                const v = raw === '__all__' ? '' : raw;
                                 setBasicType(v);
                                 const j = buildBasicJql({ type: v });
                                 onSubmit(j);
                             }}
-                            className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)]"
                         >
-                            <option value="">{t('m3.navigator.allTypes')}</option>
-                            {metadata.issueTypes.map((it) => (
-                                <option key={it.id} value={it.name}>
-                                    {it.name}
-                                </option>
-                            ))}
-                        </select>
+                            <SelectTrigger className="h-8 w-auto min-w-[120px] text-xs">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="__all__">{t('m3.navigator.allTypes')}</SelectItem>
+                                {metadata.issueTypes.map((it) => (
+                                    <SelectItem key={it.id} value={it.name}>
+                                        {it.name}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
 
-                        <select
-                            value={basicStatus}
-                            onChange={(e) => {
-                                const v = e.target.value;
+                        <Select
+                            value={basicStatus || '__all__'}
+                            onValueChange={(raw) => {
+                                const v = raw === '__all__' ? '' : raw;
                                 setBasicStatus(v);
                                 const j = buildBasicJql({ status: v });
                                 onSubmit(j);
                             }}
-                            className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)]"
                         >
-                            <option value="">{t('m3.navigator.allStatuses')}</option>
-                            {metadata.statuses.map((st) => (
-                                <option key={st.id} value={st.name}>
-                                    {st.name}
-                                </option>
-                            ))}
-                        </select>
+                            <SelectTrigger className="h-8 w-auto min-w-[120px] text-xs">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="__all__">{t('m3.navigator.allStatuses')}</SelectItem>
+                                {metadata.statuses.map((st) => (
+                                    <SelectItem key={st.id} value={st.name}>
+                                        {st.name}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
 
-                        <select
-                            value={basicPriority}
-                            onChange={(e) => {
-                                const v = e.target.value;
+                        <Select
+                            value={basicPriority || '__all__'}
+                            onValueChange={(raw) => {
+                                const v = raw === '__all__' ? '' : raw;
                                 setBasicPriority(v);
                                 const j = buildBasicJql({ priority: v });
                                 onSubmit(j);
                             }}
-                            className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)]"
                         >
-                            <option value="">{t('m3.navigator.allPriorities')}</option>
-                            {metadata.priorities.map((pr) => (
-                                <option key={pr.id} value={pr.name}>
-                                    {pr.name}
-                                </option>
-                            ))}
-                        </select>
+                            <SelectTrigger className="h-8 w-auto min-w-[120px] text-xs">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="__all__">{t('m3.navigator.allPriorities')}</SelectItem>
+                                {metadata.priorities.map((pr) => (
+                                    <SelectItem key={pr.id} value={pr.name}>
+                                        {pr.name}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
 
-                        <select
-                            value={basicAssignee}
-                            onChange={(e) => {
-                                const v = e.target.value;
+                        <Select
+                            value={basicAssignee || '__all__'}
+                            onValueChange={(raw) => {
+                                const v = raw === '__all__' ? '' : raw;
                                 setBasicAssignee(v);
                                 const j = buildBasicJql({ assignee: v });
                                 onSubmit(j);
                             }}
-                            className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)]"
                         >
-                            <option value="">{t('m3.navigator.allAssignees')}</option>
-                            <option value="__me__">currentUser()</option>
-                            <option value="__unassigned__">{t('m3.bulk.unassigned')}</option>
-                            {metadata.users.map((u) => (
-                                <option key={u.id} value={u.email}>
-                                    {u.name}
-                                </option>
-                            ))}
-                        </select>
+                            <SelectTrigger className="h-8 w-auto min-w-[140px] text-xs">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="__all__">{t('m3.navigator.allAssignees')}</SelectItem>
+                                <SelectItem value="__me__">currentUser()</SelectItem>
+                                <SelectItem value="__unassigned__">{t('m3.bulk.unassigned')}</SelectItem>
+                                {metadata.users.map((u) => (
+                                    <SelectItem key={u.id} value={u.email}>
+                                        {u.name}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
                     </div>
                 ) : (
                     <div className="relative flex-1">

@@ -1,11 +1,17 @@
+use std::collections::HashSet;
+
 use laravel::auth::social::Provider;
 use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::actions::organizations::bootstrap::find_user_active_organization;
 use crate::config::services::OAuthConfig;
-use crate::models::{Notification, OrgRole, OrganizationMember, ProjectTemplate, User};
+use crate::models::{
+    Board, BoardColumn, Issue, Notification, OrgRole, Organization, OrganizationInvitation, OrganizationMember,
+    Project, ProjectTemplate, User, WorkflowScheme,
+};
 use crate::services::oauth::{self, OAuthMode};
 use crate::services::permissions::PermissionService;
 
@@ -17,6 +23,7 @@ struct OrgSummaryProp {
     name: String,
     slug: String,
     role: OrgRole,
+    icon_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -26,6 +33,24 @@ struct NavProjectProp {
     name: String,
     template: ProjectTemplate,
     avatar_color: String,
+    blueprint_key: Option<String>,
+    enabled_views: Value,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OnboardingProp {
+    dismissed: bool,
+    completed_count: usize,
+    total_count: usize,
+    items: Vec<OnboardingItemProp>,
+}
+
+#[derive(Serialize)]
+struct OnboardingItemProp {
+    key: &'static str,
+    completed: bool,
+    href: String,
 }
 
 impl inertia::Middleware for HandleInertiaRequests {
@@ -37,10 +62,14 @@ impl inertia::Middleware for HandleInertiaRequests {
             .ok()
             .and_then(|session| session.get::<String>("status"));
 
+        let has_users = User::query().exists().await?;
+        let needs_setup = !has_users;
+
         let user: Option<User> = request.user().await?;
 
         let cookie_locale = request.cookie("locale");
         let cookie_theme = request.cookie("theme");
+        let cookie_density = request.cookie("density");
 
         let locale = user
             .as_ref()
@@ -58,6 +87,14 @@ impl inertia::Middleware for HandleInertiaRequests {
             .unwrap_or("system")
             .to_owned();
 
+        let ui_density = user
+            .as_ref()
+            .map(|u| u.ui_density.as_str())
+            .or(cookie_density.as_deref())
+            .filter(|d| *d == "comfortable" || *d == "compact")
+            .unwrap_or("comfortable")
+            .to_owned();
+
         let stub_mode = oauth::resolve_mode(&Provider::GOOGLE, oauth_cfg) == OAuthMode::Stub
             || oauth::resolve_mode(&Provider::GITHUB, oauth_cfg) == OAuthMode::Stub
             || oauth::resolve_mode(&Provider::MICROSOFT, oauth_cfg) == OAuthMode::Stub;
@@ -69,7 +106,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             "stubMode": stub_mode,
         });
 
-        let (auth_prop, nav_projects) = if let Some(ref u) = user {
+        let (auth_prop, nav_projects, can_access_admin, onboarding) = if let Some(ref u) = user {
             let active_org = find_user_active_organization(u).await?;
             let memberships = OrganizationMember::query()
                 .filter(OrganizationMember::user_id.eq(u.id))
@@ -84,6 +121,11 @@ impl inertia::Middleware for HandleInertiaRequests {
                     name: m.organization.name.clone(),
                     slug: m.organization.slug.clone(),
                     role: m.role,
+                    icon_url: m
+                        .organization
+                        .icon_path
+                        .as_ref()
+                        .map(|_| format!("/organizations/{}/logo", m.organization.id)),
                 })
                 .collect();
 
@@ -93,14 +135,24 @@ impl inertia::Middleware for HandleInertiaRequests {
                     name: o.name.clone(),
                     slug: o.slug.clone(),
                     role: o.role,
+                    icon_url: o.icon_url.clone(),
                 })
             });
+
+            let can_access_admin = active_org_prop.as_ref().is_some_and(|o| o.role.is_admin());
 
             let projects = if let Some(ref ao) = active_org {
                 PermissionService::browsable_projects(u, ao.id).await?
             } else {
                 Vec::new()
             };
+
+            let onboarding = if let Some(ref ao) = active_org {
+                Some(build_onboarding_prop(u, ao, &projects).await?)
+            } else {
+                None
+            };
+
             let nav_projects: Vec<NavProjectProp> = projects
                 .into_iter()
                 .map(|p| NavProjectProp {
@@ -109,6 +161,8 @@ impl inertia::Middleware for HandleInertiaRequests {
                     name: p.name,
                     template: p.template,
                     avatar_color: p.avatar_color,
+                    blueprint_key: p.blueprint_key,
+                    enabled_views: p.enabled_views,
                 })
                 .collect();
 
@@ -125,6 +179,8 @@ impl inertia::Middleware for HandleInertiaRequests {
                     "unreadNotificationsCount": unread_notifications_count,
                 }),
                 nav_projects,
+                can_access_admin,
+                onboarding,
             )
         } else {
             (
@@ -135,6 +191,8 @@ impl inertia::Middleware for HandleInertiaRequests {
                     "unreadNotificationsCount": 0,
                 }),
                 Vec::new(),
+                false,
+                None,
             )
         };
 
@@ -142,6 +200,10 @@ impl inertia::Middleware for HandleInertiaRequests {
             "appName" => config.app.name.clone(),
             "locale" => locale,
             "theme" => theme,
+            "uiDensity" => ui_density,
+            "canAccessAdmin" => can_access_admin,
+            "needsSetup" => needs_setup,
+            "onboarding" => onboarding,
             "status" => status,
             "oauthProviders" => oauth_providers,
             "auth" => auth_prop,
@@ -156,4 +218,123 @@ impl inertia::Middleware for HandleInertiaRequests {
     fn configure(&self, config: inertia::Config) -> inertia::Config {
         config.encrypt_history(true)
     }
+}
+
+async fn build_onboarding_prop(
+    user: &User,
+    org: &Organization,
+    projects: &[Project],
+) -> laravel::Result<OnboardingProp> {
+    let dismissed = user
+        .onboarding_state
+        .get("dismissed")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let manual_steps: HashSet<&str> = user
+        .onboarding_state
+        .get("completed_steps")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+
+    let first_project_id = projects.first().map(|p| p.id);
+    let project_ids: Vec<u64> = projects.iter().map(|p| p.id).collect();
+
+    let has_project = !projects.is_empty();
+    let has_issue = if project_ids.is_empty() {
+        false
+    } else {
+        Issue::query()
+            .filter(Issue::project_id.is_in(&project_ids))
+            .exists()
+            .await?
+    };
+
+    let member_count = OrganizationMember::query()
+        .filter(OrganizationMember::organization_id.eq(org.id))
+        .count()
+        .await?;
+    let has_invitation = if member_count > 1 {
+        true
+    } else {
+        OrganizationInvitation::query()
+            .filter(OrganizationInvitation::organization_id.eq(org.id))
+            .exists()
+            .await?
+    };
+
+    let customized_board = if project_ids.is_empty() {
+        false
+    } else {
+        let default_wf_scheme_id = WorkflowScheme::first_where(
+            WorkflowScheme::organization_id.eq(org.id) & WorkflowScheme::is_default.eq(true),
+        )
+        .await?
+        .map(|s| s.id);
+
+        let non_default_wf = projects
+            .iter()
+            .any(|p| p.workflow_scheme_id.is_some() && p.workflow_scheme_id != default_wf_scheme_id);
+
+        if non_default_wf {
+            true
+        } else {
+            let boards = Board::query()
+                .filter(Board::project_id.is_in(&project_ids))
+                .with(Board::columns)
+                .get()
+                .await?;
+            boards.iter().any(|b| {
+                b.columns.len() != 3
+                    || b.columns
+                        .iter()
+                        .any(|c: &BoardColumn| c.min_wip.is_some() || c.max_wip.is_some())
+            })
+        }
+    };
+
+    let board_href = first_project_id
+        .map(|pid| format!("/projects/{pid}/board"))
+        .unwrap_or_else(|| "/projects/create".to_owned());
+    let board_settings_href = first_project_id
+        .map(|pid| format!("/projects/{pid}/board/settings"))
+        .unwrap_or_else(|| "/projects/create".to_owned());
+
+    let items = vec![
+        OnboardingItemProp {
+            key: "create_org",
+            completed: true,
+            href: "/organizations/settings".to_owned(),
+        },
+        OnboardingItemProp {
+            key: "create_project",
+            completed: has_project || manual_steps.contains("create_project"),
+            href: "/projects/create".to_owned(),
+        },
+        OnboardingItemProp {
+            key: "create_issue",
+            completed: has_issue || manual_steps.contains("create_issue"),
+            href: board_href,
+        },
+        OnboardingItemProp {
+            key: "invite_teammate",
+            completed: member_count > 1 || has_invitation || manual_steps.contains("invite_teammate"),
+            href: "/organizations/members".to_owned(),
+        },
+        OnboardingItemProp {
+            key: "customize_board",
+            completed: customized_board || manual_steps.contains("customize_board"),
+            href: board_settings_href,
+        },
+    ];
+
+    let completed_count = items.iter().filter(|item| item.completed).count();
+    let total_count = items.len();
+
+    Ok(OnboardingProp {
+        dismissed,
+        completed_count,
+        total_count,
+        items,
+    })
 }

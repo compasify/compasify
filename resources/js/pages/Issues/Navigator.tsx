@@ -13,11 +13,14 @@ import {
     Sparkles,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { EmptyState } from '@/components/empty/EmptyState';
+import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { formatCustomFieldDisplay } from '@/components/issues/CustomFieldRenderer';
 import { JqlSearchBar } from '@/components/jql/JqlSearchBar';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AppShell } from '@/layouts/AppShell';
 import { buildJsonHeaders } from '@/lib/http';
 import { useTranslation } from '@/i18n';
@@ -154,9 +157,16 @@ export default function IssuesNavigator() {
             },
             {
                 accessorKey: 'key',
-                header: 'Key',
+                header: t('m5Extra.colKey'),
                 cell: ({ row }) => (
                     <div className="flex items-center gap-1.5">
+                        <IssueTypeIcon
+                            slug={row.original.issue_type?.slug}
+                            icon={row.original.issue_type?.icon}
+                            color={row.original.issue_type?.color}
+                            size={14}
+                            title={row.original.issue_type?.name}
+                        />
                         <Link
                             href={`/browse/${row.original.key}`}
                             className="font-mono text-xs font-semibold text-[var(--accent-fg)] hover:underline"
@@ -173,7 +183,7 @@ export default function IssuesNavigator() {
             },
             {
                 accessorKey: 'summary',
-                header: 'Summary',
+                header: t('globalCreate.summaryLabel'),
                 cell: ({ row }) => (
                     <button
                         type="button"
@@ -181,7 +191,7 @@ export default function IssuesNavigator() {
                             if (viewMode === 'split') setSelectedIssueKey(row.original.key);
                             else router.visit(`/browse/${row.original.key}`);
                         }}
-                        className="max-w-md truncate text-left text-xs font-medium text-[var(--text-primary)] hover:underline"
+                        className="max-w-md truncate text-left text-xs font-medium text-[var(--text-primary)] hover:underline cursor-pointer"
                     >
                         {row.original.summary}
                     </button>
@@ -189,34 +199,52 @@ export default function IssuesNavigator() {
             },
             {
                 id: 'issue_type',
-                header: 'Type',
+                header: t('globalCreate.issueTypeLabel'),
                 accessorFn: (row) => row.issue_type?.name ?? '',
                 cell: ({ row }) => (
-                    <span className="text-xs text-[var(--text-secondary)]">{row.original.issue_type?.name}</span>
-                ),
-            },
-            {
-                id: 'status',
-                header: 'Status',
-                accessorFn: (row) => row.status?.name ?? '',
-                cell: ({ row }) => (
-                    <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)]">
-                        {row.original.status?.name}
+                    <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+                        <IssueTypeIcon
+                            slug={row.original.issue_type?.slug}
+                            icon={row.original.issue_type?.icon}
+                            color={row.original.issue_type?.color}
+                            size={13}
+                        />
+                        <span>{row.original.issue_type?.name}</span>
                     </span>
                 ),
             },
             {
+                id: 'status',
+                header: t('issues.status'),
+                accessorFn: (row) => row.status?.name ?? '',
+                cell: ({ row }) =>
+                    row.original.status ? (
+                        <StatusBadge
+                            name={row.original.status.name}
+                            category={row.original.status.category}
+                            className="text-[10px]"
+                        />
+                    ) : null,
+            },
+            {
                 id: 'priority',
-                header: 'Priority',
+                header: t('issues.priority'),
                 accessorFn: (row) => row.priority?.name ?? '',
                 cell: ({ row }) => (
-                    <span className="text-xs text-[var(--text-secondary)]">{row.original.priority?.name}</span>
+                    <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+                        <PriorityIcon
+                            slug={row.original.priority?.slug}
+                            color={row.original.priority?.color}
+                            size={13}
+                        />
+                        <span>{row.original.priority?.name}</span>
+                    </span>
                 ),
             },
             {
                 id: 'assignee',
-                header: 'Assignee',
-                accessorFn: (row) => row.assignee?.name ?? 'Unassigned',
+                header: t('issues.assignee'),
+                accessorFn: (row) => row.assignee?.name ?? t('m3.bulk.unassigned'),
                 cell: ({ row }) => (
                     <span className="text-xs text-[var(--text-secondary)]">
                         {row.original.assignee?.name ?? t('m3.bulk.unassigned')}
@@ -225,7 +253,7 @@ export default function IssuesNavigator() {
             },
             {
                 accessorKey: 'story_points',
-                header: 'Points',
+                header: t('issues.storyPoints'),
                 cell: ({ row }) => (
                     <span className="font-mono text-xs text-[var(--text-muted)]">
                         {row.original.story_points ?? '—'}
@@ -234,7 +262,7 @@ export default function IssuesNavigator() {
             },
             {
                 accessorKey: 'updated_at',
-                header: 'Updated',
+                header: t('issues.updated'),
                 cell: ({ row }) => (
                     <span className="text-xs text-[var(--text-muted)]">
                         {String(row.original.updated_at).slice(0, 10)}
@@ -250,7 +278,10 @@ export default function IssuesNavigator() {
                 accessorFn: (row) => row.custom_fields?.[`cf_${cf.id}`] ?? null,
                 cell: ({ row }) => (
                     <span className="text-xs text-[var(--text-secondary)]">
-                        {formatCustomFieldDisplay(cf, row.original.custom_fields?.[`cf_${cf.id}`], metadata.users)}
+                        {formatCustomFieldDisplay(cf, row.original.custom_fields?.[`cf_${cf.id}`], metadata.users, {
+                            yes: t('m5Extra.yes'),
+                            no: t('m5Extra.no'),
+                        })}
                     </span>
                 ),
             });
@@ -385,26 +416,29 @@ export default function IssuesNavigator() {
                     <div className="flex flex-wrap items-center gap-2">
                         {/* Saved Filters quick picker */}
                         {savedFilters.length > 0 && (
-                            <select
-                                value={activeFilter?.id ?? ''}
-                                onChange={(e) => {
-                                    const fid = e.target.value;
-                                    if (!fid) return;
+                            <Select
+                                value={activeFilter?.id ? String(activeFilter.id) : '__none__'}
+                                onValueChange={(fid) => {
+                                    if (fid === '__none__') return;
                                     const f = savedFilters.find((x) => x.id === Number(fid));
                                     if (f) {
                                         setJql(f.jql);
                                         router.get('/issues', { filter: f.id, view: viewMode });
                                     }
                                 }}
-                                className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-primary)]"
                             >
-                                <option value="">{t('m3.filters.title')}...</option>
-                                {savedFilters.map((f) => (
-                                    <option key={f.id} value={f.id}>
-                                        {f.name}
-                                    </option>
-                                ))}
-                            </select>
+                                <SelectTrigger className="h-8 w-auto min-w-[160px] text-xs">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="__none__">{t('m3.filters.title')}...</SelectItem>
+                                    {savedFilters.map((f) => (
+                                        <SelectItem key={f.id} value={String(f.id)}>
+                                            {f.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
                         )}
 
                         <Button
@@ -534,12 +568,12 @@ export default function IssuesNavigator() {
                 {/* Results Table / Split Container */}
                 <div className={viewMode === 'split' ? 'grid grid-cols-1 gap-4 lg:grid-cols-12' : ''}>
                     <div
-                        className={`overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xs ${
+                        className={`max-h-[70vh] overflow-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xs ${
                             viewMode === 'split' ? 'lg:col-span-7' : ''
                         }`}
                     >
                         <table className="w-full border-collapse text-left text-xs">
-                            <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                            <thead className="sticky top-0 z-10 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-muted)]">
                                 {table.getHeaderGroups().map((hg) => (
                                     <tr key={hg.id}>
                                         {hg.headers.map((header) => (
@@ -559,11 +593,20 @@ export default function IssuesNavigator() {
                             <tbody className="divide-y divide-[var(--border-subtle)]">
                                 {table.getRowModel().rows.length === 0 ? (
                                     <tr>
-                                        <td
-                                            colSpan={table.getVisibleLeafColumns().length}
-                                            className="px-4 py-12 text-center text-sm text-[var(--text-muted)]"
-                                        >
-                                            {t('m3.navigator.noResults')}
+                                        <td colSpan={table.getVisibleLeafColumns().length} className="p-4">
+                                            <EmptyState
+                                                variant="issues"
+                                                actionLabel={jql ? t('empty.issues.cta') : undefined}
+                                                onAction={
+                                                    jql
+                                                        ? () => {
+                                                              setJql('');
+                                                              navigateWithJql('', 1);
+                                                          }
+                                                        : undefined
+                                                }
+                                                className="border-0 py-8"
+                                            />
                                         </td>
                                     </tr>
                                 ) : (
@@ -578,7 +621,11 @@ export default function IssuesNavigator() {
                                                 }`}
                                             >
                                                 {row.getVisibleCells().map((cell) => (
-                                                    <td key={cell.id} className="whitespace-nowrap px-3 py-2.5">
+                                                    <td
+                                                        key={cell.id}
+                                                        className="whitespace-nowrap px-3"
+                                                        style={{ paddingBlock: 'var(--density-row-py)' }}
+                                                    >
                                                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                                                     </td>
                                                 ))}
@@ -593,7 +640,11 @@ export default function IssuesNavigator() {
                         {results.last_page > 1 && (
                             <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-3 py-2.5 text-xs">
                                 <span className="text-[var(--text-muted)]">
-                                    Page {results.current_page} / {results.last_page}
+                                    {t('common.pageOf', {
+                                        page: results.current_page,
+                                        total: results.last_page,
+                                        count: results.total,
+                                    })}
                                 </span>
                                 <div className="flex items-center gap-1">
                                     <Button
@@ -603,7 +654,7 @@ export default function IssuesNavigator() {
                                         onClick={() => navigateWithJql(jql, results.current_page - 1)}
                                         className="h-7 text-xs"
                                     >
-                                        Prev
+                                        {t('common.previous')}
                                     </Button>
                                     <Button
                                         size="sm"
@@ -612,7 +663,7 @@ export default function IssuesNavigator() {
                                         onClick={() => navigateWithJql(jql, results.current_page + 1)}
                                         className="h-7 text-xs"
                                     >
-                                        Next
+                                        {t('common.next')}
                                     </Button>
                                 </div>
                             </div>
@@ -659,31 +710,50 @@ export default function IssuesNavigator() {
 
                                     <div className="grid grid-cols-2 gap-3 text-xs">
                                         <div>
-                                            <div className="text-[var(--text-muted)]">Status</div>
-                                            <div className="mt-0.5 font-medium">{activeSplitIssue.status?.name}</div>
+                                            <div className="text-[var(--text-muted)]">{t('issues.status')}</div>
+                                            <div className="mt-0.5 font-medium">
+                                                {activeSplitIssue.status ? (
+                                                    <StatusBadge
+                                                        name={activeSplitIssue.status.name}
+                                                        category={activeSplitIssue.status.category}
+                                                        className="text-[10px]"
+                                                    />
+                                                ) : (
+                                                    '—'
+                                                )}
+                                            </div>
                                         </div>
                                         <div>
-                                            <div className="text-[var(--text-muted)]">Priority</div>
-                                            <div className="mt-0.5 font-medium">{activeSplitIssue.priority?.name}</div>
+                                            <div className="text-[var(--text-muted)]">{t('issues.priority')}</div>
+                                            <div className="mt-0.5 inline-flex items-center gap-1.5 font-medium">
+                                                <PriorityIcon
+                                                    slug={activeSplitIssue.priority?.slug}
+                                                    color={activeSplitIssue.priority?.color}
+                                                    size={13}
+                                                />
+                                                <span>{activeSplitIssue.priority?.name}</span>
+                                            </div>
                                         </div>
                                         <div>
-                                            <div className="text-[var(--text-muted)]">Assignee</div>
+                                            <div className="text-[var(--text-muted)]">{t('issues.assignee')}</div>
                                             <div className="mt-0.5 font-medium">
                                                 {activeSplitIssue.assignee?.name ?? t('m3.bulk.unassigned')}
                                             </div>
                                         </div>
                                         <div>
-                                            <div className="text-[var(--text-muted)]">Reporter</div>
+                                            <div className="text-[var(--text-muted)]">{t('issues.reporter')}</div>
                                             <div className="mt-0.5 font-medium">{activeSplitIssue.reporter?.name}</div>
                                         </div>
                                         <div>
-                                            <div className="text-[var(--text-muted)]">Story Points</div>
+                                            <div className="text-[var(--text-muted)]">{t('issues.storyPoints')}</div>
                                             <div className="mt-0.5 font-medium">
                                                 {activeSplitIssue.story_points ?? '—'}
                                             </div>
                                         </div>
                                         <div>
-                                            <div className="text-[var(--text-muted)]">Sprint</div>
+                                            <div className="text-[var(--text-muted)]">
+                                                {t('m2.reports.selectSprint')}
+                                            </div>
                                             <div className="mt-0.5 font-medium">
                                                 {activeSplitIssue.sprint?.name ?? '—'}
                                             </div>
@@ -703,7 +773,10 @@ export default function IssuesNavigator() {
                                                         <div key={cf.id}>
                                                             <div className="text-[var(--text-muted)]">{cf.name}</div>
                                                             <div className="mt-0.5 font-medium">
-                                                                {formatCustomFieldDisplay(cf, val, metadata.users)}
+                                                                {formatCustomFieldDisplay(cf, val, metadata.users, {
+                                                                    yes: t('m5Extra.yes'),
+                                                                    no: t('m5Extra.no'),
+                                                                })}
                                                             </div>
                                                         </div>
                                                     );
@@ -743,18 +816,22 @@ export default function IssuesNavigator() {
                         </div>
                         <div>
                             <label className="mb-1 block font-medium">{t('m3.filters.sharing')}</label>
-                            <select
+                            <Select
                                 value={filterScope}
-                                onChange={(e) => setFilterScope(e.target.value as 'private' | 'organization')}
-                                className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs"
+                                onValueChange={(v) => setFilterScope(v as 'private' | 'organization')}
                             >
-                                <option value="private">{t('m3.filters.sharePrivate')}</option>
-                                <option value="organization">{t('m3.filters.shareOrg')}</option>
-                            </select>
+                                <SelectTrigger className="h-9 text-xs">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="private">{t('m3.filters.sharePrivate')}</SelectItem>
+                                    <SelectItem value="organization">{t('m3.filters.shareOrg')}</SelectItem>
+                                </SelectContent>
+                            </Select>
                         </div>
                         <div className="flex justify-end gap-2 pt-2">
                             <Button variant="outline" size="sm" onClick={() => setSaveOpen(false)}>
-                                Cancel
+                                {t('common.cancel')}
                             </Button>
                             <Button size="sm" onClick={handleSaveFilter}>
                                 {t('m3.navigator.saveFilter')}
@@ -781,53 +858,62 @@ export default function IssuesNavigator() {
 
                         <div>
                             <label className="mb-1 block font-medium">{t('m3.bulk.operation')}</label>
-                            <select
-                                value={bulkOp}
-                                onChange={(e) => setBulkOp(e.target.value as BulkOp)}
-                                className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs"
-                            >
-                                <option value="edit">{t('m3.bulk.opEdit')}</option>
-                                <option value="transition">{t('m3.bulk.opTransition')}</option>
-                                <option value="move">{t('m3.bulk.opMove')}</option>
-                                <option value="watch">{t('m3.bulk.opWatch')}</option>
-                                <option value="unwatch">{t('m3.bulk.opUnwatch')}</option>
-                                <option value="delete">{t('m3.bulk.opDelete')}</option>
-                            </select>
+                            <Select value={bulkOp} onValueChange={(v) => setBulkOp(v as BulkOp)}>
+                                <SelectTrigger className="h-9 text-xs">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="edit">{t('m3.bulk.opEdit')}</SelectItem>
+                                    <SelectItem value="transition">{t('m3.bulk.opTransition')}</SelectItem>
+                                    <SelectItem value="move">{t('m3.bulk.opMove')}</SelectItem>
+                                    <SelectItem value="watch">{t('m3.bulk.opWatch')}</SelectItem>
+                                    <SelectItem value="unwatch">{t('m3.bulk.opUnwatch')}</SelectItem>
+                                    <SelectItem value="delete">{t('m3.bulk.opDelete')}</SelectItem>
+                                </SelectContent>
+                            </Select>
                         </div>
 
                         {bulkOp === 'edit' && (
                             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                                 <div>
                                     <label className="mb-1 block font-medium">{t('m3.bulk.setPriority')}</label>
-                                    <select
-                                        value={bulkPriorityId}
-                                        onChange={(e) => setBulkPriorityId(e.target.value)}
-                                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                    <Select
+                                        value={bulkPriorityId || '__unchanged__'}
+                                        onValueChange={(v) => setBulkPriorityId(v === '__unchanged__' ? '' : v)}
                                     >
-                                        <option value="">{t('m3.bulk.leaveUnchanged')}</option>
-                                        {metadata.priorities.map((p) => (
-                                            <option key={p.id} value={p.id}>
-                                                {p.name}
-                                            </option>
-                                        ))}
-                                    </select>
+                                        <SelectTrigger className="h-8 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__unchanged__">{t('m3.bulk.leaveUnchanged')}</SelectItem>
+                                            {metadata.priorities.map((p) => (
+                                                <SelectItem key={p.id} value={String(p.id)}>
+                                                    {p.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
                                 </div>
 
                                 <div>
                                     <label className="mb-1 block font-medium">{t('m3.bulk.setAssignee')}</label>
-                                    <select
-                                        value={bulkAssigneeId}
-                                        onChange={(e) => setBulkAssigneeId(e.target.value)}
-                                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                    <Select
+                                        value={bulkAssigneeId || '__unchanged__'}
+                                        onValueChange={(v) => setBulkAssigneeId(v === '__unchanged__' ? '' : v)}
                                     >
-                                        <option value="">{t('m3.bulk.leaveUnchanged')}</option>
-                                        <option value="__unassigned__">{t('m3.bulk.unassigned')}</option>
-                                        {metadata.users.map((u) => (
-                                            <option key={u.id} value={u.id}>
-                                                {u.name}
-                                            </option>
-                                        ))}
-                                    </select>
+                                        <SelectTrigger className="h-8 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__unchanged__">{t('m3.bulk.leaveUnchanged')}</SelectItem>
+                                            <SelectItem value="__unassigned__">{t('m3.bulk.unassigned')}</SelectItem>
+                                            {metadata.users.map((u) => (
+                                                <SelectItem key={u.id} value={String(u.id)}>
+                                                    {u.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
                                 </div>
 
                                 <div>
@@ -844,19 +930,23 @@ export default function IssuesNavigator() {
 
                                 <div>
                                     <label className="mb-1 block font-medium">{t('m3.bulk.setSecurityLevel')}</label>
-                                    <select
-                                        value={bulkSecurityId}
-                                        onChange={(e) => setBulkSecurityId(e.target.value)}
-                                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                    <Select
+                                        value={bulkSecurityId || '__unchanged__'}
+                                        onValueChange={(v) => setBulkSecurityId(v === '__unchanged__' ? '' : v)}
                                     >
-                                        <option value="">{t('m3.bulk.leaveUnchanged')}</option>
-                                        <option value="__clear__">{t('m3.bulk.clearSecurityLevel')}</option>
-                                        {metadata.securityLevels.map((lv) => (
-                                            <option key={lv.id} value={lv.id}>
-                                                {lv.name}
-                                            </option>
-                                        ))}
-                                    </select>
+                                        <SelectTrigger className="h-8 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__unchanged__">{t('m3.bulk.leaveUnchanged')}</SelectItem>
+                                            <SelectItem value="__clear__">{t('m3.bulk.clearSecurityLevel')}</SelectItem>
+                                            {metadata.securityLevels.map((lv) => (
+                                                <SelectItem key={lv.id} value={String(lv.id)}>
+                                                    {lv.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
                                 </div>
 
                                 <div className="sm:col-span-2">
@@ -875,33 +965,41 @@ export default function IssuesNavigator() {
                             <div className="space-y-2.5">
                                 <div>
                                     <label className="mb-1 block font-medium">{t('m3.bulk.targetStatus')}</label>
-                                    <select
-                                        value={bulkToStatusId}
-                                        onChange={(e) => setBulkToStatusId(e.target.value)}
-                                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                    <Select
+                                        value={bulkToStatusId || '__none__'}
+                                        onValueChange={(v) => setBulkToStatusId(v === '__none__' ? '' : v)}
                                     >
-                                        <option value="">—</option>
-                                        {metadata.statuses.map((s) => (
-                                            <option key={s.id} value={s.id}>
-                                                {s.name}
-                                            </option>
-                                        ))}
-                                    </select>
+                                        <SelectTrigger className="h-8 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__none__">{t('common.selectPlaceholder')}</SelectItem>
+                                            {metadata.statuses.map((s) => (
+                                                <SelectItem key={s.id} value={String(s.id)}>
+                                                    {s.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
                                 </div>
                                 <div>
                                     <label className="mb-1 block font-medium">{t('m3.bulk.setResolution')}</label>
-                                    <select
-                                        value={bulkResolutionId}
-                                        onChange={(e) => setBulkResolutionId(e.target.value)}
-                                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                    <Select
+                                        value={bulkResolutionId || '__none__'}
+                                        onValueChange={(v) => setBulkResolutionId(v === '__none__' ? '' : v)}
                                     >
-                                        <option value="">—</option>
-                                        {metadata.resolutions.map((r) => (
-                                            <option key={r.id} value={r.id}>
-                                                {r.name}
-                                            </option>
-                                        ))}
-                                    </select>
+                                        <SelectTrigger className="h-8 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__none__">{t('common.none')}</SelectItem>
+                                            {metadata.resolutions.map((r) => (
+                                                <SelectItem key={r.id} value={String(r.id)}>
+                                                    {r.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
                                 </div>
                             </div>
                         )}
@@ -910,33 +1008,41 @@ export default function IssuesNavigator() {
                             <div className="space-y-2.5">
                                 <div>
                                     <label className="mb-1 block font-medium">{t('m3.bulk.targetProject')}</label>
-                                    <select
-                                        value={bulkTargetProjectId}
-                                        onChange={(e) => setBulkTargetProjectId(e.target.value)}
-                                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                    <Select
+                                        value={bulkTargetProjectId || '__none__'}
+                                        onValueChange={(v) => setBulkTargetProjectId(v === '__none__' ? '' : v)}
                                     >
-                                        <option value="">—</option>
-                                        {metadata.projects.map((p) => (
-                                            <option key={p.id} value={p.id}>
-                                                {p.key} — {p.name}
-                                            </option>
-                                        ))}
-                                    </select>
+                                        <SelectTrigger className="h-8 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__none__">{t('m5Extra.selectProject')}</SelectItem>
+                                            {metadata.projects.map((p) => (
+                                                <SelectItem key={p.id} value={String(p.id)}>
+                                                    {p.key} — {p.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
                                 </div>
                                 <div>
                                     <label className="mb-1 block font-medium">{t('m3.bulk.targetIssueType')}</label>
-                                    <select
-                                        value={bulkTargetTypeId}
-                                        onChange={(e) => setBulkTargetTypeId(e.target.value)}
-                                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                    <Select
+                                        value={bulkTargetTypeId || '__unchanged__'}
+                                        onValueChange={(v) => setBulkTargetTypeId(v === '__unchanged__' ? '' : v)}
                                     >
-                                        <option value="">{t('m3.bulk.leaveUnchanged')}</option>
-                                        {metadata.issueTypes.map((it) => (
-                                            <option key={it.id} value={it.id}>
-                                                {it.name}
-                                            </option>
-                                        ))}
-                                    </select>
+                                        <SelectTrigger className="h-8 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__unchanged__">{t('m3.bulk.leaveUnchanged')}</SelectItem>
+                                            {metadata.issueTypes.map((it) => (
+                                                <SelectItem key={it.id} value={String(it.id)}>
+                                                    {it.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
                                 </div>
                                 {distinctSelectedStatuses.length > 0 && (
                                     <div className="space-y-1.5 rounded-lg bg-[var(--bg-subtle)] p-2.5">
@@ -944,23 +1050,29 @@ export default function IssuesNavigator() {
                                         {distinctSelectedStatuses.map((src) => (
                                             <div key={src.id} className="flex items-center justify-between gap-2">
                                                 <span className="truncate">{src.name} →</span>
-                                                <select
-                                                    value={bulkStatusMap[src.id] ?? ''}
-                                                    onChange={(e) =>
+                                                <Select
+                                                    value={bulkStatusMap[src.id] || '__unchanged__'}
+                                                    onValueChange={(v) =>
                                                         setBulkStatusMap((prev) => ({
                                                             ...prev,
-                                                            [src.id]: e.target.value,
+                                                            [src.id]: v === '__unchanged__' ? '' : v,
                                                         }))
                                                     }
-                                                    className="h-7 w-44 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 text-xs"
                                                 >
-                                                    <option value="">{t('m3.bulk.leaveUnchanged')}</option>
-                                                    {metadata.statuses.map((st) => (
-                                                        <option key={st.id} value={st.id}>
-                                                            {st.name}
-                                                        </option>
-                                                    ))}
-                                                </select>
+                                                    <SelectTrigger className="h-7 w-44 text-xs">
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="__unchanged__">
+                                                            {t('m3.bulk.leaveUnchanged')}
+                                                        </SelectItem>
+                                                        {metadata.statuses.map((st) => (
+                                                            <SelectItem key={st.id} value={String(st.id)}>
+                                                                {st.name}
+                                                            </SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
                                             </div>
                                         ))}
                                     </div>
@@ -982,7 +1094,7 @@ export default function IssuesNavigator() {
 
                         <div className="flex justify-end gap-2 pt-2">
                             <Button variant="outline" size="sm" onClick={() => setBulkOpen(false)}>
-                                Close
+                                {t('common.close')}
                             </Button>
                             <Button
                                 size="sm"

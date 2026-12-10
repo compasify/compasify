@@ -3,6 +3,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { Link } from '@inertiajs/react';
 import { GripVertical, Settings2, Trash2 } from 'lucide-react';
 import { EChart } from '@/components/charts/EChart';
+import { IssueTypeIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import type { DashboardGadgetDto, NavigatorIssueDto } from '@/types/m3';
@@ -29,6 +30,12 @@ function IssueMiniList({ items, emptyText }: { items: NavigatorIssueDto[]; empty
             {items.map((issue) => (
                 <div key={issue.id} className="flex items-center justify-between gap-2 py-2 text-xs">
                     <div className="flex min-w-0 items-center gap-2">
+                        <IssueTypeIcon
+                            slug={issue.issue_type?.slug}
+                            icon={issue.issue_type?.icon}
+                            color={issue.issue_type?.color}
+                            size={13}
+                        />
                         <Link
                             href={`/browse/${issue.key}`}
                             className="shrink-0 font-mono font-medium text-[var(--accent-fg)] hover:underline"
@@ -42,9 +49,13 @@ function IssueMiniList({ items, emptyText }: { items: NavigatorIssueDto[]; empty
                             {issue.summary}
                         </Link>
                     </div>
-                    <span className="shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
-                        {issue.status?.name}
-                    </span>
+                    {issue.status && (
+                        <StatusBadge
+                            name={issue.status.name}
+                            category={issue.status.category}
+                            className="shrink-0 text-[10px]"
+                        />
+                    )}
                 </div>
             ))}
         </div>
@@ -228,23 +239,26 @@ export function DashboardGadgetCard({ gadget, canEdit, onConfigure, onDelete }: 
                         </div>
                         <div className="grid grid-cols-3 gap-2 text-center text-xs">
                             <div className="rounded-lg bg-[var(--bg-subtle)] p-2">
-                                <div className="text-[11px] text-[var(--text-muted)]">To Do</div>
+                                <div className="text-[11px] text-[var(--text-muted)]">{t('m5Extra.statusToDo')}</div>
                                 <div className="text-base font-semibold">{textOr(data.todo_count, '0')}</div>
                             </div>
                             <div className="rounded-lg bg-[var(--bg-subtle)] p-2">
-                                <div className="text-[11px] text-[var(--text-muted)]">In Progress</div>
+                                <div className="text-[11px] text-[var(--text-muted)]">
+                                    {t('m5Extra.statusInProgress')}
+                                </div>
                                 <div className="text-base font-semibold">{textOr(data.in_progress_count, '0')}</div>
                             </div>
                             <div className="rounded-lg bg-[var(--bg-subtle)] p-2">
-                                <div className="text-[11px] text-[var(--text-muted)]">Done</div>
+                                <div className="text-[11px] text-[var(--text-muted)]">{t('m5Extra.statusDone')}</div>
                                 <div className="text-base font-semibold">{textOr(data.done_count, '0')}</div>
                             </div>
                         </div>
                         <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
                             <span>
-                                Story points: {textOr(data.completed_points, '0')} / {textOr(data.total_points, '0')}
+                                {t('issues.storyPoints')}: {textOr(data.completed_points, '0')} /{' '}
+                                {textOr(data.total_points, '0')}
                             </span>
-                            <span>{textOr(data.total_issues, '0')} issues</span>
+                            <span>{t('m3.navigator.totalResults', { count: textOr(data.total_issues, '0') })}</span>
                         </div>
                     </div>
                 );
@@ -357,7 +371,8 @@ export function DashboardGadgetCard({ gadget, canEdit, onConfigure, onDelete }: 
                             {...attributes}
                             {...listeners}
                             className="cursor-grab text-[var(--text-muted)] hover:text-[var(--text-primary)] active:cursor-grabbing"
-                            aria-label="Drag gadget"
+                            aria-label={t('m5Extra.dragGadget')}
+                            title={t('m5Extra.dragGadget')}
                         >
                             <GripVertical className="h-4 w-4" />
                         </button>

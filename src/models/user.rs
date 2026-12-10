@@ -6,6 +6,7 @@ use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, mod
 use laravel::notification::ReceivesMail;
 use laravel::time::Timestamp;
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::models::{GroupMember, Organization, OrganizationMember, PersonalApiToken, TeamMember};
 
@@ -29,6 +30,10 @@ pub struct User {
     pub locale: String,
     #[default]
     pub theme: String,
+    #[default]
+    pub ui_density: String,
+    #[default]
+    pub onboarding_state: Value,
     pub provider: Option<Provider>,
     pub provider_id: Option<String>,
     pub suspended_at: Option<Timestamp>,
@@ -59,6 +64,7 @@ pub struct UserSummary {
     pub timezone: String,
     pub locale: String,
     pub theme: String,
+    pub ui_density: String,
     pub email_verified_at: Option<Timestamp>,
     pub active_organization_id: Option<u64>,
     pub has_password: bool,
@@ -83,6 +89,7 @@ impl User {
             timezone: self.timezone.clone(),
             locale: self.locale.clone(),
             theme: self.theme.clone(),
+            ui_density: self.ui_density.clone(),
             email_verified_at: self.email_verified_at,
             active_organization_id: self.active_organization_id,
             has_password: self.password.is_some(),

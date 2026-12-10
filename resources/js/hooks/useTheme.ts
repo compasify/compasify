@@ -18,7 +18,8 @@ function applyDocumentTheme(mode: ThemeMode) {
 }
 
 export function useTheme() {
-    const { theme: serverTheme } = usePage<SharedPageProps>().props;
+    const page = usePage<SharedPageProps>();
+    const serverTheme = page.props?.theme ?? 'system';
     const [theme, setLocalTheme] = useState<ThemeMode>(serverTheme);
 
     useEffect(() => {

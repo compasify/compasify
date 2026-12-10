@@ -75,7 +75,7 @@ export default function VelocityReportPage({ project, report }: { project: Proje
                         </h1>
                     </div>
                     <Badge variant="primary">
-                        {t('m2.reports.averageVelocity')}: {report.average_velocity_points} pts
+                        {t('m2.reports.averageVelocity')}: {report.average_velocity_points} {t('m5Extra.ptsSuffix')}
                     </Badge>
                 </div>
 
@@ -87,13 +87,13 @@ export default function VelocityReportPage({ project, report }: { project: Proje
 
                 <Card className="overflow-hidden">
                     <CardHeader className="py-3 px-4 border-b border-[var(--border-default)]">
-                        <CardTitle className="text-sm">Sprint Breakdown</CardTitle>
+                        <CardTitle className="text-sm">{t('m5Extra.sprintBreakdown')}</CardTitle>
                     </CardHeader>
                     <table className="w-full text-left text-xs">
                         <thead className="bg-[var(--bg-surface)] text-[var(--text-muted)] uppercase">
                             <tr>
-                                <th className="px-4 py-2">Sprint</th>
-                                <th className="px-4 py-2">State</th>
+                                <th className="px-4 py-2">{t('m5Extra.colSprint')}</th>
+                                <th className="px-4 py-2">{t('m5Extra.colState')}</th>
                                 <th className="px-4 py-2 text-right">{t('m2.reports.committed')}</th>
                                 <th className="px-4 py-2 text-right">{t('m2.reports.completed')}</th>
                             </tr>
@@ -108,10 +108,10 @@ export default function VelocityReportPage({ project, report }: { project: Proje
                                         </Badge>
                                     </td>
                                     <td className="px-4 py-2 text-right font-mono">
-                                        {s.committed_points} pts ({s.committed_count})
+                                        {s.committed_points} {t('m5Extra.ptsSuffix')} ({s.committed_count})
                                     </td>
                                     <td className="px-4 py-2 text-right font-mono">
-                                        {s.completed_points} pts ({s.completed_count})
+                                        {s.completed_points} {t('m5Extra.ptsSuffix')} ({s.completed_count})
                                     </td>
                                 </tr>
                             ))}

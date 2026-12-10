@@ -1,9 +1,20 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { Archive, CheckCircle2, Plus, Tag, Trash2 } from 'lucide-react';
+import { Archive, CheckCircle2, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { EmptyState } from '@/components/empty/EmptyState';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -38,6 +49,7 @@ export default function ProjectReleases({
 }) {
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
+    const [deleteVersionId, setDeleteVersionId] = useState<number | null>(null);
 
     const form = useForm({
         name: '',
@@ -65,10 +77,12 @@ export default function ProjectReleases({
         router.patch(`/projects/${project.id}/releases/${versionId}`, { status }, { preserveScroll: true });
     };
 
-    const deleteVersion = (versionId: number) => {
-        if (window.confirm('Delete this version?')) {
-            router.delete(`/projects/${project.id}/releases/${versionId}`, { preserveScroll: true });
-        }
+    const confirmDeleteVersion = () => {
+        if (deleteVersionId === null) return;
+        router.delete(`/projects/${project.id}/releases/${deleteVersionId}`, {
+            preserveScroll: true,
+            onFinish: () => setDeleteVersionId(null),
+        });
     };
 
     return (
@@ -93,12 +107,13 @@ export default function ProjectReleases({
                 </div>
 
                 {versions.length === 0 ? (
-                    <Card>
-                        <CardContent className="flex flex-col items-center justify-center py-12 text-center gap-3">
-                            <Tag className="h-8 w-8 text-[var(--text-muted)]" />
-                            <p className="text-sm text-[var(--text-muted)]">{t('m2.releases.noVersions')}</p>
-                        </CardContent>
-                    </Card>
+                    <EmptyState
+                        variant="generic"
+                        title={t('m2.releases.noVersions')}
+                        description={t('m2.releases.title')}
+                        actionLabel={canAdminister ? t('m2.releases.createVersion') : undefined}
+                        onAction={canAdminister ? () => setOpen(true) : undefined}
+                    />
                 ) : (
                     <Card className="overflow-hidden">
                         <CardHeader className="py-3 px-4 border-b border-[var(--border-default)]">
@@ -166,7 +181,10 @@ export default function ProjectReleases({
                                                         />
                                                     </div>
                                                     <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                                                        {v.done_count} / {v.total_count} done
+                                                        {t('m5Extra.releaseDoneCount', {
+                                                            done: v.done_count,
+                                                            total: v.total_count,
+                                                        })}
                                                     </p>
                                                 </td>
                                                 <td className="px-4 py-3 text-xs text-[var(--text-muted)]">
@@ -213,7 +231,8 @@ export default function ProjectReleases({
                                                                 type="button"
                                                                 size="icon"
                                                                 variant="ghost"
-                                                                onClick={() => deleteVersion(v.id)}
+                                                                aria-label={t('common.delete')}
+                                                                onClick={() => setDeleteVersionId(v.id)}
                                                                 className="h-7 w-7 text-[var(--danger-fg)]"
                                                             >
                                                                 <Trash2 className="h-3.5 w-3.5" />
@@ -284,6 +303,19 @@ export default function ProjectReleases({
                     </form>
                 </DialogContent>
             </Dialog>
+
+            <AlertDialog open={deleteVersionId !== null} onOpenChange={(o) => !o && setDeleteVersionId(null)}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>{t('m5Extra.releasesDeleteTitle')}</AlertDialogTitle>
+                        <AlertDialogDescription>{t('m5Extra.releasesDeleteDesc')}</AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+                        <AlertDialogAction onClick={confirmDeleteVersion}>{t('common.delete')}</AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </ProjectLayout>
     );
 }

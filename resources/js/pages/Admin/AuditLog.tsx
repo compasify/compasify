@@ -1,10 +1,12 @@
 import { Head, router } from '@inertiajs/react';
 import { ChevronLeft, ChevronRight, Search, ShieldCheck } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
+import { EmptyState } from '@/components/empty/EmptyState';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import type { PaginatedResult } from '@/types/m3';
@@ -65,75 +67,94 @@ export default function AdminAuditLog({
                 </div>
 
                 <form onSubmit={submit} className="flex flex-wrap items-center gap-3">
-                    <select
-                        aria-label={t('m4.auditLog.category')}
-                        value={category}
-                        onChange={(e) => {
-                            const val = e.target.value;
-                            setCategory(val);
-                            applyFilters(val, query, 1);
-                        }}
-                        className="h-9 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)]"
-                    >
-                        {CATEGORIES.map((cat) => (
-                            <option key={cat} value={cat}>
-                                {cat === 'all' ? 'All Categories' : cat}
-                            </option>
-                        ))}
-                    </select>
+                    <div className="w-48">
+                        <Select
+                            value={category}
+                            onValueChange={(val) => {
+                                setCategory(val);
+                                applyFilters(val, query, 1);
+                            }}
+                        >
+                            <SelectTrigger aria-label={t('m4.auditLog.category')}>
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {CATEGORIES.map((cat) => (
+                                    <SelectItem key={cat} value={cat}>
+                                        {cat === 'all' ? t('m4.auditLog.allCategories') : cat}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </div>
                     <div className="relative flex-1 min-w-[220px] max-w-md">
                         <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-[var(--text-muted)]" />
                         <Input
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
-                            placeholder="Search summary or action..."
+                            placeholder={t('m4.auditLog.searchPlaceholder')}
                             className="pl-8"
                         />
                     </div>
                     <Button type="submit" variant="secondary">
-                        Filter
+                        {t('common.filter')}
                     </Button>
                 </form>
 
-                <Card>
-                    <CardContent className="p-0">
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-left text-sm">
-                                <thead className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)] text-xs uppercase text-[var(--text-muted)]">
-                                    <tr>
-                                        <th className="px-4 py-2.5">Timestamp</th>
-                                        <th className="px-4 py-2.5">{t('m4.auditLog.actor')}</th>
-                                        <th className="px-4 py-2.5">{t('m4.auditLog.category')}</th>
-                                        <th className="px-4 py-2.5">{t('m4.auditLog.action')}</th>
-                                        <th className="px-4 py-2.5">{t('m4.auditLog.summary')}</th>
-                                        <th className="px-4 py-2.5">IP</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-[var(--border-default)]">
-                                    {logs.data.length === 0 ? (
+                {logs.data.length === 0 ? (
+                    <EmptyState
+                        variant="audit"
+                        title={t('m4.auditLog.empty')}
+                        description={t('empty.audit.description')}
+                    />
+                ) : (
+                    <Card>
+                        <CardContent className="p-0">
+                            <div className="max-h-[70vh] overflow-auto">
+                                <table className="w-full text-left text-sm">
+                                    <thead className="sticky top-0 z-10 border-b border-[var(--border-default)] bg-[var(--bg-subtle)] text-xs uppercase text-[var(--text-muted)]">
                                         <tr>
-                                            <td colSpan={6} className="px-4 py-10 text-center text-[var(--text-muted)]">
-                                                No audit events recorded matching your filters.
-                                            </td>
+                                            <th className="px-4 py-2.5">{t('m4.auditLog.timestamp')}</th>
+                                            <th className="px-4 py-2.5">{t('m4.auditLog.actor')}</th>
+                                            <th className="px-4 py-2.5">{t('m4.auditLog.category')}</th>
+                                            <th className="px-4 py-2.5">{t('m4.auditLog.action')}</th>
+                                            <th className="px-4 py-2.5">{t('m4.auditLog.summary')}</th>
+                                            <th className="px-4 py-2.5">{t('m4.auditLog.ip')}</th>
                                         </tr>
-                                    ) : (
-                                        logs.data.map((entry) => (
+                                    </thead>
+                                    <tbody className="divide-y divide-[var(--border-default)]">
+                                        {logs.data.map((entry) => (
                                             <tr key={entry.id} className="hover:bg-[var(--bg-subtle)]/40">
-                                                <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs text-[var(--text-muted)]">
+                                                <td
+                                                    className="whitespace-nowrap px-4 font-mono text-xs text-[var(--text-muted)]"
+                                                    style={{ paddingBlock: 'var(--density-row-py)' }}
+                                                >
                                                     {new Date(entry.created_at).toLocaleString()}
                                                 </td>
-                                                <td className="whitespace-nowrap px-4 py-2.5 text-xs text-[var(--text-primary)]">
-                                                    {entry.actor ? entry.actor.name : 'System'}
+                                                <td
+                                                    className="whitespace-nowrap px-4 text-xs text-[var(--text-primary)]"
+                                                    style={{ paddingBlock: 'var(--density-row-py)' }}
+                                                >
+                                                    {entry.actor ? entry.actor.name : t('common.system')}
                                                 </td>
-                                                <td className="whitespace-nowrap px-4 py-2.5">
+                                                <td
+                                                    className="whitespace-nowrap px-4"
+                                                    style={{ paddingBlock: 'var(--density-row-py)' }}
+                                                >
                                                     <Badge variant="outline" className="text-[11px]">
                                                         {entry.category}
                                                     </Badge>
                                                 </td>
-                                                <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs text-[var(--text-primary)]">
+                                                <td
+                                                    className="whitespace-nowrap px-4 font-mono text-xs text-[var(--text-primary)]"
+                                                    style={{ paddingBlock: 'var(--density-row-py)' }}
+                                                >
                                                     {entry.action}
                                                 </td>
-                                                <td className="px-4 py-2.5 text-xs text-[var(--text-primary)]">
+                                                <td
+                                                    className="px-4 text-xs text-[var(--text-primary)]"
+                                                    style={{ paddingBlock: 'var(--density-row-py)' }}
+                                                >
                                                     <div>{entry.summary}</div>
                                                     {entry.target_type && (
                                                         <div className="font-mono text-[10px] text-[var(--text-muted)]">
@@ -142,22 +163,29 @@ export default function AdminAuditLog({
                                                         </div>
                                                     )}
                                                 </td>
-                                                <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs text-[var(--text-muted)]">
+                                                <td
+                                                    className="whitespace-nowrap px-4 font-mono text-xs text-[var(--text-muted)]"
+                                                    style={{ paddingBlock: 'var(--density-row-py)' }}
+                                                >
                                                     {entry.ip_address ?? '—'}
                                                 </td>
                                             </tr>
-                                        ))
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
-                    </CardContent>
-                </Card>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </CardContent>
+                    </Card>
+                )}
 
                 {logs.last_page > 1 && (
                     <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
                         <span>
-                            Page {logs.current_page} of {logs.last_page} ({logs.total} events)
+                            {t('common.pageOf', {
+                                page: logs.current_page,
+                                total: logs.last_page,
+                                count: logs.total,
+                            })}
                         </span>
                         <div className="flex items-center gap-2">
                             <Button
@@ -168,7 +196,7 @@ export default function AdminAuditLog({
                                 onClick={() => applyFilters(category, query, logs.current_page - 1)}
                             >
                                 <ChevronLeft className="h-4 w-4" />
-                                Prev
+                                {t('common.previous')}
                             </Button>
                             <Button
                                 type="button"
@@ -177,7 +205,7 @@ export default function AdminAuditLog({
                                 disabled={logs.current_page >= logs.last_page}
                                 onClick={() => applyFilters(category, query, logs.current_page + 1)}
                             >
-                                Next
+                                {t('common.next')}
                                 <ChevronRight className="h-4 w-4" />
                             </Button>
                         </div>

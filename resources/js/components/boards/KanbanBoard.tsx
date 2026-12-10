@@ -420,7 +420,7 @@ export function KanbanBoard({
                                 )}
 
                                 {!isCollapsed && (
-                                    <div className="flex gap-3 overflow-x-auto pb-2">
+                                    <div className="flex overflow-x-auto pb-2" style={{ gap: 'var(--density-gap)' }}>
                                         {columns.map((col) => {
                                             const colIssues = lane.issues.filter((i) =>
                                                 col.status_ids.includes(i.status_id),

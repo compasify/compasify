@@ -24,6 +24,8 @@ import { useEcho } from '@laravel/echo-react';
 import { Calendar, ChevronDown, ChevronRight, GripVertical, Layers, Play, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { IssueSlideOver } from '@/components/boards/IssueSlideOver';
+import { EmptyState } from '@/components/empty/EmptyState';
+import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -55,6 +57,7 @@ function EpicDropRow({
     active: boolean;
     onClick: () => void;
 }) {
+    const { t } = useTranslation();
     const { setNodeRef, isOver } = useDroppable({ id, disabled: id === 'all-epics' });
     const pct = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
 
@@ -86,7 +89,7 @@ function EpicDropRow({
                             {progress.done}/{progress.total}
                         </span>
                         <span>
-                            {progress.donePoints}/{progress.totalPoints} pts
+                            {progress.donePoints}/{progress.totalPoints} {t('m5Extra.ptsSuffix')}
                         </span>
                     </div>
                 </div>
@@ -112,6 +115,7 @@ function BacklogIssueRow({
     onSelect: () => void;
     onPatch: (payload: Record<string, unknown>) => void;
 }) {
+    const { t } = useTranslation();
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
         id: `issue-${issue.id}`,
         data: { issue },
@@ -121,6 +125,7 @@ function BacklogIssueRow({
         transform: CSS.Transform.toString(transform),
         transition,
         opacity: isDragging ? 0.45 : 1,
+        paddingBlock: 'var(--density-row-py)',
     };
 
     return (
@@ -128,7 +133,7 @@ function BacklogIssueRow({
             ref={setNodeRef}
             style={style}
             data-testid={`backlog-row-${issue.key}`}
-            className="flex items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs hover:bg-[var(--bg-surface)] last:border-b-0"
+            className="flex items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs hover:bg-[var(--bg-surface)] last:border-b-0"
         >
             {canDrag && (
                 <button
@@ -136,15 +141,18 @@ function BacklogIssueRow({
                     {...attributes}
                     {...listeners}
                     className="cursor-grab text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    aria-label="Drag to reorder"
+                    aria-label={t('m5Extra.dragToReorder')}
+                    title={t('m5Extra.dragToReorder')}
                 >
                     <GripVertical className="h-3.5 w-3.5" />
                 </button>
             )}
 
-            <span
-                className="h-2.5 w-2.5 shrink-0 rounded-sm"
-                style={{ backgroundColor: issue.issue_type.color }}
+            <IssueTypeIcon
+                slug={issue.issue_type.slug}
+                icon={issue.issue_type.icon}
+                color={issue.issue_type.color}
+                size={14}
                 title={issue.issue_type.name}
             />
             <button
@@ -172,22 +180,23 @@ function BacklogIssueRow({
                 </span>
             )}
 
-            <Badge variant="outline" className="text-[10px] shrink-0">
-                {issue.status.name}
-            </Badge>
+            <StatusBadge name={issue.status.name} category={issue.status.category} className="text-[10px] shrink-0" />
 
             <Select
                 disabled={!canEdit}
                 value={String(issue.priority_id)}
                 onValueChange={(v) => onPatch({ priority_id: Number(v) })}
             >
-                <SelectTrigger className="h-7 w-24 text-[11px] shrink-0">
+                <SelectTrigger className="h-7 w-28 text-[11px] shrink-0">
                     <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                     {metadata.priorities.map((p) => (
                         <SelectItem key={p.id} value={String(p.id)}>
-                            {p.name}
+                            <span className="inline-flex items-center gap-1.5">
+                                <PriorityIcon slug={p.slug} color={p.color} size={12} />
+                                <span>{p.name}</span>
+                            </span>
                         </SelectItem>
                     ))}
                 </SelectContent>
@@ -208,7 +217,7 @@ function BacklogIssueRow({
                 }}
                 placeholder="-"
                 className="h-7 w-14 text-center text-[11px] shrink-0"
-                title="Story points"
+                title={t('issues.storyPoints')}
             />
 
             <Select
@@ -226,11 +235,11 @@ function BacklogIssueRow({
                                 </AvatarFallback>
                             </Avatar>
                         )}
-                        <span className="truncate">{issue.assignee?.name ?? 'Unassigned'}</span>
+                        <span className="truncate">{issue.assignee?.name ?? t('globalCreate.unassigned')}</span>
                     </div>
                 </SelectTrigger>
                 <SelectContent>
-                    <SelectItem value="unassigned">Unassigned</SelectItem>
+                    <SelectItem value="unassigned">{t('globalCreate.unassigned')}</SelectItem>
                     {metadata.users.map((u) => (
                         <SelectItem key={u.id} value={String(u.id)}>
                             {u.name}
@@ -385,9 +394,7 @@ function SprintContainer({
                 <div ref={setNodeRef} className="min-h-[48px]">
                     <SortableContext items={issues.map((i) => `issue-${i.id}`)} strategy={verticalListSortingStrategy}>
                         {issues.length === 0 ? (
-                            <div className="px-4 py-5 text-center text-xs text-[var(--text-muted)]">
-                                {sprint ? t('m2.backlog.emptySprint') : t('m2.backlog.emptyBacklog')}
-                            </div>
+                            <EmptyState variant="backlog" className="my-2 border-0 py-6" />
                         ) : (
                             <div>
                                 {issues.map((iss) => (

@@ -1,9 +1,11 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { Lock, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { EmptyState } from '@/components/empty/EmptyState';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AppShell } from '@/layouts/AppShell';
 import { useTranslation } from '@/i18n';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
@@ -131,9 +133,13 @@ export default function AdminSecuritySchemes() {
 
                 <div className="space-y-3">
                     {schemes.length === 0 ? (
-                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-10 text-center text-sm text-[var(--text-muted)]">
-                            No security schemes configured.
-                        </div>
+                        <EmptyState
+                            variant="generic"
+                            title={t('m5Extra.noSecuritySchemes')}
+                            description={t('m3.admin.securitySchemesSubtitle')}
+                            actionLabel={canManage ? t('m3.admin.newSecurityScheme') : undefined}
+                            onAction={canManage ? openCreate : undefined}
+                        />
                     ) : (
                         schemes.map((s) => (
                             <div
@@ -158,7 +164,7 @@ export default function AdminSecuritySchemes() {
                                                 onClick={() => openEdit(s)}
                                                 className="h-7 text-xs"
                                             >
-                                                Edit
+                                                {t('common.edit')}
                                             </Button>
                                             <Button
                                                 size="sm"
@@ -195,7 +201,7 @@ export default function AdminSecuritySchemes() {
                                                     .map((m) =>
                                                         m.member_id ? `${m.member_type}:${m.member_id}` : m.member_type,
                                                     )
-                                                    .join(', ') || 'No members'}
+                                                    .join(', ') || t('m5Extra.noMembers')}
                                             </div>
                                         </div>
                                     ))}
@@ -209,21 +215,23 @@ export default function AdminSecuritySchemes() {
             <Dialog open={open} onOpenChange={setOpen}>
                 <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
                     <DialogHeader>
-                        <DialogTitle>{editing ? `Edit: ${editing.name}` : t('m3.admin.newSecurityScheme')}</DialogTitle>
+                        <DialogTitle>
+                            {editing ? `${t('common.edit')}: ${editing.name}` : t('m3.admin.newSecurityScheme')}
+                        </DialogTitle>
                     </DialogHeader>
                     <div className="space-y-3 text-xs">
                         <div>
-                            <label className="mb-1 block font-medium">Scheme name</label>
+                            <label className="mb-1 block font-medium">{t('common.name')}</label>
                             <Input value={name} onChange={(e) => setName(e.target.value)} />
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium">Description</label>
+                            <label className="mb-1 block font-medium">{t('common.description')}</label>
                             <Input value={description} onChange={(e) => setDescription(e.target.value)} />
                         </div>
 
                         <div className="space-y-2.5 pt-2">
                             <div className="flex items-center justify-between">
-                                <span className="font-semibold">Security Levels</span>
+                                <span className="font-semibold">{t('m5Extra.securityLevels')}</span>
                                 <Button size="sm" variant="outline" onClick={addLevel} className="h-7 gap-1 text-xs">
                                     <Plus className="h-3 w-3" />
                                     {t('m3.admin.addLevel')}
@@ -242,7 +250,7 @@ export default function AdminSecuritySchemes() {
                                                     ),
                                                 )
                                             }
-                                            placeholder="Level name"
+                                            placeholder={t('m5Extra.levelNamePlaceholder')}
                                             className="h-8 text-xs"
                                         />
                                         <label className="inline-flex shrink-0 items-center gap-1">
@@ -272,10 +280,10 @@ export default function AdminSecuritySchemes() {
                                     <div className="space-y-1.5 pl-2">
                                         {lv.members.map((m, mi) => (
                                             <div key={mi} className="flex items-center gap-2">
-                                                <select
+                                                <Select
                                                     value={m.member_type}
-                                                    onChange={(e) => {
-                                                        const mt = e.target.value as SecurityMemberType;
+                                                    onValueChange={(raw) => {
+                                                        const mt = raw as SecurityMemberType;
                                                         setLevels((prev) =>
                                                             prev.map((x, idx) =>
                                                                 idx === li
@@ -291,23 +299,35 @@ export default function AdminSecuritySchemes() {
                                                             ),
                                                         );
                                                     }}
-                                                    className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 text-xs"
                                                 >
-                                                    <option value="reporter">Reporter</option>
-                                                    <option value="assignee">Assignee</option>
-                                                    <option value="project_lead">Project Lead</option>
-                                                    <option value="user">User</option>
-                                                    <option value="group">Group</option>
-                                                    <option value="project_role">Project Role</option>
-                                                </select>
+                                                    <SelectTrigger className="h-7 w-36 text-xs">
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="reporter">{t('issues.reporter')}</SelectItem>
+                                                        <SelectItem value="assignee">{t('issues.assignee')}</SelectItem>
+                                                        <SelectItem value="project_lead">
+                                                            {t('projects.projectLead')}
+                                                        </SelectItem>
+                                                        <SelectItem value="user">
+                                                            {t('projects.subjectUser')}
+                                                        </SelectItem>
+                                                        <SelectItem value="group">
+                                                            {t('projects.subjectGroup')}
+                                                        </SelectItem>
+                                                        <SelectItem value="project_role">
+                                                            {t('notificationSchemes.recipients.project_role')}
+                                                        </SelectItem>
+                                                    </SelectContent>
+                                                </Select>
 
                                                 {(m.member_type === 'user' ||
                                                     m.member_type === 'group' ||
                                                     m.member_type === 'project_role') && (
-                                                    <select
-                                                        value={m.member_id ?? ''}
-                                                        onChange={(e) => {
-                                                            const val = e.target.value ? Number(e.target.value) : null;
+                                                    <Select
+                                                        value={m.member_id ? String(m.member_id) : '__none__'}
+                                                        onValueChange={(raw) => {
+                                                            const val = raw === '__none__' ? null : Number(raw);
                                                             setLevels((prev) =>
                                                                 prev.map((x, idx) =>
                                                                     idx === li
@@ -323,28 +343,34 @@ export default function AdminSecuritySchemes() {
                                                                 ),
                                                             );
                                                         }}
-                                                        className="h-7 flex-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 text-xs"
                                                     >
-                                                        <option value="">Select target...</option>
-                                                        {m.member_type === 'user' &&
-                                                            users.map((u) => (
-                                                                <option key={u.id} value={u.id}>
-                                                                    {u.name}
-                                                                </option>
-                                                            ))}
-                                                        {m.member_type === 'group' &&
-                                                            groups.map((g) => (
-                                                                <option key={g.id} value={g.id}>
-                                                                    {g.name}
-                                                                </option>
-                                                            ))}
-                                                        {m.member_type === 'project_role' &&
-                                                            roles.map((r) => (
-                                                                <option key={r.id} value={r.id}>
-                                                                    {r.name}
-                                                                </option>
-                                                            ))}
-                                                    </select>
+                                                        <SelectTrigger className="h-7 flex-1 text-xs">
+                                                            <SelectValue />
+                                                        </SelectTrigger>
+                                                        <SelectContent>
+                                                            <SelectItem value="__none__">
+                                                                {t('common.selectPlaceholder')}
+                                                            </SelectItem>
+                                                            {m.member_type === 'user' &&
+                                                                users.map((u) => (
+                                                                    <SelectItem key={u.id} value={String(u.id)}>
+                                                                        {u.name}
+                                                                    </SelectItem>
+                                                                ))}
+                                                            {m.member_type === 'group' &&
+                                                                groups.map((g) => (
+                                                                    <SelectItem key={g.id} value={String(g.id)}>
+                                                                        {g.name}
+                                                                    </SelectItem>
+                                                                ))}
+                                                            {m.member_type === 'project_role' &&
+                                                                roles.map((r) => (
+                                                                    <SelectItem key={r.id} value={String(r.id)}>
+                                                                        {r.name}
+                                                                    </SelectItem>
+                                                                ))}
+                                                        </SelectContent>
+                                                    </Select>
                                                 )}
 
                                                 <Button
@@ -385,10 +411,10 @@ export default function AdminSecuritySchemes() {
 
                         <div className="flex justify-end gap-2 pt-2">
                             <Button variant="outline" size="sm" onClick={() => setOpen(false)}>
-                                Cancel
+                                {t('common.cancel')}
                             </Button>
                             <Button size="sm" onClick={saveScheme}>
-                                Save
+                                {t('common.save')}
                             </Button>
                         </div>
                     </div>

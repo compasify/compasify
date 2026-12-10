@@ -3,6 +3,7 @@ use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, mod
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::models::{
     FieldScreenScheme, IssueSecurityScheme, NotificationScheme, Organization, PermissionScheme, ProjectPermission,
@@ -15,6 +16,15 @@ use crate::services::permissions::PermissionService;
 pub enum ProjectTemplate {
     Scrum,
     Kanban,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectAccessLevel {
+    #[default]
+    Open,
+    Limited,
+    Private,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
@@ -55,6 +65,11 @@ pub struct Project {
     pub description: Option<String>,
     #[default]
     pub template: ProjectTemplate,
+    pub blueprint_key: Option<String>,
+    #[default]
+    pub access_level: ProjectAccessLevel,
+    #[default]
+    pub enabled_views: Value,
     pub lead_id: Option<u64>,
     #[default]
     pub default_assignee: DefaultAssignee,

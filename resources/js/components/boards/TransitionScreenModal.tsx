@@ -165,7 +165,7 @@ export function TransitionScreenModal({
                                     </Label>
                                     <Select value={val} onValueChange={(v) => setField('resolution_id', v)}>
                                         <SelectTrigger data-testid="transition-field-resolution_id">
-                                            <SelectValue placeholder="Select resolution" />
+                                            <SelectValue placeholder={t('m5Extra.selectResolution')} />
                                         </SelectTrigger>
                                         <SelectContent>
                                             {metadata.resolutions.map((r) => (
@@ -188,7 +188,7 @@ export function TransitionScreenModal({
                                     </Label>
                                     <Select value={val} onValueChange={(v) => setField('assignee_id', v)}>
                                         <SelectTrigger data-testid="transition-field-assignee_id">
-                                            <SelectValue placeholder="Select assignee" />
+                                            <SelectValue placeholder={t('m5Extra.selectAssignee')} />
                                         </SelectTrigger>
                                         <SelectContent>
                                             {metadata.users.map((u) => (
@@ -211,7 +211,7 @@ export function TransitionScreenModal({
                                     </Label>
                                     <Select value={val} onValueChange={(v) => setField('priority_id', v)}>
                                         <SelectTrigger data-testid="transition-field-priority_id">
-                                            <SelectValue placeholder="Select priority" />
+                                            <SelectValue placeholder={t('m5Extra.selectPriority')} />
                                         </SelectTrigger>
                                         <SelectContent>
                                             {metadata.priorities.map((p) => (
@@ -234,7 +234,7 @@ export function TransitionScreenModal({
                                     </Label>
                                     <Select value={val} onValueChange={(v) => setField('team_id', v)}>
                                         <SelectTrigger>
-                                            <SelectValue placeholder="Select team" />
+                                            <SelectValue placeholder={t('m5Extra.selectTeamPlaceholder')} />
                                         </SelectTrigger>
                                         <SelectContent>
                                             {metadata.teams.map((tm) => (

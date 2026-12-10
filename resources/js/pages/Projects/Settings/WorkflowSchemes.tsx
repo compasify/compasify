@@ -98,13 +98,15 @@ export default function WorkflowSchemesPage({
                             <CardHeader className="flex flex-row items-center justify-between py-3 px-4 border-b border-[var(--border-default)]">
                                 <div className="flex items-center gap-2">
                                     <CardTitle className="text-base">{scheme.name}</CardTitle>
-                                    {scheme.is_default && <Badge variant="primary">Default</Badge>}
+                                    {scheme.is_default && <Badge variant="primary">{t('m5Extra.defaultLabel')}</Badge>}
                                 </div>
                                 {canManage && !scheme.is_default && (
                                     <Button
                                         type="button"
                                         size="icon"
                                         variant="ghost"
+                                        aria-label={t('common.delete')}
+                                        title={t('common.delete')}
                                         onClick={() => router.delete(`/organizations/workflow-schemes/${scheme.id}`)}
                                         className="h-7 w-7 text-[var(--danger-fg)]"
                                     >

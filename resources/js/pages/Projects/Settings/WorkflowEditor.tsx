@@ -319,7 +319,7 @@ export default function WorkflowEditorPage({
                     <SelectContent>
                         {workflows.map((w) => (
                             <SelectItem key={w.id} value={String(w.id)}>
-                                {w.name} {w.is_default ? '(Default)' : ''}
+                                {w.name} {w.is_default ? t('m5Extra.defaultSuffix') : ''}
                             </SelectItem>
                         ))}
                     </SelectContent>
@@ -368,10 +368,8 @@ export default function WorkflowEditorPage({
                 {/* Visual Canvas */}
                 <Card className="lg:col-span-2 overflow-hidden">
                     <CardHeader className="py-2.5 px-4 border-b border-[var(--border-default)] flex flex-row items-center justify-between">
-                        <CardTitle className="text-sm">Diagram Canvas</CardTitle>
-                        <span className="text-[11px] text-[var(--text-muted)]">
-                            Drag nodes to arrange · Click a transition edge or row to configure rules
-                        </span>
+                        <CardTitle className="text-sm">{t('m5Extra.diagramCanvas')}</CardTitle>
+                        <span className="text-[11px] text-[var(--text-muted)]">{t('m5Extra.dragNodesHint')}</span>
                     </CardHeader>
                     <div
                         ref={canvasRef}
@@ -480,7 +478,7 @@ export default function WorkflowEditorPage({
                                         <span>{node.status.category}</span>
                                         {node.is_initial ? (
                                             <Badge variant="outline" className="text-[9px] px-1 py-0">
-                                                Initial
+                                                {t('m5Extra.initialBadge')}
                                             </Badge>
                                         ) : (
                                             canManage && (
@@ -506,14 +504,14 @@ export default function WorkflowEditorPage({
                 {/* Transitions & Rule Inspector */}
                 <Card>
                     <CardHeader className="py-3 px-4 border-b border-[var(--border-default)]">
-                        <CardTitle className="text-sm">Transitions & Rules</CardTitle>
+                        <CardTitle className="text-sm">{t('m5Extra.transitionsAndRules')}</CardTitle>
                     </CardHeader>
                     <CardContent className="p-3 space-y-4">
                         <div className="space-y-1 max-h-44 overflow-y-auto">
                             {transitions.map((tr, idx) => {
                                 const fromName = tr.from_status_id
                                     ? (statuses.find((s) => s.id === tr.from_status_id)?.name ?? '?')
-                                    : 'Any';
+                                    : t('m5Extra.anyStatus');
                                 const toName = statuses.find((s) => s.id === tr.to_status_id)?.name ?? '?';
                                 const selected = selectedTransIdx === idx;
                                 return (
@@ -701,9 +699,9 @@ export default function WorkflowEditorPage({
                                                                 ? 'bg-[var(--danger-fg)]/15 text-[var(--danger-fg)] font-semibold'
                                                                 : 'text-[var(--text-muted)]'
                                                         }`}
-                                                        title="Toggle required validator"
+                                                        title={t('m5Extra.toggleRequiredValidator')}
                                                     >
-                                                        {isReq ? 'REQ' : 'opt'}
+                                                        {isReq ? t('m5Extra.reqShort') : t('m5Extra.optShort')}
                                                     </button>
                                                 </div>
                                             );
@@ -792,9 +790,9 @@ export default function WorkflowEditorPage({
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="to_do">To Do</SelectItem>
-                                    <SelectItem value="in_progress">In Progress</SelectItem>
-                                    <SelectItem value="done">Done</SelectItem>
+                                    <SelectItem value="to_do">{t('m5Extra.statusToDo')}</SelectItem>
+                                    <SelectItem value="in_progress">{t('m5Extra.statusInProgress')}</SelectItem>
+                                    <SelectItem value="done">{t('m5Extra.statusDone')}</SelectItem>
                                 </SelectContent>
                             </Select>
                         </div>
@@ -819,7 +817,7 @@ export default function WorkflowEditorPage({
                             <Input
                                 value={newTransName}
                                 onChange={(e) => setNewTransName(e.target.value)}
-                                placeholder="Send to Review"
+                                placeholder={t('m5Extra.sendToReviewPlaceholder')}
                                 required
                             />
                         </div>

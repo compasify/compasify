@@ -4,7 +4,18 @@ import { ArrowRightLeft, Check, Clock, Copy, GitBranch, Layers, Plus, Trash2 } f
 import { useEffect, useRef, useState } from 'react';
 import { TransitionScreenModal, type TransitionSubmitPayload } from '@/components/boards/TransitionScreenModal';
 import { TipTapEditor, TipTapRenderer } from '@/components/editor/TipTapEditor';
+import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { CustomFieldInput } from '@/components/issues/CustomFieldRenderer';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -103,6 +114,7 @@ export function IssueDetailView({
 
     const [worklogOpen, setWorklogOpen] = useState(false);
     const [moveOpen, setMoveOpen] = useState(false);
+    const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
     const [moveTargetProjectId, setMoveTargetProjectId] = useState(
         String(metadata.projects.find((p) => p.id !== issue.project_id)?.id ?? issue.project_id),
     );
@@ -278,7 +290,7 @@ export function IssueDetailView({
             if (res.status === 422 && body.requires_screen && !transitionModalOpen && pendingTransition) {
                 setTransitionModalOpen(true);
             }
-            setTransitionErr(body.message || body.error || 'Transition failed.');
+            setTransitionErr(body.message || body.error || t('m5Extra.transitionFailed'));
         } finally {
             setTransitioning(false);
         }
@@ -292,7 +304,7 @@ export function IssueDetailView({
         const tr = availableTransitions.find((tItem) => String(tItem.id) === val);
         if (!tr) return;
         if (!tr.allowed) {
-            setTransitionErr(tr.denial_reason || 'Transition blocked by workflow condition.');
+            setTransitionErr(tr.denial_reason || t('m5Extra.transitionBlocked'));
             return;
         }
         setPendingTransition(tr);
@@ -328,10 +340,10 @@ export function IssueDetailView({
         );
     };
 
-    const deleteIssue = () => {
-        if (window.confirm(t('issues.confirmDelete'))) {
-            router.delete(`/issues/${issue.id}`);
-        }
+    const confirmDeleteIssue = () => {
+        router.delete(`/issues/${issue.id}`, {
+            onFinish: () => setDeleteConfirmOpen(false),
+        });
     };
 
     const copyKey = () => {
@@ -379,9 +391,12 @@ export function IssueDetailView({
                     )}
                     <span>/</span>
                     <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-[var(--text-primary)]">
-                        <span
-                            className="inline-block h-2.5 w-2.5 rounded-sm"
-                            style={{ backgroundColor: issue.issue_type.color }}
+                        <IssueTypeIcon
+                            slug={issue.issue_type.slug}
+                            icon={issue.issue_type.icon}
+                            color={issue.issue_type.color}
+                            size={15}
+                            title={issue.issue_type.name}
                         />
                         <span data-testid="issue-key-badge">{issue.key}</span>
                     </span>
@@ -424,8 +439,9 @@ export function IssueDetailView({
                             type="button"
                             variant="ghost"
                             size="icon"
-                            onClick={deleteIssue}
+                            onClick={() => setDeleteConfirmOpen(true)}
                             data-testid="delete-issue-btn"
+                            aria-label={t('issues.deleteIssue')}
                             className="h-8 w-8 text-[var(--danger-fg)]"
                         >
                             <Trash2 className="h-4 w-4" />
@@ -628,9 +644,12 @@ export function IssueDetailView({
                                             className="flex items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-[var(--bg-surface)]"
                                         >
                                             <div className="flex items-center gap-2 min-w-0">
-                                                <span
-                                                    className="h-2 w-2 rounded-sm shrink-0"
-                                                    style={{ backgroundColor: child.issue_type.color }}
+                                                <IssueTypeIcon
+                                                    slug={child.issue_type.slug}
+                                                    icon={child.issue_type.icon}
+                                                    color={child.issue_type.color}
+                                                    size={14}
+                                                    title={child.issue_type.name}
                                                 />
                                                 <span className="font-mono font-semibold text-[var(--accent-fg)] shrink-0">
                                                     {child.key}
@@ -639,9 +658,11 @@ export function IssueDetailView({
                                                     {child.summary}
                                                 </span>
                                             </div>
-                                            <Badge variant="outline" className="text-[10px] shrink-0">
-                                                {child.status.name}
-                                            </Badge>
+                                            <StatusBadge
+                                                name={child.status.name}
+                                                category={child.status.category}
+                                                className="text-[10px]"
+                                            />
                                         </Link>
                                     ))}
                                 </div>
@@ -785,7 +806,10 @@ export function IssueDetailView({
                                         <SelectContent>
                                             {metadata.priorities.map((pr) => (
                                                 <SelectItem key={pr.id} value={String(pr.id)}>
-                                                    {pr.name}
+                                                    <span className="inline-flex items-center gap-1.5">
+                                                        <PriorityIcon slug={pr.slug} color={pr.color} size={13} />
+                                                        <span>{pr.name}</span>
+                                                    </span>
                                                 </SelectItem>
                                             ))}
                                         </SelectContent>
@@ -844,7 +868,7 @@ export function IssueDetailView({
 
                             {metadata.sprints && metadata.sprints.length > 0 && (
                                 <div className="grid grid-cols-3 items-center gap-2">
-                                    <span className="text-[var(--text-muted)]">Sprint</span>
+                                    <span className="text-[var(--text-muted)]">{t('m5Extra.sprintLabel')}</span>
                                     <div className="col-span-2">
                                         <Select
                                             disabled={!permissions.canEdit}
@@ -973,7 +997,7 @@ export function IssueDetailView({
                                             <Input
                                                 value={newLabel}
                                                 onChange={(e) => setNewLabel(e.target.value)}
-                                                placeholder="+ label"
+                                                placeholder={t('m5Extra.addLabelPlaceholder')}
                                                 className="h-7 text-xs"
                                             />
                                         </form>
@@ -1178,6 +1202,21 @@ export function IssueDetailView({
                     </form>
                 </DialogContent>
             </Dialog>
+
+            <AlertDialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
+                <AlertDialogContent data-testid="delete-issue-dialog">
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>{t('issues.deleteIssue')}</AlertDialogTitle>
+                        <AlertDialogDescription>{t('issues.confirmDelete')}</AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+                        <AlertDialogAction onClick={confirmDeleteIssue} data-testid="confirm-delete-issue-btn">
+                            {t('common.delete')}
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </div>
     );
 }

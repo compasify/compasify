@@ -20,6 +20,16 @@
                     } else {
                         document.documentElement.classList.remove('dark');
                     }
+
+                    var densityMatch = document.cookie.match(/(?:^|;\s*)density=([^;]+)/);
+                    var cookieDensity = densityMatch ? decodeURIComponent(densityMatch[1]) : null;
+                    var propDensity = {{ page.props.uiDensity | default('comfortable') | tojson }};
+                    var density = cookieDensity || propDensity || 'comfortable';
+                    if (density === 'compact') {
+                        document.documentElement.classList.add('density-compact');
+                    } else {
+                        document.documentElement.classList.remove('density-compact');
+                    }
                 } catch (e) {}
             })();
         </script>

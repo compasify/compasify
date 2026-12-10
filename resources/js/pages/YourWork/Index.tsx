@@ -1,5 +1,8 @@
 import { Head, Link, usePage } from '@inertiajs/react';
-import { ArrowRight, Building2, FolderKanban, FolderPlus, Shield, Users } from 'lucide-react';
+import { ArrowRight, Building2, FolderPlus, Shield, Users } from 'lucide-react';
+import { EmptyState } from '@/components/empty/EmptyState';
+import { ProjectAvatar } from '@/components/icons/JiraIcons';
+import { OnboardingChecklist } from '@/components/onboarding/OnboardingChecklist';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -18,7 +21,7 @@ export default function YourWorkIndex({
     teams: TeamSummaryDto[];
 }) {
     const { t } = useTranslation();
-    const { auth } = usePage<SharedPageProps>().props;
+    const { auth, onboarding } = usePage<SharedPageProps>().props;
     const user = auth.user;
 
     return (
@@ -42,6 +45,8 @@ export default function YourWorkIndex({
                     </div>
                 </div>
 
+                <OnboardingChecklist onboarding={onboarding} />
+
                 <section className="space-y-3">
                     <div className="flex items-center justify-between">
                         <h2 className="text-sm font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
@@ -53,27 +58,25 @@ export default function YourWorkIndex({
                     </div>
 
                     {recentProjects.length === 0 ? (
-                        <Card>
-                            <CardContent className="flex flex-col items-center justify-center py-10 text-center gap-3">
-                                <FolderKanban className="h-8 w-8 text-[var(--text-muted)]" />
-                                <p className="text-sm text-[var(--text-muted)]">{t('yourWork.noProjects')}</p>
-                                <Button asChild size="sm">
-                                    <Link href="/projects/create">{t('yourWork.createFirstProject')}</Link>
-                                </Button>
-                            </CardContent>
-                        </Card>
+                        <EmptyState
+                            variant="projects"
+                            title={t('empty.projects.title')}
+                            description={t('yourWork.noProjects')}
+                            actionLabel={t('yourWork.createFirstProject')}
+                            actionHref="/projects/create"
+                        />
                     ) : (
                         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                             {recentProjects.map((project) => (
-                                <Link key={project.id} href={`/projects/${project.id}/settings`}>
+                                <Link key={project.id} href={`/projects/${project.id}/board`}>
                                     <Card className="h-full transition-colors hover:border-[var(--accent-primary)]">
                                         <CardHeader className="flex-row items-start gap-3 space-y-0 pb-2">
-                                            <span
-                                                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-xs font-bold text-white"
-                                                style={{ backgroundColor: project.avatar_color }}
-                                            >
-                                                {project.key.slice(0, 3)}
-                                            </span>
+                                            <ProjectAvatar
+                                                projectKey={project.key}
+                                                name={project.name}
+                                                color={project.avatar_color}
+                                                size="md"
+                                            />
                                             <div className="min-w-0 flex-1">
                                                 <CardTitle className="truncate text-sm">{project.name}</CardTitle>
                                                 <CardDescription className="text-xs font-mono uppercase">
@@ -83,7 +86,10 @@ export default function YourWorkIndex({
                                         </CardHeader>
                                         <CardContent>
                                             <p className="line-clamp-2 text-xs text-[var(--text-muted)]">
-                                                {project.description || 'Jira Software workspace'}
+                                                {project.description ||
+                                                    (project.template === 'scrum'
+                                                        ? t('projects.scrumDesc')
+                                                        : t('projects.kanbanDesc'))}
                                             </p>
                                         </CardContent>
                                     </Card>

@@ -8,14 +8,20 @@ use crate::http::handlers::{
     filter_subscriptions, groups, importer, invitation_accepts, invitations, issue_attachments, issue_comments,
     issue_descriptions, issue_links, issue_moves, issue_navigator, issue_previews, issue_security_schemes,
     issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, jql_autocomplete, mentions,
-    notification_schemes, notifications, organization_switches, organizations, permission_schemes, profile,
-    profile_locales, project_archives, project_roles, project_settings, projects, quick_search, releases, reports,
-    saved_filters, sprint_completions, sprint_starts, sprints, teams, webhooks, workflow_schemes, workflows, your_work,
+    notification_schemes, notifications, onboarding_checklists, organization_logos, organization_switches,
+    organizations, permission_schemes, profile, profile_locales, project_archives, project_roles, project_settings,
+    project_templates, projects, quick_search, releases, reports, saved_filters, setup, sprint_completions,
+    sprint_starts, sprints, teams, webhooks, welcome, workflow_schemes, workflows, your_work,
 };
 
 pub fn routes(route: &mut Router) {
+    route.get("/", welcome::root);
+    route.get("/setup", setup::show);
+    route.post("/setup/admin", setup::store_admin);
+
     route.patch("/profile/locale", profile_locales::update_locale);
     route.patch("/profile/theme", profile_locales::update_theme);
+    route.patch("/profile/density", profile_locales::update_density);
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", auth::login::show);
@@ -46,8 +52,14 @@ pub fn routes(route: &mut Router) {
             .get("/verify-email/{id}/{hash}", auth::verification::verify)
             .middleware(Throttle::per_minute(6).bucket("verification-verify"));
 
-        route.get("/", your_work::root);
         route.get("/your-work", your_work::index);
+
+        route.post("/setup/organization", setup::store_organization);
+        route.post("/setup/directory", setup::store_directory);
+        route.post("/setup/project", setup::store_project);
+        route.post("/setup/invite", setup::store_invite);
+
+        route.patch("/onboarding/checklist", onboarding_checklists::update);
 
         route.get("/profile", profile::show);
         route.patch("/profile", profile::update);
@@ -66,6 +78,13 @@ pub fn routes(route: &mut Router) {
         route.post("/organizations/switch/{organization}", organization_switches::store);
         route.get("/organizations/settings", organizations::settings);
         route.patch("/organizations/settings", organizations::update);
+        route.post("/organizations/logo", organization_logos::store);
+        route.get("/organizations/{organization}/logo", organization_logos::show);
+        route.get("/organizations/project-templates", project_templates::index);
+        route.delete(
+            "/organizations/project-templates/{template}",
+            project_templates::destroy,
+        );
 
         route.get("/organizations/members", invitations::index);
         route.post("/organizations/invitations", invitations::store);
@@ -128,6 +147,7 @@ pub fn routes(route: &mut Router) {
         route.post("/projects", projects::store);
         route.get("/projects/{project}/settings", projects::settings);
         route.patch("/projects/{project}/settings", projects::update);
+        route.post("/projects/{project}/templates", project_templates::store);
         route.post("/projects/{project}/roles", project_roles::store);
         route.delete("/projects/{project}/roles", project_roles::destroy);
         route.post("/projects/{project}/archive", project_archives::store);

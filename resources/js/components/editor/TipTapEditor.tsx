@@ -32,6 +32,7 @@ import {
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useTranslation } from '@/i18n';
 import { buildUploadHeaders } from '@/lib/http';
 import type { IssuePreviewDto, MentionSearchResponse } from '@/types/issue';
 
@@ -100,6 +101,7 @@ type PopupRef = {
 };
 
 const MentionSuggestionList = forwardRef<PopupRef, SuggestionProps<MentionChoice>>((props, ref) => {
+    const { t } = useTranslation();
     const [selectedIndex, setSelectedIndex] = useState(0);
 
     useEffect(() => {
@@ -141,7 +143,7 @@ const MentionSuggestionList = forwardRef<PopupRef, SuggestionProps<MentionChoice
             className="z-50 w-72 overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-lg"
         >
             {props.items.length === 0 ? (
-                <div className="px-2.5 py-2 text-xs text-[var(--text-muted)]">No matching teammates or teams</div>
+                <div className="px-2.5 py-2 text-xs text-[var(--text-muted)]">{t('m5Extra.noMatchingTeammates')}</div>
             ) : (
                 props.items.map((item, idx) => (
                     <button
@@ -177,6 +179,7 @@ const MentionSuggestionList = forwardRef<PopupRef, SuggestionProps<MentionChoice
 MentionSuggestionList.displayName = 'MentionSuggestionList';
 
 const SlashSuggestionList = forwardRef<PopupRef, SuggestionProps<SlashItem>>((props, ref) => {
+    const { t } = useTranslation();
     const [selectedIndex, setSelectedIndex] = useState(0);
 
     useEffect(() => {
@@ -213,7 +216,7 @@ const SlashSuggestionList = forwardRef<PopupRef, SuggestionProps<SlashItem>>((pr
             className="z-50 w-64 overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-lg"
         >
             {props.items.length === 0 ? (
-                <div className="px-2.5 py-2 text-xs text-[var(--text-muted)]">No matching command</div>
+                <div className="px-2.5 py-2 text-xs text-[var(--text-muted)]">{t('m5Extra.noMatchingCommand')}</div>
             ) : (
                 props.items.map((item, idx) => (
                     <button
@@ -345,7 +348,7 @@ async function uploadEditorImage(file: File): Promise<string | null> {
 export function TipTapEditor({
     value,
     onChange,
-    placeholder = 'Type / for commands, @ to mention teammates or teams...',
+    placeholder,
     minHeight = '140px',
     testId,
 }: {
@@ -355,6 +358,8 @@ export function TipTapEditor({
     minHeight?: string;
     testId?: string;
 }) {
+    const { t } = useTranslation();
+    const effectivePlaceholder = placeholder ?? t('issues.descriptionPlaceholder');
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     const editor = useEditor({
@@ -363,7 +368,7 @@ export function TipTapEditor({
                 codeBlock: false,
             }),
             Placeholder.configure({
-                placeholder,
+                placeholder: effectivePlaceholder,
             }),
             TaskList,
             TaskItem.configure({
@@ -582,7 +587,7 @@ export function TipTapEditor({
                 )}
                 <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleImagePick} />
                 <span className="ml-auto hidden pr-1 text-[10px] text-[var(--text-muted)] sm:inline">
-                    / commands · @ mention · KEY-1 preview
+                    {t('m5Extra.editorHint')}
                 </span>
             </div>
             <EditorContent editor={editor} />
@@ -593,6 +598,7 @@ export function TipTapEditor({
 const previewCache = new Map<string, IssuePreviewDto | null>();
 
 function IssueKeyPreviewChip({ issueKey }: { issueKey: string }) {
+    const { t } = useTranslation();
     const [open, setOpen] = useState(false);
     const [preview, setPreview] = useState<IssuePreviewDto | null | undefined>(
         previewCache.has(issueKey) ? previewCache.get(issueKey) : undefined,
@@ -654,7 +660,7 @@ function IssueKeyPreviewChip({ issueKey }: { issueKey: string }) {
                         <span>
                             {preview.issue_type.name} · {preview.priority.name}
                         </span>
-                        <span>{preview.assignee?.name ?? 'Unassigned'}</span>
+                        <span>{preview.assignee?.name ?? t('globalCreate.unassigned')}</span>
                     </div>
                 </div>
             )}

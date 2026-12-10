@@ -1,9 +1,10 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Layers, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useState } from 'react';
-import { Badge } from '@/components/ui/badge';
+import { EmptyState } from '@/components/empty/EmptyState';
+import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -83,25 +84,21 @@ export default function ProjectIssues({
                 </div>
 
                 {issues.length === 0 ? (
-                    <Card>
-                        <CardContent className="flex flex-col items-center justify-center py-12 text-center gap-3">
-                            <Layers className="h-8 w-8 text-[var(--text-muted)]" />
-                            <p className="text-sm text-[var(--text-muted)]">{t('projects.noIssuesYet')}</p>
-                            {canCreate && (
-                                <Button type="button" size="sm" onClick={() => setOpen(true)}>
-                                    {t('projects.createIssue')}
-                                </Button>
-                            )}
-                        </CardContent>
-                    </Card>
+                    <EmptyState
+                        variant="issues"
+                        title={t('projects.noIssuesYet')}
+                        description={t('empty.backlog.description')}
+                        actionLabel={canCreate ? t('projects.createIssue') : undefined}
+                        onAction={canCreate ? () => setOpen(true) : undefined}
+                    />
                 ) : (
                     <Card className="overflow-hidden">
-                        <div className="overflow-x-auto">
+                        <div className="max-h-[70vh] overflow-auto">
                             <table className="w-full text-left text-sm">
-                                <thead className="border-b border-[var(--border-default)] bg-[var(--bg-surface)] text-xs font-semibold uppercase text-[var(--text-muted)]">
+                                <thead className="sticky top-0 z-10 border-b border-[var(--border-default)] bg-[var(--bg-surface)] text-xs font-semibold uppercase text-[var(--text-muted)]">
                                     <tr>
-                                        <th className="px-4 py-2.5">Key</th>
-                                        <th className="px-4 py-2.5">Type</th>
+                                        <th className="px-4 py-2.5">{t('m5Extra.colKey')}</th>
+                                        <th className="px-4 py-2.5">{t('globalCreate.issueTypeLabel')}</th>
                                         <th className="px-4 py-2.5">{t('globalCreate.summaryLabel')}</th>
                                         <th className="px-4 py-2.5">{t('issues.status')}</th>
                                         <th className="px-4 py-2.5">{t('issues.priority')}</th>
@@ -111,7 +108,10 @@ export default function ProjectIssues({
                                 <tbody className="divide-y divide-[var(--border-subtle)]">
                                     {issues.map((item) => (
                                         <tr key={item.id} className="hover:bg-[var(--bg-surface)]">
-                                            <td className="px-4 py-2.5 font-mono text-xs font-semibold">
+                                            <td
+                                                className="px-4 font-mono text-xs font-semibold"
+                                                style={{ paddingBlock: 'var(--density-row-py)' }}
+                                            >
                                                 <Link
                                                     href={`/browse/${item.key}`}
                                                     className="text-[var(--accent-fg)] hover:underline"
@@ -119,29 +119,52 @@ export default function ProjectIssues({
                                                     {item.key}
                                                 </Link>
                                             </td>
-                                            <td className="px-4 py-2.5 text-xs">
+                                            <td
+                                                className="px-4 text-xs"
+                                                style={{ paddingBlock: 'var(--density-row-py)' }}
+                                            >
                                                 <span className="inline-flex items-center gap-1.5">
-                                                    <span
-                                                        className="h-2.5 w-2.5 rounded-sm"
-                                                        style={{ backgroundColor: item.issue_type.color }}
+                                                    <IssueTypeIcon
+                                                        slug={item.issue_type.slug}
+                                                        icon={item.issue_type.icon}
+                                                        color={item.issue_type.color}
+                                                        size={14}
                                                     />
                                                     <span>{item.issue_type.name}</span>
                                                 </span>
                                             </td>
-                                            <td className="px-4 py-2.5 font-medium">
+                                            <td
+                                                className="px-4 font-medium"
+                                                style={{ paddingBlock: 'var(--density-row-py)' }}
+                                            >
                                                 <Link href={`/browse/${item.key}`} className="hover:underline">
                                                     {item.summary}
                                                 </Link>
                                             </td>
-                                            <td className="px-4 py-2.5">
-                                                <Badge variant="outline" className="text-[11px]">
-                                                    {item.status.name}
-                                                </Badge>
+                                            <td className="px-4" style={{ paddingBlock: 'var(--density-row-py)' }}>
+                                                <StatusBadge
+                                                    name={item.status.name}
+                                                    category={item.status.category}
+                                                    className="text-[10px]"
+                                                />
                                             </td>
-                                            <td className="px-4 py-2.5 text-xs text-[var(--text-secondary)]">
-                                                {item.priority.name}
+                                            <td
+                                                className="px-4 text-xs text-[var(--text-secondary)]"
+                                                style={{ paddingBlock: 'var(--density-row-py)' }}
+                                            >
+                                                <span className="inline-flex items-center gap-1.5">
+                                                    <PriorityIcon
+                                                        slug={item.priority.slug}
+                                                        color={item.priority.color}
+                                                        size={13}
+                                                    />
+                                                    <span>{item.priority.name}</span>
+                                                </span>
                                             </td>
-                                            <td className="px-4 py-2.5 text-xs text-[var(--text-secondary)]">
+                                            <td
+                                                className="px-4 text-xs text-[var(--text-secondary)]"
+                                                style={{ paddingBlock: 'var(--density-row-py)' }}
+                                            >
                                                 {item.assignee?.name ?? t('globalCreate.unassigned')}
                                             </td>
                                         </tr>

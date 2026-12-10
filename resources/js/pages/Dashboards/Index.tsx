@@ -1,11 +1,13 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { LayoutDashboard, Plus, Star, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { EmptyState } from '@/components/empty/EmptyState';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { AppShell } from '@/layouts/AppShell';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
+import { AppShell } from '@/layouts/AppShell';
 import type { SharedPageProps } from '@/types/auth';
 import type { DashboardLayout, DashboardShareScope, DashboardSummaryDto } from '@/types/m3';
 import type { GroupDto, Organization, TeamDto } from '@/types/org';
@@ -38,7 +40,10 @@ export default function DashboardsIndex() {
                 layout,
                 share_scope: shareScope,
                 share_target_id:
-                    shareScope === 'private' || shareScope === 'organization' || !shareTargetId
+                    shareScope === 'private' ||
+                    shareScope === 'organization' ||
+                    !shareTargetId ||
+                    shareTargetId === '__none__'
                         ? null
                         : Number(shareTargetId),
             },
@@ -69,9 +74,11 @@ export default function DashboardsIndex() {
                 </div>
 
                 {dashboards.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] p-12 text-center text-sm text-[var(--text-muted)]">
-                        {t('m3.dashboards.noDashboards')}
-                    </div>
+                    <EmptyState
+                        variant="dashboards"
+                        actionLabel={t('empty.dashboards.cta')}
+                        onAction={() => setCreateOpen(true)}
+                    />
                 ) : (
                     <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                         {dashboards.map((d) => (
@@ -101,13 +108,14 @@ export default function DashboardsIndex() {
 
                                 <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-[11px] text-[var(--text-muted)]">
                                     <span>
-                                        {d.owner_name} · {d.gadget_count} gadgets · {d.share_scope}
+                                        {d.owner_name} · {d.gadget_count} · {d.share_scope}
                                     </span>
                                     {d.can_edit && (
                                         <Button
                                             size="sm"
                                             variant="ghost"
-                                            className="h-6 w-6 p-0 text-rose-500"
+                                            aria-label={t('common.delete')}
+                                            className="h-6 w-6 p-0 text-[var(--danger-fg)]"
                                             onClick={() =>
                                                 router.delete(`/dashboards/${d.id}`, { preserveScroll: true })
                                             }
@@ -129,76 +137,83 @@ export default function DashboardsIndex() {
                     </DialogHeader>
                     <div className="space-y-3 text-xs">
                         <div>
-                            <label className="mb-1 block font-medium">Name</label>
+                            <label className="mb-1 block font-medium">{t('common.name')}</label>
                             <Input value={name} onChange={(e) => setName(e.target.value)} />
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium">Description</label>
+                            <label className="mb-1 block font-medium">{t('common.description')}</label>
                             <Input value={description} onChange={(e) => setDescription(e.target.value)} />
                         </div>
                         <div className="grid grid-cols-2 gap-2">
                             <div>
                                 <label className="mb-1 block font-medium">{t('m3.dashboards.columnsCount')}</label>
-                                <select
-                                    value={layout}
-                                    onChange={(e) => setLayout(e.target.value as DashboardLayout)}
-                                    className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
-                                >
-                                    <option value="1_col">{t('m3.dashboards.col1')}</option>
-                                    <option value="2_col">{t('m3.dashboards.col2')}</option>
-                                    <option value="2_col_left">2 Columns (Wide Left)</option>
-                                    <option value="2_col_right">2 Columns (Wide Right)</option>
-                                    <option value="3_col">{t('m3.dashboards.col3')}</option>
-                                </select>
+                                <Select value={layout} onValueChange={(v) => setLayout(v as DashboardLayout)}>
+                                    <SelectTrigger className="h-9 text-xs">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="1_col">{t('m3.dashboards.col1')}</SelectItem>
+                                        <SelectItem value="2_col">{t('m3.dashboards.col2')}</SelectItem>
+                                        <SelectItem value="2_col_left">{t('m5Extra.wideLeft')}</SelectItem>
+                                        <SelectItem value="2_col_right">{t('m5Extra.wideRight')}</SelectItem>
+                                        <SelectItem value="3_col">{t('m3.dashboards.col3')}</SelectItem>
+                                    </SelectContent>
+                                </Select>
                             </div>
                             <div>
-                                <label className="mb-1 block font-medium">Sharing</label>
-                                <select
+                                <label className="mb-1 block font-medium">{t('m3.filters.sharing')}</label>
+                                <Select
                                     value={shareScope}
-                                    onChange={(e) => {
-                                        setShareScope(e.target.value as DashboardShareScope);
+                                    onValueChange={(v) => {
+                                        setShareScope(v as DashboardShareScope);
                                         setShareTargetId('');
                                     }}
-                                    className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
                                 >
-                                    <option value="private">{t('m3.dashboards.private')}</option>
-                                    <option value="team">Team</option>
-                                    <option value="group">Group</option>
-                                    <option value="organization">Organization</option>
-                                </select>
+                                    <SelectTrigger className="h-9 text-xs">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="private">{t('m3.dashboards.private')}</SelectItem>
+                                        <SelectItem value="team">{t('m3.filters.shareTeam')}</SelectItem>
+                                        <SelectItem value="group">{t('m3.filters.shareGroup')}</SelectItem>
+                                        <SelectItem value="organization">{t('m3.filters.shareOrg')}</SelectItem>
+                                    </SelectContent>
+                                </Select>
                             </div>
                         </div>
                         {shareScope === 'team' && (
-                            <select
-                                value={shareTargetId}
-                                onChange={(e) => setShareTargetId(e.target.value)}
-                                className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
-                            >
-                                <option value="">Select team...</option>
-                                {teams.map((tm) => (
-                                    <option key={tm.id} value={tm.id}>
-                                        {tm.name}
-                                    </option>
-                                ))}
-                            </select>
+                            <Select value={shareTargetId || '__none__'} onValueChange={setShareTargetId}>
+                                <SelectTrigger className="h-9 text-xs">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="__none__">{t('m5Extra.selectTeam')}</SelectItem>
+                                    {teams.map((tm) => (
+                                        <SelectItem key={tm.id} value={String(tm.id)}>
+                                            {tm.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
                         )}
                         {shareScope === 'group' && (
-                            <select
-                                value={shareTargetId}
-                                onChange={(e) => setShareTargetId(e.target.value)}
-                                className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
-                            >
-                                <option value="">Select group...</option>
-                                {groups.map((g) => (
-                                    <option key={g.id} value={g.id}>
-                                        {g.name}
-                                    </option>
-                                ))}
-                            </select>
+                            <Select value={shareTargetId || '__none__'} onValueChange={setShareTargetId}>
+                                <SelectTrigger className="h-9 text-xs">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="__none__">{t('m5Extra.selectGroup')}</SelectItem>
+                                    {groups.map((g) => (
+                                        <SelectItem key={g.id} value={String(g.id)}>
+                                            {g.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
                         )}
                         <div className="flex justify-end gap-2 pt-2">
                             <Button variant="outline" size="sm" onClick={() => setCreateOpen(false)}>
-                                Cancel
+                                {t('common.cancel')}
                             </Button>
                             <Button size="sm" onClick={handleCreate}>
                                 {t('m3.dashboards.newDashboard')}

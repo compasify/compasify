@@ -5,10 +5,6 @@ use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{Team, User};
 use crate::services::permissions::PermissionService;
 
-pub async fn root(user: Authenticated<User>) -> laravel::Result<Page> {
-    index(user).await
-}
-
 #[laravel::auth::page(home)]
 pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Page> {
     let org = ensure_user_has_organization(&mut user).await?;

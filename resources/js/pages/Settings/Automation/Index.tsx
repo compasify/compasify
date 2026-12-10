@@ -1,6 +1,17 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { History, Pencil, Plus, Trash2, Zap } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
+import { EmptyState } from '@/components/empty/EmptyState';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -33,15 +44,18 @@ export default function AutomationIndex({
 }) {
     const { t } = useTranslation();
     const basePath = project ? `/projects/${project.id}/automation` : '/admin/automation';
+    const [deleteTarget, setDeleteTarget] = useState<AutomationRuleDto | null>(null);
 
     const toggleRule = (rule: AutomationRuleDto) => {
         router.patch(`${basePath}/${rule.id}`, { is_enabled: !rule.is_enabled }, { preserveScroll: true });
     };
 
-    const deleteRule = (rule: AutomationRuleDto) => {
-        if (window.confirm(`Delete automation rule "${rule.name}"?`)) {
-            router.delete(`${basePath}/${rule.id}`, { preserveScroll: true });
-        }
+    const confirmDeleteRule = () => {
+        if (!deleteTarget) return;
+        router.delete(`${basePath}/${deleteTarget.id}`, {
+            preserveScroll: true,
+            onFinish: () => setDeleteTarget(null),
+        });
     };
 
     return (
@@ -66,11 +80,11 @@ export default function AutomationIndex({
                 </div>
 
                 {rules.length === 0 ? (
-                    <Card>
-                        <CardContent className="py-10 text-center text-sm text-[var(--text-muted)]">
-                            {t('m4.automation.noRules')}
-                        </CardContent>
-                    </Card>
+                    <EmptyState
+                        variant="automation"
+                        actionLabel={t('empty.automation.cta')}
+                        actionHref={`${basePath}/builder`}
+                    />
                 ) : (
                     <div className="space-y-3">
                         {rules.map((rule) => (
@@ -115,7 +129,7 @@ export default function AutomationIndex({
                                             <Button
                                                 variant="ghost"
                                                 size="icon"
-                                                onClick={() => deleteRule(rule)}
+                                                onClick={() => setDeleteTarget(rule)}
                                                 aria-label={t('common.delete')}
                                             >
                                                 <Trash2 className="h-4 w-4 text-[var(--danger-fg)]" />
@@ -150,6 +164,21 @@ export default function AutomationIndex({
                     </div>
                 )}
             </div>
+
+            <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>{t('m5Extra.automationDeleteTitle')}</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            {t('m5Extra.automationDeleteDesc', { name: deleteTarget?.name ?? '' })}
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+                        <AlertDialogAction onClick={confirmDeleteRule}>{t('common.delete')}</AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </Wrapper>
     );
 }

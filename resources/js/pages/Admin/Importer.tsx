@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import type { ImportJobDto } from '@/types/m4';
@@ -25,6 +26,7 @@ function ImportJobLiveRow({
     job: ImportJobDto;
     onProgress: (payload: ImportProgressPayload) => void;
 }) {
+    const { t } = useTranslation();
     useEcho<ImportProgressPayload>(`imports.${job.id}`, '.import.progress', (payload) => {
         onProgress(payload);
     });
@@ -55,19 +57,33 @@ function ImportJobLiveRow({
 
             <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
                 <div
-                    className="h-full bg-[var(--accent-bg)] transition-all duration-300"
+                    className="h-full bg-[var(--accent-primary)] transition-all duration-300"
                     style={{ width: `${Math.min(100, Math.max(0, job.progress_percent))}%` }}
                 />
             </div>
 
             <div className="flex flex-wrap gap-4 text-xs text-[var(--text-muted)]">
-                <span>Projects created: {summary.projects_created ?? 0}</span>
-                <span>Projects reused: {summary.projects_reused ?? 0}</span>
-                <span>Users created: {summary.users_created ?? 0}</span>
-                <span>Issues imported: {summary.issues_imported ?? 0}</span>
-                <span>Comments: {summary.comments_imported ?? 0}</span>
-                <span>Links: {summary.links_imported ?? 0}</span>
-                <span>Attachments: {summary.attachments_imported ?? 0}</span>
+                <span>
+                    {t('m5Extra.importerProjectsCreated')} {summary.projects_created ?? 0}
+                </span>
+                <span>
+                    {t('m5Extra.importerProjectsReused')} {summary.projects_reused ?? 0}
+                </span>
+                <span>
+                    {t('m5Extra.importerUsersCreated')} {summary.users_created ?? 0}
+                </span>
+                <span>
+                    {t('m5Extra.importerIssuesImported')} {summary.issues_imported ?? 0}
+                </span>
+                <span>
+                    {t('m5Extra.importerComments')} {summary.comments_imported ?? 0}
+                </span>
+                <span>
+                    {t('m5Extra.importerLinks')} {summary.links_imported ?? 0}
+                </span>
+                <span>
+                    {t('m5Extra.importerAttachments')} {summary.attachments_imported ?? 0}
+                </span>
             </div>
 
             {Array.isArray(job.error_log) && job.error_log.length > 0 && (
@@ -161,14 +177,18 @@ export default function AdminImporter({ jobs: initialJobs }: { organization: Org
                                     <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                                         {t('m4.importer.sourceType')}
                                     </label>
-                                    <select
+                                    <Select
                                         value={sourceType}
-                                        onChange={(e) => setSourceType(e.target.value as 'jira_json' | 'jira_csv')}
-                                        className="h-9 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)]"
+                                        onValueChange={(val) => setSourceType(val as 'jira_json' | 'jira_csv')}
                                     >
-                                        <option value="jira_json">Jira Cloud / Server JSON</option>
-                                        <option value="jira_csv">Jira CSV Export</option>
-                                    </select>
+                                        <SelectTrigger>
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="jira_json">{t('m5Extra.importerSourceJson')}</SelectItem>
+                                            <SelectItem value="jira_csv">{t('m5Extra.importerSourceCsv')}</SelectItem>
+                                        </SelectContent>
+                                    </Select>
                                 </div>
                                 <div>
                                     <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
@@ -182,7 +202,7 @@ export default function AdminImporter({ jobs: initialJobs }: { organization: Org
                                 </div>
                                 <div>
                                     <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                        Default Project Key (CSV optional)
+                                        {t('m4.importer.defaultProjectKey')}
                                     </label>
                                     <Input
                                         value={defaultProjectKey}
@@ -194,7 +214,7 @@ export default function AdminImporter({ jobs: initialJobs }: { organization: Org
 
                             <div>
                                 <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                    Or Paste Raw JSON / CSV Payload
+                                    {t('m4.importer.payloadLabel')}
                                 </label>
                                 <textarea
                                     rows={6}
@@ -222,7 +242,7 @@ export default function AdminImporter({ jobs: initialJobs }: { organization: Org
                     <CardContent className="space-y-3">
                         {jobs.length === 0 ? (
                             <p className="py-6 text-center text-sm text-[var(--text-muted)]">
-                                No Jira import jobs have been run yet.
+                                {t('m4.importer.empty')}
                             </p>
                         ) : (
                             jobs.map((job) => <ImportJobLiveRow key={job.id} job={job} onProgress={handleProgress} />)

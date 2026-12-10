@@ -91,9 +91,10 @@ export default function ReportsIndex({
                     <Card>
                         <CardContent className="p-4 flex items-center justify-between">
                             <div>
-                                <p className="text-xs text-[var(--text-muted)]">Active Sprint</p>
+                                <p className="text-xs text-[var(--text-muted)]">{t('m5Extra.activeSprintTitle')}</p>
                                 <p className="text-sm font-semibold truncate">
-                                    {summary.activeSprint?.name ?? `${summary.closedSprintsCount} closed`}
+                                    {summary.activeSprint?.name ??
+                                        t('m5Extra.closedCount', { count: summary.closedSprintsCount })}
                                 </p>
                             </div>
                             <BarChart3 className="h-5 w-5 text-[#904EE2]" />

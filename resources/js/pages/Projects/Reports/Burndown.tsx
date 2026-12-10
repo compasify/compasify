@@ -136,10 +136,16 @@ export default function BurndownReportPage({ project, report }: { project: Proje
 
                 <Card>
                     <CardHeader className="py-3 px-4 flex flex-row items-center justify-between">
-                        <CardTitle className="text-sm">{report.sprint?.name ?? 'No sprints available'}</CardTitle>
+                        <CardTitle className="text-sm">
+                            {report.sprint?.name ?? t('m5Extra.noSprintsAvailable')}
+                        </CardTitle>
                         <div className="flex gap-3 text-xs text-[var(--text-muted)]">
-                            <span>Initial: {report.initial_scope}</span>
-                            <span>Remaining: {report.remaining_scope}</span>
+                            <span>
+                                {t('m5Extra.burndownInitial')} {report.initial_scope}
+                            </span>
+                            <span>
+                                {t('m5Extra.burndownRemaining')} {report.remaining_scope}
+                            </span>
                         </div>
                     </CardHeader>
                     <CardContent>
@@ -156,10 +162,10 @@ export default function BurndownReportPage({ project, report }: { project: Proje
                             <table className="w-full text-left text-xs">
                                 <thead className="bg-[var(--bg-surface)] text-[var(--text-muted)] uppercase">
                                     <tr>
-                                        <th className="px-4 py-2">Date</th>
-                                        <th className="px-4 py-2">Issue</th>
-                                        <th className="px-4 py-2">Event</th>
-                                        <th className="px-4 py-2 text-right">Delta</th>
+                                        <th className="px-4 py-2">{t('m5Extra.colDate')}</th>
+                                        <th className="px-4 py-2">{t('m5Extra.colIssue')}</th>
+                                        <th className="px-4 py-2">{t('m5Extra.colEvent')}</th>
+                                        <th className="px-4 py-2 text-right">{t('m5Extra.colDelta')}</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-[var(--border-subtle)]">

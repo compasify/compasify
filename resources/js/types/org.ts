@@ -143,6 +143,85 @@ export interface NotificationSchemeDto {
     rules: NotificationSchemeRuleDto[];
 }
 
+export type ProjectAccessLevel = 'open' | 'limited' | 'private';
+
+export type BlueprintCategory =
+    | 'software'
+    | 'work_management'
+    | 'product_design'
+    | 'it_ops'
+    | 'marketing_hr'
+    | 'custom';
+
+export interface BlueprintIssueTypeDto {
+    name: string;
+    slug: string;
+    icon: string;
+    color: string;
+    hierarchy_level: number;
+    is_subtask: boolean;
+}
+
+export interface BlueprintWorkflowStatusDto {
+    name: string;
+    slug: string;
+    category: 'to_do' | 'in_progress' | 'done';
+    is_initial: boolean;
+}
+
+export interface BlueprintWorkflowDto {
+    name: string;
+    statuses: BlueprintWorkflowStatusDto[];
+    transitions_count: number;
+}
+
+export interface BlueprintBoardColumnDto {
+    name: string;
+    status_slugs: string[];
+    min_wip: number | null;
+    max_wip: number | null;
+}
+
+export interface BlueprintBoardDto {
+    board_type: ProjectTemplate;
+    columns: BlueprintBoardColumnDto[];
+    quick_filters: string[];
+}
+
+export interface BlueprintCustomFieldDto {
+    name: string;
+    field_key: string;
+    field_type: string;
+    is_required: boolean;
+}
+
+export interface BlueprintAutomationPresetDto {
+    name: string;
+    description: string;
+    trigger_type: string;
+}
+
+export interface ProjectTemplateBlueprintDto {
+    key: string;
+    category: BlueprintCategory;
+    is_custom: boolean;
+    custom_template_id: number | null;
+    name_key: string;
+    description_key: string;
+    display_name: string;
+    display_description: string;
+    icon: string;
+    color: string;
+    base_template: ProjectTemplate;
+    enabled_views: string[];
+    issue_types: BlueprintIssueTypeDto[];
+    workflow: BlueprintWorkflowDto;
+    board: BlueprintBoardDto;
+    custom_fields: BlueprintCustomFieldDto[];
+    automation_presets: BlueprintAutomationPresetDto[];
+    sample_issue_count: number;
+}
+
 export interface Project {
     id: number;
     organization_id: number;
@@ -150,6 +229,9 @@ export interface Project {
     name: string;
     description: string | null;
     template: ProjectTemplate;
+    blueprint_key?: string | null;
+    access_level?: ProjectAccessLevel;
+    enabled_views?: string[];
     lead_id: number | null;
     default_assignee: 'unassigned' | 'project_lead';
     avatar_color: string;
@@ -169,6 +251,9 @@ export interface ProjectListItem {
     name: string;
     description: string | null;
     template: ProjectTemplate;
+    blueprint_key?: string | null;
+    access_level?: ProjectAccessLevel;
+    enabled_views?: string[];
     avatar_color: string;
     lead_name: string | null;
     category_name: string | null;

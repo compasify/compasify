@@ -15,6 +15,7 @@ import { DashboardGadgetCard } from '@/components/gadgets/DashboardGadgetCard';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AppShell } from '@/layouts/AppShell';
 import { useTranslation } from '@/i18n';
 import type { SharedPageProps } from '@/types/auth';
@@ -402,21 +403,25 @@ export default function DashboardsShow() {
                         {!editingGadget && (
                             <div>
                                 <label className="mb-1 block font-medium">{t('m3.dashboards.gadgetType')}</label>
-                                <select
+                                <Select
                                     value={gadgetType}
-                                    onChange={(e) => {
-                                        const gt = e.target.value as GadgetType;
+                                    onValueChange={(val) => {
+                                        const gt = val as GadgetType;
                                         setGadgetType(gt);
                                         setGadgetTitle(t(`m3.dashboards.types.${gt}`));
                                     }}
-                                    className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
                                 >
-                                    {GADGET_TYPES.map((gt) => (
-                                        <option key={gt} value={gt}>
-                                            {t(`m3.dashboards.types.${gt}`)}
-                                        </option>
-                                    ))}
-                                </select>
+                                    <SelectTrigger className="h-9 text-xs">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {GADGET_TYPES.map((gt) => (
+                                            <SelectItem key={gt} value={gt}>
+                                                {t(`m3.dashboards.types.${gt}`)}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
                             </div>
                         )}
 
@@ -426,18 +431,19 @@ export default function DashboardsShow() {
                                 <Input value={gadgetTitle} onChange={(e) => setGadgetTitle(e.target.value)} />
                             </div>
                             <div>
-                                <label className="mb-1 block font-medium">Column</label>
-                                <select
-                                    value={gadgetCol}
-                                    onChange={(e) => setGadgetCol(Number(e.target.value))}
-                                    className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
-                                >
-                                    {Array.from({ length: colCount }, (_, i) => (
-                                        <option key={i} value={i}>
-                                            Col {i + 1}
-                                        </option>
-                                    ))}
-                                </select>
+                                <label className="mb-1 block font-medium">{t('m5Extra.columnLabel')}</label>
+                                <Select value={String(gadgetCol)} onValueChange={(val) => setGadgetCol(Number(val))}>
+                                    <SelectTrigger className="h-9 text-xs">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {Array.from({ length: colCount }, (_, i) => (
+                                            <SelectItem key={i} value={String(i)}>
+                                                {t('m5Extra.columnN', { n: i + 1 })}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
                             </div>
                         </div>
 
@@ -445,45 +451,48 @@ export default function DashboardsShow() {
                             gadgetType === 'pie_chart' ||
                             gadgetType === 'two_dimensional' ||
                             gadgetType === 'created_vs_resolved') && (
-                            <>
-                                <div>
-                                    <label className="mb-1 block font-medium">{t('m3.dashboards.filterOrJql')}</label>
-                                    <select
-                                        value={cfgFilterId}
-                                        onChange={(e) => setCfgFilterId(e.target.value)}
-                                        className="mb-1.5 h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
-                                    >
-                                        <option value="">Custom JQL below...</option>
+                            <div>
+                                <label className="mb-1 block font-medium">{t('m3.dashboards.filterOrJql')}</label>
+                                <Select
+                                    value={cfgFilterId || '__custom__'}
+                                    onValueChange={(val) => setCfgFilterId(val === '__custom__' ? '' : val)}
+                                >
+                                    <SelectTrigger className="mb-1.5 h-8 text-xs">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="__custom__">{t('m5Extra.customJqlBelow')}</SelectItem>
                                         {savedFilters.map((f) => (
-                                            <option key={f.id} value={f.id}>
+                                            <SelectItem key={f.id} value={String(f.id)}>
                                                 {f.name}
-                                            </option>
+                                            </SelectItem>
                                         ))}
-                                    </select>
-                                    <Input
-                                        value={cfgJql}
-                                        onChange={(e) => setCfgJql(e.target.value)}
-                                        placeholder="project = DEMO"
-                                        className="h-8 font-mono text-xs"
-                                    />
-                                </div>
-                            </>
+                                    </SelectContent>
+                                </Select>
+                                <Input
+                                    value={cfgJql}
+                                    onChange={(e) => setCfgJql(e.target.value)}
+                                    placeholder="project = DEMO"
+                                    className="h-8 font-mono text-xs"
+                                />
+                            </div>
                         )}
 
                         {gadgetType === 'pie_chart' && (
                             <div>
                                 <label className="mb-1 block font-medium">{t('m3.dashboards.groupBy')}</label>
-                                <select
-                                    value={cfgGroupBy}
-                                    onChange={(e) => setCfgGroupBy(e.target.value)}
-                                    className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
-                                >
-                                    <option value="status">Status</option>
-                                    <option value="priority">Priority</option>
-                                    <option value="issuetype">Issue Type</option>
-                                    <option value="assignee">Assignee</option>
-                                    <option value="project">Project</option>
-                                </select>
+                                <Select value={cfgGroupBy} onValueChange={setCfgGroupBy}>
+                                    <SelectTrigger className="h-8 text-xs">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="status">{t('issues.status')}</SelectItem>
+                                        <SelectItem value="priority">{t('issues.priority')}</SelectItem>
+                                        <SelectItem value="issuetype">{t('globalCreate.issueTypeLabel')}</SelectItem>
+                                        <SelectItem value="assignee">{t('issues.assignee')}</SelectItem>
+                                        <SelectItem value="project">{t('globalCreate.projectLabel')}</SelectItem>
+                                    </SelectContent>
+                                </Select>
                             </div>
                         )}
 
@@ -491,29 +500,35 @@ export default function DashboardsShow() {
                             <div className="grid grid-cols-2 gap-2">
                                 <div>
                                     <label className="mb-1 block font-medium">{t('m3.dashboards.xField')}</label>
-                                    <select
-                                        value={cfgXField}
-                                        onChange={(e) => setCfgXField(e.target.value)}
-                                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
-                                    >
-                                        <option value="status">Status</option>
-                                        <option value="priority">Priority</option>
-                                        <option value="issuetype">Issue Type</option>
-                                        <option value="assignee">Assignee</option>
-                                    </select>
+                                    <Select value={cfgXField} onValueChange={setCfgXField}>
+                                        <SelectTrigger className="h-8 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="status">{t('issues.status')}</SelectItem>
+                                            <SelectItem value="priority">{t('issues.priority')}</SelectItem>
+                                            <SelectItem value="issuetype">
+                                                {t('globalCreate.issueTypeLabel')}
+                                            </SelectItem>
+                                            <SelectItem value="assignee">{t('issues.assignee')}</SelectItem>
+                                        </SelectContent>
+                                    </Select>
                                 </div>
                                 <div>
                                     <label className="mb-1 block font-medium">{t('m3.dashboards.yField')}</label>
-                                    <select
-                                        value={cfgYField}
-                                        onChange={(e) => setCfgYField(e.target.value)}
-                                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
-                                    >
-                                        <option value="priority">Priority</option>
-                                        <option value="status">Status</option>
-                                        <option value="issuetype">Issue Type</option>
-                                        <option value="assignee">Assignee</option>
-                                    </select>
+                                    <Select value={cfgYField} onValueChange={setCfgYField}>
+                                        <SelectTrigger className="h-8 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="priority">{t('issues.priority')}</SelectItem>
+                                            <SelectItem value="status">{t('issues.status')}</SelectItem>
+                                            <SelectItem value="issuetype">
+                                                {t('globalCreate.issueTypeLabel')}
+                                            </SelectItem>
+                                            <SelectItem value="assignee">{t('issues.assignee')}</SelectItem>
+                                        </SelectContent>
+                                    </Select>
                                 </div>
                             </div>
                         )}
@@ -535,34 +550,42 @@ export default function DashboardsShow() {
                         {(gadgetType === 'sprint_health' || gadgetType === 'sprint_burndown') && (
                             <div className="grid grid-cols-2 gap-2">
                                 <div>
-                                    <label className="mb-1 block font-medium">Project</label>
-                                    <select
-                                        value={cfgProjectId}
-                                        onChange={(e) => setCfgProjectId(e.target.value)}
-                                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                    <label className="mb-1 block font-medium">{t('globalCreate.projectLabel')}</label>
+                                    <Select
+                                        value={cfgProjectId || '__first__'}
+                                        onValueChange={(val) => setCfgProjectId(val === '__first__' ? '' : val)}
                                     >
-                                        <option value="">First project</option>
-                                        {projects.map((p) => (
-                                            <option key={p.id} value={p.id}>
-                                                {p.key}
-                                            </option>
-                                        ))}
-                                    </select>
+                                        <SelectTrigger className="h-8 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__first__">{t('m5Extra.firstProject')}</SelectItem>
+                                            {projects.map((p) => (
+                                                <SelectItem key={p.id} value={String(p.id)}>
+                                                    {p.key}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
                                 </div>
                                 <div>
-                                    <label className="mb-1 block font-medium">Sprint</label>
-                                    <select
-                                        value={cfgSprintId}
-                                        onChange={(e) => setCfgSprintId(e.target.value)}
-                                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                    <label className="mb-1 block font-medium">{t('m2.reports.selectSprint')}</label>
+                                    <Select
+                                        value={cfgSprintId || '__active__'}
+                                        onValueChange={(val) => setCfgSprintId(val === '__active__' ? '' : val)}
                                     >
-                                        <option value="">Active sprint</option>
-                                        {sprints.map((s) => (
-                                            <option key={s.id} value={s.id}>
-                                                {s.name}
-                                            </option>
-                                        ))}
-                                    </select>
+                                        <SelectTrigger className="h-8 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__active__">{t('m5Extra.activeSprint')}</SelectItem>
+                                            {sprints.map((s) => (
+                                                <SelectItem key={s.id} value={String(s.id)}>
+                                                    {s.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
                                 </div>
                             </div>
                         )}
@@ -585,10 +608,10 @@ export default function DashboardsShow() {
 
                         <div className="flex justify-end gap-2 pt-2">
                             <Button variant="outline" size="sm" onClick={() => setGadgetModalOpen(false)}>
-                                Cancel
+                                {t('common.cancel')}
                             </Button>
                             <Button size="sm" onClick={saveGadget}>
-                                Save
+                                {t('common.save')}
                             </Button>
                         </div>
                     </div>
@@ -603,40 +626,42 @@ export default function DashboardsShow() {
                     </DialogHeader>
                     <div className="space-y-3 text-xs">
                         <div>
-                            <label className="mb-1 block font-medium">Name</label>
+                            <label className="mb-1 block font-medium">{t('common.name')}</label>
                             <Input value={dashName} onChange={(e) => setDashName(e.target.value)} />
                         </div>
                         <div>
                             <label className="mb-1 block font-medium">{t('m3.dashboards.columnsCount')}</label>
-                            <select
-                                value={dashLayout}
-                                onChange={(e) => setDashLayout(e.target.value as DashboardLayout)}
-                                className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
-                            >
-                                <option value="1_col">{t('m3.dashboards.col1')}</option>
-                                <option value="2_col">{t('m3.dashboards.col2')}</option>
-                                <option value="2_col_left">2 Columns (Wide Left)</option>
-                                <option value="2_col_right">2 Columns (Wide Right)</option>
-                                <option value="3_col">{t('m3.dashboards.col3')}</option>
-                            </select>
+                            <Select value={dashLayout} onValueChange={(v) => setDashLayout(v as DashboardLayout)}>
+                                <SelectTrigger className="h-9 text-xs">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="1_col">{t('m3.dashboards.col1')}</SelectItem>
+                                    <SelectItem value="2_col">{t('m3.dashboards.col2')}</SelectItem>
+                                    <SelectItem value="2_col_left">{t('m5Extra.wideLeft')}</SelectItem>
+                                    <SelectItem value="2_col_right">{t('m5Extra.wideRight')}</SelectItem>
+                                    <SelectItem value="3_col">{t('m3.dashboards.col3')}</SelectItem>
+                                </SelectContent>
+                            </Select>
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium">Sharing</label>
-                            <select
-                                value={dashShare}
-                                onChange={(e) => setDashShare(e.target.value as DashboardShareScope)}
-                                className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
-                            >
-                                <option value="private">{t('m3.dashboards.private')}</option>
-                                <option value="organization">Organization</option>
-                            </select>
+                            <label className="mb-1 block font-medium">{t('m3.filters.sharing')}</label>
+                            <Select value={dashShare} onValueChange={(v) => setDashShare(v as DashboardShareScope)}>
+                                <SelectTrigger className="h-9 text-xs">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="private">{t('m3.dashboards.private')}</SelectItem>
+                                    <SelectItem value="organization">{t('m3.filters.shareOrg')}</SelectItem>
+                                </SelectContent>
+                            </Select>
                         </div>
                         <div className="flex justify-end gap-2 pt-2">
                             <Button variant="outline" size="sm" onClick={() => setDashOpen(false)}>
-                                Cancel
+                                {t('common.cancel')}
                             </Button>
                             <Button size="sm" onClick={handleSaveDashboardSettings}>
-                                Save
+                                {t('common.save')}
                             </Button>
                         </div>
                     </div>

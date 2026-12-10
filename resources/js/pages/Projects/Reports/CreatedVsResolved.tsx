@@ -110,10 +110,10 @@ export default function CreatedVsResolvedReportPage({
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="14">14 days</SelectItem>
-                                <SelectItem value="30">30 days</SelectItem>
-                                <SelectItem value="60">60 days</SelectItem>
-                                <SelectItem value="90">90 days</SelectItem>
+                                <SelectItem value="14">{t('m5Extra.days14')}</SelectItem>
+                                <SelectItem value="30">{t('m5Extra.days30')}</SelectItem>
+                                <SelectItem value="60">{t('m5Extra.days60')}</SelectItem>
+                                <SelectItem value="90">{t('m5Extra.days90')}</SelectItem>
                             </SelectContent>
                         </Select>
                     </div>

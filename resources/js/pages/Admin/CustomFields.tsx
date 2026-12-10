@@ -1,9 +1,11 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { EmptyState } from '@/components/empty/EmptyState';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AppShell } from '@/layouts/AppShell';
 import { useTranslation } from '@/i18n';
 import type { SharedPageProps } from '@/types/auth';
@@ -141,9 +143,14 @@ export default function AdminCustomFields() {
 
                 <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xs">
                     {customFields.length === 0 ? (
-                        <p className="p-10 text-center text-sm text-[var(--text-muted)]">
-                            No custom fields configured.
-                        </p>
+                        <EmptyState
+                            variant="generic"
+                            title={t('m5Extra.noCustomFields')}
+                            description={t('m3.admin.customFieldsSubtitle')}
+                            actionLabel={canManage ? t('m3.admin.newCustomField') : undefined}
+                            onAction={canManage ? openCreate : undefined}
+                            className="border-0"
+                        />
                     ) : (
                         customFields.map((cf) => (
                             <div key={cf.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
@@ -164,8 +171,8 @@ export default function AdminCustomFields() {
                                         <p className="text-xs text-[var(--text-secondary)]">{cf.description}</p>
                                     )}
                                     <div className="text-[11px] text-[var(--text-muted)]">
-                                        {cf.contexts?.length ?? 0} context(s)
-                                        {cf.contexts?.some((c) => c.is_required) && ' · Required'}
+                                        {t('m5Extra.contextsCount', { count: cf.contexts?.length ?? 0 })}
+                                        {cf.contexts?.some((c) => c.is_required) && ` · ${t('m5Extra.requiredBadge')}`}
                                     </div>
                                 </div>
 
@@ -177,11 +184,13 @@ export default function AdminCustomFields() {
                                             onClick={() => openEdit(cf)}
                                             className="h-7 text-xs"
                                         >
-                                            Edit
+                                            {t('common.edit')}
                                         </Button>
                                         <Button
                                             size="sm"
                                             variant="ghost"
+                                            aria-label={t('common.delete')}
+                                            title={t('common.delete')}
                                             className="h-7 w-7 p-0 text-rose-500"
                                             onClick={() =>
                                                 router.delete(`/admin/custom-fields/${cf.id}`, { preserveScroll: true })
@@ -200,7 +209,9 @@ export default function AdminCustomFields() {
             <Dialog open={open} onOpenChange={setOpen}>
                 <DialogContent className="max-w-lg">
                     <DialogHeader>
-                        <DialogTitle>{editing ? `Edit: ${editing.name}` : t('m3.admin.newCustomField')}</DialogTitle>
+                        <DialogTitle>
+                            {editing ? `${t('common.edit')}: ${editing.name}` : t('m3.admin.newCustomField')}
+                        </DialogTitle>
                     </DialogHeader>
                     <div className="space-y-3 text-xs">
                         <div className="grid grid-cols-2 gap-2">
@@ -224,22 +235,23 @@ export default function AdminCustomFields() {
                         {!editing && (
                             <div>
                                 <label className="mb-1 block font-medium">{t('m3.admin.fieldType')}</label>
-                                <select
-                                    value={fieldType}
-                                    onChange={(e) => setFieldType(e.target.value as CustomFieldType)}
-                                    className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
-                                >
-                                    {CUSTOM_FIELD_TYPES.map((ft) => (
-                                        <option key={ft} value={ft}>
-                                            {ft}
-                                        </option>
-                                    ))}
-                                </select>
+                                <Select value={fieldType} onValueChange={(val) => setFieldType(val as CustomFieldType)}>
+                                    <SelectTrigger className="h-9 text-xs">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {CUSTOM_FIELD_TYPES.map((ft) => (
+                                            <SelectItem key={ft} value={ft}>
+                                                {ft}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
                             </div>
                         )}
 
                         <div>
-                            <label className="mb-1 block font-medium">Description</label>
+                            <label className="mb-1 block font-medium">{t('common.description')}</label>
                             <Input value={description} onChange={(e) => setDescription(e.target.value)} />
                         </div>
 
@@ -258,7 +270,9 @@ export default function AdminCustomFields() {
                         )}
 
                         <div className="space-y-2 rounded-lg bg-[var(--bg-subtle)] p-3">
-                            <div className="font-semibold">{t('m3.admin.contexts')} (empty = global)</div>
+                            <div className="font-semibold">
+                                {t('m3.admin.contexts')} {t('m5Extra.emptyMeansGlobal')}
+                            </div>
                             <div className="flex flex-wrap gap-1.5">
                                 {projects.map((p) => {
                                     const checked = ctxProjectIds.includes(p.id);
@@ -319,10 +333,10 @@ export default function AdminCustomFields() {
 
                         <div className="flex justify-end gap-2 pt-2">
                             <Button variant="outline" size="sm" onClick={() => setOpen(false)}>
-                                Cancel
+                                {t('common.cancel')}
                             </Button>
                             <Button size="sm" onClick={handleSubmit}>
-                                Save
+                                {t('common.save')}
                             </Button>
                         </div>
                     </div>

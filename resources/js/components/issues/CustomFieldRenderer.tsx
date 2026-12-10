@@ -1,5 +1,9 @@
 import { useState } from 'react';
+import { Combobox } from '@/components/ui/combobox';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useTranslation } from '@/i18n';
+import { en } from '@/i18n/en';
 import type { UserSummary } from '@/types/auth';
 import type { CustomFieldDto } from '@/types/m3';
 
@@ -9,7 +13,12 @@ function primitiveStr(v: unknown): string {
     return '';
 }
 
-export function formatCustomFieldDisplay(field: CustomFieldDto, value: unknown, users: UserSummary[] = []): string {
+export function formatCustomFieldDisplay(
+    field: CustomFieldDto,
+    value: unknown,
+    users: UserSummary[] = [],
+    boolLabels?: { yes: string; no: string },
+): string {
     if (value === null || value === undefined || value === '') return '—';
     if (field.field_type === 'user_picker') {
         const uid = Number(value);
@@ -30,7 +39,8 @@ export function formatCustomFieldDisplay(field: CustomFieldDto, value: unknown, 
         return value.length > 0 ? value.join(', ') : '—';
     }
     if (typeof value === 'boolean') {
-        return value ? 'Yes' : 'No';
+        if (boolLabels) return value ? boolLabels.yes : boolLabels.no;
+        return value ? en.m5Extra.yes : en.m5Extra.no;
     }
     return primitiveStr(value) || '—';
 }
@@ -44,6 +54,7 @@ interface CustomFieldInputProps {
 }
 
 export function CustomFieldInput({ field, value, onChange, users = [], disabled = false }: CustomFieldInputProps) {
+    const { t } = useTranslation();
     const [labelDraft, setLabelDraft] = useState('');
 
     switch (field.field_type) {
@@ -108,19 +119,23 @@ export function CustomFieldInput({ field, value, onChange, users = [], disabled 
 
         case 'single_select':
             return (
-                <select
-                    value={typeof value === 'string' ? value : ''}
-                    onChange={(e) => onChange(e.target.value || null)}
+                <Select
                     disabled={disabled}
-                    className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)]"
+                    value={typeof value === 'string' && value !== '' ? value : '__none__'}
+                    onValueChange={(val) => onChange(val === '__none__' ? null : val)}
                 >
-                    <option value="">—</option>
-                    {field.options.map((opt) => (
-                        <option key={opt} value={opt}>
-                            {opt}
-                        </option>
-                    ))}
-                </select>
+                    <SelectTrigger className="h-8 text-xs">
+                        <SelectValue placeholder={t('common.selectPlaceholder')} />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="__none__">{t('common.none')}</SelectItem>
+                        {field.options.map((opt) => (
+                            <SelectItem key={opt} value={opt}>
+                                {opt}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
             );
 
         case 'radio':
@@ -219,19 +234,23 @@ export function CustomFieldInput({ field, value, onChange, users = [], disabled 
 
         case 'user_picker':
             return (
-                <select
-                    value={primitiveStr(value)}
-                    onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}
+                <Combobox
                     disabled={disabled}
-                    className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)]"
-                >
-                    <option value="">—</option>
-                    {users.map((u) => (
-                        <option key={u.id} value={u.id}>
-                            {u.name} ({u.email})
-                        </option>
-                    ))}
-                </select>
+                    value={primitiveStr(value) || '__none__'}
+                    onValueChange={(val) => onChange(val === '__none__' ? null : Number(val))}
+                    placeholder={t('m5Extra.selectUser')}
+                    searchPlaceholder={t('common.search')}
+                    emptyText={t('common.noResults')}
+                    className="h-8 text-xs"
+                    options={[
+                        { value: '__none__', label: t('common.none') },
+                        ...users.map((u) => ({
+                            value: String(u.id),
+                            label: `${u.name} (${u.email})`,
+                            keywords: u.email,
+                        })),
+                    ]}
+                />
             );
 
         case 'multi_user_picker': {
@@ -308,7 +327,7 @@ export function CustomFieldInput({ field, value, onChange, users = [], disabled 
                                 }
                             }}
                             onBlur={addTag}
-                            placeholder="Add tag + Enter"
+                            placeholder={t('m5Extra.addTagPlaceholder')}
                             className="h-7 text-xs"
                         />
                     )}

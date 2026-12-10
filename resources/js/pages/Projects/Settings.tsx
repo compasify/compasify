@@ -1,9 +1,11 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import { Archive, ArchiveRestore, Plus, Shield, Tag, Trash2, UserPlus } from 'lucide-react';
+import { Archive, ArchiveRestore, BookmarkPlus, Plus, Shield, Tag, Trash2, UserPlus } from 'lucide-react';
 import { useState } from 'react';
+import { IssueTypeIcon, ProjectAvatar } from '@/components/icons/JiraIcons';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -60,7 +62,7 @@ export default function ProjectSettings({
     const settingsForm = useForm({
         name: project.name,
         description: project.description ?? '',
-        lead_id: project.lead_id ? String(project.lead_id) : '',
+        lead_id: project.lead_id ? String(project.lead_id) : '__none__',
         default_assignee: project.default_assignee,
         permission_scheme_id: String(project.permission_scheme_id),
         category_id: project.category_id ? String(project.category_id) : 'none',
@@ -79,12 +81,27 @@ export default function ProjectSettings({
     const [catName, setCatName] = useState('');
     const [typeName, setTypeName] = useState('');
     const [typeLevel, setTypeLevel] = useState('1');
+    const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
+
+    const templateForm = useForm({
+        name: t('m5Extra.projectTemplateDefault', { name: project.name }),
+        description: project.description ?? '',
+        category: 'custom',
+    });
+
+    const submitSaveTemplate = (e: React.FormEvent) => {
+        e.preventDefault();
+        templateForm.post(`/projects/${project.id}/templates`, {
+            preserveScroll: true,
+            onSuccess: () => setSaveTemplateOpen(false),
+        });
+    };
 
     const submitSettings = (e: React.FormEvent) => {
         e.preventDefault();
         settingsForm.transform((data) => ({
             ...data,
-            lead_id: data.lead_id ? Number(data.lead_id) : null,
+            lead_id: data.lead_id && data.lead_id !== '__none__' ? Number(data.lead_id) : null,
             permission_scheme_id: Number(data.permission_scheme_id),
             category_id: data.category_id !== 'none' ? Number(data.category_id) : null,
             notification_scheme_id: data.notification_scheme_id !== 'none' ? Number(data.notification_scheme_id) : null,
@@ -144,36 +161,57 @@ export default function ProjectSettings({
             <Head title={`${project.key} · ${t('projects.settingsTitle')}`} />
             <div className="space-y-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <div className="flex items-center gap-2">
-                            <h1 className="text-2xl font-bold tracking-tight">{t('projects.settingsTitle')}</h1>
-                            {project.archived_at && <Badge variant="warning">{t('projects.archivedBadge')}</Badge>}
+                    <div className="flex items-center gap-3">
+                        <ProjectAvatar
+                            projectKey={project.key}
+                            name={project.name}
+                            color={project.avatar_color}
+                            size="lg"
+                        />
+                        <div>
+                            <div className="flex items-center gap-2">
+                                <h1 className="text-2xl font-bold tracking-tight">{t('projects.settingsTitle')}</h1>
+                                {project.archived_at && <Badge variant="warning">{t('projects.archivedBadge')}</Badge>}
+                            </div>
+                            <p className="text-sm text-[var(--text-muted)]">
+                                {project.name} ({project.key})
+                            </p>
                         </div>
-                        <p className="text-sm text-[var(--text-muted)]">
-                            {project.name} ({project.key})
-                        </p>
                     </div>
                     {canAdminister && (
-                        <Button
-                            type="button"
-                            variant={project.archived_at ? 'outline' : 'secondary'}
-                            size="sm"
-                            onClick={toggleArchive}
-                            data-testid="archive-project-btn"
-                            className="gap-1.5"
-                        >
-                            {project.archived_at ? (
-                                <>
-                                    <ArchiveRestore className="h-4 w-4" />
-                                    <span>{t('projects.restoreProject')}</span>
-                                </>
-                            ) : (
-                                <>
-                                    <Archive className="h-4 w-4" />
-                                    <span>{t('projects.archiveProject')}</span>
-                                </>
-                            )}
-                        </Button>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setSaveTemplateOpen(true)}
+                                data-testid="save-as-template-btn"
+                                className="gap-1.5"
+                            >
+                                <BookmarkPlus className="h-4 w-4" />
+                                <span>{t('templates.saveAsTemplate')}</span>
+                            </Button>
+                            <Button
+                                type="button"
+                                variant={project.archived_at ? 'outline' : 'secondary'}
+                                size="sm"
+                                onClick={toggleArchive}
+                                data-testid="archive-project-btn"
+                                className="gap-1.5"
+                            >
+                                {project.archived_at ? (
+                                    <>
+                                        <ArchiveRestore className="h-4 w-4" />
+                                        <span>{t('projects.restoreProject')}</span>
+                                    </>
+                                ) : (
+                                    <>
+                                        <Archive className="h-4 w-4" />
+                                        <span>{t('projects.archiveProject')}</span>
+                                    </>
+                                )}
+                            </Button>
+                        </div>
                     )}
                 </div>
 
@@ -202,13 +240,14 @@ export default function ProjectSettings({
                                     <Label>{t('projects.leadLabel')}</Label>
                                     <Select
                                         disabled={!canAdminister}
-                                        value={settingsForm.data.lead_id}
+                                        value={settingsForm.data.lead_id || '__none__'}
                                         onValueChange={(val) => settingsForm.setData('lead_id', val)}
                                     >
                                         <SelectTrigger>
-                                            <SelectValue />
+                                            <SelectValue placeholder={t('projects.unassigned')} />
                                         </SelectTrigger>
                                         <SelectContent>
+                                            <SelectItem value="__none__">{t('projects.unassigned')}</SelectItem>
                                             {users.map((u) => (
                                                 <SelectItem key={u.id} value={String(u.id)}>
                                                     {u.name}
@@ -413,6 +452,8 @@ export default function ProjectSettings({
                                         {canAdminister && (
                                             <button
                                                 type="button"
+                                                aria-label={t('m5Extra.removeCategory')}
+                                                title={t('m5Extra.removeCategory')}
                                                 onClick={() =>
                                                     router.delete(`/organizations/project-categories/${c.id}`)
                                                 }
@@ -458,11 +499,13 @@ export default function ProjectSettings({
                             <div className="flex flex-wrap gap-1.5">
                                 {issueTypes.map((it) => (
                                     <Badge key={it.id} variant="outline" className="gap-1.5 py-1">
-                                        <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: it.color }} />
+                                        <IssueTypeIcon slug={it.slug} icon={it.icon} color={it.color} size={13} />
                                         <span>{it.name}</span>
                                         {canAdminister && !it.is_system && (
                                             <button
                                                 type="button"
+                                                aria-label={t('m5Extra.removeIssueType')}
+                                                title={t('m5Extra.removeIssueType')}
                                                 onClick={() => router.delete(`/organizations/issue-types/${it.id}`)}
                                                 className="text-[var(--text-muted)] hover:text-[var(--danger-fg)] cursor-pointer"
                                             >
@@ -571,6 +614,8 @@ export default function ProjectSettings({
                                                 type="button"
                                                 size="icon"
                                                 variant="ghost"
+                                                aria-label={t('m5Extra.removeRoleAssignment')}
+                                                title={t('m5Extra.removeRoleAssignment')}
                                                 onClick={() =>
                                                     router.delete(`/projects/${project.id}/roles`, {
                                                         data: { assignment_id: a.id },
@@ -603,6 +648,72 @@ export default function ProjectSettings({
                     </CardContent>
                 </Card>
             </div>
+
+            <Dialog open={saveTemplateOpen} onOpenChange={setSaveTemplateOpen}>
+                <DialogContent data-testid="save-template-dialog">
+                    <DialogHeader>
+                        <DialogTitle>{t('templates.saveTemplateTitle')}</DialogTitle>
+                        <DialogDescription>{t('templates.saveTemplateSubtitle')}</DialogDescription>
+                    </DialogHeader>
+                    <form onSubmit={submitSaveTemplate} className="space-y-4">
+                        <div className="space-y-1.5">
+                            <Label htmlFor="tpl-name">{t('templates.templateNameLabel')}</Label>
+                            <Input
+                                id="tpl-name"
+                                data-testid="save-template-name-input"
+                                value={templateForm.data.name}
+                                onChange={(e) => templateForm.setData('name', e.target.value)}
+                                required
+                            />
+                            {templateForm.errors.name && (
+                                <p className="text-xs text-[var(--danger-fg)]">{templateForm.errors.name}</p>
+                            )}
+                        </div>
+                        <div className="space-y-1.5">
+                            <Label htmlFor="tpl-cat">{t('templates.templateCategoryLabel')}</Label>
+                            <Select
+                                value={templateForm.data.category}
+                                onValueChange={(v) => templateForm.setData('category', v)}
+                            >
+                                <SelectTrigger id="tpl-cat">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="custom">{t('templates.categories.custom')}</SelectItem>
+                                    <SelectItem value="software">{t('templates.categories.software')}</SelectItem>
+                                    <SelectItem value="work_management">
+                                        {t('templates.categories.work_management')}
+                                    </SelectItem>
+                                    <SelectItem value="product_design">
+                                        {t('templates.categories.product_design')}
+                                    </SelectItem>
+                                    <SelectItem value="it_ops">{t('templates.categories.it_ops')}</SelectItem>
+                                    <SelectItem value="marketing_hr">
+                                        {t('templates.categories.marketing_hr')}
+                                    </SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <div className="space-y-1.5">
+                            <Label htmlFor="tpl-desc">{t('templates.templateDescLabel')}</Label>
+                            <Textarea
+                                id="tpl-desc"
+                                value={templateForm.data.description}
+                                onChange={(e) => templateForm.setData('description', e.target.value)}
+                                rows={3}
+                            />
+                        </div>
+                        <div className="flex justify-end gap-2 pt-2">
+                            <Button type="button" variant="ghost" onClick={() => setSaveTemplateOpen(false)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit" disabled={templateForm.processing} data-testid="save-template-submit">
+                                {templateForm.processing ? t('common.saving') : t('common.save')}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
         </ProjectLayout>
     );
 }

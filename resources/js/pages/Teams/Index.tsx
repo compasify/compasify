@@ -1,6 +1,7 @@
 import { Head, Link, useForm } from '@inertiajs/react';
-import { Plus, Users } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useState } from 'react';
+import { EmptyState } from '@/components/empty/EmptyState';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -104,12 +105,7 @@ export default function TeamsIndex({ organization, teams }: { organization: Orga
                 </div>
 
                 {teams.length === 0 ? (
-                    <Card>
-                        <CardContent className="flex flex-col items-center justify-center py-12 text-center gap-2">
-                            <Users className="h-8 w-8 text-[var(--text-muted)]" />
-                            <p className="text-sm text-[var(--text-muted)]">{t('yourWork.noTeams')}</p>
-                        </CardContent>
-                    </Card>
+                    <EmptyState variant="teams" actionLabel={t('empty.teams.cta')} onAction={() => setOpen(true)} />
                 ) : (
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                         {teams.map((team) => (
@@ -132,7 +128,7 @@ export default function TeamsIndex({ organization, teams }: { organization: Orga
                                     </CardHeader>
                                     <CardContent>
                                         <p className="line-clamp-2 text-xs text-[var(--text-muted)]">
-                                            {team.description || 'Cross-project team'}
+                                            {team.description || t('teams.subtitle', { org: organization.name })}
                                         </p>
                                     </CardContent>
                                 </Card>

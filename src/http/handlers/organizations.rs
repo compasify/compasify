@@ -95,11 +95,16 @@ pub async fn settings(Authenticated(mut user): Authenticated<User>) -> laravel::
     let org = ensure_user_has_organization(&mut user).await?;
     user.authorize(OrganizationPolicy::view, &org).await?;
     let can_manage = user.can(OrganizationPolicy::update, &org).await?;
+    let icon_url = org
+        .icon_path
+        .as_ref()
+        .map(|_| format!("/organizations/{}/logo", org.id));
 
     Ok(inertia::render(
         "Organizations/Settings",
         props! {
             "organization" => org,
+            "iconUrl" => icon_url,
             "canManage" => can_manage,
         },
     ))

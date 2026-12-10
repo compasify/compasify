@@ -1,9 +1,37 @@
 import { router } from '@inertiajs/react';
-import { FolderKanban, Layers, Search, User as UserIcon, Users } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
+import {
+    Filter,
+    FolderKanban,
+    FolderPlus,
+    Globe,
+    Keyboard,
+    Layers,
+    LayoutDashboard,
+    Monitor,
+    Moon,
+    Plus,
+    Rows4,
+    Sun,
+    User as UserIcon,
+    Users,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { IssueTypeIcon, ProjectAvatar } from '@/components/icons/JiraIcons';
+import {
+    Command,
+    CommandEmpty,
+    CommandGroup,
+    CommandInput,
+    CommandItem,
+    CommandList,
+    CommandSeparator,
+    CommandShortcut,
+} from '@/components/ui/command';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { useDensity } from '@/hooks/useDensity';
+import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from '@/i18n';
+import type { Locale } from '@/types/auth';
 
 interface QuickSearchProject {
     id: number;
@@ -34,6 +62,8 @@ interface QuickSearchIssue {
     key: string;
     summary: string;
     status_name: string;
+    issue_type_slug?: string;
+    issue_type_color?: string;
     url: string;
 }
 
@@ -44,14 +74,35 @@ interface QuickSearchResponse {
     issues: QuickSearchIssue[];
 }
 
-export function QuickSearchModal({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-    const { t } = useTranslation();
+export function QuickSearchModal({
+    open,
+    onOpenChange,
+    onOpenCreate,
+    onOpenShortcuts,
+}: {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    onOpenCreate?: () => void;
+    onOpenShortcuts?: () => void;
+}) {
+    const { t, locale } = useTranslation();
+    const { setTheme } = useTheme();
+    const { toggleDensity } = useDensity();
+
     const [query, setQuery] = useState('');
     const [loading, setLoading] = useState(false);
-    const [results, setResults] = useState<QuickSearchResponse>({ projects: [], teams: [], people: [], issues: [] });
+    const [results, setResults] = useState<QuickSearchResponse>({
+        projects: [],
+        teams: [],
+        people: [],
+        issues: [],
+    });
 
     useEffect(() => {
-        if (!open) return;
+        if (!open) {
+            setQuery('');
+            return;
+        }
         const controller = new AbortController();
         const timer = setTimeout(async () => {
             setLoading(true);
@@ -82,128 +133,260 @@ export function QuickSearchModal({ open, onOpenChange }: { open: boolean; onOpen
         router.visit(url);
     };
 
-    const hasAny =
+    const switchLocale = (next: Locale) => {
+        onOpenChange(false);
+        if (typeof document !== 'undefined') {
+            document.cookie = `locale=${encodeURIComponent(next)};path=/;max-age=${60 * 60 * 24 * 365};SameSite=Lax`;
+        }
+        router.patch('/profile/locale', { locale: next }, { preserveScroll: true, preserveState: true });
+    };
+
+    const qLower = query.trim().toLowerCase();
+
+    const commandActions = useMemo(() => {
+        const items = [
+            ...(onOpenCreate
+                ? [
+                      {
+                          id: 'create-issue',
+                          group: 'actions' as const,
+                          label: t('commandPalette.createIssue'),
+                          shortcut: 'C',
+                          icon: Plus,
+                          onSelect: () => {
+                              onOpenChange(false);
+                              onOpenCreate();
+                          },
+                      },
+                  ]
+                : []),
+            {
+                id: 'create-project',
+                group: 'actions' as const,
+                label: t('commandPalette.createProject'),
+                icon: FolderPlus,
+                onSelect: () => go('/projects/create'),
+            },
+            {
+                id: 'go-your-work',
+                group: 'navigation' as const,
+                label: t('commandPalette.goYourWork'),
+                shortcut: 'G W',
+                icon: Layers,
+                onSelect: () => go('/your-work'),
+            },
+            {
+                id: 'go-projects',
+                group: 'navigation' as const,
+                label: t('commandPalette.goProjects'),
+                shortcut: 'G P',
+                icon: FolderKanban,
+                onSelect: () => go('/projects'),
+            },
+            {
+                id: 'go-all-issues',
+                group: 'navigation' as const,
+                label: t('commandPalette.goAllIssues'),
+                shortcut: 'G I',
+                icon: Layers,
+                onSelect: () => go('/issues'),
+            },
+            {
+                id: 'go-filters',
+                group: 'navigation' as const,
+                label: t('commandPalette.goFilters'),
+                icon: Filter,
+                onSelect: () => go('/filters'),
+            },
+            {
+                id: 'go-dashboards',
+                group: 'navigation' as const,
+                label: t('commandPalette.goDashboards'),
+                shortcut: 'G D',
+                icon: LayoutDashboard,
+                onSelect: () => go('/dashboards'),
+            },
+            {
+                id: 'go-teams',
+                group: 'navigation' as const,
+                label: t('commandPalette.goTeams'),
+                icon: Users,
+                onSelect: () => go('/teams'),
+            },
+            {
+                id: 'toggle-density',
+                group: 'preferences' as const,
+                label: t('commandPalette.toggleDensity'),
+                icon: Rows4,
+                onSelect: () => {
+                    onOpenChange(false);
+                    toggleDensity();
+                },
+            },
+            {
+                id: 'theme-light',
+                group: 'preferences' as const,
+                label: t('commandPalette.themeLight'),
+                icon: Sun,
+                onSelect: () => {
+                    onOpenChange(false);
+                    setTheme('light');
+                },
+            },
+            {
+                id: 'theme-dark',
+                group: 'preferences' as const,
+                label: t('commandPalette.themeDark'),
+                icon: Moon,
+                onSelect: () => {
+                    onOpenChange(false);
+                    setTheme('dark');
+                },
+            },
+            {
+                id: 'theme-system',
+                group: 'preferences' as const,
+                label: t('commandPalette.themeSystem'),
+                icon: Monitor,
+                onSelect: () => {
+                    onOpenChange(false);
+                    setTheme('system');
+                },
+            },
+            {
+                id: 'switch-locale',
+                group: 'preferences' as const,
+                label: locale === 'en' ? t('commandPalette.switchVietnamese') : t('commandPalette.switchEnglish'),
+                icon: Globe,
+                onSelect: () => switchLocale(locale === 'en' ? 'vi' : 'en'),
+            },
+            ...(onOpenShortcuts
+                ? [
+                      {
+                          id: 'keyboard-shortcuts',
+                          group: 'preferences' as const,
+                          label: t('commandPalette.keyboardShortcuts'),
+                          shortcut: '?',
+                          icon: Keyboard,
+                          onSelect: () => {
+                              onOpenChange(false);
+                              onOpenShortcuts();
+                          },
+                      },
+                  ]
+                : []),
+        ];
+
+        if (!qLower) return items;
+        return items.filter((item) => item.label.toLowerCase().includes(qLower) || item.id.includes(qLower));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [qLower, locale, onOpenCreate, onOpenShortcuts, t]);
+
+    const actionItems = commandActions.filter((a) => a.group === 'actions');
+    const navItems = commandActions.filter((a) => a.group === 'navigation');
+    const prefItems = commandActions.filter((a) => a.group === 'preferences');
+
+    const hasServerResults =
         results.issues.length > 0 ||
         results.projects.length > 0 ||
         results.teams.length > 0 ||
         results.people.length > 0;
 
+    const hasAny = hasServerResults || commandActions.length > 0;
+
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-w-xl p-0 overflow-hidden" data-testid="quick-search-modal">
+            <DialogContent className="max-w-xl overflow-hidden p-0" data-testid="quick-search-modal">
                 <DialogHeader className="sr-only">
-                    <DialogTitle>{t('quickSearch.title')}</DialogTitle>
+                    <DialogTitle>{t('commandPalette.title')}</DialogTitle>
+                    <DialogDescription>{t('commandPalette.placeholder')}</DialogDescription>
                 </DialogHeader>
-                <div className="flex items-center gap-2 border-b border-[var(--border-default)] px-4 py-3">
-                    <Search className="h-4 w-4 text-[var(--text-muted)]" />
-                    <Input
+                <Command shouldFilter={false}>
+                    <CommandInput
                         autoFocus
                         value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        placeholder={t('quickSearch.placeholder')}
+                        onValueChange={setQuery}
+                        placeholder={t('commandPalette.placeholder')}
                         data-testid="quick-search-input"
-                        className="border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
                     />
-                </div>
-                <div className="max-h-96 overflow-y-auto p-3 space-y-4">
-                    {loading && <p className="px-2 py-3 text-xs text-[var(--text-muted)]">{t('common.loading')}</p>}
-                    {!loading && !hasAny && (
-                        <p className="px-2 py-6 text-center text-sm text-[var(--text-muted)]">
-                            {t('common.noResults')}
-                        </p>
-                    )}
+                    <CommandList>
+                        {loading && <p className="px-3 py-2 text-xs text-[var(--text-muted)]">{t('common.loading')}</p>}
+                        {!loading && !hasAny && <CommandEmpty>{t('common.noResults')}</CommandEmpty>}
 
-                    {results.issues.length > 0 && (
-                        <div>
-                            <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('quickSearch.issues')}
-                            </p>
-                            <div className="space-y-0.5">
+                        {results.issues.length > 0 && (
+                            <CommandGroup heading={t('commandPalette.issues')}>
                                 {results.issues.map((issue) => (
-                                    <button
-                                        key={issue.id}
-                                        type="button"
-                                        onClick={() => go(issue.url)}
-                                        className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm hover:bg-[var(--bg-hover)] cursor-pointer"
+                                    <CommandItem
+                                        key={`issue-${issue.id}`}
+                                        value={`issue-${issue.key}-${issue.summary}`}
+                                        onSelect={() => go(issue.url)}
                                     >
-                                        <Layers className="h-4 w-4 shrink-0 text-[var(--accent-fg)]" />
+                                        <IssueTypeIcon
+                                            slug={issue.issue_type_slug}
+                                            color={issue.issue_type_color}
+                                            size={15}
+                                        />
                                         <span className="font-mono text-xs font-semibold text-[var(--accent-fg)]">
                                             {issue.key}
                                         </span>
                                         <span className="flex-1 truncate font-medium text-[var(--text-primary)]">
                                             {issue.summary}
                                         </span>
-                                        <span className="text-[11px] text-[var(--text-muted)]">
+                                        <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
                                             {issue.status_name}
                                         </span>
-                                    </button>
+                                    </CommandItem>
                                 ))}
-                            </div>
-                        </div>
-                    )}
+                            </CommandGroup>
+                        )}
 
-                    {results.projects.length > 0 && (
-                        <div>
-                            <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('quickSearch.projects')}
-                            </p>
-                            <div className="space-y-0.5">
+                        {results.projects.length > 0 && (
+                            <CommandGroup heading={t('commandPalette.projects')}>
                                 {results.projects.map((p) => (
-                                    <button
-                                        key={p.id}
-                                        type="button"
-                                        onClick={() => go(p.url)}
-                                        className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm hover:bg-[var(--bg-hover)] cursor-pointer"
+                                    <CommandItem
+                                        key={`project-${p.id}`}
+                                        value={`project-${p.key}-${p.name}`}
+                                        onSelect={() => go(p.url)}
                                     >
-                                        <span
-                                            className="flex h-6 w-6 items-center justify-center rounded text-[11px] font-bold text-white"
-                                            style={{ backgroundColor: p.avatar_color }}
-                                        >
-                                            {p.key.slice(0, 2)}
-                                        </span>
+                                        <ProjectAvatar
+                                            projectKey={p.key}
+                                            name={p.name}
+                                            color={p.avatar_color}
+                                            size="xs"
+                                        />
                                         <span className="font-medium text-[var(--text-primary)]">{p.name}</span>
-                                        <span className="text-xs font-mono text-[var(--text-muted)]">{p.key}</span>
-                                        <FolderKanban className="ml-auto h-3.5 w-3.5 text-[var(--text-muted)]" />
-                                    </button>
+                                        <span className="font-mono text-xs text-[var(--text-muted)]">{p.key}</span>
+                                        <CommandShortcut>{p.template}</CommandShortcut>
+                                    </CommandItem>
                                 ))}
-                            </div>
-                        </div>
-                    )}
+                            </CommandGroup>
+                        )}
 
-                    {results.teams.length > 0 && (
-                        <div>
-                            <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('quickSearch.teams')}
-                            </p>
-                            <div className="space-y-0.5">
+                        {results.teams.length > 0 && (
+                            <CommandGroup heading={t('commandPalette.teams')}>
                                 {results.teams.map((team) => (
-                                    <button
-                                        key={team.id}
-                                        type="button"
-                                        onClick={() => go(team.url)}
-                                        className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm hover:bg-[var(--bg-hover)] cursor-pointer"
+                                    <CommandItem
+                                        key={`team-${team.id}`}
+                                        value={`team-${team.handle}-${team.name}`}
+                                        onSelect={() => go(team.url)}
                                     >
                                         <Users className="h-4 w-4 text-[var(--accent-fg)]" />
                                         <span className="font-medium text-[var(--text-primary)]">{team.name}</span>
-                                        <span className="text-xs font-mono text-[var(--text-muted)]">
+                                        <span className="font-mono text-xs text-[var(--text-muted)]">
                                             @{team.handle}
                                         </span>
-                                    </button>
+                                    </CommandItem>
                                 ))}
-                            </div>
-                        </div>
-                    )}
+                            </CommandGroup>
+                        )}
 
-                    {results.people.length > 0 && (
-                        <div>
-                            <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('quickSearch.people')}
-                            </p>
-                            <div className="space-y-0.5">
+                        {results.people.length > 0 && (
+                            <CommandGroup heading={t('commandPalette.people')}>
                                 {results.people.map((person) => (
-                                    <div
-                                        key={person.id}
-                                        className="flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm"
+                                    <CommandItem
+                                        key={`person-${person.id}`}
+                                        value={`person-${person.name}-${person.email}`}
+                                        disabled
                                     >
                                         <UserIcon className="h-4 w-4 text-[var(--text-muted)]" />
                                         <div className="min-w-0 flex-1">
@@ -213,15 +396,63 @@ export function QuickSearchModal({ open, onOpenChange }: { open: boolean; onOpen
                                         {person.job_title && (
                                             <span className="text-xs text-[var(--text-muted)]">{person.job_title}</span>
                                         )}
-                                    </div>
+                                    </CommandItem>
                                 ))}
-                            </div>
-                        </div>
-                    )}
-                </div>
-                <div className="border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-2 text-[11px] text-[var(--text-muted)]">
-                    {t('quickSearch.hint')}
-                </div>
+                            </CommandGroup>
+                        )}
+
+                        {hasServerResults && commandActions.length > 0 && <CommandSeparator />}
+
+                        {actionItems.length > 0 && (
+                            <CommandGroup heading={t('commandPalette.actions')}>
+                                {actionItems.map((item) => {
+                                    const Icon = item.icon;
+                                    return (
+                                        <CommandItem key={item.id} value={item.id} onSelect={item.onSelect}>
+                                            <Icon className="h-4 w-4 text-[var(--accent-fg)]" />
+                                            <span>{item.label}</span>
+                                            {item.shortcut && <CommandShortcut>{item.shortcut}</CommandShortcut>}
+                                        </CommandItem>
+                                    );
+                                })}
+                            </CommandGroup>
+                        )}
+
+                        {navItems.length > 0 && (
+                            <CommandGroup heading={t('commandPalette.navigation')}>
+                                {navItems.map((item) => {
+                                    const Icon = item.icon;
+                                    return (
+                                        <CommandItem key={item.id} value={item.id} onSelect={item.onSelect}>
+                                            <Icon className="h-4 w-4 text-[var(--text-muted)]" />
+                                            <span>{item.label}</span>
+                                            {item.shortcut && <CommandShortcut>{item.shortcut}</CommandShortcut>}
+                                        </CommandItem>
+                                    );
+                                })}
+                            </CommandGroup>
+                        )}
+
+                        {prefItems.length > 0 && (
+                            <CommandGroup heading={t('commandPalette.preferences')}>
+                                {prefItems.map((item) => {
+                                    const Icon = item.icon;
+                                    return (
+                                        <CommandItem key={item.id} value={item.id} onSelect={item.onSelect}>
+                                            <Icon className="h-4 w-4 text-[var(--text-muted)]" />
+                                            <span>{item.label}</span>
+                                            {item.shortcut && <CommandShortcut>{item.shortcut}</CommandShortcut>}
+                                        </CommandItem>
+                                    );
+                                })}
+                            </CommandGroup>
+                        )}
+                    </CommandList>
+                    <div className="flex items-center justify-between border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2 text-[11px] text-[var(--text-muted)]">
+                        <span>{t('commandPalette.hint')}</span>
+                        <span className="font-mono">⌘K /</span>
+                    </div>
+                </Command>
             </DialogContent>
         </Dialog>
     );

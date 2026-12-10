@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AppShell } from '@/layouts/AppShell';
 import { useTranslation } from '@/i18n';
 import type { SharedPageProps } from '@/types/auth';
@@ -165,10 +166,10 @@ export default function AdminFieldScreens() {
 
                 {/* Screens list */}
                 <section className="space-y-2">
-                    <h2 className="text-sm font-semibold text-[var(--text-primary)]">Field Screens</h2>
+                    <h2 className="text-sm font-semibold text-[var(--text-primary)]">{t('nav.fieldScreens')}</h2>
                     <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xs">
                         {screens.length === 0 ? (
-                            <p className="p-8 text-center text-xs text-[var(--text-muted)]">No screens yet.</p>
+                            <p className="p-8 text-center text-xs text-[var(--text-muted)]">{t('m5Extra.noScreens')}</p>
                         ) : (
                             screens.map((s) => (
                                 <div key={s.id} className="flex items-center justify-between gap-3 px-4 py-3">
@@ -178,7 +179,8 @@ export default function AdminFieldScreens() {
                                             <span>{s.name}</span>
                                         </div>
                                         <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                                            {(s.fields_config ?? []).map((f) => f.field).join(', ') || 'No fields'}
+                                            {(s.fields_config ?? []).map((f) => f.field).join(', ') ||
+                                                t('m5Extra.noFields')}
                                         </p>
                                     </div>
                                     {canManage && (
@@ -189,11 +191,13 @@ export default function AdminFieldScreens() {
                                                 onClick={() => openEditScreen(s)}
                                                 className="h-7 text-xs"
                                             >
-                                                Edit
+                                                {t('common.edit')}
                                             </Button>
                                             <Button
                                                 size="sm"
                                                 variant="ghost"
+                                                aria-label={t('common.delete')}
+                                                title={t('common.delete')}
                                                 className="h-7 w-7 p-0 text-rose-500"
                                                 onClick={() =>
                                                     router.delete(`/admin/field-screens/${s.id}?kind=screen`, {
@@ -213,20 +217,29 @@ export default function AdminFieldScreens() {
 
                 {/* Screen Schemes list */}
                 <section className="space-y-2">
-                    <h2 className="text-sm font-semibold text-[var(--text-primary)]">Field Screen Schemes</h2>
+                    <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                        {t('m5Extra.fieldScreenSchemes')}
+                    </h2>
                     <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xs">
                         {screenSchemes.length === 0 ? (
-                            <p className="p-8 text-center text-xs text-[var(--text-muted)]">No screen schemes yet.</p>
+                            <p className="p-8 text-center text-xs text-[var(--text-muted)]">
+                                {t('m5Extra.noScreenSchemes')}
+                            </p>
                         ) : (
                             screenSchemes.map((sc) => (
                                 <div key={sc.id} className="flex items-center justify-between gap-3 px-4 py-3">
                                     <div>
                                         <div className="text-sm font-semibold">{sc.name}</div>
                                         <p className="text-xs text-[var(--text-muted)]">
-                                            Create:{' '}
-                                            {screens.find((s) => s.id === sc.create_screen_id)?.name ?? 'Default'} ·
-                                            Edit: {screens.find((s) => s.id === sc.edit_screen_id)?.name ?? 'Default'} ·
-                                            View: {screens.find((s) => s.id === sc.view_screen_id)?.name ?? 'Default'}
+                                            {t('m5Extra.screenCreatePrefix')}{' '}
+                                            {screens.find((s) => s.id === sc.create_screen_id)?.name ??
+                                                t('m5Extra.defaultLabel')}{' '}
+                                            · {t('m5Extra.screenEditPrefix')}{' '}
+                                            {screens.find((s) => s.id === sc.edit_screen_id)?.name ??
+                                                t('m5Extra.defaultLabel')}{' '}
+                                            · {t('m5Extra.screenViewPrefix')}{' '}
+                                            {screens.find((s) => s.id === sc.view_screen_id)?.name ??
+                                                t('m5Extra.defaultLabel')}
                                         </p>
                                     </div>
                                     {canManage && (
@@ -237,11 +250,13 @@ export default function AdminFieldScreens() {
                                                 onClick={() => openEditScheme(sc)}
                                                 className="h-7 text-xs"
                                             >
-                                                Edit
+                                                {t('common.edit')}
                                             </Button>
                                             <Button
                                                 size="sm"
                                                 variant="ghost"
+                                                aria-label={t('common.delete')}
+                                                title={t('common.delete')}
                                                 className="h-7 w-7 p-0 text-rose-500"
                                                 onClick={() =>
                                                     router.delete(`/admin/field-screens/${sc.id}?kind=scheme`, {
@@ -265,20 +280,20 @@ export default function AdminFieldScreens() {
                 <DialogContent className="max-w-lg">
                     <DialogHeader>
                         <DialogTitle>
-                            {editingScreen ? `Edit: ${editingScreen.name}` : t('m3.admin.newScreen')}
+                            {editingScreen ? `${t('common.edit')}: ${editingScreen.name}` : t('m3.admin.newScreen')}
                         </DialogTitle>
                     </DialogHeader>
                     <div className="space-y-3 text-xs">
                         <div>
-                            <label className="mb-1 block font-medium">Name</label>
+                            <label className="mb-1 block font-medium">{t('common.name')}</label>
                             <Input value={screenName} onChange={(e) => setScreenName(e.target.value)} />
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium">Description</label>
+                            <label className="mb-1 block font-medium">{t('common.description')}</label>
                             <Input value={screenDesc} onChange={(e) => setScreenDesc(e.target.value)} />
                         </div>
                         <div className="space-y-2 rounded-lg bg-[var(--bg-subtle)] p-3">
-                            <div className="font-semibold">Fields on screen</div>
+                            <div className="font-semibold">{t('m5Extra.fieldsOnScreen')}</div>
                             {[
                                 ...SYSTEM_FIELDS.map((f) => ({
                                     key: f,
@@ -318,10 +333,10 @@ export default function AdminFieldScreens() {
                         </div>
                         <div className="flex justify-end gap-2 pt-2">
                             <Button variant="outline" size="sm" onClick={() => setScreenOpen(false)}>
-                                Cancel
+                                {t('common.cancel')}
                             </Button>
                             <Button size="sm" onClick={saveScreen}>
-                                Save
+                                {t('common.save')}
                             </Button>
                         </div>
                     </div>
@@ -338,7 +353,7 @@ export default function AdminFieldScreens() {
                     </DialogHeader>
                     <div className="space-y-3 text-xs">
                         <div>
-                            <label className="mb-1 block font-medium">Scheme name</label>
+                            <label className="mb-1 block font-medium">{t('common.name')}</label>
                             <Input value={schemeName} onChange={(e) => setSchemeName(e.target.value)} />
                         </div>
                         {[
@@ -348,26 +363,30 @@ export default function AdminFieldScreens() {
                         ].map(([label, val, setter]) => (
                             <div key={label}>
                                 <label className="mb-1 block font-medium">{label}</label>
-                                <select
-                                    value={val}
-                                    onChange={(e) => setter(e.target.value)}
-                                    className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                <Select
+                                    value={val || '__default__'}
+                                    onValueChange={(next) => setter(next === '__default__' ? '' : next)}
                                 >
-                                    <option value="">Default</option>
-                                    {screens.map((s) => (
-                                        <option key={s.id} value={s.id}>
-                                            {s.name}
-                                        </option>
-                                    ))}
-                                </select>
+                                    <SelectTrigger className="h-9 text-xs">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="__default__">{t('common.none')}</SelectItem>
+                                        {screens.map((s) => (
+                                            <SelectItem key={s.id} value={String(s.id)}>
+                                                {s.name}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
                             </div>
                         ))}
                         <div className="flex justify-end gap-2 pt-2">
                             <Button variant="outline" size="sm" onClick={() => setSchemeOpen(false)}>
-                                Cancel
+                                {t('common.cancel')}
                             </Button>
                             <Button size="sm" onClick={saveScheme}>
-                                Save
+                                {t('common.save')}
                             </Button>
                         </div>
                     </div>

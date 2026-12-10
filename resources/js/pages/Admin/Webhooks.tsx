@@ -1,10 +1,22 @@
 import { Head, router, useForm } from '@inertiajs/react';
 import { ChevronDown, ChevronRight, Plus, Trash2, Webhook } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
+import { EmptyState } from '@/components/empty/EmptyState';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
@@ -32,6 +44,7 @@ export default function AdminWebhooks({
     const { t } = useTranslation();
     const [showForm, setShowForm] = useState(webhooks.length === 0);
     const [expandedId, setExpandedId] = useState<number | null>(null);
+    const [deleteTarget, setDeleteTarget] = useState<WebhookDto | null>(null);
 
     const form = useForm<{
         name: string;
@@ -44,7 +57,7 @@ export default function AdminWebhooks({
         name: '',
         url: '',
         secret: '',
-        project_id: '',
+        project_id: '__all__',
         events: ['issue.created', 'issue.updated', 'issue.commented'],
         is_active: true,
     });
@@ -69,14 +82,16 @@ export default function AdminWebhooks({
                 name: form.data.name,
                 url: form.data.url,
                 secret: form.data.secret,
-                project_id: form.data.project_id ? Number(form.data.project_id) : null,
+                project_id:
+                    form.data.project_id && form.data.project_id !== '__all__' ? Number(form.data.project_id) : null,
                 events: form.data.events,
                 is_active: form.data.is_active,
             },
             {
                 preserveScroll: true,
                 onSuccess: () => {
-                    form.reset('name', 'url', 'secret', 'project_id');
+                    form.reset('name', 'url', 'secret');
+                    form.setData('project_id', '__all__');
                     setShowForm(false);
                 },
             },
@@ -87,10 +102,12 @@ export default function AdminWebhooks({
         router.patch(`/admin/webhooks/${hook.id}`, { is_active: !hook.is_active }, { preserveScroll: true });
     };
 
-    const remove = (hook: WebhookDto) => {
-        if (window.confirm(`Delete webhook "${hook.name}"?`)) {
-            router.delete(`/admin/webhooks/${hook.id}`, { preserveScroll: true });
-        }
+    const confirmRemove = () => {
+        if (!deleteTarget) return;
+        router.delete(`/admin/webhooks/${deleteTarget.id}`, {
+            preserveScroll: true,
+            onFinish: () => setDeleteTarget(null),
+        });
     };
 
     return (
@@ -121,7 +138,7 @@ export default function AdminWebhooks({
                                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                                     <div>
                                         <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                            Name
+                                            {t('m4.webhooks.name')}
                                         </label>
                                         <Input
                                             value={form.data.name}
@@ -144,32 +161,36 @@ export default function AdminWebhooks({
                                     </div>
                                     <div>
                                         <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                            HMAC-SHA256 Secret
+                                            {t('m4.webhooks.secret')}
                                         </label>
                                         <Input
                                             type="password"
                                             value={form.data.secret}
                                             onChange={(e) => form.setData('secret', e.target.value)}
-                                            placeholder="Signing secret"
+                                            placeholder="HMAC-SHA256"
                                             required
                                         />
                                     </div>
                                     <div>
                                         <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                            Scope (optional project)
+                                            {t('m5Extra.webhookScope')}
                                         </label>
-                                        <select
-                                            value={form.data.project_id}
-                                            onChange={(e) => form.setData('project_id', e.target.value)}
-                                            className="h-9 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)]"
+                                        <Select
+                                            value={form.data.project_id || '__all__'}
+                                            onValueChange={(val) => form.setData('project_id', val)}
                                         >
-                                            <option value="">All organization projects</option>
-                                            {projects.map((p) => (
-                                                <option key={p.id} value={String(p.id)}>
-                                                    {p.key} — {p.name}
-                                                </option>
-                                            ))}
-                                        </select>
+                                            <SelectTrigger>
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="__all__">{t('m3.navigator.allProjects')}</SelectItem>
+                                                {projects.map((p) => (
+                                                    <SelectItem key={p.id} value={String(p.id)}>
+                                                        {p.key} — {p.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
                                     </div>
                                 </div>
 
@@ -185,9 +206,9 @@ export default function AdminWebhooks({
                                                     key={ev}
                                                     type="button"
                                                     onClick={() => toggleEvent(ev)}
-                                                    className={`rounded-md border px-2.5 py-1 font-mono text-xs transition ${
+                                                    className={`rounded-md border px-2.5 py-1 font-mono text-xs transition cursor-pointer ${
                                                         active
-                                                            ? 'border-[var(--accent-bg)] bg-[var(--accent-bg)]/10 text-[var(--accent-fg)]'
+                                                            ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
                                                             : 'border-[var(--border-default)] text-[var(--text-muted)]'
                                                     }`}
                                                 >
@@ -200,10 +221,10 @@ export default function AdminWebhooks({
 
                                 <div className="flex justify-end gap-2">
                                     <Button type="button" variant="ghost" onClick={() => setShowForm(false)}>
-                                        Cancel
+                                        {t('common.cancel')}
                                     </Button>
                                     <Button type="submit" disabled={form.processing}>
-                                        Save Webhook
+                                        {t('common.save')}
                                     </Button>
                                 </div>
                             </form>
@@ -213,11 +234,13 @@ export default function AdminWebhooks({
 
                 <div className="space-y-3">
                     {webhooks.length === 0 ? (
-                        <Card>
-                            <CardContent className="py-10 text-center text-sm text-[var(--text-muted)]">
-                                No outbound webhooks configured yet.
-                            </CardContent>
-                        </Card>
+                        <EmptyState
+                            variant="generic"
+                            title={t('m4.webhooks.empty')}
+                            description={t('m4.webhooks.subtitle')}
+                            actionLabel={!showForm ? t('m4.webhooks.create') : undefined}
+                            onAction={!showForm ? () => setShowForm(true) : undefined}
+                        />
                     ) : (
                         webhooks.map((hook) => {
                             const isExpanded = expandedId === hook.id;
@@ -231,7 +254,7 @@ export default function AdminWebhooks({
                                                         {hook.name}
                                                     </span>
                                                     <Badge variant={hook.is_active ? 'success' : 'default'}>
-                                                        {hook.is_active ? 'Active' : 'Paused'}
+                                                        {hook.is_active ? t('common.enabled') : t('common.disabled')}
                                                     </Badge>
                                                 </div>
                                                 <div className="truncate font-mono text-xs text-[var(--text-muted)]">
@@ -271,8 +294,9 @@ export default function AdminWebhooks({
                                                     type="button"
                                                     size="sm"
                                                     variant="ghost"
-                                                    className="text-rose-500 hover:text-rose-600"
-                                                    onClick={() => remove(hook)}
+                                                    aria-label={t('common.delete')}
+                                                    className="text-[var(--danger-fg)]"
+                                                    onClick={() => setDeleteTarget(hook)}
                                                 >
                                                     <Trash2 className="h-4 w-4" />
                                                 </Button>
@@ -283,7 +307,7 @@ export default function AdminWebhooks({
                                             <div className="border-t border-[var(--border-default)] pt-3 space-y-2">
                                                 {(hook.deliveries ?? []).length === 0 ? (
                                                     <p className="text-xs text-[var(--text-muted)]">
-                                                        No webhook deliveries recorded yet.
+                                                        {t('m5Extra.noWebhookDeliveries')}
                                                     </p>
                                                 ) : (
                                                     hook.deliveries.map((d) => (
@@ -305,7 +329,7 @@ export default function AdminWebhooks({
                                                                     {d.event_name}
                                                                 </span>
                                                                 <span className="text-[var(--text-muted)]">
-                                                                    Attempt {d.attempt}
+                                                                    #{d.attempt}
                                                                 </span>
                                                             </div>
                                                             <div className="text-[var(--text-muted)]">
@@ -325,6 +349,19 @@ export default function AdminWebhooks({
                     )}
                 </div>
             </div>
+
+            <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>{t('m5Extra.webhookDeleteTitle')}</AlertDialogTitle>
+                        <AlertDialogDescription>{t('m5Extra.webhookDeleteDesc')}</AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+                        <AlertDialogAction onClick={confirmRemove}>{t('common.delete')}</AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </AppShell>
     );
 }

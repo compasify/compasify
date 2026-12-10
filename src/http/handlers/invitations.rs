@@ -1,16 +1,10 @@
 use laravel::inertia::{self, Page, props};
-use laravel::mail;
-use laravel::model::create;
 use laravel::prelude::*;
-use laravel::time::ToSpan;
-use laravel::validation::invalid;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
-use crate::mail::OrganizationInviteMail;
+use crate::actions::organizations::invite::{CreateInvitationParams, create_invitation};
 use crate::models::{OrgRole, OrganizationInvitation, OrganizationMember, OrganizationPolicy, User};
-use crate::services::dev_mailbox;
 
 #[derive(Serialize)]
 pub struct MemberRow {
@@ -98,64 +92,19 @@ pub async fn store(
     let org = ensure_user_has_organization(&mut user).await?;
     user.authorize(OrganizationPolicy::manage_members, &org).await?;
 
-    if !input.is_link_invite && input.email.is_none() {
-        invalid!(email => "Please provide an email address or create a shareable invite link.");
-    }
-
-    if let Some(email) = &input.email {
-        let already_member = User::first_where(User::email.eq(email)).await?;
-        if let Some(existing) = already_member {
-            let is_member = OrganizationMember::query()
-                .filter(OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(existing.id))
-                .exists()
-                .await?;
-            if is_member {
-                invalid!(email => "This user is already a member of the organization.");
-            }
-        }
-    }
-
-    let raw_token = laravel::str::random(40);
-    let token_hash = hex::encode(Sha256::digest(raw_token.as_bytes()));
-    let days = input.expires_in_days.unwrap_or(7);
-    let expires_at = laravel::now().plus(days.days()).timestamp();
-
-    let invitation = create!(OrganizationInvitation {
-        organization_id: org.id,
+    let result = create_invitation(CreateInvitationParams {
+        organization: &org,
+        inviter: &user,
         email: input.email.as_deref(),
         role: input.role,
-        token_hash,
         is_link_invite: input.is_link_invite,
         max_uses: input.max_uses,
-        invited_by: user.id,
-        expires_at,
+        expires_in_days: input.expires_in_days,
     })
     .await?;
 
-    let accept_url = route!(crate::http::handlers::invitation_accepts::show, token = &raw_token)?;
-
-    if let Some(email) = &invitation.email {
-        let mailable = OrganizationInviteMail {
-            organization_name: org.name.clone(),
-            inviter_name: user.name.clone(),
-            role: input.role.as_str().to_owned(),
-            accept_url: accept_url.clone(),
-        };
-
-        dev_mailbox::record(
-            email,
-            format!("You're invited to join {} on Compasify", org.name),
-            "organization_invite",
-            Some(accept_url.clone()),
-            Some(raw_token.clone()),
-            format!("{} invited you to join {}", user.name, org.name),
-        );
-
-        mail::to(email.as_str()).queue(mailable).await?;
-    }
-
-    inertia::flash("invite_url", accept_url)?;
-    inertia::flash("invite_token", raw_token)?;
+    inertia::flash("invite_url", result.accept_url)?;
+    inertia::flash("invite_token", result.raw_token)?;
     inertia::flash("toast", "Invitation created.")?;
 
     Ok(Redirect::back())

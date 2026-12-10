@@ -14,6 +14,7 @@ import {
     Zap,
 } from 'lucide-react';
 import { useState } from 'react';
+import { ProjectAvatar } from '@/components/icons/JiraIcons';
 import { useTranslation } from '@/i18n';
 import type { Project } from '@/types/org';
 
@@ -33,16 +34,23 @@ export function ProjectSidebar({ project }: { project: Project }) {
     const workflowsUrl = `/organizations/workflows?project_id=${project.id}`;
     const automationUrl = `/projects/${project.id}/automation`;
 
-    const planningItems = [
-        ...(project.template === 'scrum'
-            ? [{ label: t('projects.sidebar.backlog'), icon: ListTodo, href: backlogUrl }]
-            : []),
-        { label: t('projects.sidebar.board'), icon: Columns3, href: boardUrl },
-        { label: t('projects.sidebar.issues'), icon: Layers, href: issuesUrl },
-        { label: t('projects.sidebar.releases'), icon: Tag, href: releasesUrl },
-        { label: t('projects.sidebar.components'), icon: Package, href: componentsUrl },
-        { label: t('projects.sidebar.reports'), icon: BarChart3, href: reportsUrl },
+    const effectiveViews =
+        project.enabled_views && project.enabled_views.length > 0
+            ? project.enabled_views
+            : project.template === 'scrum'
+              ? ['backlog', 'board', 'issues', 'releases', 'components', 'reports']
+              : ['board', 'issues', 'releases', 'components', 'reports'];
+
+    const allPlanningItems = [
+        { key: 'backlog', label: t('projects.sidebar.backlog'), icon: ListTodo, href: backlogUrl },
+        { key: 'board', label: t('projects.sidebar.board'), icon: Columns3, href: boardUrl },
+        { key: 'issues', label: t('projects.sidebar.issues'), icon: Layers, href: issuesUrl },
+        { key: 'releases', label: t('projects.sidebar.releases'), icon: Tag, href: releasesUrl },
+        { key: 'components', label: t('projects.sidebar.components'), icon: Package, href: componentsUrl },
+        { key: 'reports', label: t('projects.sidebar.reports'), icon: BarChart3, href: reportsUrl },
     ];
+
+    const planningItems = allPlanningItems.filter((item) => effectiveViews.includes(item.key));
 
     const settingsItems = [
         {
@@ -70,18 +78,13 @@ export function ProjectSidebar({ project }: { project: Project }) {
         <aside
             data-testid="project-sidebar"
             className={`relative flex shrink-0 flex-col border-r border-[var(--border-default)] bg-[var(--bg-surface)] transition-all duration-150 ${
-                collapsed ? 'w-16' : 'w-60'
+                collapsed ? 'w-14 md:w-16' : 'w-14 md:w-60'
             }`}
         >
-            <div className="flex items-center gap-2.5 border-b border-[var(--border-default)] px-3 py-3.5">
-                <span
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-xs font-bold text-white"
-                    style={{ backgroundColor: project.avatar_color }}
-                >
-                    {project.key.slice(0, 2)}
-                </span>
+            <div className="flex items-center justify-center gap-2.5 border-b border-[var(--border-default)] px-2 py-3.5 md:justify-start md:px-3">
+                <ProjectAvatar projectKey={project.key} name={project.name} color={project.avatar_color} size="md" />
                 {!collapsed && (
-                    <div className="min-w-0 flex-1">
+                    <div className="hidden min-w-0 flex-1 md:block">
                         <p className="truncate text-sm font-semibold text-[var(--text-primary)]">{project.name}</p>
                         <p className="text-[11px] font-mono uppercase text-[var(--text-muted)]">
                             {project.key} · {project.template}
@@ -90,10 +93,10 @@ export function ProjectSidebar({ project }: { project: Project }) {
                 )}
             </div>
 
-            <div className="flex-1 overflow-y-auto p-2.5 space-y-4">
+            <div className="flex-1 overflow-y-auto p-1.5 space-y-4 md:p-2.5">
                 <div>
                     {!collapsed && (
-                        <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                        <p className="hidden px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] md:block">
                             {t('projects.sidebar.planning')}
                         </p>
                     )}
@@ -108,14 +111,18 @@ export function ProjectSidebar({ project }: { project: Project }) {
                                 <Link
                                     key={item.href}
                                     href={item.href}
-                                    className={`flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium transition-colors ${
+                                    title={item.label}
+                                    aria-label={item.label}
+                                    className={`flex items-center justify-center gap-2.5 rounded-md px-2 py-2 text-sm font-medium transition-colors md:justify-start md:px-2.5 ${
                                         active
                                             ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
                                             : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                                     }`}
                                 >
                                     <Icon className="h-4 w-4 shrink-0" />
-                                    {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
+                                    {!collapsed && (
+                                        <span className="hidden flex-1 truncate md:inline">{item.label}</span>
+                                    )}
                                 </Link>
                             );
                         })}
@@ -130,14 +137,16 @@ export function ProjectSidebar({ project }: { project: Project }) {
                             <Link
                                 key={item.href}
                                 href={item.href}
-                                className={`flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium transition-colors ${
+                                title={item.label}
+                                aria-label={item.label}
+                                className={`flex items-center justify-center gap-2.5 rounded-md px-2 py-2 text-sm font-medium transition-colors md:justify-start md:px-2.5 ${
                                     active
                                         ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
                                         : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                                 }`}
                             >
                                 <Icon className="h-4 w-4 shrink-0" />
-                                {!collapsed && <span className="truncate">{item.label}</span>}
+                                {!collapsed && <span className="hidden truncate md:inline">{item.label}</span>}
                             </Link>
                         );
                     })}
@@ -149,7 +158,7 @@ export function ProjectSidebar({ project }: { project: Project }) {
                 onClick={() => setCollapsed((c) => !c)}
                 aria-label={t('projects.sidebar.collapse')}
                 data-testid="sidebar-collapse-btn"
-                className="flex items-center justify-center gap-1.5 border-t border-[var(--border-default)] py-2.5 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="hidden items-center justify-center gap-1.5 border-t border-[var(--border-default)] py-2.5 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-hover)] cursor-pointer md:flex"
             >
                 {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
                 {!collapsed && <span>{t('projects.sidebar.collapse')}</span>}

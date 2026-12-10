@@ -87,7 +87,11 @@ export function BoardColumn({
             </div>
 
             <SortableContext items={issues.map((i) => `issue-${i.id}`)} strategy={verticalListSortingStrategy}>
-                <div ref={setNodeRef} className="flex-1 space-y-2 min-h-[96px]">
+                <div
+                    ref={setNodeRef}
+                    className="flex flex-1 flex-col min-h-[96px]"
+                    style={{ gap: 'var(--density-gap)' }}
+                >
                     {issues.map((issue) => (
                         <IssueCard
                             key={issue.id}

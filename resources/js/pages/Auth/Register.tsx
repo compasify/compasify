@@ -90,6 +90,9 @@ export default function Register() {
                         onChange={(e) => form.setData('password_confirmation', e.target.value)}
                         required
                     />
+                    {form.errors.password_confirmation && (
+                        <p className="text-xs text-[var(--danger-fg)]">{form.errors.password_confirmation}</p>
+                    )}
                 </div>
 
                 <Button type="submit" className="w-full" disabled={form.processing} data-testid="register-submit">

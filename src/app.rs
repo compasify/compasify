@@ -29,7 +29,7 @@ pub fn configure() -> ApplicationBuilder {
             }
         })
         .with_middleware(|middleware, _| {
-            middleware.replace(EncryptCookies::except(["theme", "locale"]));
+            middleware.replace(EncryptCookies::except(["theme", "locale", "density"]));
             middleware.web(|web| {
                 web.append(ensure_active_user::ensure_active_user)
                     .append(inertia::middleware(HandleInertiaRequests))

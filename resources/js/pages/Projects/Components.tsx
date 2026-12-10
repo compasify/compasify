@@ -1,9 +1,20 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import { Package, Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { EmptyState } from '@/components/empty/EmptyState';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -28,6 +39,7 @@ export default function ProjectComponents({
 }) {
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
+    const [deleteId, setDeleteId] = useState<number | null>(null);
 
     const form = useForm({
         name: '',
@@ -50,10 +62,12 @@ export default function ProjectComponents({
         });
     };
 
-    const deleteComponent = (id: number) => {
-        if (window.confirm('Delete this component?')) {
-            router.delete(`/projects/${project.id}/components/${id}`, { preserveScroll: true });
-        }
+    const confirmDeleteComponent = () => {
+        if (deleteId === null) return;
+        router.delete(`/projects/${project.id}/components/${deleteId}`, {
+            preserveScroll: true,
+            onFinish: () => setDeleteId(null),
+        });
     };
 
     return (
@@ -83,12 +97,13 @@ export default function ProjectComponents({
                 </div>
 
                 {components.length === 0 ? (
-                    <Card>
-                        <CardContent className="flex flex-col items-center justify-center py-12 text-center gap-3">
-                            <Package className="h-8 w-8 text-[var(--text-muted)]" />
-                            <p className="text-sm text-[var(--text-muted)]">{t('m2.components.noComponents')}</p>
-                        </CardContent>
-                    </Card>
+                    <EmptyState
+                        variant="generic"
+                        title={t('m2.components.noComponents')}
+                        description={t('m2.components.title')}
+                        actionLabel={canAdminister ? t('m2.components.createComponent') : undefined}
+                        onAction={canAdminister ? () => setOpen(true) : undefined}
+                    />
                 ) : (
                     <Card className="overflow-hidden">
                         <div className="overflow-x-auto">
@@ -128,7 +143,8 @@ export default function ProjectComponents({
                                                         type="button"
                                                         size="icon"
                                                         variant="ghost"
-                                                        onClick={() => deleteComponent(c.id)}
+                                                        aria-label={t('common.delete')}
+                                                        onClick={() => setDeleteId(c.id)}
                                                         className="h-7 w-7 text-[var(--danger-fg)]"
                                                     >
                                                         <Trash2 className="h-3.5 w-3.5" />
@@ -211,6 +227,19 @@ export default function ProjectComponents({
                     </form>
                 </DialogContent>
             </Dialog>
+
+            <AlertDialog open={deleteId !== null} onOpenChange={(o) => !o && setDeleteId(null)}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>{t('m5Extra.componentsDeleteTitle')}</AlertDialogTitle>
+                        <AlertDialogDescription>{t('m5Extra.componentsDeleteDesc')}</AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+                        <AlertDialogAction onClick={confirmDeleteComponent}>{t('common.delete')}</AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </ProjectLayout>
     );
 }

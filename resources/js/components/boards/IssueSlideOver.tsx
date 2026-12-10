@@ -1,6 +1,7 @@
 import { Link, router } from '@inertiajs/react';
 import { ExternalLink, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { CustomFieldInput } from '@/components/issues/CustomFieldRenderer';
 import { DevPanel } from '@/components/issues/DevPanel';
 import { Badge } from '@/components/ui/badge';
@@ -136,7 +137,13 @@ export function IssueSlideOver({
             >
                 <div className="flex items-center justify-between border-b border-[var(--border-default)] px-5 py-3.5">
                     <div className="flex items-center gap-2">
-                        <span className="h-3 w-3 rounded-sm" style={{ backgroundColor: issue.issue_type.color }} />
+                        <IssueTypeIcon
+                            slug={issue.issue_type.slug}
+                            icon={issue.issue_type.icon}
+                            color={issue.issue_type.color}
+                            size={15}
+                            title={issue.issue_type.name}
+                        />
                         <Link
                             href={`/browse/${issue.key}`}
                             className="inline-flex items-center gap-1 font-mono text-sm font-bold text-[var(--accent-fg)] hover:underline"
@@ -144,6 +151,11 @@ export function IssueSlideOver({
                             <span>{issue.key}</span>
                             <ExternalLink className="h-3.5 w-3.5" />
                         </Link>
+                        <StatusBadge
+                            name={issue.status.name}
+                            category={issue.status.category}
+                            className="text-[10px]"
+                        />
                     </div>
                     <Button type="button" variant="ghost" size="icon" onClick={onClose} aria-label={t('common.close')}>
                         <X className="h-4 w-4" />
@@ -231,7 +243,10 @@ export function IssueSlideOver({
                                 <SelectContent>
                                     {metadata.priorities.map((p) => (
                                         <SelectItem key={p.id} value={String(p.id)}>
-                                            {p.name}
+                                            <span className="inline-flex items-center gap-1.5">
+                                                <PriorityIcon slug={p.slug} color={p.color} size={13} />
+                                                <span>{p.name}</span>
+                                            </span>
                                         </SelectItem>
                                     ))}
                                 </SelectContent>
@@ -275,7 +290,9 @@ export function IssueSlideOver({
 
                         {sprints.length > 0 && (
                             <div className="space-y-1">
-                                <Label className="text-xs text-[var(--text-muted)]">Sprint</Label>
+                                <Label className="text-xs text-[var(--text-muted)]">
+                                    {t('m2.reports.selectSprint')}
+                                </Label>
                                 <Select
                                     disabled={!permissions.canManageSprints}
                                     value={issue.sprint_id ? String(issue.sprint_id) : 'backlog'}
@@ -412,9 +429,10 @@ export function IssueSlideOver({
                         </Badge>
                         <Link
                             href={`/browse/${issue.key}`}
-                            className="text-xs font-medium text-[var(--accent-fg)] hover:underline"
+                            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-fg)] hover:underline"
                         >
-                            Open full issue page →
+                            <span>{t('m3.navigator.openFullIssue')}</span>
+                            <ExternalLink className="h-3 w-3" />
                         </Link>
                     </div>
                 </div>

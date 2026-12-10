@@ -1,9 +1,11 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { Bell, ExternalLink, Pencil, Plus, Star, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { EmptyState } from '@/components/empty/EmptyState';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AppShell } from '@/layouts/AppShell';
 import { useTranslation } from '@/i18n';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
@@ -77,7 +79,10 @@ export default function FiltersIndex() {
             jql: jql.trim(),
             share_scope: shareScope,
             share_target_id:
-                shareScope === 'private' || shareScope === 'organization' || !shareTargetId
+                shareScope === 'private' ||
+                shareScope === 'organization' ||
+                !shareTargetId ||
+                shareTargetId === '__none__'
                     ? null
                     : Number(shareTargetId),
         };
@@ -173,13 +178,11 @@ export default function FiltersIndex() {
                 </div>
 
                 {/* Filter list */}
-                <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xs">
-                    {visibleFilters.length === 0 ? (
-                        <p className="px-4 py-12 text-center text-sm text-[var(--text-muted)]">
-                            {t('m3.filters.noFilters')}
-                        </p>
-                    ) : (
-                        visibleFilters.map((f) => (
+                {visibleFilters.length === 0 ? (
+                    <EmptyState variant="filters" actionLabel={t('empty.filters.cta')} onAction={openCreate} />
+                ) : (
+                    <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xs">
+                        {visibleFilters.map((f) => (
                             <div key={f.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                                 <div className="min-w-0 flex-1 space-y-1">
                                     <div className="flex items-center gap-2">
@@ -208,7 +211,7 @@ export default function FiltersIndex() {
                                         </span>
                                         {f.owner_name && (
                                             <span className="text-[11px] text-[var(--text-muted)]">
-                                                by {f.owner_name}
+                                                {t('m5Extra.filterByOwner', { name: f.owner_name })}
                                             </span>
                                         )}
                                     </div>
@@ -257,9 +260,9 @@ export default function FiltersIndex() {
                                     )}
                                 </div>
                             </div>
-                        ))
-                    )}
-                </div>
+                        ))}
+                    </div>
+                )}
             </div>
 
             {/* Create/Edit Filter Dialog */}
@@ -285,71 +288,78 @@ export default function FiltersIndex() {
                         </div>
                         <div>
                             <label className="mb-1 block font-medium">{t('m3.filters.sharing')}</label>
-                            <select
+                            <Select
                                 value={shareScope}
-                                onChange={(e) => {
-                                    setShareScope(e.target.value as FilterShareScope);
+                                onValueChange={(v) => {
+                                    setShareScope(v as FilterShareScope);
                                     setShareTargetId('');
                                 }}
-                                className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs"
                             >
-                                <option value="private">{t('m3.filters.sharePrivate')}</option>
-                                <option value="project">{t('m3.filters.shareProject')}</option>
-                                <option value="group">{t('m3.filters.shareGroup')}</option>
-                                <option value="team">{t('m3.filters.shareTeam')}</option>
-                                <option value="organization">{t('m3.filters.shareOrg')}</option>
-                            </select>
+                                <SelectTrigger className="h-9 text-xs">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="private">{t('m3.filters.sharePrivate')}</SelectItem>
+                                    <SelectItem value="project">{t('m3.filters.shareProject')}</SelectItem>
+                                    <SelectItem value="group">{t('m3.filters.shareGroup')}</SelectItem>
+                                    <SelectItem value="team">{t('m3.filters.shareTeam')}</SelectItem>
+                                    <SelectItem value="organization">{t('m3.filters.shareOrg')}</SelectItem>
+                                </SelectContent>
+                            </Select>
                         </div>
 
                         {shareScope === 'project' && (
-                            <select
-                                value={shareTargetId}
-                                onChange={(e) => setShareTargetId(e.target.value)}
-                                className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs"
-                            >
-                                <option value="">Select project...</option>
-                                {projects.map((p) => (
-                                    <option key={p.id} value={p.id}>
-                                        {p.key} — {p.name}
-                                    </option>
-                                ))}
-                            </select>
+                            <Select value={shareTargetId || '__none__'} onValueChange={setShareTargetId}>
+                                <SelectTrigger className="h-9 text-xs">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="__none__">{t('m5Extra.selectProject')}</SelectItem>
+                                    {projects.map((p) => (
+                                        <SelectItem key={p.id} value={String(p.id)}>
+                                            {p.key} — {p.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
                         )}
                         {shareScope === 'group' && (
-                            <select
-                                value={shareTargetId}
-                                onChange={(e) => setShareTargetId(e.target.value)}
-                                className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs"
-                            >
-                                <option value="">Select group...</option>
-                                {groups.map((g) => (
-                                    <option key={g.id} value={g.id}>
-                                        {g.name}
-                                    </option>
-                                ))}
-                            </select>
+                            <Select value={shareTargetId || '__none__'} onValueChange={setShareTargetId}>
+                                <SelectTrigger className="h-9 text-xs">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="__none__">{t('m5Extra.selectGroup')}</SelectItem>
+                                    {groups.map((g) => (
+                                        <SelectItem key={g.id} value={String(g.id)}>
+                                            {g.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
                         )}
                         {shareScope === 'team' && (
-                            <select
-                                value={shareTargetId}
-                                onChange={(e) => setShareTargetId(e.target.value)}
-                                className="h-9 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs"
-                            >
-                                <option value="">Select team...</option>
-                                {teams.map((tm) => (
-                                    <option key={tm.id} value={tm.id}>
-                                        {tm.name}
-                                    </option>
-                                ))}
-                            </select>
+                            <Select value={shareTargetId || '__none__'} onValueChange={setShareTargetId}>
+                                <SelectTrigger className="h-9 text-xs">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="__none__">{t('m5Extra.selectTeam')}</SelectItem>
+                                    {teams.map((tm) => (
+                                        <SelectItem key={tm.id} value={String(tm.id)}>
+                                            {tm.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
                         )}
 
                         <div className="flex justify-end gap-2 pt-2">
                             <Button variant="outline" size="sm" onClick={() => setFormOpen(false)}>
-                                Cancel
+                                {t('common.cancel')}
                             </Button>
                             <Button size="sm" onClick={saveFilter}>
-                                Save
+                                {t('common.save')}
                             </Button>
                         </div>
                     </div>
@@ -379,13 +389,17 @@ export default function FiltersIndex() {
                                                     {s.frequency} {s.cron_expr ? `(${s.cron_expr})` : ''}
                                                 </div>
                                                 <div className="text-[11px] text-[var(--text-muted)]">
-                                                    Recipients: {s.recipient_type} · Next:{' '}
-                                                    {s.next_run_at ? String(s.next_run_at).slice(0, 16) : '—'}
+                                                    {t('m5Extra.subRecipientsNext', {
+                                                        type: s.recipient_type,
+                                                        next: s.next_run_at ? String(s.next_run_at).slice(0, 16) : '—',
+                                                    })}
                                                 </div>
                                             </div>
                                             <Button
                                                 size="sm"
                                                 variant="ghost"
+                                                aria-label={t('common.delete')}
+                                                title={t('common.delete')}
                                                 className="h-7 w-7 p-0 text-rose-500"
                                                 onClick={() =>
                                                     router.delete(
@@ -404,25 +418,35 @@ export default function FiltersIndex() {
                             <div className="space-y-2.5 rounded-lg bg-[var(--bg-subtle)] p-3">
                                 <div className="font-semibold">{t('m3.filters.addSubscription')}</div>
                                 <div className="grid grid-cols-2 gap-2">
-                                    <select
+                                    <Select
                                         value={frequency}
-                                        onChange={(e) => setFrequency(e.target.value as SubscriptionFrequency)}
-                                        className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                        onValueChange={(v) => setFrequency(v as SubscriptionFrequency)}
                                     >
-                                        <option value="hourly">Hourly</option>
-                                        <option value="daily">Daily</option>
-                                        <option value="weekly">Weekly</option>
-                                        <option value="cron">Cron</option>
-                                    </select>
-                                    <select
+                                        <SelectTrigger className="h-8 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="hourly">{t('m5Extra.freqHourly')}</SelectItem>
+                                            <SelectItem value="daily">{t('m5Extra.freqDaily')}</SelectItem>
+                                            <SelectItem value="weekly">{t('m5Extra.freqWeekly')}</SelectItem>
+                                            <SelectItem value="cron">{t('m5Extra.freqCron')}</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                    <Select
                                         value={recipientType}
-                                        onChange={(e) => setRecipientType(e.target.value as 'self' | 'group' | 'users')}
-                                        className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                                        onValueChange={(v) => setRecipientType(v as 'self' | 'group' | 'users')}
                                     >
-                                        <option value="self">Self</option>
-                                        <option value="group">Groups</option>
-                                        <option value="users">Specific users</option>
-                                    </select>
+                                        <SelectTrigger className="h-8 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="self">{t('m5Extra.recipientSelf')}</SelectItem>
+                                            <SelectItem value="group">{t('projects.subjectGroup')}</SelectItem>
+                                            <SelectItem value="users">
+                                                {t('notificationSchemes.recipients.user')}
+                                            </SelectItem>
+                                        </SelectContent>
+                                    </Select>
                                 </div>
                                 {frequency === 'cron' && (
                                     <Input
@@ -446,7 +470,7 @@ export default function FiltersIndex() {
                                         checked={emailWhenEmpty}
                                         onChange={(e) => setEmailWhenEmpty(e.target.checked)}
                                     />
-                                    <span>Email even when matching issues is empty</span>
+                                    <span>{t('m5Extra.emailWhenEmpty')}</span>
                                 </label>
                                 <Button size="sm" onClick={addSubscription}>
                                     {t('m3.filters.addSubscription')}

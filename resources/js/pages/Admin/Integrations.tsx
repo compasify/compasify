@@ -1,10 +1,22 @@
 import { Head, router, useForm } from '@inertiajs/react';
 import { Check, Copy, GitBranch, Plus, Trash2 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
+import { EmptyState } from '@/components/empty/EmptyState';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
@@ -20,6 +32,7 @@ export default function AdminIntegrations({
     const { t } = useTranslation();
     const [copiedId, setCopiedId] = useState<number | null>(null);
     const [showForm, setShowForm] = useState(integrations.length === 0);
+    const [deleteTarget, setDeleteTarget] = useState<DevIntegrationDto | null>(null);
 
     const form = useForm<{
         provider: DevProvider;
@@ -62,10 +75,12 @@ export default function AdminIntegrations({
         router.patch(`/admin/integrations/${item.id}`, { is_active: !item.is_active }, { preserveScroll: true });
     };
 
-    const remove = (item: DevIntegrationDto) => {
-        if (window.confirm(`Delete integration "${item.name}"?`)) {
-            router.delete(`/admin/integrations/${item.id}`, { preserveScroll: true });
-        }
+    const confirmRemove = () => {
+        if (!deleteTarget) return;
+        router.delete(`/admin/integrations/${deleteTarget.id}`, {
+            preserveScroll: true,
+            onFinish: () => setDeleteTarget(null),
+        });
     };
 
     const copyUrl = async (item: DevIntegrationDto) => {
@@ -111,18 +126,22 @@ export default function AdminIntegrations({
                                     <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                                         {t('m4.integrations.provider')}
                                     </label>
-                                    <select
+                                    <Select
                                         value={form.data.provider}
-                                        onChange={(e) => form.setData('provider', e.target.value as DevProvider)}
-                                        className="h-9 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)]"
+                                        onValueChange={(val) => form.setData('provider', val as DevProvider)}
                                     >
-                                        <option value="github">GitHub</option>
-                                        <option value="gitlab">GitLab</option>
-                                    </select>
+                                        <SelectTrigger>
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="github">GitHub</SelectItem>
+                                            <SelectItem value="gitlab">GitLab</SelectItem>
+                                        </SelectContent>
+                                    </Select>
                                 </div>
                                 <div>
                                     <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                        Name
+                                        {t('m4.integrations.name')}
                                     </label>
                                     <Input
                                         value={form.data.name}
@@ -131,7 +150,7 @@ export default function AdminIntegrations({
                                         required
                                     />
                                     {form.errors.name && (
-                                        <p className="mt-1 text-xs text-rose-500">{form.errors.name}</p>
+                                        <p className="mt-1 text-xs text-[var(--danger-fg)]">{form.errors.name}</p>
                                     )}
                                 </div>
                                 <div>
@@ -146,7 +165,9 @@ export default function AdminIntegrations({
                                         required
                                     />
                                     {form.errors.webhook_secret && (
-                                        <p className="mt-1 text-xs text-rose-500">{form.errors.webhook_secret}</p>
+                                        <p className="mt-1 text-xs text-[var(--danger-fg)]">
+                                            {form.errors.webhook_secret}
+                                        </p>
                                     )}
                                 </div>
                                 <div>
@@ -161,13 +182,13 @@ export default function AdminIntegrations({
                                 </div>
                                 <div>
                                     <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                        API Token (optional)
+                                        {t('m5Extra.apiTokenOptional')}
                                     </label>
                                     <Input
                                         type="password"
                                         value={form.data.api_token}
                                         onChange={(e) => form.setData('api_token', e.target.value)}
-                                        placeholder="Optional PAT for link enrichment"
+                                        placeholder="PAT"
                                     />
                                 </div>
                                 <div className="flex items-end gap-6 pb-1">
@@ -183,10 +204,10 @@ export default function AdminIntegrations({
                                 </div>
                                 <div className="md:col-span-2 flex justify-end gap-2">
                                     <Button type="button" variant="ghost" onClick={() => setShowForm(false)}>
-                                        Cancel
+                                        {t('common.cancel')}
                                     </Button>
                                     <Button type="submit" disabled={form.processing}>
-                                        Save Integration
+                                        {t('common.save')}
                                     </Button>
                                 </div>
                             </form>
@@ -196,11 +217,13 @@ export default function AdminIntegrations({
 
                 <div className="space-y-3">
                     {integrations.length === 0 ? (
-                        <Card>
-                            <CardContent className="py-10 text-center text-sm text-[var(--text-muted)]">
-                                No GitHub or GitLab integrations configured yet.
-                            </CardContent>
-                        </Card>
+                        <EmptyState
+                            variant="generic"
+                            title={t('m4.integrations.empty')}
+                            description={t('m4.integrations.subtitle')}
+                            actionLabel={!showForm ? t('m4.integrations.create') : undefined}
+                            onAction={!showForm ? () => setShowForm(true) : undefined}
+                        />
                     ) : (
                         integrations.map((item) => (
                             <Card key={item.id} data-testid={`integration-card-${item.id}`}>
@@ -219,7 +242,7 @@ export default function AdminIntegrations({
                                                 </Badge>
                                             )}
                                             <Badge variant={item.is_active ? 'success' : 'default'}>
-                                                {item.is_active ? 'Active' : 'Paused'}
+                                                {item.is_active ? t('common.enabled') : t('common.disabled')}
                                             </Badge>
                                         </div>
                                         <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
@@ -235,7 +258,7 @@ export default function AdminIntegrations({
                                                 onClick={() => void copyUrl(item)}
                                             >
                                                 {copiedId === item.id ? (
-                                                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                                                    <Check className="h-3.5 w-3.5 text-[var(--success-fg)]" />
                                                 ) : (
                                                     <Copy className="h-3.5 w-3.5" />
                                                 )}
@@ -255,14 +278,15 @@ export default function AdminIntegrations({
                                                 checked={item.is_active}
                                                 onCheckedChange={() => toggleActive(item)}
                                             />
-                                            <span>Active</span>
+                                            <span>{t('common.enabled')}</span>
                                         </label>
                                         <Button
                                             type="button"
                                             size="sm"
                                             variant="ghost"
-                                            className="text-rose-500 hover:text-rose-600"
-                                            onClick={() => remove(item)}
+                                            aria-label={t('common.delete')}
+                                            className="text-[var(--danger-fg)]"
+                                            onClick={() => setDeleteTarget(item)}
                                         >
                                             <Trash2 className="h-4 w-4" />
                                         </Button>
@@ -273,6 +297,19 @@ export default function AdminIntegrations({
                     )}
                 </div>
             </div>
+
+            <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>{t('m5Extra.integrationDeleteTitle')}</AlertDialogTitle>
+                        <AlertDialogDescription>{t('m5Extra.integrationDeleteDesc')}</AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+                        <AlertDialogAction onClick={confirmRemove}>{t('common.delete')}</AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </AppShell>
     );
 }

@@ -104,7 +104,7 @@ export default function AutomationBuilder({
         }
 
         const payload = {
-            name: name.trim() || 'Untitled Automation Rule',
+            name: name.trim() || t('m5Extra.untitledRule'),
             description: description.trim() || null,
             project_id: project?.id ?? null,
             trigger_type: triggerType,
@@ -157,7 +157,7 @@ export default function AutomationBuilder({
                                 required
                                 value={name}
                                 onChange={(e) => setName(e.target.value)}
-                                placeholder="e.g. Auto-assign High Priority Bugs"
+                                placeholder={t('m5Extra.autoNamePlaceholder')}
                                 data-testid="automation-name-input"
                             />
                         </div>
@@ -166,7 +166,7 @@ export default function AutomationBuilder({
                             <Input
                                 value={description}
                                 onChange={(e) => setDescription(e.target.value)}
-                                placeholder="Optional description..."
+                                placeholder={t('m5Extra.autoDescPlaceholder')}
                             />
                         </div>
                     </CardContent>
@@ -186,26 +186,26 @@ export default function AutomationBuilder({
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="issue_created">Issue Created</SelectItem>
-                                <SelectItem value="issue_transitioned">Issue Transitioned</SelectItem>
-                                <SelectItem value="field_value_changed">Field Value Changed</SelectItem>
-                                <SelectItem value="comment_added">Comment Added</SelectItem>
-                                <SelectItem value="sprint_started">Sprint Started</SelectItem>
-                                <SelectItem value="sprint_completed">Sprint Completed</SelectItem>
-                                <SelectItem value="scheduled">Scheduled (Cron + JQL)</SelectItem>
-                                <SelectItem value="incoming_webhook">Incoming Webhook</SelectItem>
+                                <SelectItem value="issue_created">{t('m5Extra.trigIssueCreated')}</SelectItem>
+                                <SelectItem value="issue_transitioned">{t('m5Extra.trigIssueTransitioned')}</SelectItem>
+                                <SelectItem value="field_value_changed">{t('m5Extra.trigFieldChanged')}</SelectItem>
+                                <SelectItem value="comment_added">{t('m5Extra.trigCommentAdded')}</SelectItem>
+                                <SelectItem value="sprint_started">{t('m5Extra.trigSprintStarted')}</SelectItem>
+                                <SelectItem value="sprint_completed">{t('m5Extra.trigSprintCompleted')}</SelectItem>
+                                <SelectItem value="scheduled">{t('m5Extra.trigScheduledFull')}</SelectItem>
+                                <SelectItem value="incoming_webhook">{t('m5Extra.trigWebhook')}</SelectItem>
                             </SelectContent>
                         </Select>
 
                         {triggerType === 'issue_transitioned' && (
                             <div className="space-y-1">
-                                <Label className="text-xs">Target Status Filter</Label>
+                                <Label className="text-xs">{t('m5Extra.targetStatusFilter')}</Label>
                                 <Select value={transitionToStatusId} onValueChange={setTransitionToStatusId}>
                                     <SelectTrigger>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="any">Any status</SelectItem>
+                                        <SelectItem value="any">{t('m5Extra.anyStatusLabel')}</SelectItem>
                                         {metadata.statuses.map((st) => (
                                             <SelectItem key={st.id} value={String(st.id)}>
                                                 {st.name}
@@ -219,11 +219,11 @@ export default function AutomationBuilder({
                         {triggerType === 'scheduled' && (
                             <div className="grid gap-3 sm:grid-cols-2">
                                 <div className="space-y-1">
-                                    <Label className="text-xs">Cron Expression</Label>
+                                    <Label className="text-xs">{t('m5Extra.cronExprLabel')}</Label>
                                     <Input value={cronExpr} onChange={(e) => setCronExpr(e.target.value)} />
                                 </div>
                                 <div className="space-y-1">
-                                    <Label className="text-xs">JQL Issue Scope (optional)</Label>
+                                    <Label className="text-xs">{t('m5Extra.jqlScopeLabel')}</Label>
                                     <Input
                                         value={scheduledJql}
                                         onChange={(e) => setScheduledJql(e.target.value)}
@@ -259,9 +259,7 @@ export default function AutomationBuilder({
                     </CardHeader>
                     <CardContent className="space-y-3">
                         {conditions.length === 0 ? (
-                            <p className="text-xs text-[var(--text-muted)]">
-                                No conditions configured — runs on every matching trigger.
-                            </p>
+                            <p className="text-xs text-[var(--text-muted)]">{t('m5Extra.noConditionsHint')}</p>
                         ) : (
                             conditions.map((cond, idx) => (
                                 <div
@@ -302,16 +300,24 @@ export default function AutomationBuilder({
                                                 <SelectValue />
                                             </SelectTrigger>
                                             <SelectContent>
-                                                <SelectItem value="jql">JQL Condition</SelectItem>
-                                                <SelectItem value="issue_fields">Issue Fields Condition</SelectItem>
-                                                <SelectItem value="user_condition">User Condition</SelectItem>
-                                                <SelectItem value="related_issues">Related Issues Condition</SelectItem>
+                                                <SelectItem value="jql">{t('m5Extra.condJql')}</SelectItem>
+                                                <SelectItem value="issue_fields">
+                                                    {t('m5Extra.condIssueFields')}
+                                                </SelectItem>
+                                                <SelectItem value="user_condition">
+                                                    {t('m5Extra.condUserCondition')}
+                                                </SelectItem>
+                                                <SelectItem value="related_issues">
+                                                    {t('m5Extra.condRelatedIssues')}
+                                                </SelectItem>
                                             </SelectContent>
                                         </Select>
                                         <Button
                                             type="button"
                                             variant="ghost"
                                             size="icon"
+                                            aria-label={t('common.delete')}
+                                            title={t('common.delete')}
                                             onClick={() => setConditions(conditions.filter((_, i) => i !== idx))}
                                         >
                                             <Trash2 className="h-3.5 w-3.5 text-[var(--danger-fg)]" />
@@ -340,7 +346,7 @@ export default function AutomationBuilder({
                                                     next[idx] = { ...cond, field: e.target.value };
                                                     setConditions(next);
                                                 }}
-                                                placeholder="Field (priority, status, labels...)"
+                                                placeholder={t('m5Extra.fieldCondPlaceholder')}
                                                 className="text-xs"
                                             />
                                             <Select
@@ -355,13 +361,15 @@ export default function AutomationBuilder({
                                                     <SelectValue />
                                                 </SelectTrigger>
                                                 <SelectContent>
-                                                    <SelectItem value="eq">Equals</SelectItem>
-                                                    <SelectItem value="ne">Not Equals</SelectItem>
-                                                    <SelectItem value="contains">Contains</SelectItem>
-                                                    <SelectItem value="gt">Greater Than</SelectItem>
-                                                    <SelectItem value="lt">Less Than</SelectItem>
-                                                    <SelectItem value="is_empty">Is Empty</SelectItem>
-                                                    <SelectItem value="not_empty">Not Empty</SelectItem>
+                                                    <SelectItem value="eq">{t('m5Extra.opEquals')}</SelectItem>
+                                                    <SelectItem value="ne">{t('m5Extra.opNotEquals')}</SelectItem>
+                                                    <SelectItem value="contains">{t('m5Extra.opContains')}</SelectItem>
+                                                    <SelectItem value="gt">{t('m5Extra.opGt')}</SelectItem>
+                                                    <SelectItem value="lt">{t('m5Extra.opLt')}</SelectItem>
+                                                    <SelectItem value="is_empty">{t('m5Extra.opIsEmpty')}</SelectItem>
+                                                    <SelectItem value="not_empty">
+                                                        {t('m5Extra.opIsNotEmpty')}
+                                                    </SelectItem>
                                                 </SelectContent>
                                             </Select>
                                             <Input
@@ -371,7 +379,7 @@ export default function AutomationBuilder({
                                                     next[idx] = { ...cond, value: e.target.value };
                                                     setConditions(next);
                                                 }}
-                                                placeholder="Value"
+                                                placeholder={t('m5Extra.valuePlaceholder')}
                                                 className="text-xs"
                                             />
                                         </div>
@@ -391,9 +399,13 @@ export default function AutomationBuilder({
                                                     <SelectValue />
                                                 </SelectTrigger>
                                                 <SelectContent>
-                                                    <SelectItem value="actor">Trigger Actor</SelectItem>
-                                                    <SelectItem value="assignee">Issue Assignee</SelectItem>
-                                                    <SelectItem value="reporter">Issue Reporter</SelectItem>
+                                                    <SelectItem value="actor">{t('m5Extra.userActor')}</SelectItem>
+                                                    <SelectItem value="assignee">
+                                                        {t('m5Extra.userAssignee')}
+                                                    </SelectItem>
+                                                    <SelectItem value="reporter">
+                                                        {t('m5Extra.userReporter')}
+                                                    </SelectItem>
                                                 </SelectContent>
                                             </Select>
                                             <Select
@@ -408,11 +420,15 @@ export default function AutomationBuilder({
                                                     <SelectValue />
                                                 </SelectTrigger>
                                                 <SelectContent>
-                                                    <SelectItem value="not_empty">Is not empty</SelectItem>
-                                                    <SelectItem value="is_empty">Is empty</SelectItem>
-                                                    <SelectItem value="is_user">Is specific user</SelectItem>
-                                                    <SelectItem value="in_group">Is in group</SelectItem>
-                                                    <SelectItem value="in_role">Is in project role</SelectItem>
+                                                    <SelectItem value="not_empty">
+                                                        {t('m5Extra.opIsNotEmpty')}
+                                                    </SelectItem>
+                                                    <SelectItem value="is_empty">{t('m5Extra.opIsEmpty')}</SelectItem>
+                                                    <SelectItem value="is_user">{t('m5Extra.checkIsUser')}</SelectItem>
+                                                    <SelectItem value="in_group">
+                                                        {t('m5Extra.checkInGroup')}
+                                                    </SelectItem>
+                                                    <SelectItem value="in_role">{t('m5Extra.checkInRole')}</SelectItem>
                                                 </SelectContent>
                                             </Select>
                                             {cond.check === 'is_user' && (
@@ -425,7 +441,7 @@ export default function AutomationBuilder({
                                                     }}
                                                 >
                                                     <SelectTrigger className="h-8 text-xs">
-                                                        <SelectValue placeholder="Select user" />
+                                                        <SelectValue placeholder={t('m5Extra.selectUser')} />
                                                     </SelectTrigger>
                                                     <SelectContent>
                                                         {metadata.users.map((u) => (
@@ -446,7 +462,7 @@ export default function AutomationBuilder({
                                                     }}
                                                 >
                                                     <SelectTrigger className="h-8 text-xs">
-                                                        <SelectValue placeholder="Select group" />
+                                                        <SelectValue placeholder={t('m5Extra.selectGroup')} />
                                                     </SelectTrigger>
                                                     <SelectContent>
                                                         {metadata.groups.map((g) => (
@@ -467,7 +483,7 @@ export default function AutomationBuilder({
                                                     }}
                                                 >
                                                     <SelectTrigger className="h-8 text-xs">
-                                                        <SelectValue placeholder="Select role" />
+                                                        <SelectValue placeholder={t('m5Extra.selectRole')} />
                                                     </SelectTrigger>
                                                     <SelectContent>
                                                         {metadata.roles.map((r) => (
@@ -495,10 +511,16 @@ export default function AutomationBuilder({
                                                     <SelectValue />
                                                 </SelectTrigger>
                                                 <SelectContent>
-                                                    <SelectItem value="sub_tasks">Sub-tasks</SelectItem>
-                                                    <SelectItem value="parent">Parent</SelectItem>
-                                                    <SelectItem value="epic_stories">Epic Stories</SelectItem>
-                                                    <SelectItem value="linked_issues">Linked Issues</SelectItem>
+                                                    <SelectItem value="sub_tasks">
+                                                        {t('m5Extra.relSubtasks')}
+                                                    </SelectItem>
+                                                    <SelectItem value="parent">{t('m5Extra.relParent')}</SelectItem>
+                                                    <SelectItem value="epic_stories">
+                                                        {t('m5Extra.relEpicStories')}
+                                                    </SelectItem>
+                                                    <SelectItem value="linked_issues">
+                                                        {t('m5Extra.relLinkedIssues')}
+                                                    </SelectItem>
                                                 </SelectContent>
                                             </Select>
                                             <Select
@@ -513,10 +535,10 @@ export default function AutomationBuilder({
                                                     <SelectValue />
                                                 </SelectTrigger>
                                                 <SelectContent>
-                                                    <SelectItem value="all">All match</SelectItem>
-                                                    <SelectItem value="any">Any match</SelectItem>
-                                                    <SelectItem value="none">None match</SelectItem>
-                                                    <SelectItem value="exists">Exists</SelectItem>
+                                                    <SelectItem value="all">{t('m5Extra.matchAll')}</SelectItem>
+                                                    <SelectItem value="any">{t('m5Extra.matchAny')}</SelectItem>
+                                                    <SelectItem value="none">{t('m5Extra.matchNone')}</SelectItem>
+                                                    <SelectItem value="exists">{t('m5Extra.matchExists')}</SelectItem>
                                                 </SelectContent>
                                             </Select>
                                             <Input
@@ -555,9 +577,7 @@ export default function AutomationBuilder({
                     </CardHeader>
                     <CardContent className="space-y-3">
                         {branches.length === 0 ? (
-                            <p className="text-xs text-[var(--text-muted)]">
-                                Optional: branch actions onto Parent, Sub-tasks, Epic Stories, or Linked Issues.
-                            </p>
+                            <p className="text-xs text-[var(--text-muted)]">{t('m5Extra.branchHint')}</p>
                         ) : (
                             branches.map((br, idx) => (
                                 <div
@@ -577,16 +597,22 @@ export default function AutomationBuilder({
                                                 <SelectValue />
                                             </SelectTrigger>
                                             <SelectContent>
-                                                <SelectItem value="parent">For Parent Issue</SelectItem>
-                                                <SelectItem value="sub_tasks">For All Sub-tasks</SelectItem>
-                                                <SelectItem value="epic_stories">For Stories in Epic</SelectItem>
-                                                <SelectItem value="linked_issues">For Linked Issues</SelectItem>
+                                                <SelectItem value="parent">{t('m5Extra.branchParent')}</SelectItem>
+                                                <SelectItem value="sub_tasks">{t('m5Extra.branchSubtasks')}</SelectItem>
+                                                <SelectItem value="epic_stories">
+                                                    {t('m5Extra.branchEpicChildren')}
+                                                </SelectItem>
+                                                <SelectItem value="linked_issues">
+                                                    {t('m5Extra.branchLinkedIssues')}
+                                                </SelectItem>
                                             </SelectContent>
                                         </Select>
                                         <Button
                                             type="button"
                                             variant="ghost"
                                             size="icon"
+                                            aria-label={t('common.delete')}
+                                            title={t('common.delete')}
                                             onClick={() => setBranches(branches.filter((_, i) => i !== idx))}
                                         >
                                             <Trash2 className="h-3.5 w-3.5 text-[var(--danger-fg)]" />
@@ -615,7 +641,7 @@ export default function AutomationBuilder({
                                                         };
                                                         setBranches(next);
                                                     }}
-                                                    placeholder="Optional JQL filter for branch issues (e.g. statusCategory != Done)"
+                                                    placeholder={t('m5Extra.branchJqlPlaceholder')}
                                                     className="font-mono text-xs"
                                                 />
                                                 <div className="grid gap-2 sm:grid-cols-2">
@@ -647,13 +673,13 @@ export default function AutomationBuilder({
                                                         </SelectTrigger>
                                                         <SelectContent>
                                                             <SelectItem value="transition_issue">
-                                                                Branch: Transition Issue
+                                                                {t('m5Extra.branchActTransition')}
                                                             </SelectItem>
                                                             <SelectItem value="add_comment">
-                                                                Branch: Add Comment
+                                                                {t('m5Extra.branchActComment')}
                                                             </SelectItem>
                                                             <SelectItem value="edit_issue">
-                                                                Branch: Edit Priority
+                                                                {t('m5Extra.branchActEditPriority')}
                                                             </SelectItem>
                                                         </SelectContent>
                                                     </Select>
@@ -671,7 +697,9 @@ export default function AutomationBuilder({
                                                             }}
                                                         >
                                                             <SelectTrigger className="h-8 text-xs">
-                                                                <SelectValue placeholder="Target status" />
+                                                                <SelectValue
+                                                                    placeholder={t('m5Extra.targetStatusPlaceholder')}
+                                                                />
                                                             </SelectTrigger>
                                                             <SelectContent>
                                                                 {metadata.statuses.map((st) => (
@@ -694,7 +722,7 @@ export default function AutomationBuilder({
                                                                 };
                                                                 setBranches(next);
                                                             }}
-                                                            placeholder="Comment text..."
+                                                            placeholder={t('m5Extra.commentTextPlaceholder')}
                                                             className="text-xs"
                                                         />
                                                     )}
@@ -802,21 +830,27 @@ export default function AutomationBuilder({
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            <SelectItem value="edit_issue">Edit Issue</SelectItem>
-                                            <SelectItem value="transition_issue">Transition Issue</SelectItem>
-                                            <SelectItem value="assign">
-                                                Assign Issue (Specific / Round-Robin / Balanced)
+                                            <SelectItem value="edit_issue">{t('m5Extra.actEditIssue')}</SelectItem>
+                                            <SelectItem value="transition_issue">
+                                                {t('m5Extra.actTransitionIssue')}
                                             </SelectItem>
-                                            <SelectItem value="create_subtasks">Create Sub-tasks</SelectItem>
-                                            <SelectItem value="add_comment">Add Comment</SelectItem>
-                                            <SelectItem value="send_email">Send Email</SelectItem>
-                                            <SelectItem value="send_webhook">Send Webhook / Slack / Discord</SelectItem>
+                                            <SelectItem value="assign">{t('m5Extra.actAssignFull')}</SelectItem>
+                                            <SelectItem value="create_subtasks">
+                                                {t('m5Extra.actCreateSubtasks')}
+                                            </SelectItem>
+                                            <SelectItem value="add_comment">{t('m5Extra.actAddComment')}</SelectItem>
+                                            <SelectItem value="send_email">{t('m5Extra.actSendEmail')}</SelectItem>
+                                            <SelectItem value="send_webhook">
+                                                {t('m5Extra.actSendWebhookFull')}
+                                            </SelectItem>
                                         </SelectContent>
                                     </Select>
                                     <Button
                                         type="button"
                                         variant="ghost"
                                         size="icon"
+                                        aria-label={t('common.delete')}
+                                        title={t('common.delete')}
                                         onClick={() => setActions(actions.filter((_, i) => i !== idx))}
                                     >
                                         <Trash2 className="h-3.5 w-3.5 text-[var(--danger-fg)]" />
@@ -846,7 +880,7 @@ export default function AutomationBuilder({
                                         }}
                                     >
                                         <SelectTrigger className="h-8 text-xs">
-                                            <SelectValue placeholder="Target status" />
+                                            <SelectValue placeholder={t('m5Extra.targetStatusPlaceholder')} />
                                         </SelectTrigger>
                                         <SelectContent>
                                             {metadata.statuses.map((st) => (
@@ -872,9 +906,15 @@ export default function AutomationBuilder({
                                                 <SelectValue />
                                             </SelectTrigger>
                                             <SelectContent>
-                                                <SelectItem value="specific">Specific user</SelectItem>
-                                                <SelectItem value="round_robin">Round-robin</SelectItem>
-                                                <SelectItem value="balanced_workload">Balanced workload</SelectItem>
+                                                <SelectItem value="specific">
+                                                    {t('m5Extra.assignSpecificUser')}
+                                                </SelectItem>
+                                                <SelectItem value="round_robin">
+                                                    {t('m5Extra.assigneeRoundRobin')}
+                                                </SelectItem>
+                                                <SelectItem value="balanced_workload">
+                                                    {t('m5Extra.assigneeBalanced')}
+                                                </SelectItem>
                                             </SelectContent>
                                         </Select>
                                         {act.mode === 'specific' && (
@@ -887,7 +927,7 @@ export default function AutomationBuilder({
                                                 }}
                                             >
                                                 <SelectTrigger className="h-8 text-xs">
-                                                    <SelectValue placeholder="Select user" />
+                                                    <SelectValue placeholder={t('m5Extra.selectUser')} />
                                                 </SelectTrigger>
                                                 <SelectContent>
                                                     {metadata.users.map((u) => (
@@ -925,7 +965,7 @@ export default function AutomationBuilder({
                                                         next[idx] = { ...act, fields: updatedFields };
                                                         setActions(next);
                                                     }}
-                                                    placeholder="Summary template (optional)"
+                                                    placeholder={t('m5Extra.summaryTemplateOpt')}
                                                     className="text-xs"
                                                 />
                                                 <Select
@@ -943,10 +983,12 @@ export default function AutomationBuilder({
                                                     }}
                                                 >
                                                     <SelectTrigger className="h-8 text-xs">
-                                                        <SelectValue placeholder="Priority" />
+                                                        <SelectValue placeholder={t('issues.priority')} />
                                                     </SelectTrigger>
                                                     <SelectContent>
-                                                        <SelectItem value="unchanged">Keep priority</SelectItem>
+                                                        <SelectItem value="unchanged">
+                                                            {t('m5Extra.keepPriority')}
+                                                        </SelectItem>
                                                         {metadata.priorities.map((pr) => (
                                                             <SelectItem key={pr.id} value={pr.name}>
                                                                 {pr.name}
@@ -971,7 +1013,7 @@ export default function AutomationBuilder({
                                                         next[idx] = { ...act, fields: updatedFields };
                                                         setActions(next);
                                                     }}
-                                                    placeholder="Labels (comma-separated)"
+                                                    placeholder={t('m5Extra.labelsCommaSep')}
                                                     className="text-xs"
                                                 />
                                             </div>
@@ -995,7 +1037,7 @@ export default function AutomationBuilder({
                                                     };
                                                     setActions(next);
                                                 }}
-                                                placeholder="Sub-task summary template (e.g. Review {{issue.key}})"
+                                                placeholder={t('m5Extra.subtaskSummaryPlaceholder')}
                                                 className="text-xs"
                                             />
                                         );
@@ -1016,9 +1058,11 @@ export default function AutomationBuilder({
                                                     <SelectValue />
                                                 </SelectTrigger>
                                                 <SelectContent>
-                                                    <SelectItem value="http">HTTP JSON</SelectItem>
-                                                    <SelectItem value="slack">Slack Webhook</SelectItem>
-                                                    <SelectItem value="discord">Discord Webhook</SelectItem>
+                                                    <SelectItem value="http">{t('m5Extra.webhookHttp')}</SelectItem>
+                                                    <SelectItem value="slack">{t('m5Extra.webhookSlack')}</SelectItem>
+                                                    <SelectItem value="discord">
+                                                        {t('m5Extra.webhookDiscord')}
+                                                    </SelectItem>
                                                 </SelectContent>
                                             </Select>
                                             <Input
@@ -1039,7 +1083,7 @@ export default function AutomationBuilder({
                                                 next[idx] = { ...act, message: e.target.value };
                                                 setActions(next);
                                             }}
-                                            placeholder="Payload message template (e.g. {{issue.key}}: {{issue.summary}})"
+                                            placeholder={t('m5Extra.webhookPayloadPlaceholder')}
                                             className="text-xs"
                                         />
                                     </div>
@@ -1055,7 +1099,7 @@ export default function AutomationBuilder({
                                                     next[idx] = { ...act, to: e.target.value };
                                                     setActions(next);
                                                 }}
-                                                placeholder="assignee | reporter | watchers | email"
+                                                placeholder={t('m5Extra.emailToHint')}
                                                 className="text-xs"
                                             />
                                             <Input
@@ -1065,7 +1109,7 @@ export default function AutomationBuilder({
                                                     next[idx] = { ...act, subject: e.target.value };
                                                     setActions(next);
                                                 }}
-                                                placeholder="Subject"
+                                                placeholder={t('m5Extra.emailSubjectPlaceholder')}
                                                 className="text-xs"
                                             />
                                         </div>
@@ -1077,7 +1121,7 @@ export default function AutomationBuilder({
                                                 next[idx] = { ...act, body: e.target.value };
                                                 setActions(next);
                                             }}
-                                            placeholder="Email body template..."
+                                            placeholder={t('m5Extra.emailBodyTemplate')}
                                             className="text-xs"
                                         />
                                     </div>

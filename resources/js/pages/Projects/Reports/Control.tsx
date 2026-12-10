@@ -100,9 +100,9 @@ export default function ControlReportPage({ project, report }: { project: Projec
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="30">30 days</SelectItem>
-                                <SelectItem value="90">90 days</SelectItem>
-                                <SelectItem value="180">180 days</SelectItem>
+                                <SelectItem value="30">{t('m5Extra.days30')}</SelectItem>
+                                <SelectItem value="90">{t('m5Extra.days90')}</SelectItem>
+                                <SelectItem value="180">{t('m5Extra.days180')}</SelectItem>
                             </SelectContent>
                         </Select>
                     </div>
@@ -117,12 +117,12 @@ export default function ControlReportPage({ project, report }: { project: Projec
                 {report.points.length > 0 && (
                     <Card className="overflow-hidden">
                         <CardHeader className="py-3 px-4 border-b border-[var(--border-default)]">
-                            <CardTitle className="text-sm">Completed Issues</CardTitle>
+                            <CardTitle className="text-sm">{t('m5Extra.completedIssuesLabel')}</CardTitle>
                         </CardHeader>
                         <table className="w-full text-left text-xs">
                             <thead className="bg-[var(--bg-surface)] text-[var(--text-muted)] uppercase">
                                 <tr>
-                                    <th className="px-4 py-2">Issue</th>
+                                    <th className="px-4 py-2">{t('m5Extra.colIssue')}</th>
                                     <th className="px-4 py-2">{t('globalCreate.summaryLabel')}</th>
                                     <th className="px-4 py-2 text-right">{t('m2.reports.cycleTime')}</th>
                                     <th className="px-4 py-2 text-right">{t('m2.reports.leadTime')}</th>

@@ -92,18 +92,24 @@ export default function BoardSettingsPage({
     };
 
     const addColumn = () => {
-        setColumns((prev) => [...prev, { name: 'New Column', min_wip: '', max_wip: '', status_ids: [] }]);
+        setColumns((prev) => [
+            ...prev,
+            { name: t('m5Extra.newColumnDefault'), min_wip: '', max_wip: '', status_ids: [] },
+        ]);
     };
 
     const addQuickFilter = () => {
         setQuickFilters((prev) => [
             ...prev,
-            { name: 'High Priority', preset: 'custom', priority: 'high', text: '', jql: '' },
+            { name: t('m5Extra.highPriorityDefault'), preset: 'custom', priority: 'high', text: '', jql: '' },
         ]);
     };
 
     const addSwimlaneQuery = () => {
-        setSwimlaneQueries((prev) => [...prev, { name: 'Urgent Lane', filter_spec: { priority: 'highest' } }]);
+        setSwimlaneQueries((prev) => [
+            ...prev,
+            { name: t('m5Extra.urgentLaneDefault'), filter_spec: { priority: 'highest' } },
+        ]);
     };
 
     const handleSave = (e: React.FormEvent) => {
@@ -225,11 +231,11 @@ export default function BoardSettingsPage({
                         {swimlaneBy === 'query' && (
                             <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
                                 <div className="flex items-center justify-between">
-                                    <Label className="text-xs">Query Swimlanes</Label>
+                                    <Label className="text-xs">{t('m5Extra.querySwimlanes')}</Label>
                                     {canAdminister && (
                                         <Button type="button" size="sm" variant="outline" onClick={addSwimlaneQuery}>
                                             <Plus className="h-3.5 w-3.5 mr-1" />
-                                            Add query lane
+                                            {t('m5Extra.addQueryLane')}
                                         </Button>
                                     )}
                                 </div>
@@ -245,7 +251,7 @@ export default function BoardSettingsPage({
                                                     ),
                                                 )
                                             }
-                                            placeholder="Lane name"
+                                            placeholder={t('m5Extra.laneNamePlaceholder')}
                                             className="h-8 text-xs"
                                         />
                                         <Input
@@ -260,7 +266,7 @@ export default function BoardSettingsPage({
                                                     ),
                                                 )
                                             }
-                                            placeholder="Priority slug (e.g. highest)"
+                                            placeholder={t('m5Extra.prioritySlugPlaceholder')}
                                             className="h-8 text-xs"
                                         />
                                         {canAdminister && (
@@ -268,6 +274,8 @@ export default function BoardSettingsPage({
                                                 type="button"
                                                 size="icon"
                                                 variant="ghost"
+                                                aria-label={t('m5Extra.deleteSwimlane')}
+                                                title={t('m5Extra.deleteSwimlane')}
                                                 onClick={() =>
                                                     setSwimlaneQueries((prev) => prev.filter((_, i) => i !== idx))
                                                 }
@@ -347,6 +355,8 @@ export default function BoardSettingsPage({
                                                 type="button"
                                                 size="icon"
                                                 variant="ghost"
+                                                aria-label={t('m5Extra.moveUp')}
+                                                title={t('m5Extra.moveUp')}
                                                 onClick={() => moveColumn(idx, -1)}
                                                 disabled={idx === 0}
                                                 className="h-7 w-7"
@@ -357,6 +367,8 @@ export default function BoardSettingsPage({
                                                 type="button"
                                                 size="icon"
                                                 variant="ghost"
+                                                aria-label={t('m5Extra.moveDown')}
+                                                title={t('m5Extra.moveDown')}
                                                 onClick={() => moveColumn(idx, 1)}
                                                 disabled={idx === columns.length - 1}
                                                 className="h-7 w-7"
@@ -449,10 +461,14 @@ export default function BoardSettingsPage({
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="only_my_issues">Only My Issues</SelectItem>
-                                        <SelectItem value="recently_updated">Recently Updated</SelectItem>
-                                        <SelectItem value="blocked">Blocked</SelectItem>
-                                        <SelectItem value="custom">Custom Rule</SelectItem>
+                                        <SelectItem value="only_my_issues">
+                                            {t('m5Extra.presetOnlyMyIssues')}
+                                        </SelectItem>
+                                        <SelectItem value="recently_updated">
+                                            {t('m5Extra.presetRecentlyUpdated')}
+                                        </SelectItem>
+                                        <SelectItem value="blocked">{t('m5Extra.presetBlocked')}</SelectItem>
+                                        <SelectItem value="custom">{t('m5Extra.presetCustomRule')}</SelectItem>
                                     </SelectContent>
                                 </Select>
                                 {qf.preset === 'custom' && (
@@ -467,7 +483,7 @@ export default function BoardSettingsPage({
                                                     ),
                                                 )
                                             }
-                                            placeholder="priority (e.g. high)"
+                                            placeholder={t('m5Extra.prioritySlugPlaceholder')}
                                             className="w-32 h-8 text-xs"
                                         />
                                         <Input
@@ -480,7 +496,7 @@ export default function BoardSettingsPage({
                                                     ),
                                                 )
                                             }
-                                            placeholder="text contains..."
+                                            placeholder={t('common.search')}
                                             className="w-36 h-8 text-xs"
                                         />
                                     </>
@@ -490,6 +506,8 @@ export default function BoardSettingsPage({
                                         type="button"
                                         size="icon"
                                         variant="ghost"
+                                        aria-label={t('m5Extra.deleteQuickFilter')}
+                                        title={t('m5Extra.deleteQuickFilter')}
                                         onClick={() => setQuickFilters((prev) => prev.filter((_, i) => i !== idx))}
                                         className="h-8 w-8 text-[var(--danger-fg)]"
                                     >

@@ -19,6 +19,13 @@ pub struct UpdateThemeInput {
     pub theme: String,
 }
 
+#[laravel::input]
+#[validate(anyone)]
+pub struct UpdateDensityInput {
+    #[validate(required, one_of("comfortable", "compact"))]
+    pub density: String,
+}
+
 pub async fn update_locale(auth: Auth<User>, Valid(input): Valid<UpdateLocaleInput>) -> laravel::Result<Redirect> {
     if let Some(mut user) = auth.user().await? {
         update!(user { locale: &input.locale }).await?;
@@ -35,6 +42,19 @@ pub async fn update_theme(auth: Auth<User>, Valid(input): Valid<UpdateThemeInput
     }
 
     let cookie = Cookie::new("theme", &input.theme).http_only(false).forever();
+
+    Ok(Redirect::back().with_cookie(cookie))
+}
+
+pub async fn update_density(auth: Auth<User>, Valid(input): Valid<UpdateDensityInput>) -> laravel::Result<Redirect> {
+    if let Some(mut user) = auth.user().await? {
+        update!(user {
+            ui_density: &input.density
+        })
+        .await?;
+    }
+
+    let cookie = Cookie::new("density", &input.density).http_only(false).forever();
 
     Ok(Redirect::back().with_cookie(cookie))
 }

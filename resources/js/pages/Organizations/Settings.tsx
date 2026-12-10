@@ -1,21 +1,42 @@
-import { Head, useForm } from '@inertiajs/react';
-import { Building2, Plus } from 'lucide-react';
+import { Head, router, useForm, usePage } from '@inertiajs/react';
+import { Building2, Plus, Upload } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
+import type { SharedPageProps } from '@/types/auth';
 import type { Organization } from '@/types/org';
 
 export default function OrganizationSettings({
     organization,
+    iconUrl,
     canManage,
 }: {
     organization: Organization;
+    iconUrl?: string | null;
     canManage: boolean;
 }) {
     const { t } = useTranslation();
+    const { props } = usePage<SharedPageProps>();
+    const activeIconUrl = props.auth.activeOrganization?.icon_url || iconUrl || null;
+    const errors = props.errors ?? {};
+
+    const [logoFile, setLogoFile] = useState<File | null>(null);
+    const [logoPreview, setLogoPreview] = useState<string | null>(activeIconUrl);
+    const [uploadingLogo, setUploadingLogo] = useState(false);
+
+    useEffect(() => {
+        if (!logoFile) {
+            setLogoPreview(activeIconUrl);
+            return;
+        }
+        const objectUrl = URL.createObjectURL(logoFile);
+        setLogoPreview(objectUrl);
+        return () => URL.revokeObjectURL(objectUrl);
+    }, [logoFile, activeIconUrl]);
 
     const updateForm = useForm({
         name: organization.name,
@@ -30,6 +51,18 @@ export default function OrganizationSettings({
     const submitUpdate = (e: React.FormEvent) => {
         e.preventDefault();
         updateForm.patch('/organizations/settings');
+    };
+
+    const submitLogo = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!logoFile) return;
+        setUploadingLogo(true);
+        router.post('/organizations/logo', { logo: logoFile } as never, {
+            forceFormData: true,
+            preserveScroll: true,
+            onSuccess: () => setLogoFile(null),
+            onFinish: () => setUploadingLogo(false),
+        });
     };
 
     const submitCreate = (e: React.FormEvent) => {
@@ -51,13 +84,79 @@ export default function OrganizationSettings({
                 <div className="grid gap-6 lg:grid-cols-2">
                     <Card>
                         <CardHeader>
-                            <CardTitle className="flex items-center gap-2">
-                                <Building2 className="h-4 w-4 text-[var(--accent-fg)]" />
+                            <CardTitle className="flex items-center gap-2.5">
+                                {activeIconUrl ? (
+                                    <img
+                                        src={activeIconUrl}
+                                        alt={organization.name}
+                                        className="h-7 w-7 rounded-md object-cover border border-[var(--border-default)]"
+                                    />
+                                ) : (
+                                    <Building2 className="h-5 w-5 text-[var(--accent-fg)]" />
+                                )}
                                 <span>{organization.name}</span>
                             </CardTitle>
                             <CardDescription>/{organization.slug}</CardDescription>
                         </CardHeader>
-                        <CardContent>
+                        <CardContent className="space-y-6">
+                            {canManage && (
+                                <form
+                                    onSubmit={submitLogo}
+                                    className="flex flex-wrap items-center gap-4 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3.5"
+                                    data-testid="org-logo-form"
+                                >
+                                    <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)]">
+                                        {logoPreview ? (
+                                            <img
+                                                src={logoPreview}
+                                                alt={organization.name}
+                                                data-testid="org-logo-preview"
+                                                className="h-full w-full object-cover"
+                                            />
+                                        ) : (
+                                            <Building2 className="h-5 w-5 text-[var(--text-muted)]" />
+                                        )}
+                                    </div>
+                                    <div className="min-w-0 flex-1 space-y-1">
+                                        <Label htmlFor="org-logo-input" className="text-xs font-semibold">
+                                            {t('setup.orgLogoLabel')}
+                                        </Label>
+                                        <p className="text-[11px] text-[var(--text-muted)]">{t('setup.orgLogoHint')}</p>
+                                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                                            <label
+                                                htmlFor="org-logo-input"
+                                                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                                            >
+                                                <Upload className="h-3.5 w-3.5" />
+                                                <span>{logoFile ? logoFile.name : t('common.upload')}</span>
+                                            </label>
+                                            <input
+                                                id="org-logo-input"
+                                                type="file"
+                                                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                                                className="sr-only"
+                                                data-testid="org-logo-input"
+                                                onChange={(e) => setLogoFile(e.target.files?.[0] ?? null)}
+                                            />
+                                            {logoFile && (
+                                                <Button
+                                                    type="submit"
+                                                    size="sm"
+                                                    disabled={uploadingLogo}
+                                                    data-testid="org-logo-submit"
+                                                    className="h-7 text-xs"
+                                                >
+                                                    {uploadingLogo ? t('common.saving') : t('common.save')}
+                                                </Button>
+                                            )}
+                                        </div>
+                                        {errors.logo && (
+                                            <p className="text-xs text-[var(--danger-fg)]">{errors.logo}</p>
+                                        )}
+                                    </div>
+                                </form>
+                            )}
+
                             <form onSubmit={submitUpdate} className="space-y-4">
                                 <div className="space-y-1">
                                     <Label htmlFor="org-name">{t('orgs.orgNameLabel')}</Label>

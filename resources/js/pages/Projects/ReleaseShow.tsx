@@ -1,6 +1,7 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { ArrowLeft, Check, Copy } from 'lucide-react';
 import { useState } from 'react';
+import { IssueTypeIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -123,9 +124,9 @@ export default function ReleaseShow({
                             />
                         </div>
                         <div className="flex gap-4 text-xs text-[var(--text-muted)]">
-                            <span>To Do: {progress.to_do}</span>
-                            <span>In Progress: {progress.in_progress}</span>
-                            <span>Done: {progress.done}</span>
+                            <span>{t('m5Extra.statusToDoCount', { count: progress.to_do })}</span>
+                            <span>{t('m5Extra.statusInProgressCount', { count: progress.in_progress })}</span>
+                            <span>{t('m5Extra.statusDoneCount', { count: progress.done })}</span>
                         </div>
                     </CardContent>
                 </Card>
@@ -150,9 +151,11 @@ export default function ReleaseShow({
                             releaseNotes.map((group) => (
                                 <div key={group.issue_type.id} className="space-y-1.5">
                                     <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                                        <span
-                                            className="h-2.5 w-2.5 rounded-sm"
-                                            style={{ backgroundColor: group.issue_type.color }}
+                                        <IssueTypeIcon
+                                            slug={group.issue_type.slug}
+                                            icon={group.issue_type.icon}
+                                            color={group.issue_type.color}
+                                            size={13}
                                         />
                                         <span>
                                             {group.issue_type.name} ({group.issues.length})
@@ -168,9 +171,11 @@ export default function ReleaseShow({
                                                     [{iss.key}]
                                                 </Link>
                                                 <span>{iss.summary}</span>
-                                                <Badge variant="outline" className="text-[10px]">
-                                                    {iss.status_name}
-                                                </Badge>
+                                                <StatusBadge
+                                                    name={iss.status_name}
+                                                    category={iss.status_category}
+                                                    className="text-[10px]"
+                                                />
                                             </li>
                                         ))}
                                     </ul>
@@ -187,7 +192,7 @@ export default function ReleaseShow({
                             <table className="w-full text-left text-sm">
                                 <thead className="border-b border-[var(--border-default)] bg-[var(--bg-surface)] text-xs font-semibold uppercase text-[var(--text-muted)]">
                                     <tr>
-                                        <th className="px-4 py-2.5">Key</th>
+                                        <th className="px-4 py-2.5">{t('m5Extra.colKey')}</th>
                                         <th className="px-4 py-2.5">{t('globalCreate.summaryLabel')}</th>
                                         <th className="px-4 py-2.5">{t('issues.status')}</th>
                                         <th className="px-4 py-2.5">{t('issues.assignee')}</th>
@@ -206,9 +211,11 @@ export default function ReleaseShow({
                                             </td>
                                             <td className="px-4 py-2.5">{iss.summary}</td>
                                             <td className="px-4 py-2.5">
-                                                <Badge variant="outline" className="text-[10px]">
-                                                    {iss.status_name}
-                                                </Badge>
+                                                <StatusBadge
+                                                    name={iss.status_name}
+                                                    category={iss.status_category}
+                                                    className="text-[10px]"
+                                                />
                                             </td>
                                             <td className="px-4 py-2.5 text-xs text-[var(--text-muted)]">
                                                 {iss.assignee?.name ?? t('globalCreate.unassigned')}

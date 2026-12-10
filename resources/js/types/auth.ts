@@ -1,5 +1,6 @@
 export type Locale = 'en' | 'vi';
 export type ThemeMode = 'light' | 'dark' | 'system';
+export type DensityMode = 'comfortable' | 'compact';
 export type OrgRole = 'owner' | 'admin' | 'member';
 export type ProjectTemplate = 'scrum' | 'kanban';
 
@@ -13,6 +14,7 @@ export interface UserSummary {
     timezone: string;
     locale: Locale;
     theme: ThemeMode;
+    ui_density?: DensityMode;
     email_verified_at: string | null;
     active_organization_id: number | null;
     has_password: boolean;
@@ -24,6 +26,7 @@ export interface OrgSummary {
     name: string;
     slug: string;
     role: OrgRole;
+    icon_url?: string | null;
 }
 
 export interface NavProject {
@@ -32,6 +35,28 @@ export interface NavProject {
     name: string;
     template: ProjectTemplate;
     avatar_color: string;
+    blueprint_key?: string | null;
+    enabled_views?: string[];
+}
+
+export type OnboardingStepKey =
+    | 'create_org'
+    | 'create_project'
+    | 'create_issue'
+    | 'invite_teammate'
+    | 'customize_board';
+
+export interface OnboardingItemDto {
+    key: OnboardingStepKey;
+    completed: boolean;
+    href: string;
+}
+
+export interface OnboardingProp {
+    dismissed: boolean;
+    completedCount: number;
+    totalCount: number;
+    items: OnboardingItemDto[];
 }
 
 export interface OAuthProviders {
@@ -52,6 +77,10 @@ export interface SharedPageProps {
     appName: string;
     locale: Locale;
     theme: ThemeMode;
+    uiDensity?: DensityMode;
+    canAccessAdmin?: boolean;
+    needsSetup?: boolean;
+    onboarding?: OnboardingProp | null;
     status: string | null;
     oauthProviders: OAuthProviders;
     auth: SharedAuth;

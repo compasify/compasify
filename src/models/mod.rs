@@ -15,6 +15,7 @@ mod organization;
 mod permission_scheme;
 mod personal_api_token;
 mod project;
+mod project_template;
 mod security_scheme;
 mod sprint;
 mod team;
@@ -65,8 +66,11 @@ pub use permission_scheme::{
 };
 pub use personal_api_token::{PersonalApiToken, PersonalApiTokenFactory};
 pub use project::{
-    DefaultAssignee, Project, ProjectCategory, ProjectCategoryFactory, ProjectFactory, ProjectPolicy,
-    ProjectRoleAssignment, ProjectRoleAssignmentFactory, ProjectTemplate, SubjectType,
+    DefaultAssignee, Project, ProjectAccessLevel, ProjectCategory, ProjectCategoryFactory, ProjectFactory,
+    ProjectPolicy, ProjectRoleAssignment, ProjectRoleAssignmentFactory, ProjectTemplate, SubjectType,
+};
+pub use project_template::{
+    OrganizationProjectTemplate, OrganizationProjectTemplateFactory, OrganizationProjectTemplatePolicy,
 };
 pub use security_scheme::{
     IssueSecurityLevel, IssueSecurityLevelFactory, IssueSecurityLevelMember, IssueSecurityScheme,

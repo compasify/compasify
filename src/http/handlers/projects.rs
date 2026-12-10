@@ -3,16 +3,19 @@ use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::{Sometimes, invalid};
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defaults, ensure_user_has_organization};
 use crate::actions::projects::create::{CreateProjectParams, create_project};
+use crate::actions::projects::from_template::{CreateProjectFromTemplateParams, create_project_from_template};
 use crate::models::{
     DefaultAssignee, FieldScreenScheme, Group, IssueSecurityScheme, IssueType, NotificationScheme, OrganizationMember,
-    OrganizationPolicy, PermissionScheme, Project, ProjectCategory, ProjectPolicy, ProjectRole, ProjectRoleAssignment,
-    ProjectTemplate, SubjectType, User, WorkflowScheme,
+    OrganizationPolicy, PermissionScheme, Project, ProjectAccessLevel, ProjectCategory, ProjectPolicy, ProjectRole,
+    ProjectRoleAssignment, ProjectTemplate, SubjectType, User, WorkflowScheme,
 };
 use crate::services::audit_logger::AuditLogger;
 use crate::services::permissions::PermissionService;
+use crate::support::project_blueprints;
 
 #[derive(Serialize)]
 pub struct ProjectListItem {
@@ -21,6 +24,9 @@ pub struct ProjectListItem {
     pub name: String,
     pub description: Option<String>,
     pub template: ProjectTemplate,
+    pub blueprint_key: Option<String>,
+    pub access_level: ProjectAccessLevel,
+    pub enabled_views: Value,
     pub avatar_color: String,
     pub lead_name: Option<String>,
     pub category_name: Option<String>,
@@ -51,6 +57,9 @@ pub struct CreateProjectInput {
     pub description: Option<String>,
     #[serde(default = "default_template")]
     pub template: ProjectTemplate,
+    pub blueprint_key: Option<String>,
+    pub access_level: Option<ProjectAccessLevel>,
+    pub seed_sample_data: Option<bool>,
     pub lead_id: Option<u64>,
     #[serde(default = "default_assignee")]
     pub default_assignee: DefaultAssignee,
@@ -108,6 +117,9 @@ pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Res
             name: p.name,
             description: p.description,
             template: p.template,
+            blueprint_key: p.blueprint_key,
+            access_level: p.access_level,
+            enabled_views: p.enabled_views,
             avatar_color: p.avatar_color,
             lead_name: p.lead.as_ref().map(|l| l.name.clone()),
             category_name: p.category.as_ref().map(|c| c.name.clone()),
@@ -156,6 +168,8 @@ pub async fn create(Authenticated(mut user): Authenticated<User>) -> laravel::Re
         .await?;
     let users: Vec<_> = org_members.into_iter().map(|m| m.user.to_summary()).collect();
 
+    let blueprints = project_blueprints::merged_blueprints_dto(org.id).await?;
+
     Ok(inertia::render(
         "Projects/Create",
         props! {
@@ -164,6 +178,7 @@ pub async fn create(Authenticated(mut user): Authenticated<User>) -> laravel::Re
             "categories" => categories,
             "notificationSchemes" => notification_schemes,
             "users" => users,
+            "blueprints" => blueprints,
         },
     ))
 }
@@ -175,21 +190,52 @@ pub async fn store(
     let org = ensure_user_has_organization(&mut user).await?;
     user.authorize(OrganizationPolicy::create_project, &org).await?;
 
-    let project = create_project(CreateProjectParams {
-        organization: &org,
-        creator: &user,
-        key: &input.key,
-        name: &input.name,
-        description: input.description.as_deref(),
-        template: input.template,
-        lead_id: input.lead_id,
-        default_assignee: input.default_assignee,
-        avatar_color: input.avatar_color.as_deref(),
-        permission_scheme_id: input.permission_scheme_id,
-        category_id: input.category_id,
-        notification_scheme_id: input.notification_scheme_id,
-    })
-    .await?;
+    let use_blueprint = input.blueprint_key.as_deref().is_some_and(|k| !k.trim().is_empty())
+        || input.access_level.is_some()
+        || input.seed_sample_data == Some(true);
+
+    let project = if use_blueprint {
+        let bp_key = input
+            .blueprint_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("blank");
+        create_project_from_template(CreateProjectFromTemplateParams {
+            organization: &org,
+            creator: &user,
+            key: &input.key,
+            name: &input.name,
+            description: input.description.as_deref(),
+            blueprint_key: bp_key,
+            template_override: Some(input.template),
+            access_level: input.access_level.unwrap_or(ProjectAccessLevel::Open),
+            lead_id: input.lead_id,
+            default_assignee: input.default_assignee,
+            avatar_color: input.avatar_color.as_deref(),
+            permission_scheme_id: input.permission_scheme_id,
+            category_id: input.category_id,
+            notification_scheme_id: input.notification_scheme_id,
+            seed_sample_data: input.seed_sample_data.unwrap_or(false),
+        })
+        .await?
+    } else {
+        create_project(CreateProjectParams {
+            organization: &org,
+            creator: &user,
+            key: &input.key,
+            name: &input.name,
+            description: input.description.as_deref(),
+            template: input.template,
+            lead_id: input.lead_id,
+            default_assignee: input.default_assignee,
+            avatar_color: input.avatar_color.as_deref(),
+            permission_scheme_id: input.permission_scheme_id,
+            category_id: input.category_id,
+            notification_scheme_id: input.notification_scheme_id,
+        })
+        .await?
+    };
 
     let _ = AuditLogger::record(
         org.id,
@@ -199,13 +245,17 @@ pub async fn store(
         Some("Project"),
         Some(project.id),
         format!("Created project {} ({})", project.name, project.key),
-        serde_json::json!({ "key": project.key }),
+        serde_json::json!({ "key": project.key, "blueprint_key": project.blueprint_key }),
         None,
     )
     .await;
 
     inertia::flash("toast", format!("Project {} created.", project.key))?;
-    Ok(redirect!(settings, &project))
+    if use_blueprint {
+        Ok(redirect!(crate::http::handlers::boards::show, &project))
+    } else {
+        Ok(redirect!(settings, &project))
+    }
 }
 
 pub async fn settings(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Page> {
