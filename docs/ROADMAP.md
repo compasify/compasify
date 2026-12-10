@@ -1,56 +1,66 @@
-# Compasify — Architecture & Product Roadmap
+# Compasify — Architecture & Product Roadmap (v2)
 
-> **Tôn chỉ phát triển:** Clone đầy đủ và mượt mà toàn bộ cốt lõi của **Jira Software** — đặt trọng tâm số 1 vào **làm việc nhóm nhiều tài khoản (Multi-Account Team Collaboration)** — rồi sau đó mới mở rộng thêm các lăng kính & công cụ chuyên sâu từ **monday.com, ClickUp, Asana, Microsoft Project** và **ArtCraft AI (MCP)** trên cùng một nền dữ liệu duy nhất.
+> **Tôn chỉ phát triển:** Hoàn thiện **Jira Software Parity** với trải nghiệm **Multi-Account Team Collaboration chuẩn Production**, nâng cấp **UI/UX chỉnh chu ngay từ bước khởi tạo đầu tiên**, tích hợp hệ sinh thái **Self-Hosted Enterprise (LDAP, Confluence, GitLab)** theo **kiến trúc plugin / crate rời**, xây dựng **Native Docs** (tham khảo **Plane**), sau đó mới mở rộng sang **monday.com / ClickUp / Asana / MS Project & Agent-Native MCP** trên cùng một lõi dữ liệu.
 
 ---
 
-## 1. Hiện trạng Workspace & Tech Stack (`compasify`)
+## 1. Cấu trúc Workspace & Reference Repositories (``)
 
-Dự án đã được khởi tạo tại `compasify` trên nền **Web-only Full-Stack Rust**:
+Các dự án tham khảo đã được checkout ngang cấp với `compasify` để tra cứu trực tiếp trong quá trình thiết kế và triển khai:
 
-| Thành phần | Công nghệ thực tế trong repo | Vai trò |
+| Thư mục | Nguồn | Vai trò |
 | :--- | :--- | :--- |
-| **Backend & App Host** | **Laravel for Rust (`laravel-rust 0.3`, Rust Edition 2024)** | Routing (`web.rs`, `api.rs`, `channels.rs`), Auth Session/OAuth, `#[model]`, `#[policy]`, `Valid<T>`, Queues, Durable Workflows, Mail, Storage. |
-| **Database & Cache** | **PostgreSQL** (`database-postgres`) + **Redis** | Lưu trữ quan hệ chuẩn ACID, sequence key nguyên tử (`PROJ-123`), Full-Text Search (`tsvector` + `pg_trgm`), Queue/Cache/Presence. |
-| **Real-Time Team Sync** | **Laravel Broadcasting (`src/routes/channels.rs` / Reverb)** | Private & Presence WebSocket channels: live board drag-drop, live issue updates, avatar người đang xem/sửa, thông báo real-time. |
-| **Frontend Web SPA** | **Inertia.js v3 + React 19 + TypeScript 5.9 + Tailwind CSS v4 + Vite Plus** | Giao diện web chuẩn SaaS (DOM thật, URL deep-link `/browse/KEY-1`, gõ tiếng Việt IME chuẩn, responsive, SSR-ready). |
-| **UI Component Stack** | **shadcn/ui (Radix UI)** + **TipTap** + **@dnd-kit** + **TanStack Table** + **Apache ECharts** | Thẩm mỹ sắc nét kiểu Jira Cloud / Linear, rich-text `@mention`, kéo-thả Kanban/Backlog mượt 60 FPS, biểu đồ Agile & EVM. |
-| **Pure Rust Engines (mở rộng theo phase)** | `crates/jql` (M3), `crates/pm-sched` + `crates/pm-wasm` (M6), `crates/pm-format` (M6), `crates/pm-mcp` (M7) | Chỉ tách crate độc lập khi cần thuật toán thuần (JQL parser, CPM/EVM/Monte Carlo chạy được cả WASM 0 ms trên trình duyệt, MCP). |
+| `compasify` | **Repo chính** (`laravel-rust 0.3` + React 19 + Tailwind v4) | Ứng dụng Compasify chính (đã hoàn thành & nghiệm thu **M0–M4**). |
+| `plane` | [`makeplane/plane`](https://github.com/makeplane/plane) | Tham khảo trực tiếp cho **M8 Native Docs** (`apps/api/plane/db/models/page.py`, `apps/web/components/pages/`, `packages/editor/`) và các pattern UI SaaS hiện đại. |
+| `plannercraft` | [`DVP-Th30/plannercraft`](https://github.com/DVP-Th30/plannercraft) *(MIT / Apache-2.0)* | **Nền tham khảo/tích hợp chính cho M10–M11**: engine MS Project 1/10 phút xác định (`plannercraft-core`, 156/159 corpus), đọc file nhị phân `.mpp`/`.mpt` (`plannercraft-mpp`), MSPDI XSD (`plannercraft-mspdi`), import ngược lịch từ PDF (`plannercraft-pdfimport`), xuất Vector PDF (`plannercraft-pdf`), `explain_date`/`what_if` và `rmcp` MCP batch/`dry_run`. |
+| `ProjectsCraft` | [`NibrasAz7/ProjectsCraft`](https://github.com/NibrasAz7/ProjectsCraft) | Tham khảo bổ sung cho **M10** (thuật toán Resource Levelling, EVM S-curve và Monte Carlo PERT). |
 
 ---
 
-## 2. Kiến trúc tổng thể (Jira-First Multi-Account Collaboration)
+## 2. Kiến trúc tổng thể (Modular Core + Integration Plugin Crates)
+
+Để giữ lõi `compasify` gọn sạch và dễ mở rộng cho hạ tầng doanh nghiệp **self-hosted**, các tích hợp ngoài (LDAP, Self-Hosted Confluence, Self-Hosted GitLab, ...) được tách thành **các crate plugin độc lập** xoay quanh `crates/integration-sdk`:
 
 ```mermaid
 flowchart TD
-    subgraph Browser["Browser Client — Multiple Teammates Online"]
-        UI["React 19 + TypeScript + Tailwind v4 + shadcn/ui"]
+    subgraph Browser["Browser Client — Production JiraCloud / Linear-Grade UI"]
+        ONB["First-Run Setup Wizard + Guided Onboarding"]
         JIRA_UI["Board / Backlog / Issue Detail / JQL Navigator / Dashboards"]
-        EXTRA_UI["Phase II Lenses: Dynamic Table / Gantt Canvas + pm-wasm"]
-        WS_C["WebSocket Client (Private & Presence Channels)"]
+        DOCS_UI["M8 Native Docs (Plane-Style Page Tree + TipTap + Backlinks + Versions)"]
+        EXTRA_UI["M9–M10 Lenses: Dynamic Table / Interactive Gantt Canvas + pm-wasm"]
+        WS_C["Reverb WebSocket Client (Live Sync + Presence)"]
     end
 
-    subgraph Server["compasify — Laravel for Rust (crate: app)"]
-        AUTH["Multi-Account Auth + OAuth + Org/Team Tenancy"]
+    subgraph Server["compasify — Laravel for Rust Host (crate: app)"]
+        AUTH["Multi-Account Auth + Local/OAuth/LDAP Bridge"]
         POL["Jira Permission Schemes & Issue Security (#[policy])"]
-        HTTP["Resource Handlers (Inertia + REST API v1)"]
-        RT["Broadcast Channels (Reverb / Redis PubSub)"]
-        AUTO["Queues & Durable Workflows (Automation, Emails, Webhooks)"]
-        DB["PostgreSQL (Migrations, FTS, Audit Log, LexoRank)"]
+        HTTP["Inertia v3 Handlers + REST API v1 (OpenAPI 3.1)"]
+        RT["Reverb Broadcasting (Private & Presence Channels)"]
+        AUTO["Queues & Durable Workflows (Automation, Sync Jobs, Webhooks)"]
+        DB["PostgreSQL 16 (Migrations, FTS, pg_trgm, Audit Log, LexoRank)"]
     end
 
-    subgraph Engines["Pure Rust Domain Crates (Added Incrementally)"]
-        JQL["crates/jql (M3: JQL Parser -> Parameterized SQL)"]
-        SCHED["crates/pm-sched + pm-wasm (M6: Calendar CPM, Levelling, EVM, Monte Carlo)"]
-        FMT["crates/pm-format (M6: quick-xml MSPDI, P6 XER, Jira JSON)"]
-        MCP["crates/pm-mcp (M7: Permission-Aware AI Agent MCP)"]
+    subgraph Plugins["Jira-Grade Integration Platform & Plugin Crates (crates/)"]
+        SDK["crates/integration-sdk (Plugin Traits, UI Extension Slots, Custom CA TLS, Secrets, Registry)"]
+        LDAP["crates/integration-ldap (M6: Active Directory / OpenLDAP / StartTLS + OIDC SSO)"]
+        CONF["crates/integration-confluence (M7: Self-Hosted Confluence DC/Server)"]
+        GLAB["crates/integration-gitlab (M7: Self-Hosted GitLab CE/EE + CI/CD)"]
+        CHAT["crates/integration-chat (M7: Slack / MS Teams / Self-Hosted Mattermost / Discord)"]
+        MAIL["crates/integration-mail-ingest (M7: Email-to-Issue & Reply-by-Email)"]
     end
 
-    UI --> JIRA_UI
-    UI --> EXTRA_UI
-    UI <--> HTTP
-    WS_C <--> RT
+    subgraph Engines["Pure Rust Domain Crates (crates/)"]
+        JQL["crates/jql (Done: JQL Parser -> Parameterized SQL <50ms)"]
+        SCHED["crates/pm-sched + pm-wasm (M10: Calendar CPM, Levelling, EVM, Monte Carlo)"]
+        FMT["crates/pm-format (M10: quick-xml MSPDI, P6 XER, Jira JSON)"]
+        MCP["crates/pm-mcp (M11: Permission-Aware AI Agent MCP)"]
+    end
+
+    ONB --> HTTP
+    JIRA_UI <--> HTTP
+    DOCS_UI <--> HTTP
     EXTRA_UI --> SCHED
+    WS_C <--> RT
 
     HTTP --> AUTH
     HTTP --> POL
@@ -58,6 +68,14 @@ flowchart TD
     HTTP --> RT
     HTTP --> AUTO
     HTTP --> JQL
+    AUTH --> LDAP
+    HTTP --> SDK
+    AUTO --> SDK
+    SDK --> LDAP
+    SDK --> CONF
+    SDK --> GLAB
+    SDK --> CHAT
+    SDK --> MAIL
     HTTP --> SCHED
     HTTP --> FMT
     MCP --> POL
@@ -66,153 +84,151 @@ flowchart TD
 
 ---
 
-## 3. PHẦN I — 100% JIRA SOFTWARE PARITY (Trọng tâm Multi-Account Collaboration)
+## 3. PHẦN I — 100% JIRA SOFTWARE PARITY (`M0–M4`) — ✅ HOÀN THÀNH
 
-> Toàn bộ Phần I (M0 → M4) tập trung hoàn thiện trải nghiệm **Jira Software hoàn chỉnh cho đội nhóm nhiều tài khoản**. Chưa thêm các module ngoài Jira cho đến khi Phần I chạy ổn định, đẹp và mượt.
+> Đã hoàn thiện, kiểm duyệt **Gate 1 & Gate 2 PASS**, **99/99** workspace tests, JQL **21.68–35.22 ms** trên 10.001 issues, Playwright E2E dual-session 0 lỗi, `docker-compose.yml` 6 services `/up` smoke check PASS, và đã commit lên nhánh `main` (`9ff424c`, `fb44b31`, `bc4a3c7`).
 
-### M0 — Multi-Account, Organizations, Teams, Roles & Permission Schemes (Tuần 1–2)
-*Nền móng hợp tác nhóm kiểu Jira được xây ngay từ ngày đầu, không chắp vá về sau.*
-
-- [ ] **Multi-Account & Identity:**
-  - Đăng ký, đăng nhập (Session Auth), xác thực email, quên/đặt lại mật khẩu, quản lý phiên đăng nhập.
-  - Hồ sơ cá nhân: Avatar upload, Display Name, Job Title, Department, Timezone, Locale (hỗ trợ tiếng Việt & tiếng Anh).
-  - Social OAuth (Google, GitHub, Microsoft) + Personal API Tokens (phục vụ REST API, CLI và MCP sau này).
-- [ ] **Multi-Tenant Organizations / Sites & People Teams:**
-  - Một tài khoản có thể tham gia nhiều **Organization (Site)** và chuyển đổi nhanh trên thanh điều hướng.
-  - Mời đồng đội qua **Email Invitation** (kèm role mặc định, hạn dùng, hủy lời mời) hoặc Invite Link.
-  - Quản lý **User Groups** (`site-admins`, `developers`, `qa`, `pm`) và **Teams** (nhóm chức năng xuyên dự án để tag `@team-backend`, gán team vào issue/board).
-- [ ] **Jira-Style Project Roles & Permission Schemes:**
-  - Định nghĩa **Project Roles** (`Administrator`, `Developer`, `QA`, `Project Manager`, `Viewer`) gán cho từng User hoặc Group trong mỗi dự án.
-  - Hệ thống **Permission Schemes** (tái sử dụng nhiều dự án) thực thi chặt qua `#[policy]` của Laravel Rust: `Browse Projects`, `Create Issues`, `Edit Issues`, `Transition Issues`, `Assign Issues`, `Assignable User`, `Delete Issues`, `Manage Sprints`, `Add/Edit/Delete Own or All Comments`, `Work On Issues`, `Manage Watchers`, `Link Issues`, `Administer Projects`.
-- [ ] **App Shell chuẩn Jira Cloud (shadcn/ui + Tailwind v4):**
-  - Top Navigation Bar: *Your Work*, *Projects*, *Filters*, *Dashboards*, *Teams*, nút **Create (+)** mở Global Create Issue Modal từ bất kỳ trang nào, Global Quick Search (`/`), Notification Bell, Account Switcher & Dark/Light Mode.
-  - Collapsible Project Sidebar (Planning / Development / Operations / Project Settings).
-- **Definition of Done:** Nhiều tài khoản khác nhau đăng ký, tạo Organization, mời nhau vào cùng 1 Project với các Role khác nhau; `cargo test` kiểm tra chặt mọi policy phân quyền (user không có quyền bị chặn `403`).
+- [x] **M0 — Multi-Account Identity, Organizations, Teams, Permission Schemes & App Shell:** Session/DB Auth, OAuth cấu hình được, Personal API Tokens, Multi-tenant Organizations, Invites, Groups, `@team-...`, Project Roles, 17-capability Permission Schemes (`403`/`404` isolation), Jira Cloud Shell (Dark/Light, EN/VI, `/`, Global Create, Notification Bell).
+- [x] **M1 — Projects, Unified Issue Core, Rich Collaboration & Real-Time Presence:** Scrum/Kanban projects, atomic keys (`/browse/KEY-N` + move redirects), `Epic → Story/Task/Bug → Sub-task`, TipTap editor, Comments/Reactions, Watchers/Voters, Activity Stream, Attachments/Lightbox, Issue Links, Worklogs, `409 Conflict` concurrency, Reverb Presence & Notification Schemes.
+- [x] **M2 — Customizable Workflows, Scrum Backlog, Active Boards, Releases & Agile Reports:** Workflow Engine (`To Do`/`In Progress`/`Done`, Conditions/Validators/Post-functions/Transition Screens), LexoRank Backlog & Sprints, real-time `@dnd-kit` Boards (WIP limits, Swimlanes, Quick Filters, `IssueSlideOver`), Releases/Components, 5 Apache ECharts Agile reports.
+- [x] **M3 — `crates/jql`, Saved Filters, Custom Fields, Bulk Ops & Dashboards:** Pure Rust `crates/jql` compiler (`< 50 ms` on 10k issues), Issue Navigator (List/Split, Basic/JQL autocomplete), Saved Filters + scheduled email subscriptions + CSV/JSON export, 100-issue Bulk Ops, 13 Custom Field types + Field Screens, Issue Security Schemes (`404`), Multi-column Dashboards + 8 Gadgets.
+- [x] **M4 — Automation Rules, Dev Panel, Importer, Enterprise Admin & Docker Packaging:** Durable Automation Rules + Visual Builder + Audit Log, GitHub/GitLab webhook DevPanel + Smart Transitions, Jira JSON/CSV Importer + live Reverb progress, Global Audit Log, SSRF-safe HMAC Outbound Webhooks, OpenAPI 3.1 REST API v1, `Dockerfile` + `docker-compose.yml`.
 
 ---
 
-### M1 — Projects, Issue Engine, Rich Collaboration & Real-Time Presence (Tuần 3–4)
-*Xương sống dữ liệu và trải nghiệm cộng tác mượt mà trên từng Issue.*
+## 4. PHẦN II — PRODUCTION UI/UX, ENTERPRISE SELF-HOSTED PLUGINS & NATIVE DOCS (`M5–M8`)
 
-- [ ] **Project Management:**
-  - Tạo Project theo template **Scrum** hoặc **Kanban**, Project Key duy nhất (`ORION`, `APP`...), Project Lead, Default Assignee, Category, Avatar, Project Settings, Archive/Restore.
-  - Bộ đếm Issue Key nguyên tử theo từng Project (`ORION-1`, `ORION-2`...) có đường dẫn chuẩn `/browse/ORION-1` (hỗ trợ redirect nếu Issue bị Move sang Project khác).
-- [ ] **Unified Issue Core & Hierarchy:**
-  - Cấu trúc phân cấp chuẩn Jira: **Epic** → **Story / Task / Bug** → **Sub-task** (hỗ trợ thêm Custom Issue Types).
-  - Đầy đủ trường chuẩn: Summary, Rich-Text Description, Priority (`Highest` → `Lowest`), Status, Resolution (`Done`, `Won't Do`, `Duplicate`, `Cannot Reproduce`), Assignee, Reporter, Story Points, Original/Remaining Estimate, Start Date, Due Date, Labels, Components, Fix Versions, Affects Versions, Parent/Epic.
-  - **TipTap Rich-Text Editor:** Heading, checklist, code block có highlight, bảng, kéo-thả/paste ảnh trực tiếp, `/` slash commands, autocomplete **`@mention`** đồng đội và auto-preview **`ORION-12`** khi gõ mã issue.
-- [ ] **Multi-Account Collaboration trên Issue Detail:**
-  - **Comments:** Rich-text comments, `@mention`, Emoji Reactions, phân quyền sửa/xóa comment (own vs all), link trực tiếp tới từng comment.
-  - **Watchers & Voters:** Auto-watch khi tạo/assign/comment/mention; thêm/xóa đồng đội khỏi danh sách Watcher; bình chọn (Vote) issue.
-  - **Activity Stream (All / Comments / History / Worklog):** Ghi log chi tiết *ai thay đổi trường nào, từ giá trị cũ sang mới, lúc nào*.
-  - **Attachments:** Upload nhiều file/ảnh/PDF (local/S3), lightbox preview ảnh & tải xuống theo đúng quyền dự án.
-  - **Issue Links:** `blocks / is blocked by`, `clones / is cloned by`, `duplicates / is duplicated by`, `relates to`, `causes / is caused by`.
-  - **Time Tracking & Worklogs:** Ghi nhật ký giờ làm (`1d 2h 30m`), tự động tính tổng Logged vs Remaining Estimate.
-- [ ] **Real-Time Collaboration & Notifications (Reverb + Queues):**
-  - WebSocket **Presence Channel** trên trang Issue: hiển thị avatar các đồng đội đang cùng xem/sửa issue; kiểm tra version chống ghi đè mất dữ liệu (optimistic concurrency warning khi 2 người sửa description cùng lúc).
-  - Push cập nhật tức thì comment mới, đổi assignee, đổi status lên màn hình đồng đội không cần F5.
-  - **Notification Center (In-app + Email Queue):** Chuông thông báo real-time + Notification Schemes cấu hình sự kiện gửi thông báo (Assigned, Mentioned, Watched Issue Updated, Comment Added).
-- **Definition of Done:** 2–3 tài khoản mở cùng 1 issue trên 2 trình duyệt: thấy presence của nhau, comment `@mention` báo chuông + đẩy real-time tức thì, đổi trường ghi đầy đủ History, upload ảnh/log work mượt mà.
+> Trọng tâm giai đoạn tiếp theo: nâng cấp Compasify từ mức "chạy đủ tính năng" lên **chỉnh chu cấp Production ngay từ giây đầu tiên**, kết nối mượt với **hạ tầng nội bộ Self-Hosted (LDAP, Confluence, GitLab)** bằng **crate plugin rời**, và bổ sung **Native Docs** (học trực tiếp từ **Plane**).
 
----
+### M5 — Production UI/UX Overhaul, First-Run Onboarding & Project Template Gallery (Ưu tiên #1)
+*Giữ thuật ngữ chuẩn **`Projects`**, khắc phục toàn bộ cảm giác "prototype / thô" — chỉnh chu từ màn hình khởi tạo đầu tiên, bộ chọn Template dự án phong phú như Jira, cho đến từng dialog, dropdown, loading state.*
 
-### M2 — Customizable Workflows, Scrum Backlog, Active Boards & Agile Reports (Tuần 5–7)
-*Đạt trọn vẹn trải nghiệm Scrum & Kanban làm nên tên tuổi Jira Software.*
-
-- [ ] **Customizable Workflows Engine:**
-  - 3 Status Categories chuẩn màu Jira: `To Do` (xám), `In Progress` (xanh dương), `Done` (xanh lá).
-  - **Workflow Scheme & Visual Editor:** Tùy chỉnh trạng thái và các đường chuyển (`Transitions`) theo từng Issue Type.
-  - Hỗ trợ **Conditions** (chỉ role/assignee được phép chuyển), **Validators** (bắt buộc nhập Resolution / Comment / Assignee trước khi đóng), **Post-functions** (tự gán Resolution, tự assign, gửi event), và **Transition Screen** (popup nhập trường bắt buộc khi kéo card).
-- [ ] **Scrum Backlog & Sprint Lifecycle:**
-  - Màn hình **Backlog**: Epic Panel bên trái (lọc, xem thanh tiến độ Epic, kéo issue gán vào Epic) + danh sách Sprint (Active / Future) & Backlog bên phải.
-  - Sắp xếp ưu tiên mượt bằng **Fractional Indexing (`LexoRank`)** — kéo thả hàng nghìn issue không cần cập nhật lại thứ tự toàn bảng.
-  - Inline edit Story Points / Assignee / Priority ngay trên dòng backlog; tạo Sprint, sửa Sprint Goal & thời gian, **Start Sprint**, **Complete Sprint** (chọn đẩy issue chưa xong sang Sprint mới hoặc về Backlog).
-- [ ] **Active Scrum & Kanban Boards:**
-  - Kéo-thả card mượt 60 FPS (`@dnd-kit`) giữa các cột và trong cùng cột; **đồng bộ real-time qua WebSocket cho toàn bộ thành viên đang mở board**.
-  - Cấu hình Board chuyên sâu: Mapping nhiều Status vào 1 Cột, **WIP Limits** (Min/Max tô cảnh báo cột), **Swimlanes** (theo Epic, Assignee, Stories, Priority hoặc Query), **Quick Filters** (*Only My Issues*, *Recently Updated*, *Blocked*, custom filters), tùy biến Card Layout (hiện key, avatar, priority, story points, labels, epic pill, due date).
-  - **Slide-over Issue Detail Panel** ngay bên cạnh Board/Backlog để sửa nhanh không rời màn hình.
-- [ ] **Releases (Versions) & Components:**
-  - Quản lý Version (`Unreleased / Released / Archived`), progress bar theo status category, trang Release detail & auto-generated Release Notes.
-  - Quản lý Components kèm Component Lead (tự động assign khi tạo issue chọn component).
-- [ ] **Jira Agile Reports (Apache ECharts):**
-  - **Sprint Burndown Chart** (Ideal line vs Actual remaining + ghi nhận scope creep khi thêm/bớt issue giữa sprint).
-  - **Velocity Chart** (Committed vs Completed qua các Sprint).
-  - **Cumulative Flow Diagram (CFD)**, **Control Chart (Cycle Time / Lead Time)**, và **Created vs Resolved Chart**.
-- **Definition of Done:** Một team Scrum/Kanban nhiều người có thể chạy trọn vẹn chu kỳ Planning → Backlog → Active Board (real-time drag-drop) → Complete Sprint → xem Burndown/Velocity và phát hành Release giống hệt Jira Software.
+- [ ] **First-Run Setup Wizard & Guided Onboarding (Thay hẳn boilerplate `Welcome.tsx`):**
+  - Thay `resources/js/pages/Welcome.tsx` (hiện vẫn là trang mặc định Laravel Rust) bằng **Landing / Redirect thông minh**:
+    - Nếu hệ thống chưa có user nào → tự động vào **First-Run Setup Wizard** (Bước 1: Tạo tài khoản Site Admin & chọn ngôn ngữ VI/EN + Light/Dark; Bước 2: Tạo Organization/Site đầu tiên + upload logo; Bước 3: Chọn cấu hình nguồn user — Local hay LDAP/SSO sau này; Bước 4: Tạo Project đầu tiên từ **Project Template Gallery** kèm tùy chọn seed dữ liệu mẫu; Bước 5: Mời đồng đội qua email/link).
+    - Nếu đã khởi tạo → trang Login chỉnh chu mang thương hiệu Compasify (hoặc tự chuyển thẳng vào `/your-work` nếu đã đăng nhập).
+  - **Interactive Onboarding Checklist** cho Workspace/Project mới (có thể ẩn khi xong) và **Empty States có minh họa + CTA rõ ràng** trên mọi màn hình trống (Board, Backlog, Issues, Filters, Dashboards, Docs, Admin).
+- [ ] **Declarative Project Template Gallery (Chuẩn Jira — 10–12 Template + Custom Org Templates):**
+  - Thiết kế engine **Declarative `ProjectTemplateBlueprint`** (1 action `CreateProjectFromTemplate` tạo trọn bộ `Project + Workflow + Board/Columns/WIP + IssueTypes + CustomFields + Automation Presets + Sample Data` trong 1 transaction PostgreSQL — thêm template mới chỉ cần thêm blueprint, không hardcode if/else).
+  - **Giao diện Template Gallery 2 cột + Preview chi tiết:** Cột danh mục bên trái, grid thẻ template có icon/minh họa đẹp, bấm xem Preview (workflow mẫu, cột board, loại issue, các view bật sẵn), chọn Access (`Open / Limited / Private`) và tick tùy chọn **"Tạo dữ liệu mẫu"**.
+  - **Bộ template dựng sẵn:**
+    - *Software:* **Scrum**, **Kanban**, **Bug Tracking**, **DevOps / Release Management**
+    - *Work / Business:* **Project Management**, **Task Tracking**, **Process Control**
+    - *Product & Design:* **Product Discovery**, **Design & UX**
+    - *IT & Ops:* **IT Service Desk** (`Incident`, `Service Request`, `Change`)
+    - *Marketing & HR:* **Marketing Campaign**, **Recruitment / Onboarding**
+    - *Custom:* **Blank Project** + tính năng **"Lưu Project hiện tại làm Template của Organization"** cho Admin doanh nghiệp.
+- [ ] **Design System & Component Polish chuẩn Atlassian / Linear (Toàn bộ 45+ trang):**
+  - Chuẩn hóa toàn bộ CSS Design Tokens (spacing scale, typography hierarchy, border contrast, focus ring, elevation shadows) sắc nét ở cả **Light Mode** và **Dark Mode**.
+  - Thay thế **100% các thành phần thô của trình duyệt**: loại bỏ toàn bộ `window.confirm()`, `window.alert()`, raw `<select>` và thanh flash banner đơn sơ ở `AppShell.tsx` bằng **shadcn `AlertDialog`, `Select`, `Combobox` (tìm kiếm user/project/label), `Popover`, `Sheet`, và `Sonner` Toast notification stack**.
+  - Bộ **SVG Iconography chuẩn Jira** cho Issue Types (`Epic`, `Story`, `Task`, `Bug`, `Sub-task`), Priorities (`Highest → Lowest`), Status badges và Project avatars.
+  - **Skeleton Loaders** cho mọi bảng/board/drawer/chart khi Inertia chuyển trang hoặc tải dữ liệu bất đồng bộ; chuyển động (micro-transitions) mượt mà, không giật layout.
+- [ ] **Power-User Ergonomics & 100% i18n Completeness:**
+  - Nâng cấp `QuickSearchModal` thành **`Cmd/Ctrl + K` Global Command Palette** (tìm Issue/Doc/Project + chạy lệnh nhanh: tạo issue, chuyển dự án, đổi theme/ngôn ngữ, nhảy tới Board/Backlog/Settings).
+  - Phím tắt toàn cục kiểu Jira (`C` tạo issue, `/` tìm kiếm, `G then B` Board, `G then L` Backlog, `G then I` Issues, `?` mở bảng phím tắt).
+  - Chế độ mật độ hiển thị (**Compact / Comfortable**) cho Board & Issue Navigator, sticky table headers, responsive sạch sẽ trên màn hình laptop 13" / tablet / mobile.
+  - **Kiểm toán 100% i18n (`en.ts` & `vi.ts`):** Loại bỏ hoàn toàn chữ tiếng Anh hardcode rải rác trong các trang Admin/M2/M3/M4 (ví dụ `"Name"`, `"Delete integration..."`), đảm bảo chuyển Anh ↔ Việt mượt 100% không sót key.
+- **Definition of Done:** Mở app từ DB trắng chạy mượt qua First-Run Setup Wizard không thấy bóng dáng boilerplate; 0 `window.confirm`/raw `<select>`; 100% EN/VI đồng nhất; Playwright visual & a11y audit pass ở cả Light/Dark trên các màn hình chính.
 
 ---
 
-### M3 — JQL Search Engine, Saved Filters, Custom Fields, Bulk Ops & Dashboards (Tuần 8–10)
-*Sức mạnh tra cứu, tùy biến và báo cáo quản trị của Jira.*
+### M6 — Jira-Grade Integration Plugin SDK, LDAP & Enterprise SSO (`crates/integration-sdk` + `crates/integration-ldap`)
+*Xây nền tảng Plugin / App Ecosystem chuẩn Jira (có UI Extension Slots + Apps Hub) cho mọi tích hợp nội bộ/bên thứ 3, triển khai trước khối Identity doanh nghiệp (LDAP / AD & OIDC SSO).*
 
-- [ ] **JQL Parser & SQL Compiler (`crates/jql`):**
-  - Viết parser JQL thuần Rust biên dịch sang **Parameterized PostgreSQL Queries** (chống SQL injection tuyệt đối, tận dụng index & `tsvector`/`pg_trgm`).
-  - Hỗ trợ cú pháp chuẩn Jira: `=`, `!=`, `IN`, `NOT IN`, `~`, `!~`, `>`, `>=`, `<`, `<=`, `IS EMPTY`, `IS NOT EMPTY`, `AND`, `OR`, `NOT`, `ORDER BY`, hàm thời gian & ngữ cảnh (`currentUser()`, `membersOf("developers")`, `openSprints()`, `futureSprints()`, `startOfDay()`, `-7d`), và lịch sử (`WAS`, `CHANGED`).
-  - Thanh tìm kiếm trên UI có **Autocomplete + Syntax Highlighting** + chuyển đổi 1-click giữa **Basic Filter Dropdowns** và **JQL Mode**.
-- [ ] **Issue Navigator, Saved Filters & Bulk Operations:**
-  - Màn hình **All Issues** hỗ trợ List View (chọn/sắp xếp cột hiển thị) và Split View.
-  - Lưu **Saved Filters**, chia sẻ quyền xem/sửa theo Project/Group/Org, gắn Favorites, đặt lịch **Email Filter Subscription** (qua Laravel Rust Scheduler + Queue), Export CSV / JSON.
-  - **Bulk Operations** (chọn nhiều issue bằng checkbox): Bulk Edit Fields, Bulk Transition, Bulk Move (sang Project khác kèm map Status), Bulk Watch/Unwatch, Bulk Delete.
-- [ ] **Custom Fields, Screens & Issue Security:**
-  - Hỗ trợ đầy đủ loại Custom Field: Short Text, Paragraph, Number, Date, DateTime, Single Select, Multi Select, Checkbox, Radio, User Picker (single/multi), URL, Labels — cấu hình Context theo Project & Issue Type.
-  - **Field Screens:** Tùy chọn trường nào hiện ở màn hình Create / Edit / View / Transition.
-  - **Issue Security Schemes:** Cho phép giới hạn chỉ một nhóm cụ thể (ví dụ `Security Team` hoặc `Managers`) mới nhìn thấy các issue nhạy cảm.
-- [ ] **Dashboards & Gadgets:**
-  - Tạo nhiều Dashboard (cá nhân hoặc chia sẻ cho Team/Org), kéo-thả sắp xếp layout 1–3 cột.
-  - Bộ Gadgets chuẩn Jira: *Assigned to Me*, *Filter Results*, *Pie Chart*, *Two-Dimensional Filter Statistics*, *Created vs Resolved*, *Sprint Health*, *Sprint Burndown*, *Activity Stream*.
-- **Definition of Done:** Viết JQL phức tạp lọc hàng chục nghìn issue dưới `50 ms`, tạo Dashboard chia sẻ cho sếp/team, bulk edit 100 issue trong 1 thao tác, và tùy biến Custom Fields theo từng dự án.
-
----
-
-### M4 — Jira Automation, Dev Panel (GitHub/GitLab), Importer & Enterprise Admin (Tuần 11–13)
-*Hoàn thiện 100% Jira Parity ở mức triển khai Production cho doanh nghiệp.*
-
-- [ ] **Jira Automation Rules (Laravel Rust Queues & Durable Workflows):**
-  - Trình dựng luật trực quan **When (Trigger) → If (Condition) → Branch (Related Issues) → Then (Action)**:
-    - *Triggers:* Issue Created, Issue Transitioned, Field Value Changed, Comment Added, Sprint Started/Completed, Scheduled (Cron), Incoming Webhook.
-    - *Conditions:* JQL Condition, User Condition, Issue Fields Condition, Related Issues Condition.
-    - *Branches:* Parent, Sub-tasks, Epic Stories, Linked Issues.
-    - *Actions:* Edit Issue, Transition Issue, Assign (Specific / Round-Robin / Balanced Workload), Create Sub-tasks, Add Comment, Send Email, Send Outbound HTTP/Slack/Discord Webhook.
-  - **Rule Audit Log:** Xem lịch sử chạy thành công/lỗi, thời gian thực thi và retry cho từng rule.
-- [ ] **Development Panel (GitHub & GitLab Integration):**
-  - Kết nối GitHub App / GitLab Webhook nhận sự kiện Branch, Commit, Pull Request, CI Pipeline theo Issue Key (`ORION-42`).
-  - Hiển thị **Development Panel** ngay trên Issue Detail (số branch, commits, trạng thái PR Open/Merged, CI pass/fail) + Smart Automation (tự chuyển `In Review` khi mở PR, tự chuyển `Done` khi merge).
-- [ ] **Jira Migration Importer & Enterprise Admin:**
-  - Công cụ **Import từ Jira Cloud / Jira Server (JSON / CSV)**: ánh xạ tự động Projects, Users, Issue Types, Statuses, Priorities, Comments, Links và Attachments.
-  - **Global Audit Log** (theo dõi mọi thay đổi phân quyền, workflow, project settings), **REST API v1** kèm tài liệu OpenAPI, Webhook Manager, và bộ **Docker / `docker-compose.yml`** self-hosted 1 lệnh.
-- **Definition of Done:** Đạt **Jira Software Feature Parity** cho đội ngũ 10–500+ thành viên hoạt động thực tế; có thể migrate dự án từ Jira sang và vận hành production ổn định.
+- [ ] **Plugin / Integration Platform SDK (`crates/integration-sdk`):**
+  - Định nghĩa bộ trait chuẩn không phụ thuộc `app`:
+    - `IntegrationPlugin` (metadata: `id`, `name`, `category`, `version`, JSON config schema, `health_check()`, delivery/sync logs).
+    - `DirectoryProvider` (xác thực user, đồng bộ user & group).
+    - `WikiProvider` (tìm kiếm/liên kết/tạo trang wiki ngoài).
+    - `ScmProvider` (đồng bộ repo/MR/pipeline/deployments, tạo branch/MR, verify & chuẩn hóa webhook).
+    - `ChatProvider` (gửi thông báo, unfurl link issue, xử lý slash commands).
+    - `MailIngestProvider` (biến email đến thành issue/comment).
+  - **UI Extension Points & Automation Hooks (giống Jira Connect / Forge lite):** Plugin khai báo được **UI Slots** (panel trên *Issue Detail*, tab trên *Project Sidebar*, nút trong *Issue Actions menu*) và đăng ký thêm **Action mới cho Automation Rules**.
+  - Lớp hạ tầng **Self-Hosted nội bộ** dùng chung: HTTP/TLS client hỗ trợ **Custom Root CA PEM / self-signed TLS**, SSRF policy có whitelist mạng LAN/private IP do Admin cấu hình, mã hóa bí mật (AES-256-GCM / `APP_KEY`), và **OAuth 2.0 Apps (3LO)** cho phép ứng dụng bên thứ 3 xin quyền truy cập API thay mặt user.
+  - **Apps & Integrations Hub (`Admin → Apps & Integrations`):** Danh mục plugin/tích hợp dạng Marketplace nội bộ (lọc theo nhóm *Identity*, *Wiki*, *SCM & CI/CD*, *ChatOps*, *Email*, *Monitoring*), trạng thái bật/tắt theo Org hoặc theo Project, Health Badge và Audit Log.
+- [ ] **LDAP / Active Directory Plugin Crate (`crates/integration-ldap`) + Generic Enterprise OIDC SSO:**
+  - **LDAP / AD / FreeIPA:** Kết nối `ldap://`, `ldaps://`, **`StartTLS`** kèm Custom CA; cấu hình Bind DN, Base DN, User/Group Search Filter, phân trang RFC 2696, mapping linh hoạt (`uid`/`sAMAccountName`, `mail`, `displayName`, `title`, `department`, `jpegPhoto`, `memberOf` kể cả nested AD groups).
+  - **LDAP Authentication & JIT Provisioning:** Đăng nhập bằng tài khoản LDAP (username/email), tự động tạo/cập nhật user vào Organization, luôn giữ **Break-Glass Local Super-Admin Fallback** (chống khóa hệ thống khi LDAP sập).
+  - **Scheduled & On-Demand Directory Sync:** Đồng bộ định kỳ Users & LDAP Groups → **Compasify User Groups** (hưởng ngay Project Roles & Permission Schemes qua Group); tự động `suspend` user đã tắt/xóa trên LDAP; Admin UI có **Test Connection**, **Test User Auth**, **Dry-Run Sync Preview**, **Sync Now** live & Sync Audit Log.
+  - **Generic Enterprise OIDC SSO:** Hỗ trợ kết nối **Keycloak, Authentik, Azure AD / Entra ID, Okta** tự host qua OIDC Discovery URL + claim mapping nhóm (Group Claims → Compasify Groups).
+- **Definition of Done:** Kiểm thử tự động với **OpenLDAP container thật** (đăng nhập, JIT provisioning, đồng bộ Group → Project Role, suspend user, break-glass local admin), test OIDC discovery/login, và Apps Hub quản trị plugin theo chuẩn `integration-sdk`.
 
 ---
 
-## 4. PHẦN II — MỞ RỘNG SỨC MẠNH VƯỢT JIRA (monday.com, ClickUp, Asana, MS Project & ArtCraft AI)
+### M7 — Enterprise Integration Plugin Suite: Self-Hosted Confluence, Self-Hosted GitLab, ChatOps, Mail-to-Issue & CI/Alerts
+*Triển khai các crate plugin độc lập cho trọn bộ hệ sinh thái tích hợp thực chiến của doanh nghiệp.*
 
-> Chỉ triển khai sau khi Phần I (M0–M4) đã hoàn chỉnh. Toàn bộ tính năng Phần II dùng chung bảng `issues`, `projects`, `users`, `permissions` của Jira — chỉ là các **Lens và Engine mới chiếu lên cùng dữ liệu**.
+- [ ] **Self-Hosted Confluence Plugin Crate (`crates/integration-confluence`):**
+  - Triển khai `WikiProvider` từ `crates/integration-sdk`, tối ưu cho **Confluence Data Center / Server (Self-Hosted)** (custom base URL nội bộ, Custom CA / TLS, **Personal Access Token (PAT)** & Basic Auth).
+  - **Cấu hình & Quản trị:** Kết nối nhiều Confluence instance, **Test Connection**, ánh xạ **Confluence Spaces ↔ Compasify Projects** trong Project Settings.
+  - **Tích hợp sâu vào quy trình Jira:** **Confluence Pages Panel** trên Issue Detail & Project Sidebar; tìm kiếm CQL & **Link / Unlink Page ↔ Issue** (kèm Remote Issue Link ngược trên Confluence); thẻ preview có cache Redis; **1-click Create Confluence Page** từ Issue / Sprint Retro / Release Notes; và **Confluence → Native Docs Importer** (chuyển trang/Space Confluence + ảnh sang M8 Native Docs).
+- [ ] **Self-Hosted GitLab Plugin Crate (`crates/integration-gitlab`) + Generic CI/CD & Monitoring Receivers:**
+  - Tách & nâng cấp phần GitLab thành crate plugin độc lập triển khai `ScmProvider`, chuyên cho **Self-Hosted GitLab CE/EE** (custom domain nội bộ, Custom CA / self-signed TLS, PAT/Group/Project Token, OAuth, `X-Gitlab-Token`).
+  - Duyệt GitLab Groups/Repos qua API v4, ánh xạ **Repos ↔ Projects**, **1-click tự động đăng ký/gỡ Webhook** trên GitLab.
+  - **`DevPanel` nâng cấp:** **Create Branch** & **Create Merge Request** trực tiếp từ Issue Detail; hiển thị Branches, Commits, Merge Requests (Draft/Approvals/Conflicts/Merged), **CI/CD Pipelines** và **Environments / Deployments** (Staging/Production); **Smart Commits** (`ORION-42 #time 1h30m #comment ... #in-review`); tùy chọn Bi-directional GitLab Issue Sync.
+  - **CI/CD & Alerting Receivers:** Đầu nhận webhook chuẩn cho **Jenkins / GitHub Actions / GitLab CI** (tab *Deployments* trên Project) và **Sentry / Prometheus Alertmanager / Grafana** (tự động tạo Bug/Incident gắn link alert + khử trùng lặp).
+- [ ] **ChatOps Plugin Crate (`crates/integration-chat`):**
+  - Hỗ trợ **Slack, Microsoft Teams, Self-Hosted Mattermost và Discord**:
+    - Gửi thông báo theo Project/Rule (issue mới, transition, `@mention`, sprint start/complete, alert).
+    - **Link Unfurling** (dán link/key `ORION-42` vào chat tự bung thẻ tóm tắt có quyền xem phù hợp) và **Slash Commands** (`/jira create`, `/jira search`, `/jira mine`).
+    - Nút tương tác nhanh ngay trong chat (Assign to me / Transition status / Add comment) và đăng ký action *"Send Chat Message"* vào **Automation Rules**.
+- [ ] **Email-to-Issue & Reply-by-Email Crate (`crates/integration-mail-ingest`):**
+  - Hỗ trợ **IMAP polling** (có TLS/Custom CA cho mail server nội bộ) và **Inbound Mail Webhook**:
+    - Gửi email vào địa chỉ project (ví dụ `support@company.com`, `bugs@company.com`) → tự tạo Issue kèm file đính kèm và strip chữ ký/quote.
+    - Trả lời (Reply) trực tiếp vào email thông báo của Compasify → khớp `Message-ID` / `In-Reply-To` / `[ORION-42]` để tự thêm **Comment** đúng vào Issue đó!
+  - **Smart Link Embeds (TipTap):** Nhận diện & hiển thị thẻ preview gọn đẹp khi dán link **Confluence, GitLab MR, GitHub PR, Figma, Grafana, Sentry** vào Description/Comment/Docs.
+- **Definition of Done:** Toàn bộ 4 plugin crates (`integration-confluence`, `integration-gitlab`, `integration-chat`, `integration-mail-ingest`) biên dịch & test độc lập (`cargo test --workspace`), có mock/wiremock test đầy đủ TLS/PAT/Smart Commit/Chat slash/IMAP-to-Issue/Confluence CQL, và hoạt động thống nhất trong **Apps & Integrations Hub**.
 
-### M5 — Multi-Lens Workspace: monday.com, ClickUp & Asana Power-Ups (Tuần 14–16)
-- [ ] **Dynamic Table / Spreadsheet Lens (monday.com / ClickUp):**
-  - TanStack Table + Virtualizer cho hàng chục nghìn dòng, inline editing mọi cell trực tiếp, Group-by bất kỳ trường nào, Conditional Formatting.
-  - **Formula Columns & Roll-up Columns:** Tự tính công thức giữa các Custom Fields và tổng hợp (Sum/Avg/Min/Max/Progress) từ Sub-task lên Story/Epic.
-- [ ] **Asana-Style Planning & Personal Productivity:**
-  - **Calendar View** (tháng/tuần, kéo-thả đổi ngày hạn), **My Tasks** cá nhân gom việc xuyên mọi Project, **Goals / OKRs & Portfolios** (theo dõi tiến độ nhiều Project & Epic theo mục tiêu quý).
-- [ ] **ClickUp-Style Project Docs & Public Intake Forms:**
-  - **Project Wiki / Docs** liên kết 2 chiều với Issue (cùng TipTap editor + collaborative editing).
-  - **Public Intake Forms:** Tạo form có URL chia sẻ ra ngoài (khách hàng / phòng ban khác gửi yêu cầu tự tạo Issue vào đúng Project & Queue).
+---
 
-### M6 — Microsoft Project-Class Scheduling Engine & Interactive Gantt (Tuần 17–20)
-- [ ] **Pure Rust Scheduling Engine (`crates/pm-sched` + `crates/pm-wasm`):**
-  - **Calendar-Aware CPM:** Forward/Backward Pass bỏ qua cuối tuần & ngày lễ (theo Project Calendar / Resource Calendar), đủ `FS/SS/FF/SF` + Lag/Lead, đủ 8 constraints (`ASAP..MFO`), phát hiện vòng lặp (`CycleDetected`), **WBS Summary Roll-up tự động**.
-  - Biên dịch sang **`wasm32`** để chạy ngay trong trình duyệt với độ trễ `0 ms` khi kéo-thả!
-- [ ] **Interactive Gantt Canvas (HTML5 Canvas / WebGPU + `pm-wasm`):**
-  - Trục ngày dương lịch (Day/Week/Month/Quarter zoom), đường Today/Status Date, highlight **Critical Path**, **Multiple Named Baselines** (so sánh kế hoạch gốc vs thực tế).
-  - Kéo thanh bar dời ngày, kéo mép đổi duration, kéo nối dependency trực tiếp trên canvas → `pm-wasm` tính lại toàn bộ lịch tức thì, thả chuột mới lưu lên server & broadcast cho cả team.
-- [ ] **Resource Capacity & Levelling:**
-  - Quản lý năng lực nhân sự (`max_units`, lịch nghỉ cá nhân, effective-dated cost rates), **Workload Heatmap** theo ngày/tuần, Priority-Rule Resource Levelling có preview diff & lời giải thích.
-- [ ] **EVM, Monte Carlo Risk & Interop (`crates/pm-format`):**
-  - ANSI/EIA-748 **Earned Value Management** (`BAC, PV, EV, AC, SV, CV, SPI, CPI, EAC, ETC, VAC, TCPI`) vẽ **S-Curve thật từ lịch sử tiến độ**.
-  - **Monte Carlo PERT Simulator** (`P10/P50/P80/P90`, Histogram & Criticality Tornado Chart).
-  - Import/Export **Microsoft Project MSPDI `.xml` (`quick-xml`)**, **Primavera P6 `.xer`**, xuất **SVG Gantt** và **HTML Executive Report**.
+### M8 — Native Docs / Wiki Module (Plane-Style Knowledge Base)
+*Xây dựng hệ thống Docs ngay trong Compasify (tương tự Confluence nhưng liền mạch, tốc độ cao), tham khảo trực tiếp kiến trúc & tính năng của `plane` (`page.py`, `components/pages/`, `packages/editor/`).*
 
-### M7 — ArtCraft-Style Agent-Native Layer: Permission-Aware MCP & CLI (Tuần 21–22)
-- [ ] **MCP Server (`crates/pm-mcp`, Streamable HTTP + stdio) & `apps/pm-cli`:**
-  - Xác thực bằng Personal API Token và **tôn trọng 100% Jira Permission Schemes & Issue Security** của chủ token.
-  - Cho phép AI Agents (Antigravity, Claude, Codex) tìm kiếm bằng JQL, phân rã Epic thành Story/Sub-task, lập kế hoạch Sprint, chuyển trạng thái qua Workflow hợp lệ, chạy CPM/Levelling/EVM/Monte Carlo và comment `@mention` đồng đội như một thành viên trong nhóm.
+- [ ] **Data Model & Phân quyền (`pages`, `project_pages`, `page_versions`, `page_logs`, `page_labels`):**
+  - Hỗ trợ cả **Project Docs** (gắn vào từng dự án trên Project Sidebar) và **Global / Workspace Docs** (tri thức dùng chung toàn Organization).
+  - Cây trang phân cấp không giới hạn (**Nested Sub-pages** qua `parent_id` + `sort_order` LexoRank), kéo-thả sắp xếp và di chuyển trang giữa các nhánh hoặc sang dự án khác (`moved_to_page` / `moved_to_project` kèm redirect).
+  - Kiểm soát truy cập giống Plane + Jira: **`Public` (theo Project Role / Workspace) vs `Private` (chỉ chủ sở hữu & người được share)**, nút **Lock Page (`is_locked` — chống sửa nhầm)**, **Archive / Restore**, **Favorites**, **Labels**, và **Icon/Emoji (`logo_props`) + Cover Color**.
+  - Lưu đồng thời **TipTap JSON (`content_json`), HTML (`content_html`) và Plain Text (`content_stripped`)** gắn **PostgreSQL `tsvector` FTS** để tìm kiếm tức thì chung với Issues trên Command Palette (`Cmd/Ctrl + K`).
+- [ ] **Trình soạn thảo Block Editor & Cộng tác Real-Time:**
+  - Nâng cấp TipTap thành **Full Document Editor** chuẩn Plane/Notion:
+    - Chế độ **Full-Width / Standard-Width**, thanh toolbar định dạng đầy đủ (headings, callouts, toggle/collapsible blocks, code blocks có highlight, bảng, checklists, nhúng ảnh/video/file đính kèm, mục lục).
+    - **Real-Time Multi-Account Collaboration qua Reverb WebSocket:** Hiển thị avatar người đang cùng xem/sửa trang, trạng thái lưu (`Syncing… / Saved / Offline`), tự động đồng bộ thay đổi và hỗ trợ khóa/cảnh báo xung đột (hoặc CRDT Yjs/Loro binary state trong `content_binary`).
+    - **Inline Comments & Page Discussion:** Bình luận ở cấp trang hoặc highlight đoạn văn để thảo luận kèm `@mention` đồng đội.
+- [ ] **Liên kết 2 chiều Docs ↔ Jira Issues (`PageLog` Knowledge Graph — điểm ăn tiền nhất!):**
+  - Gõ `/` hoặc `#KEY-12` để **nhúng Issue Card sống** ngay trong tài liệu (tự cập nhật Status badge, Priority, Assignee theo thời gian thực).
+  - **Bôi đen bất kỳ đoạn text nào trong Doc → 1-click "Create Issue"** (tự tạo Issue mới trong Project, điền Summary/Description và thay bằng Issue Card liên kết ngay tại chỗ!).
+  - Theo dõi **`PageLog` (Backlinks & Forward Links):** Trên trang **Issue Detail**, mục **"Linked Docs / Mentioned in Pages"** tự động liệt kê mọi tài liệu đang nhắc tới Issue đó; tương tự giữa các Page có Backlinks liên kết qua lại.
+- [ ] **Right Navigation Pane chuẩn Plane (4 Tabs chuyên nghiệp):**
+  1. **Outline (Table of Contents):** Tự sinh mục lục theo H1/H2/H3 có scroll-spy, click nhảy thẳng tới đề mục.
+  2. **Document Info:** Số từ, thời gian đọc ước tính, danh sách người đóng góp (`Contributors`), các Issue & Page liên kết (Backlinks).
+  3. **Assets:** Thư viện tập trung toàn bộ ảnh/file đã tải lên trong tài liệu.
+  4. **Version History (`page_versions`):** Tự động chụp snapshot theo chu kỳ & trước khi sửa lớn; xem trước bản cũ (read-only diff/preview) và **1-click Restore**.
+- [ ] **Templates & Export:**
+  - Bộ **Page Templates** dựng sẵn & cho phép team tự lưu template (PRD, Technical RFC, ADR, Sprint Retrospective, Release Notes, Meeting Notes, Incident Postmortem).
+  - **Export Page:** Xuất sạch ra **Markdown (`.md`)**, **HTML**, và **PDF** (in ấn/chia sẻ ngoài tổ chức).
+- **Definition of Done:** Toàn bộ luồng Docs (tạo cây sub-pages, Public/Private/Lock/Archive, TipTap block editor, nhúng Issue Card & Convert text → Issue, Backlinks hiện trên Issue Detail, 4-tab Right Pane với Outline + Version History Restore, Export MD/HTML/PDF, tìm kiếm chung với Issues) pass integration tests + Playwright E2E đa tài khoản.
+
+---
+
+## 5. PHẦN III — MỞ RỘNG NÂNG CAO VƯỢT JIRA (`M9–M11`)
+
+> Triển khai sau khi Phần II (`M5–M8`) đạt chuẩn Production Enterprise hoàn chỉnh.
+
+### M9 — Multi-Lens Workspace: monday.com, ClickUp & Asana Power-Ups
+- [ ] **Dynamic Table / Spreadsheet Lens (monday.com / ClickUp):** TanStack Table + Virtualizer cho hàng chục nghìn dòng, inline editing mọi cell trực tiếp, **Formula Columns & Parent/Subtask Roll-up Columns**, Group-by bất kỳ trường nào, Conditional Formatting.
+- [ ] **Asana-Style Planning:** **Calendar View** (kéo-thả đổi due date), **My Tasks** cá nhân xuyên dự án, **Goals / OKRs & Portfolios** (gom tiến độ nhiều Project & Epic lên mục tiêu quý).
+- [ ] **Public Intake Forms:** Tạo form có link public để khách hàng/phòng ban khác gửi yêu cầu tự tạo Issue vào đúng Project & Backlog.
+
+### M10 — Microsoft Project-Class Scheduling Engine & Interactive Gantt (`crates/pm-sched` + `crates/pm-wasm`)
+*(Tận dụng/kế thừa trực tiếp các crate lõi MIT/Apache-2.0 từ `plannercraft` cho CPM 1/10 phút, `.mpp`, MSPDI XSD và PDF Gantt Import; kết hợp bổ sung Resource Levelling, EVM & Monte Carlo từ tham khảo `ProjectsCraft`)*
+- [ ] **Pure Rust Scheduling Engine (`crates/pm-sched` + `crates/pm-wasm`, dựa trên `plannercraft-core`):** Số nguyên 1/10 phút (zero float drift), Calendar đa tầng (Task ∩ Resource Calendar, cuối tuần, ngày lễ & ngoại lệ lặp), lập lịch xuôi & ngược, `FS/SS/FF/SF` + Lag/Lead, 8 constraints (`ASAP..MFO`), link trên Summary Task, 11 Baselines, Split Tasks (`Stop`/`Resume`), **`explain_date`** (giải thích chuỗi nguyên nhân dời ngày), **`what_if`** (giả lập thử không làm bẩn dữ liệu), compile sang **`wasm32`** tính lại `0 ms` ngay trên trình duyệt.
+- [ ] **Interactive Gantt Canvas:** Trục ngày dương lịch (Day/Week/Month/Quarter), kéo thanh bar đổi ngày, kéo mép đổi duration, kéo nối dependency trực tiếp, Critical Path & Multiple Baselines, tooltip giải thích ngày từ `explain_date`.
+- [ ] **Resource Capacity & Levelling:** Năng lực nhân sự, effective-dated rates, Workload Heatmap, Priority-Rule Resource Levelling có preview diff & giải thích.
+- [ ] **EVM, Monte Carlo & Enterprise Schedule Interop (`crates/pm-format`, kế thừa `plannercraft-mpp` / `mspdi` / `pdfimport` / `pdf`):**
+  - Đọc trực tiếp file nhị phân **Microsoft Project `.mpp` / `.mpt` (MPP14: Project 2010–2021 & M365)** bằng pure Rust.
+  - Đọc/Ghi **MSPDI `.xml` có kiểm chứng XSD & bảo toàn `Extras`** khi round-trip, cùng **Primavera P6 `.xer`**.
+  - **PDF Gantt Importer (`plannercraft-pdfimport`):** Import ngược bảng tiến độ nhận dưới dạng PDF (đọc bảng + mũi tên dependency vẽ trên hình Gantt) thành lịch trình động chạy được CPM!
+  - Xuất **Vector PDF Gantt (`krilla`)**, SVG Gantt & HTML Executive Report; tích hợp ANSI/EIA-748 EVM S-Curve thật & Monte Carlo PERT (`P10/P50/P80/P90`, Histogram, Tornado).
+
+### M11 — ArtCraft-Style Agent-Native Layer (`crates/pm-mcp` & `apps/pm-cli`)
+- [ ] **Permission-Aware MCP Server (Streamable HTTP & stdio) & CLI:** Xác thực bằng Personal API Token và tôn trọng 100% **Jira Permission Schemes, Issue Security & Docs Access** của chủ token; cho phép AI Agents tìm kiếm JQL, quản lý Sprint/Issues, đọc/viết Native Docs, truy vấn Confluence/GitLab plugin, và chạy CPM/EVM/Monte Carlo.
