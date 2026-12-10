@@ -1,4 +1,5 @@
 pub mod login;
+pub mod oidc;
 pub mod passwords;
 pub mod register;
 pub mod sessions;

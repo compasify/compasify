@@ -191,6 +191,8 @@ pub async fn store_admin(auth: Auth<User>, Valid(input): Valid<SetupAdminInput>)
             timezone: "UTC",
             locale: &locale,
             theme: &theme,
+            auth_source: "local",
+            is_super_admin: true,
         })
         .await?;
 

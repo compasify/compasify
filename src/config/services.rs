@@ -1,3 +1,5 @@
+use integration_ldap::LdapEnvDefaults;
+use integration_sdk::{SdkResult, SecretCipher};
 use laravel::config::Section;
 
 #[derive(Debug, Clone, Section)]
@@ -43,4 +45,20 @@ pub struct GitIntegrationsConfig {
     pub github_webhook_default_secret: Option<String>,
     #[env("GITLAB_WEBHOOK_DEFAULT_SECRET")]
     pub gitlab_webhook_default_secret: Option<String>,
+}
+
+pub fn ldap_env_defaults() -> LdapEnvDefaults {
+    LdapEnvDefaults::from_env()
+}
+
+pub fn app_secret_cipher() -> SdkResult<SecretCipher> {
+    let key = laravel::config()
+        .app
+        .key
+        .clone()
+        .filter(|k| !k.trim().is_empty())
+        .or_else(|| std::env::var("APP_KEY").ok().filter(|k| !k.trim().is_empty()))
+        .unwrap_or_default();
+
+    SecretCipher::from_app_key(&key)
 }

@@ -102,6 +102,25 @@ pub async fn validate_outbound_url_for_delivery(raw: &str) -> Result<ValidatedUr
     Ok(parsed)
 }
 
+pub fn validate_outbound_url_with_allowlist(
+    raw: &str,
+    allowlist: &[String],
+) -> Result<integration_sdk::ValidatedTarget, String> {
+    let policy = integration_sdk::SsrfPolicy::new(allowlist.to_vec());
+    policy.validate_http_url(raw).map_err(|err| err.to_string())
+}
+
+pub async fn validate_outbound_url_for_delivery_with_allowlist(
+    raw: &str,
+    allowlist: &[String],
+) -> Result<integration_sdk::ValidatedTarget, String> {
+    let policy = integration_sdk::SsrfPolicy::new(allowlist.to_vec());
+    policy
+        .validate_http_url_with_dns(raw)
+        .await
+        .map_err(|err| err.to_string())
+}
+
 fn is_blocked_hostname(host: &str) -> bool {
     matches!(
         host,

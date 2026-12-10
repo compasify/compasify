@@ -12,6 +12,7 @@ use crate::models::{
     Project, ProjectPolicy, ProjectRole, Status, User,
 };
 use crate::services::audit_logger::AuditLogger;
+use crate::services::plugin_registry::global_registry;
 use crate::services::url_safety::validate_outbound_url;
 
 #[laravel::input]
@@ -566,6 +567,7 @@ async fn build_builder_metadata(org_id: u64) -> laravel::Result<Value> {
     )?;
 
     let users: Vec<_> = members.into_iter().map(|m| m.user.to_summary()).collect();
+    let plugin_actions = global_registry().all_automation_actions();
     Ok(json!({
         "statuses": statuses,
         "priorities": priorities,
@@ -573,5 +575,6 @@ async fn build_builder_metadata(org_id: u64) -> laravel::Result<Value> {
         "groups": groups,
         "roles": roles,
         "users": users,
+        "pluginActions": plugin_actions,
     }))
 }

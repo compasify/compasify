@@ -36,6 +36,10 @@ pub struct User {
     pub onboarding_state: Value,
     pub provider: Option<Provider>,
     pub provider_id: Option<String>,
+    #[default]
+    pub auth_source: String,
+    #[default]
+    pub is_super_admin: bool,
     pub suspended_at: Option<Timestamp>,
     pub active_organization_id: Option<u64>,
     pub created_at: Timestamp,
@@ -69,6 +73,8 @@ pub struct UserSummary {
     pub active_organization_id: Option<u64>,
     pub has_password: bool,
     pub provider: Option<Provider>,
+    pub auth_source: String,
+    pub is_super_admin: bool,
 }
 
 impl User {
@@ -94,6 +100,8 @@ impl User {
             active_organization_id: self.active_organization_id,
             has_password: self.password.is_some(),
             provider: self.provider.clone(),
+            auth_source: self.auth_source.clone(),
+            is_super_admin: self.is_super_admin,
         }
     }
 }
@@ -138,5 +146,9 @@ impl UserFactory {
     pub fn theme(self, theme: impl Into<String>) -> Self {
         let theme = theme.into();
         self.state(move |user, _| user.theme(&theme))
+    }
+
+    pub fn super_admin(self) -> Self {
+        self.state(|user, _| user.is_super_admin(true))
     }
 }

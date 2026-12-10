@@ -13,6 +13,7 @@ import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { UserSummary } from '@/types/auth';
 import type { PriorityDto, StatusDto } from '@/types/issue';
 import type { AutomationRuleDto } from '@/types/m4';
+import type { AutomationActionDescriptor } from '@/types/m6';
 import type { GroupDto, Project, ProjectRole } from '@/types/org';
 
 interface BuilderMetadata {
@@ -22,6 +23,7 @@ interface BuilderMetadata {
     groups: GroupDto[];
     roles: ProjectRole[];
     users: UserSummary[];
+    pluginActions?: AutomationActionDescriptor[];
 }
 
 function asStr(val: unknown, fallback = ''): string {
@@ -819,10 +821,20 @@ export default function AutomationBuilder({
                                                                     url: 'https://example.com/hook',
                                                                     message: '{{issue.key}} updated',
                                                                 }
-                                                              : {
-                                                                    type: 'add_comment',
-                                                                    body: 'Automated comment on {{issue.key}}.',
-                                                                };
+                                                              : v === 'plugin_action'
+                                                                ? (() => {
+                                                                      const firstPa = (metadata.pluginActions ?? [])[0];
+                                                                      return {
+                                                                          type: 'plugin_action',
+                                                                          plugin_id: firstPa?.plugin_id ?? '',
+                                                                          action_id: firstPa?.action_id ?? '',
+                                                                          params: {},
+                                                                      };
+                                                                  })()
+                                                                : {
+                                                                      type: 'add_comment',
+                                                                      body: 'Automated comment on {{issue.key}}.',
+                                                                  };
                                             setActions(next);
                                         }}
                                     >
@@ -842,6 +854,9 @@ export default function AutomationBuilder({
                                             <SelectItem value="send_email">{t('m5Extra.actSendEmail')}</SelectItem>
                                             <SelectItem value="send_webhook">
                                                 {t('m5Extra.actSendWebhookFull')}
+                                            </SelectItem>
+                                            <SelectItem value="plugin_action">
+                                                {t('m6.automation.actPluginAction')}
                                             </SelectItem>
                                         </SelectContent>
                                     </Select>
@@ -1126,6 +1141,136 @@ export default function AutomationBuilder({
                                         />
                                     </div>
                                 )}
+
+                                {act.type === 'plugin_action' &&
+                                    (() => {
+                                        const pluginActions = metadata.pluginActions ?? [];
+                                        const currentKey =
+                                            act.plugin_id && act.action_id
+                                                ? `${asStr(act.plugin_id)}::${asStr(act.action_id)}`
+                                                : '';
+                                        const selectedMeta = pluginActions.find(
+                                            (pa) => `${pa.plugin_id}::${pa.action_id}` === currentKey,
+                                        );
+                                        const schemaProps = (
+                                            selectedMeta?.input_schema as
+                                                | {
+                                                      properties?: Record<
+                                                          string,
+                                                          { title?: string; description?: string }
+                                                      >;
+                                                  }
+                                                | undefined
+                                        )?.properties;
+                                        const paramsObj = (act.params as Record<string, unknown> | undefined) ?? {};
+
+                                        return (
+                                            <div className="space-y-2" data-testid={`plugin-action-editor-${idx}`}>
+                                                {pluginActions.length === 0 ? (
+                                                    <p className="text-xs text-[var(--text-muted)]">
+                                                        {t('m6.automation.noPluginActions')}
+                                                    </p>
+                                                ) : (
+                                                    <>
+                                                        <Select
+                                                            value={currentKey}
+                                                            onValueChange={(val) => {
+                                                                const [plugin_id, action_id] = val.split('::');
+                                                                const next = [...actions];
+                                                                next[idx] = {
+                                                                    ...act,
+                                                                    plugin_id: plugin_id ?? '',
+                                                                    action_id: action_id ?? '',
+                                                                    params: {},
+                                                                };
+                                                                setActions(next);
+                                                            }}
+                                                        >
+                                                            <SelectTrigger
+                                                                className="h-8 text-xs"
+                                                                data-testid={`plugin-action-select-${idx}`}
+                                                            >
+                                                                <SelectValue
+                                                                    placeholder={t('m6.automation.selectPluginAction')}
+                                                                />
+                                                            </SelectTrigger>
+                                                            <SelectContent>
+                                                                {pluginActions.map((pa) => (
+                                                                    <SelectItem
+                                                                        key={`${pa.plugin_id}::${pa.action_id}`}
+                                                                        value={`${pa.plugin_id}::${pa.action_id}`}
+                                                                    >
+                                                                        {pa.plugin_id}: {pa.label}
+                                                                    </SelectItem>
+                                                                ))}
+                                                            </SelectContent>
+                                                        </Select>
+                                                        {selectedMeta?.description && (
+                                                            <p className="text-[11px] text-[var(--text-muted)]">
+                                                                {selectedMeta.description}
+                                                            </p>
+                                                        )}
+                                                        {schemaProps && Object.keys(schemaProps).length > 0 ? (
+                                                            <div className="grid gap-2 sm:grid-cols-2">
+                                                                {Object.entries(schemaProps).map(
+                                                                    ([propKey, propMeta]) => (
+                                                                        <div key={propKey} className="space-y-1">
+                                                                            <Label className="text-[11px] font-mono">
+                                                                                {propMeta?.title || propKey}
+                                                                            </Label>
+                                                                            <Input
+                                                                                value={asStr(paramsObj[propKey])}
+                                                                                onChange={(e) => {
+                                                                                    const next = [...actions];
+                                                                                    next[idx] = {
+                                                                                        ...act,
+                                                                                        params: {
+                                                                                            ...paramsObj,
+                                                                                            [propKey]: e.target.value,
+                                                                                        },
+                                                                                    };
+                                                                                    setActions(next);
+                                                                                }}
+                                                                                placeholder={
+                                                                                    propMeta?.description || propKey
+                                                                                }
+                                                                                className="text-xs"
+                                                                            />
+                                                                        </div>
+                                                                    ),
+                                                                )}
+                                                            </div>
+                                                        ) : (
+                                                            <Textarea
+                                                                rows={2}
+                                                                value={JSON.stringify(paramsObj, null, 2)}
+                                                                onChange={(e) => {
+                                                                    try {
+                                                                        const parsed = JSON.parse(
+                                                                            e.target.value || '{}',
+                                                                        ) as unknown;
+                                                                        if (
+                                                                            parsed &&
+                                                                            typeof parsed === 'object' &&
+                                                                            !Array.isArray(parsed)
+                                                                        ) {
+                                                                            const next = [...actions];
+                                                                            next[idx] = { ...act, params: parsed };
+                                                                            setActions(next);
+                                                                        }
+                                                                    } catch {
+                                                                        // Ignore incomplete JSON while typing
+                                                                    }
+                                                                }}
+                                                                placeholder={t('m6.automation.paramsJsonHint')}
+                                                                className="font-mono text-xs"
+                                                            />
+                                                        )}
+                                                    </>
+                                                )}
+                                            </div>
+                                        );
+                                    })()}
                             </div>
                         ))}
                     </CardContent>

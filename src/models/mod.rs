@@ -4,6 +4,7 @@ mod collaboration;
 mod custom_field;
 mod dashboard;
 mod dev_integration;
+mod directory;
 mod enterprise;
 mod filter;
 mod group;
@@ -11,9 +12,11 @@ mod importer;
 mod issue;
 mod metadata;
 mod notification;
+mod oauth_app;
 mod organization;
 mod permission_scheme;
 mod personal_api_token;
+mod plugin;
 mod project;
 mod project_template;
 mod security_scheme;
@@ -40,6 +43,10 @@ pub use dashboard::{
     DashboardShareScope, GadgetType,
 };
 pub use dev_integration::{DevIntegration, DevIntegrationPolicy, DevLinkKind, DevProvider, IssueDevLink};
+pub use directory::{
+    DirectoryConfig, DirectoryConfigFactory, DirectoryConfigPolicy, ExternalIdentity, ExternalIdentityFactory,
+    OidcProvider, OidcProviderFactory, OidcProviderPolicy,
+};
 pub use enterprise::{AuditLog, Webhook, WebhookDelivery, WebhookPolicy};
 pub use filter::{
     FilterFavorite, FilterShareScope, FilterSubscription, SavedFilter, SavedFilterFactory, SavedFilterPolicy,
@@ -56,6 +63,10 @@ pub use notification::{
     Notification, NotificationChannel, NotificationEventType, NotificationFactory, NotificationRecipientType,
     NotificationScheme, NotificationSchemeFactory, NotificationSchemeRule, NotificationSchemeRuleFactory,
 };
+pub use oauth_app::{
+    OauthAccessToken, OauthAccessTokenFactory, OauthApp, OauthAppFactory, OauthAppPolicy, OauthAuthorizationCode,
+    OauthAuthorizationCodeFactory,
+};
 pub use organization::{
     OrgRole, Organization, OrganizationFactory, OrganizationInvitation, OrganizationMember, OrganizationMemberFactory,
     OrganizationPolicy,
@@ -65,6 +76,10 @@ pub use permission_scheme::{
     ProjectPermission, ProjectRole, ProjectRoleFactory,
 };
 pub use personal_api_token::{PersonalApiToken, PersonalApiTokenFactory};
+pub use plugin::{
+    IntegrationDeliveryLog, IntegrationDeliveryLogFactory, PluginInstallation, PluginInstallationFactory,
+    PluginInstallationPolicy, PluginSyncLog, PluginSyncLogFactory,
+};
 pub use project::{
     DefaultAssignee, Project, ProjectAccessLevel, ProjectCategory, ProjectCategoryFactory, ProjectFactory,
     ProjectPolicy, ProjectRoleAssignment, ProjectRoleAssignmentFactory, ProjectTemplate, SubjectType,

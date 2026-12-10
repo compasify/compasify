@@ -22,6 +22,7 @@ use crate::models::{
 use crate::services::custom_fields::CustomFieldService;
 use crate::services::issue_security::IssueSecurityService;
 use crate::services::permissions::PermissionService;
+use crate::services::plugin_registry::PluginService;
 use crate::services::tiptap;
 use crate::services::workflow_engine::WorkflowEngine;
 
@@ -877,6 +878,7 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
         .order_by(IssueDevLink::occurred_at.desc())
         .get()
         .await?;
+    let plugin_slots = PluginService::resolve_ui_slots_for_issue(user, &issue).await?;
 
     Ok(inertia::render(
         "Issues/Show",
@@ -892,6 +894,7 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
             "watchers" => watchers,
             "voters" => voters,
             "devLinks" => dev_links,
+            "pluginSlots" => plugin_slots,
             "isWatching" => is_watching,
             "hasVoted" => has_voted,
             "permissions" => permissions,

@@ -1,7 +1,12 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import { Check, Copy, GitBranch, Plus, Trash2 } from 'lucide-react';
+import { Blocks, Check, Copy, FileText, GitBranch, Globe, KeyRound, Plus, Server, Trash2 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { EmptyState } from '@/components/empty/EmptyState';
+import { CatalogAndAppsTab } from '@/components/integrations/CatalogAndAppsTab';
+import { DirectoryTab } from '@/components/integrations/DirectoryTab';
+import { LogsTab } from '@/components/integrations/LogsTab';
+import { OAuthAppsTab } from '@/components/integrations/OAuthAppsTab';
+import { OidcSsoTab } from '@/components/integrations/OidcSsoTab';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -18,21 +23,63 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import type { DevIntegrationDto, DevProvider } from '@/types/m4';
-import type { Organization } from '@/types/org';
+import type {
+    DirectoryConfigDto,
+    IntegrationDeliveryLogDto,
+    LdapEnvStatusDto,
+    OauthAppDto,
+    OidcProviderDto,
+    PluginDescriptor,
+    PluginInstallationDto,
+    PluginSyncLogDto,
+} from '@/types/m6';
+import type { Organization, Project } from '@/types/org';
+
+const VALID_TABS = new Set(['marketplace', 'directory', 'oidc', 'oauth', 'git', 'logs']);
+
+function getInitialTab(): string {
+    if (typeof window === 'undefined') return 'marketplace';
+    const param = new URLSearchParams(window.location.search).get('tab');
+    return param && VALID_TABS.has(param) ? param : 'marketplace';
+}
 
 export default function AdminIntegrations({
     integrations,
+    catalog = [],
+    installations = [],
+    directoryConfigs = [],
+    oidcProviders = [],
+    oauthApps = [],
+    syncLogs = [],
+    deliveryLogs = [],
+    projects = [],
+    ldapEnvStatus = null,
+    ldapEnvDefaults = null,
 }: {
     organization: Organization;
     integrations: DevIntegrationDto[];
+    catalog?: PluginDescriptor[];
+    installations?: PluginInstallationDto[];
+    directoryConfigs?: DirectoryConfigDto[];
+    oidcProviders?: OidcProviderDto[];
+    oauthApps?: OauthAppDto[];
+    syncLogs?: PluginSyncLogDto[];
+    deliveryLogs?: IntegrationDeliveryLogDto[];
+    projects?: Project[];
+    ldapEnvStatus?: LdapEnvStatusDto | null;
+    ldapEnvDefaults?: LdapEnvStatusDto | null;
 }) {
     const { t } = useTranslation();
+    const [activeTab, setActiveTab] = useState<string>(getInitialTab);
     const [copiedId, setCopiedId] = useState<number | null>(null);
     const [showForm, setShowForm] = useState(integrations.length === 0);
     const [deleteTarget, setDeleteTarget] = useState<DevIntegrationDto | null>(null);
+
+    const resolvedEnvDefaults = ldapEnvDefaults ?? ldapEnvStatus ?? null;
 
     const form = useForm<{
         provider: DevProvider;
@@ -95,207 +142,273 @@ export default function AdminIntegrations({
 
     return (
         <AppShell>
-            <Head title={t('m4.integrations.title')} />
-            <div className="mx-auto max-w-5xl space-y-6 p-6" data-testid="admin-integrations-page">
+            <Head title={t('m6.hub.title')} />
+            <div className="mx-auto max-w-6xl space-y-6 p-6" data-testid="admin-integrations-page">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                         <h1 className="flex items-center gap-2 text-xl font-bold text-[var(--text-primary)]">
-                            <GitBranch className="h-5 w-5 text-[var(--accent-fg)]" />
-                            <span>{t('m4.integrations.title')}</span>
+                            <Blocks className="h-5 w-5 text-[var(--accent-fg)]" />
+                            <span>{t('m6.hub.title')}</span>
                         </h1>
-                        <p className="mt-1 text-sm text-[var(--text-muted)]">{t('m4.integrations.subtitle')}</p>
+                        <p className="mt-1 text-sm text-[var(--text-muted)]">{t('m6.hub.subtitle')}</p>
                     </div>
-                    <Button
-                        type="button"
-                        onClick={() => setShowForm((v) => !v)}
-                        data-testid="toggle-add-integration-btn"
-                    >
-                        <Plus className="mr-1.5 h-4 w-4" />
-                        {t('m4.integrations.create')}
-                    </Button>
                 </div>
 
-                {showForm && (
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="text-base">{t('m4.integrations.create')}</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <form onSubmit={submit} className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                                <div>
-                                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                        {t('m4.integrations.provider')}
-                                    </label>
-                                    <Select
-                                        value={form.data.provider}
-                                        onValueChange={(val) => form.setData('provider', val as DevProvider)}
-                                    >
-                                        <SelectTrigger>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="github">GitHub</SelectItem>
-                                            <SelectItem value="gitlab">GitLab</SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                </div>
-                                <div>
-                                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                        {t('m4.integrations.name')}
-                                    </label>
-                                    <Input
-                                        value={form.data.name}
-                                        onChange={(e) => form.setData('name', e.target.value)}
-                                        placeholder="Core Engineering GitHub"
-                                        required
-                                    />
-                                    {form.errors.name && (
-                                        <p className="mt-1 text-xs text-[var(--danger-fg)]">{form.errors.name}</p>
-                                    )}
-                                </div>
-                                <div>
-                                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                        {t('m4.integrations.webhookSecret')}
-                                    </label>
-                                    <Input
-                                        type="password"
-                                        value={form.data.webhook_secret}
-                                        onChange={(e) => form.setData('webhook_secret', e.target.value)}
-                                        placeholder="HMAC / Token secret"
-                                        required
-                                    />
-                                    {form.errors.webhook_secret && (
-                                        <p className="mt-1 text-xs text-[var(--danger-fg)]">
-                                            {form.errors.webhook_secret}
-                                        </p>
-                                    )}
-                                </div>
-                                <div>
-                                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                        {t('m4.integrations.repoFilter')}
-                                    </label>
-                                    <Input
-                                        value={form.data.repo_filter}
-                                        onChange={(e) => form.setData('repo_filter', e.target.value)}
-                                        placeholder="acme/*"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                        {t('m5Extra.apiTokenOptional')}
-                                    </label>
-                                    <Input
-                                        type="password"
-                                        value={form.data.api_token}
-                                        onChange={(e) => form.setData('api_token', e.target.value)}
-                                        placeholder="PAT"
-                                    />
-                                </div>
-                                <div className="flex items-end gap-6 pb-1">
-                                    <label className="flex items-center gap-2 text-sm text-[var(--text-primary)]">
-                                        <Switch
-                                            checked={form.data.smart_transitions_enabled}
-                                            onCheckedChange={(checked) =>
-                                                form.setData('smart_transitions_enabled', checked)
-                                            }
-                                        />
-                                        <span>{t('m4.integrations.smartTransitions')}</span>
-                                    </label>
-                                </div>
-                                <div className="md:col-span-2 flex justify-end gap-2">
-                                    <Button type="button" variant="ghost" onClick={() => setShowForm(false)}>
-                                        {t('common.cancel')}
-                                    </Button>
-                                    <Button type="submit" disabled={form.processing}>
-                                        {t('common.save')}
-                                    </Button>
-                                </div>
-                            </form>
-                        </CardContent>
-                    </Card>
-                )}
+                <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+                    <TabsList className="flex flex-wrap h-auto w-full justify-start gap-1">
+                        <TabsTrigger value="marketplace" className="gap-1.5 text-xs" data-testid="hub-tab-marketplace">
+                            <Blocks className="h-3.5 w-3.5" />
+                            <span>{t('m6.hub.tabMarketplace')}</span>
+                        </TabsTrigger>
+                        <TabsTrigger value="directory" className="gap-1.5 text-xs" data-testid="hub-tab-directory">
+                            <Server className="h-3.5 w-3.5" />
+                            <span>{t('m6.hub.tabDirectory')}</span>
+                        </TabsTrigger>
+                        <TabsTrigger value="oidc" className="gap-1.5 text-xs" data-testid="hub-tab-oidc">
+                            <Globe className="h-3.5 w-3.5" />
+                            <span>{t('m6.hub.tabOidc')}</span>
+                        </TabsTrigger>
+                        <TabsTrigger value="oauth" className="gap-1.5 text-xs" data-testid="hub-tab-oauth">
+                            <KeyRound className="h-3.5 w-3.5" />
+                            <span>{t('m6.hub.tabOAuth')}</span>
+                        </TabsTrigger>
+                        <TabsTrigger value="git" className="gap-1.5 text-xs" data-testid="hub-tab-git">
+                            <GitBranch className="h-3.5 w-3.5" />
+                            <span>{t('m6.hub.tabGit')}</span>
+                        </TabsTrigger>
+                        <TabsTrigger value="logs" className="gap-1.5 text-xs" data-testid="hub-tab-logs">
+                            <FileText className="h-3.5 w-3.5" />
+                            <span>{t('m6.hub.tabLogs')}</span>
+                        </TabsTrigger>
+                    </TabsList>
 
-                <div className="space-y-3">
-                    {integrations.length === 0 ? (
-                        <EmptyState
-                            variant="generic"
-                            title={t('m4.integrations.empty')}
-                            description={t('m4.integrations.subtitle')}
-                            actionLabel={!showForm ? t('m4.integrations.create') : undefined}
-                            onAction={!showForm ? () => setShowForm(true) : undefined}
-                        />
-                    ) : (
-                        integrations.map((item) => (
-                            <Card key={item.id} data-testid={`integration-card-${item.id}`}>
-                                <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-                                    <div className="min-w-0 space-y-1.5">
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            <Badge variant="outline" className="uppercase">
-                                                {item.provider}
-                                            </Badge>
-                                            <span className="font-semibold text-[var(--text-primary)]">
-                                                {item.name}
-                                            </span>
-                                            {item.repo_filter && (
-                                                <Badge variant="outline" className="font-mono text-xs">
-                                                    {item.repo_filter}
-                                                </Badge>
-                                            )}
-                                            <Badge variant={item.is_active ? 'success' : 'default'}>
-                                                {item.is_active ? t('common.enabled') : t('common.disabled')}
-                                            </Badge>
-                                        </div>
-                                        <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
-                                            <span className="font-medium">{t('m4.integrations.webhookUrl')}:</span>
-                                            <code className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
-                                                {item.webhook_url}
-                                            </code>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="ghost"
-                                                className="h-6 px-2"
-                                                onClick={() => void copyUrl(item)}
+                    <TabsContent value="marketplace">
+                        <CatalogAndAppsTab catalog={catalog} installations={installations} projects={projects} />
+                    </TabsContent>
+
+                    <TabsContent value="directory">
+                        <DirectoryTab configs={directoryConfigs} ldapEnvDefaults={resolvedEnvDefaults} />
+                    </TabsContent>
+
+                    <TabsContent value="oidc">
+                        <OidcSsoTab providers={oidcProviders} />
+                    </TabsContent>
+
+                    <TabsContent value="oauth">
+                        <OAuthAppsTab apps={oauthApps} />
+                    </TabsContent>
+
+                    <TabsContent value="git" className="space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                                    {t('m4.integrations.title')}
+                                </h2>
+                                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                                    {t('m4.integrations.subtitle')}
+                                </p>
+                            </div>
+                            <Button
+                                type="button"
+                                onClick={() => setShowForm((v) => !v)}
+                                data-testid="toggle-add-integration-btn"
+                            >
+                                <Plus className="mr-1.5 h-4 w-4" />
+                                {t('m4.integrations.create')}
+                            </Button>
+                        </div>
+
+                        {showForm && (
+                            <Card>
+                                <CardHeader>
+                                    <CardTitle className="text-base">{t('m4.integrations.create')}</CardTitle>
+                                </CardHeader>
+                                <CardContent>
+                                    <form onSubmit={submit} className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                                        <div>
+                                            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                                {t('m4.integrations.provider')}
+                                            </label>
+                                            <Select
+                                                value={form.data.provider}
+                                                onValueChange={(val) => form.setData('provider', val as DevProvider)}
                                             >
-                                                {copiedId === item.id ? (
-                                                    <Check className="h-3.5 w-3.5 text-[var(--success-fg)]" />
-                                                ) : (
-                                                    <Copy className="h-3.5 w-3.5" />
-                                                )}
+                                                <SelectTrigger>
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="github">GitHub</SelectItem>
+                                                    <SelectItem value="gitlab">GitLab</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                        <div>
+                                            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                                {t('m4.integrations.name')}
+                                            </label>
+                                            <Input
+                                                value={form.data.name}
+                                                onChange={(e) => form.setData('name', e.target.value)}
+                                                placeholder="Core Engineering GitHub"
+                                                required
+                                            />
+                                            {form.errors.name && (
+                                                <p className="mt-1 text-xs text-[var(--danger-fg)]">
+                                                    {form.errors.name}
+                                                </p>
+                                            )}
+                                        </div>
+                                        <div>
+                                            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                                {t('m4.integrations.webhookSecret')}
+                                            </label>
+                                            <Input
+                                                type="password"
+                                                value={form.data.webhook_secret}
+                                                onChange={(e) => form.setData('webhook_secret', e.target.value)}
+                                                placeholder="HMAC / Token secret"
+                                                required
+                                            />
+                                            {form.errors.webhook_secret && (
+                                                <p className="mt-1 text-xs text-[var(--danger-fg)]">
+                                                    {form.errors.webhook_secret}
+                                                </p>
+                                            )}
+                                        </div>
+                                        <div>
+                                            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                                {t('m4.integrations.repoFilter')}
+                                            </label>
+                                            <Input
+                                                value={form.data.repo_filter}
+                                                onChange={(e) => form.setData('repo_filter', e.target.value)}
+                                                placeholder="acme/*"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                                {t('m5Extra.apiTokenOptional')}
+                                            </label>
+                                            <Input
+                                                type="password"
+                                                value={form.data.api_token}
+                                                onChange={(e) => form.setData('api_token', e.target.value)}
+                                                placeholder="PAT"
+                                            />
+                                        </div>
+                                        <div className="flex items-end gap-6 pb-1">
+                                            <label className="flex items-center gap-2 text-sm text-[var(--text-primary)]">
+                                                <Switch
+                                                    checked={form.data.smart_transitions_enabled}
+                                                    onCheckedChange={(checked) =>
+                                                        form.setData('smart_transitions_enabled', checked)
+                                                    }
+                                                />
+                                                <span>{t('m4.integrations.smartTransitions')}</span>
+                                            </label>
+                                        </div>
+                                        <div className="md:col-span-2 flex justify-end gap-2">
+                                            <Button type="button" variant="ghost" onClick={() => setShowForm(false)}>
+                                                {t('common.cancel')}
+                                            </Button>
+                                            <Button type="submit" disabled={form.processing}>
+                                                {t('common.save')}
                                             </Button>
                                         </div>
-                                    </div>
-                                    <div className="flex flex-wrap items-center gap-4">
-                                        <label className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
-                                            <Switch
-                                                checked={item.smart_transitions_enabled}
-                                                onCheckedChange={() => toggleSmartTransitions(item)}
-                                            />
-                                            <span>{t('m4.integrations.smartTransitions')}</span>
-                                        </label>
-                                        <label className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
-                                            <Switch
-                                                checked={item.is_active}
-                                                onCheckedChange={() => toggleActive(item)}
-                                            />
-                                            <span>{t('common.enabled')}</span>
-                                        </label>
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="ghost"
-                                            aria-label={t('common.delete')}
-                                            className="text-[var(--danger-fg)]"
-                                            onClick={() => setDeleteTarget(item)}
-                                        >
-                                            <Trash2 className="h-4 w-4" />
-                                        </Button>
-                                    </div>
+                                    </form>
                                 </CardContent>
                             </Card>
-                        ))
-                    )}
-                </div>
+                        )}
+
+                        <div className="space-y-3">
+                            {integrations.length === 0 ? (
+                                <EmptyState
+                                    variant="generic"
+                                    title={t('m4.integrations.empty')}
+                                    description={t('m4.integrations.subtitle')}
+                                    actionLabel={!showForm ? t('m4.integrations.create') : undefined}
+                                    onAction={!showForm ? () => setShowForm(true) : undefined}
+                                />
+                            ) : (
+                                integrations.map((item) => (
+                                    <Card key={item.id} data-testid={`integration-card-${item.id}`}>
+                                        <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+                                            <div className="min-w-0 space-y-1.5">
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <Badge variant="outline" className="uppercase">
+                                                        {item.provider}
+                                                    </Badge>
+                                                    <span className="font-semibold text-[var(--text-primary)]">
+                                                        {item.name}
+                                                    </span>
+                                                    {item.repo_filter && (
+                                                        <Badge variant="outline" className="font-mono text-xs">
+                                                            {item.repo_filter}
+                                                        </Badge>
+                                                    )}
+                                                    <Badge variant={item.is_active ? 'success' : 'default'}>
+                                                        {item.is_active ? t('common.enabled') : t('common.disabled')}
+                                                    </Badge>
+                                                </div>
+                                                <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
+                                                    <span className="font-medium">
+                                                        {t('m4.integrations.webhookUrl')}:
+                                                    </span>
+                                                    <code className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
+                                                        {item.webhook_url}
+                                                    </code>
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="ghost"
+                                                        className="h-6 px-2"
+                                                        onClick={() => void copyUrl(item)}
+                                                    >
+                                                        {copiedId === item.id ? (
+                                                            <Check className="h-3.5 w-3.5 text-[var(--success-fg)]" />
+                                                        ) : (
+                                                            <Copy className="h-3.5 w-3.5" />
+                                                        )}
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                            <div className="flex flex-wrap items-center gap-4">
+                                                <label className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                                                    <Switch
+                                                        checked={item.smart_transitions_enabled}
+                                                        onCheckedChange={() => toggleSmartTransitions(item)}
+                                                    />
+                                                    <span>{t('m4.integrations.smartTransitions')}</span>
+                                                </label>
+                                                <label className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                                                    <Switch
+                                                        checked={item.is_active}
+                                                        onCheckedChange={() => toggleActive(item)}
+                                                    />
+                                                    <span>{t('common.enabled')}</span>
+                                                </label>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    aria-label={t('common.delete')}
+                                                    className="text-[var(--danger-fg)]"
+                                                    onClick={() => setDeleteTarget(item)}
+                                                >
+                                                    <Trash2 className="h-4 w-4" />
+                                                </Button>
+                                            </div>
+                                        </CardContent>
+                                    </Card>
+                                ))
+                            )}
+                        </div>
+                    </TabsContent>
+
+                    <TabsContent value="logs">
+                        <LogsTab syncLogs={syncLogs} deliveryLogs={deliveryLogs} />
+                    </TabsContent>
+                </Tabs>
             </div>
 
             <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>

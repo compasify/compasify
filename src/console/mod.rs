@@ -4,9 +4,9 @@ use laravel::schedule::{self, Schedule};
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
-use crate::jobs::SendFilterSubscription;
+use crate::jobs::{SendFilterSubscription, SyncDirectoryJob};
 use crate::listeners::automation_triggers::dispatch_single_automation_rule;
-use crate::models::{AutomationRule, FilterSubscription};
+use crate::models::{AutomationRule, DirectoryConfig, FilterSubscription};
 use crate::services::jql_executor::JqlExecutor;
 
 #[schedule::tasks]
@@ -19,6 +19,10 @@ fn schedule(schedule: &mut Schedule) {
     schedule
         .call(process_scheduled_automations)
         .name("process-scheduled-automations")
+        .every_minute();
+    schedule
+        .call(process_directory_syncs)
+        .name("process-directory-syncs")
         .every_minute();
 }
 
@@ -126,6 +130,45 @@ pub async fn dispatch_due_scheduled_automations() -> laravel::Result<usize> {
             .await?;
             dispatched += 1;
         }
+    }
+
+    Ok(dispatched)
+}
+
+pub async fn process_directory_syncs() -> laravel::Result<()> {
+    let _ = dispatch_due_directory_syncs().await?;
+    Ok(())
+}
+
+pub async fn dispatch_due_directory_syncs() -> laravel::Result<usize> {
+    let now_dt = laravel::now();
+    let now_ts: Timestamp = now_dt.clone().into();
+    let current_minute = now_ts.as_second().div_euclid(60);
+
+    let configs = DirectoryConfig::query()
+        .filter(DirectoryConfig::is_active.eq(true))
+        .order_by(DirectoryConfig::id.asc())
+        .get()
+        .await?;
+
+    let mut dispatched = 0_usize;
+    for cfg in configs {
+        if let Some(last) = cfg.last_synced_at
+            && last.as_second().div_euclid(60) >= current_minute
+        {
+            continue;
+        }
+        if !cron_matches_timestamp(&cfg.sync_cron, &now_dt) {
+            continue;
+        }
+
+        SyncDirectoryJob {
+            directory_config_id: cfg.id,
+            trigger_mode: "scheduled".to_owned(),
+        }
+        .dispatch()
+        .await?;
+        dispatched += 1;
     }
 
     Ok(dispatched)

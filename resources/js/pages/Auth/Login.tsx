@@ -1,4 +1,5 @@
 import { Head, Link, useForm, usePage } from '@inertiajs/react';
+import { Globe, ShieldCheck } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -8,8 +9,15 @@ import { Separator } from '@/components/ui/separator';
 import { useTranslation } from '@/i18n';
 import { AuthLayout } from '@/layouts/AuthLayout';
 import type { SharedPageProps } from '@/types/auth';
+import type { OidcPublicProviderDto } from '@/types/m6';
 
-export default function Login() {
+export default function Login({
+    oidcProviders = [],
+    ldapEnabled = false,
+}: {
+    oidcProviders?: OidcPublicProviderDto[];
+    ldapEnabled?: boolean;
+}) {
     const { t } = useTranslation();
     const { oauthProviders } = usePage<SharedPageProps>().props;
     const form = useForm({
@@ -33,15 +41,22 @@ export default function Login() {
 
             <form onSubmit={submit} className="space-y-4">
                 <div className="space-y-1.5">
-                    <Label htmlFor="email">{t('auth.emailLabel')}</Label>
+                    <Label htmlFor="email">{ldapEnabled ? t('auth.emailOrUsernameLabel') : t('auth.emailLabel')}</Label>
                     <Input
                         id="email"
-                        type="email"
+                        type="text"
                         autoComplete="username"
                         value={form.data.email}
                         onChange={(e) => form.setData('email', e.target.value)}
+                        placeholder={ldapEnabled ? t('auth.emailOrUsernamePlaceholder') : undefined}
                         required
                     />
+                    {ldapEnabled && (
+                        <p className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                            <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-fg)] shrink-0" />
+                            <span>{t('auth.ldapEnabledHint')}</span>
+                        </p>
+                    )}
                     {form.errors.email && <p className="text-xs text-[var(--danger-fg)]">{form.errors.email}</p>}
                 </div>
 
@@ -78,6 +93,34 @@ export default function Login() {
                     {t('auth.loginButton')}
                 </Button>
             </form>
+
+            {oidcProviders.length > 0 && (
+                <div className="mt-5 space-y-2" data-testid="oidc-sso-section">
+                    <div className="flex items-center gap-3">
+                        <Separator className="flex-1" />
+                        <span className="text-xs uppercase text-[var(--text-muted)]">{t('auth.ssoSectionTitle')}</span>
+                        <Separator className="flex-1" />
+                    </div>
+                    <div className="space-y-2">
+                        {oidcProviders.map((provider) => (
+                            <Button key={provider.slug} asChild variant="outline" className="w-full justify-between">
+                                <a
+                                    href={`/auth/oidc/${provider.slug}/redirect`}
+                                    data-testid={`oidc-sso-${provider.slug}`}
+                                >
+                                    <span className="flex items-center gap-2">
+                                        <Globe className="h-4 w-4 text-[var(--accent-fg)]" />
+                                        <span>{t('auth.continueWithOidc', { name: provider.name })}</span>
+                                    </span>
+                                    <Badge variant="outline" className="text-[10px] uppercase">
+                                        {provider.provider_preset}
+                                    </Badge>
+                                </a>
+                            </Button>
+                        ))}
+                    </div>
+                </div>
+            )}
 
             <div className="my-5 flex items-center gap-3">
                 <Separator className="flex-1" />

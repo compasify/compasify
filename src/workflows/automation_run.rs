@@ -26,6 +26,7 @@ use crate::models::{
 use crate::services::dev_mailbox;
 use crate::services::jql_executor::JqlExecutor;
 use crate::services::permissions::PermissionService;
+use crate::services::plugin_registry::PluginService;
 use crate::services::tiptap;
 use crate::services::url_safety::validate_outbound_url_for_delivery;
 use crate::services::workflow_engine::{TransitionInput, WorkflowEngine};
@@ -417,6 +418,7 @@ impl AutomationRunWorkflow {
                 ))
                 .await?
             }
+            "plugin_action" => Box::pin(execute_plugin_action(&rule, target_issue.as_ref(), &planned.action)).await?,
             other => format!("Ignored unknown action '{other}'"),
         };
 
@@ -1279,6 +1281,47 @@ async fn execute_send_webhook(
     let resp = client::post(url).redact_url().json(body).ensure_successful().await?;
 
     Ok(format!("Sent {channel_type} webhook (HTTP {})", resp.status().as_u16()))
+}
+
+async fn execute_plugin_action(
+    rule: &AutomationRule,
+    issue: Option<&Issue>,
+    action: &Value,
+) -> laravel::Result<String> {
+    let plugin_id = action
+        .get("plugin_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| workflow::fatal(laravel::Error::msg("Missing plugin_id on plugin_action step")))?;
+    let action_id = action
+        .get("action_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| workflow::fatal(laravel::Error::msg("Missing action_id on plugin_action step")))?;
+
+    let mut params = action.get("params").cloned().unwrap_or_else(|| json!({}));
+    if let (Some(iss), Some(obj)) = (issue, params.as_object_mut()) {
+        for val in obj.values_mut() {
+            if let Some(s) = val.as_str() {
+                *val = Value::String(render_template(s, iss));
+            }
+        }
+        obj.entry("issue_key").or_insert_with(|| json!(iss.key));
+        obj.entry("issue_id").or_insert_with(|| json!(iss.id));
+    }
+
+    let project_id = issue.map(|i| i.project_id).or(rule.project_id);
+    let result =
+        PluginService::execute_automation_action(rule.organization_id, project_id, plugin_id, action_id, params)
+            .await?;
+
+    if result.status == "failed" {
+        return Err(laravel::Error::msg(result.detail));
+    }
+
+    Ok(result.detail)
 }
 
 fn render_template(template: &str, issue: &Issue) -> String {

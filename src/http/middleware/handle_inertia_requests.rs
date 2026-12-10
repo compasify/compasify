@@ -14,6 +14,7 @@ use crate::models::{
 };
 use crate::services::oauth::{self, OAuthMode};
 use crate::services::permissions::PermissionService;
+use crate::services::plugin_registry::PluginService;
 
 pub struct HandleInertiaRequests;
 
@@ -106,7 +107,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             "stubMode": stub_mode,
         });
 
-        let (auth_prop, nav_projects, can_access_admin, onboarding) = if let Some(ref u) = user {
+        let (auth_prop, nav_projects, can_access_admin, onboarding, plugin_sidebar_tabs) = if let Some(ref u) = user {
             let active_org = find_user_active_organization(u).await?;
             let memberships = OrganizationMember::query()
                 .filter(OrganizationMember::user_id.eq(u.id))
@@ -147,6 +148,8 @@ impl inertia::Middleware for HandleInertiaRequests {
                 Vec::new()
             };
 
+            let plugin_sidebar_tabs = resolve_project_tabs_for_request(request, u, active_org.as_ref()).await?;
+
             let onboarding = if let Some(ref ao) = active_org {
                 Some(build_onboarding_prop(u, ao, &projects).await?)
             } else {
@@ -181,6 +184,7 @@ impl inertia::Middleware for HandleInertiaRequests {
                 nav_projects,
                 can_access_admin,
                 onboarding,
+                plugin_sidebar_tabs,
             )
         } else {
             (
@@ -193,6 +197,7 @@ impl inertia::Middleware for HandleInertiaRequests {
                 Vec::new(),
                 false,
                 None,
+                Vec::new(),
             )
         };
 
@@ -208,6 +213,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             "oauthProviders" => oauth_providers,
             "auth" => auth_prop,
             "navProjects" => nav_projects,
+            "pluginSidebarTabs" => plugin_sidebar_tabs,
         })
     }
 
@@ -218,6 +224,31 @@ impl inertia::Middleware for HandleInertiaRequests {
     fn configure(&self, config: inertia::Config) -> inertia::Config {
         config.encrypt_history(true)
     }
+}
+
+async fn resolve_project_tabs_for_request(
+    request: &Request,
+    user: &User,
+    active_org: Option<&Organization>,
+) -> laravel::Result<Vec<integration_sdk::UiSlotPayload>> {
+    let Some(org) = active_org else {
+        return Ok(Vec::new());
+    };
+    let path = request.path();
+    let Some(rest) = path.strip_prefix("/projects/") else {
+        return Ok(Vec::new());
+    };
+    let Some(id_segment) = rest.split('/').next() else {
+        return Ok(Vec::new());
+    };
+    let Ok(project_id) = id_segment.parse::<u64>() else {
+        return Ok(Vec::new());
+    };
+    let Some(project) = Project::first_where(Project::id.eq(project_id) & Project::organization_id.eq(org.id)).await?
+    else {
+        return Ok(Vec::new());
+    };
+    PluginService::resolve_project_sidebar_tabs(user, &project).await
 }
 
 async fn build_onboarding_prop(

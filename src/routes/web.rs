@@ -3,15 +3,17 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    api_tokens, audit_logs, auth, automation_rules, backlog, board_settings, boards, bulk_issues, comment_reactions,
-    components, custom_fields, dashboard_gadgets, dashboards, dev_integrations, editor_uploads, field_screens,
+    admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_user_suspensions, api_tokens,
+    audit_logs, auth, automation_rules, backlog, board_settings, boards, bulk_issues, comment_reactions, components,
+    custom_fields, dashboard_gadgets, dashboards, dev_integrations, editor_uploads, field_screens,
     filter_subscriptions, groups, importer, invitation_accepts, invitations, issue_attachments, issue_comments,
     issue_descriptions, issue_links, issue_moves, issue_navigator, issue_previews, issue_security_schemes,
     issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, jql_autocomplete, mentions,
-    notification_schemes, notifications, onboarding_checklists, organization_logos, organization_switches,
-    organizations, permission_schemes, profile, profile_locales, project_archives, project_roles, project_settings,
-    project_templates, projects, quick_search, releases, reports, saved_filters, setup, sprint_completions,
-    sprint_starts, sprints, teams, webhooks, welcome, workflow_schemes, workflows, your_work,
+    notification_schemes, notifications, oauth_server, onboarding_checklists, organization_logos,
+    organization_switches, organizations, permission_schemes, profile, profile_locales, project_apps, project_archives,
+    project_roles, project_settings, project_templates, projects, quick_search, releases, reports, saved_filters,
+    setup, sprint_completions, sprint_starts, sprints, teams, webhooks, welcome, workflow_schemes, workflows,
+    your_work,
 };
 
 pub fn routes(route: &mut Router) {
@@ -34,6 +36,9 @@ pub fn routes(route: &mut Router) {
         route.post("/forgot-password", auth::passwords::send_reset_link);
         route.get("/reset-password/{token}", auth::passwords::show_reset);
         route.post("/reset-password", auth::passwords::reset);
+
+        route.get("/auth/oidc/{slug}/redirect", auth::oidc::redirect);
+        route.get("/auth/oidc/{slug}/callback", auth::oidc::callback);
 
         route.get("/auth/{provider}/redirect", auth::social::redirect);
         route.get("/auth/{provider}/stub", auth::social::stub_page);
@@ -346,6 +351,52 @@ pub fn routes(route: &mut Router) {
         route.post("/admin/integrations", dev_integrations::store);
         route.patch("/admin/integrations/{dev_integration}", dev_integrations::update);
         route.delete("/admin/integrations/{dev_integration}", dev_integrations::destroy);
+
+        // M6: Apps & Integrations Hub, Read-Only Directory, OIDC SSO, OAuth 2.0 3LO & User Suspension
+        route.post("/admin/apps/install", admin_apps::store);
+        route.patch("/admin/apps/{plugin_installation}", admin_apps::update);
+        route.delete("/admin/apps/{plugin_installation}", admin_apps::destroy);
+        route.post(
+            "/admin/apps/{plugin_installation}/health-check",
+            admin_apps::health_check,
+        );
+
+        route.post("/admin/directories", admin_directories::store);
+        route.patch("/admin/directories/{directory_config}", admin_directories::update);
+        route.delete("/admin/directories/{directory_config}", admin_directories::destroy);
+        route.post(
+            "/admin/directories/{directory_config}/test-connection",
+            admin_directories::test_connection,
+        );
+        route.post(
+            "/admin/directories/{directory_config}/test-auth",
+            admin_directories::test_auth,
+        );
+        route.post(
+            "/admin/directories/{directory_config}/dry-run",
+            admin_directories::dry_run,
+        );
+        route.post("/admin/directories/{directory_config}/sync", admin_directories::sync);
+
+        route.post("/admin/oidc-providers", admin_oidc_providers::store);
+        route.patch("/admin/oidc-providers/{oidc_provider}", admin_oidc_providers::update);
+        route.delete("/admin/oidc-providers/{oidc_provider}", admin_oidc_providers::destroy);
+        route.post(
+            "/admin/oidc-providers/{oidc_provider}/test-discovery",
+            admin_oidc_providers::test_discovery,
+        );
+
+        route.post("/admin/oauth-apps", admin_oauth_apps::store);
+        route.patch("/admin/oauth-apps/{oauth_app}", admin_oauth_apps::update);
+        route.delete("/admin/oauth-apps/{oauth_app}", admin_oauth_apps::destroy);
+
+        route.post("/admin/users/{user}/suspend", admin_user_suspensions::store);
+        route.delete("/admin/users/{user}/suspend", admin_user_suspensions::destroy);
+
+        route.get("/oauth/authorize", oauth_server::authorize);
+        route.post("/oauth/authorize", oauth_server::approve);
+
+        route.get("/projects/{project}/apps/{plugin_id}", project_apps::show);
 
         route.get("/admin/importer", importer::index);
         route.post("/admin/importer", importer::store);

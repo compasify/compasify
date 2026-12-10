@@ -1,10 +1,11 @@
-import { Link, router } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 import { useEcho } from '@laravel/echo-react';
 import { ArrowRightLeft, Check, Clock, Copy, GitBranch, Layers, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { TransitionScreenModal, type TransitionSubmitPayload } from '@/components/boards/TransitionScreenModal';
 import { TipTapEditor, TipTapRenderer } from '@/components/editor/TipTapEditor';
 import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
+import { PluginIssueActionItems, PluginIssueDetailPanels } from '@/components/integrations/PluginUiSlotRenderer';
 import { CustomFieldInput } from '@/components/issues/CustomFieldRenderer';
 import {
     AlertDialog,
@@ -25,7 +26,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
-import type { UserSummary } from '@/types/auth';
+import type { SharedPageProps, UserSummary } from '@/types/auth';
 import type { AvailableTransitionDto } from '@/types/board';
 import type {
     ActivityDto,
@@ -40,6 +41,7 @@ import type {
     WorklogDto,
 } from '@/types/issue';
 import type { IssueDevLinkDto } from '@/types/m4';
+import type { UiSlotPayload } from '@/types/m6';
 import { ActivityStream } from './ActivityStream';
 import { AttachmentLightbox } from './AttachmentLightbox';
 import { ConcurrencyBanner } from './ConcurrencyBanner';
@@ -74,6 +76,7 @@ export function IssueDetailView({
     watchers,
     voters,
     devLinks = [],
+    pluginSlots,
     isWatching,
     hasVoted,
     permissions,
@@ -91,6 +94,7 @@ export function IssueDetailView({
     watchers: UserSummary[];
     voters: UserSummary[];
     devLinks?: IssueDevLinkDto[];
+    pluginSlots?: UiSlotPayload[];
     isWatching: boolean;
     hasVoted: boolean;
     permissions: IssuePermissions;
@@ -98,6 +102,8 @@ export function IssueDetailView({
     availableTransitions?: AvailableTransitionDto[];
 }) {
     const { t } = useTranslation();
+    const pageProps = usePage<SharedPageProps>().props;
+    const resolvedPluginSlots = pluginSlots ?? (pageProps.pluginSlots as UiSlotPayload[] | undefined) ?? [];
 
     const [copied, setCopied] = useState(false);
     const [editingSummary, setEditingSummary] = useState(false);
@@ -421,6 +427,7 @@ export function IssueDetailView({
                         canManageWatchers={permissions.canManageWatchers}
                         orgUsers={metadata.users}
                     />
+                    <PluginIssueActionItems slots={resolvedPluginSlots} />
                     {permissions.canEdit && otherProjects.length > 0 && (
                         <Button
                             type="button"
@@ -1101,6 +1108,9 @@ export function IssueDetailView({
                             <div className="border-t border-[var(--border-subtle)] pt-3">
                                 <DevPanel links={devLinks} />
                             </div>
+
+                            {/* Plugin Issue Detail Panels */}
+                            <PluginIssueDetailPanels slots={resolvedPluginSlots} />
 
                             {/* Time Tracking */}
                             <div className="border-t border-[var(--border-subtle)] pt-3 space-y-2">

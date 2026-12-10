@@ -1,14 +1,21 @@
+use integration_sdk::oauth3lo::OAUTH_SCOPES;
 use laravel::http::Created;
 use laravel::inertia::{self, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::{Sometimes, ValidRequest};
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
+use crate::actions::directory::sync::normalize_tls_mode;
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
-use crate::models::{DevIntegration, DevIntegrationPolicy, DevProvider, OrganizationPolicy, User};
+use crate::config::services::ldap_env_defaults;
+use crate::models::{
+    DevIntegration, DevIntegrationPolicy, DevProvider, DirectoryConfig, Group, IntegrationDeliveryLog, OauthApp,
+    OidcProvider, OrganizationMember, OrganizationPolicy, PluginInstallation, PluginSyncLog, Project, User,
+};
 use crate::services::audit_logger::AuditLogger;
+use crate::services::plugin_registry::{PluginService, global_registry};
 
 #[derive(Serialize)]
 pub struct DevIntegrationDto {
@@ -73,6 +80,82 @@ fn to_dto(i: DevIntegration) -> DevIntegrationDto {
     }
 }
 
+pub fn directory_config_to_dto(cfg: &DirectoryConfig) -> Value {
+    json!({
+        "id": cfg.id,
+        "organization_id": cfg.organization_id,
+        "name": cfg.name,
+        "provider_type": cfg.provider_type,
+        "ldap_url": cfg.ldap_url,
+        "tls_mode": normalize_tls_mode(&cfg.tls_mode),
+        "custom_ca_pem": cfg.custom_ca_pem,
+        "has_custom_ca_pem": cfg.custom_ca_pem.as_deref().is_some_and(|s| !s.trim().is_empty()),
+        "allow_insecure_tls": cfg.allow_insecure_tls,
+        "ssrf_allowlist": cfg.ssrf_allowlist.0,
+        "bind_dn": cfg.bind_dn,
+        "has_bind_password": cfg.bind_password_ciphertext.as_deref().is_some_and(|s| !s.is_empty()),
+        "base_dn": cfg.base_dn,
+        "user_search_base": cfg.user_search_base,
+        "user_filter": cfg.user_filter,
+        "group_search_base": cfg.group_search_base,
+        "group_filter": cfg.group_filter,
+        "directory_flavor": cfg.directory_flavor,
+        "page_size": cfg.page_size,
+        "attribute_map": cfg.attribute_map,
+        "group_mapping": cfg.group_mapping,
+        "sync_cron": cfg.sync_cron,
+        "auto_provision": cfg.auto_provision,
+        "auto_suspend": cfg.auto_suspend,
+        "is_active": cfg.is_active,
+        "last_synced_at": cfg.last_synced_at,
+        "last_sync_status": cfg.last_sync_status,
+        "created_at": cfg.created_at,
+        "updated_at": cfg.updated_at,
+    })
+}
+
+pub fn oidc_provider_to_dto(provider: &OidcProvider) -> Value {
+    json!({
+        "id": provider.id,
+        "organization_id": provider.organization_id,
+        "name": provider.name,
+        "slug": provider.slug,
+        "provider_preset": provider.provider_preset,
+        "issuer_url": provider.issuer_url,
+        "discovery_url": provider.discovery_url,
+        "client_id": provider.client_id,
+        "has_client_secret": provider.client_secret_ciphertext.as_deref().is_some_and(|s| !s.is_empty()),
+        "custom_ca_pem": provider.custom_ca_pem,
+        "has_custom_ca_pem": provider.custom_ca_pem.as_deref().is_some_and(|s| !s.trim().is_empty()),
+        "allow_insecure_tls": provider.allow_insecure_tls,
+        "ssrf_allowlist": provider.ssrf_allowlist.0,
+        "scopes": provider.scopes.0,
+        "group_claim": provider.group_claim,
+        "group_mapping": provider.group_mapping,
+        "auto_provision": provider.auto_provision,
+        "is_active": provider.is_active,
+        "created_at": provider.created_at,
+        "updated_at": provider.updated_at,
+    })
+}
+
+pub fn oauth_app_to_dto(app: &OauthApp) -> Value {
+    json!({
+        "id": app.id,
+        "organization_id": app.organization_id,
+        "created_by": app.created_by,
+        "name": app.name,
+        "description": app.description,
+        "client_id": app.client_id,
+        "redirect_uris": app.redirect_uris.0,
+        "allowed_scopes": app.allowed_scopes.0,
+        "is_confidential": app.is_confidential,
+        "is_active": app.is_active,
+        "created_at": app.created_at,
+        "updated_at": app.updated_at,
+    })
+}
+
 pub async fn index(Authenticated(mut user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let org = ensure_user_has_organization(&mut user).await?;
     user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
@@ -88,11 +171,111 @@ pub async fn index(Authenticated(mut user): Authenticated<User>, request: Reques
         return Ok(Json(dtos).into_response());
     }
 
+    let (
+        installations_raw,
+        dir_configs_raw,
+        oidc_providers_raw,
+        oauth_apps_raw,
+        sync_logs,
+        delivery_logs,
+        projects,
+        groups,
+        members_raw,
+    ) = tokio::try_join!(
+        PluginInstallation::query()
+            .filter(PluginInstallation::organization_id.eq(org.id))
+            .order_by(PluginInstallation::id.desc())
+            .get(),
+        DirectoryConfig::query()
+            .filter(DirectoryConfig::organization_id.eq(org.id))
+            .order_by(DirectoryConfig::id.desc())
+            .get(),
+        OidcProvider::query()
+            .filter(OidcProvider::organization_id.eq(org.id))
+            .order_by(OidcProvider::id.desc())
+            .get(),
+        OauthApp::query()
+            .filter(OauthApp::organization_id.eq(org.id))
+            .order_by(OauthApp::id.desc())
+            .get(),
+        PluginSyncLog::query()
+            .filter(PluginSyncLog::organization_id.eq(org.id))
+            .order_by(PluginSyncLog::id.desc())
+            .limit(50)
+            .get(),
+        IntegrationDeliveryLog::query()
+            .filter(IntegrationDeliveryLog::organization_id.eq(org.id))
+            .order_by(IntegrationDeliveryLog::id.desc())
+            .limit(50)
+            .get(),
+        Project::query()
+            .filter(Project::organization_id.eq(org.id) & Project::archived_at.is_null())
+            .order_by(Project::name.asc())
+            .get(),
+        Group::query()
+            .filter(Group::organization_id.eq(org.id))
+            .order_by(Group::name.asc())
+            .get(),
+        OrganizationMember::query()
+            .filter(OrganizationMember::organization_id.eq(org.id))
+            .with(OrganizationMember::user)
+            .get(),
+    )?;
+
+    let registry = global_registry();
+    let catalog = registry.list_descriptors(None);
+    let installations: Vec<Value> = installations_raw
+        .iter()
+        .map(|inst| {
+            let desc = catalog.iter().find(|d| d.id == inst.plugin_id);
+            PluginService::installation_to_dto(inst, desc)
+        })
+        .collect();
+    let directory_configs: Vec<Value> = dir_configs_raw.iter().map(directory_config_to_dto).collect();
+    let oidc_providers: Vec<Value> = oidc_providers_raw.iter().map(oidc_provider_to_dto).collect();
+    let oauth_apps: Vec<Value> = oauth_apps_raw.iter().map(oauth_app_to_dto).collect();
+    let ldap_env_defaults = ldap_env_defaults().to_sanitized_json();
+
+    let project_dtos: Vec<Value> = projects
+        .into_iter()
+        .map(|p| json!({ "id": p.id, "key": p.key, "name": p.name }))
+        .collect();
+    let group_dtos: Vec<Value> = groups
+        .into_iter()
+        .map(|g| json!({ "id": g.id, "name": g.name, "slug": g.slug, "is_system": g.is_system }))
+        .collect();
+    let member_dtos: Vec<Value> = members_raw
+        .into_iter()
+        .map(|m| {
+            json!({
+                "id": m.user.id,
+                "name": m.user.name,
+                "email": m.user.email,
+                "role": m.role,
+                "auth_source": m.user.auth_source,
+                "is_super_admin": m.user.is_super_admin,
+                "suspended_at": m.user.suspended_at,
+            })
+        })
+        .collect();
+
     Ok(inertia::render(
         "Admin/Integrations",
         props! {
             "organization" => org,
             "integrations" => dtos,
+            "catalog" => catalog,
+            "installations" => installations,
+            "directoryConfigs" => directory_configs,
+            "oidcProviders" => oidc_providers,
+            "oauthApps" => oauth_apps,
+            "syncLogs" => sync_logs,
+            "deliveryLogs" => delivery_logs,
+            "ldapEnvDefaults" => ldap_env_defaults,
+            "oauthScopes" => OAUTH_SCOPES,
+            "projects" => project_dtos,
+            "groups" => group_dtos,
+            "members" => member_dtos,
         },
     )
     .into_response())

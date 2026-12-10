@@ -15,12 +15,15 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { ProjectAvatar } from '@/components/icons/JiraIcons';
+import { PluginIcon } from '@/components/integrations/PluginUiSlotRenderer';
 import { useTranslation } from '@/i18n';
+import type { SharedPageProps } from '@/types/auth';
 import type { Project } from '@/types/org';
 
 export function ProjectSidebar({ project }: { project: Project }) {
     const { t } = useTranslation();
-    const { url } = usePage();
+    const { url, props } = usePage<SharedPageProps>();
+    const pluginSidebarTabs = props.pluginSidebarTabs ?? [];
     const [collapsed, setCollapsed] = useState(false);
 
     const backlogUrl = `/projects/${project.id}/backlog`;
@@ -151,6 +154,40 @@ export function ProjectSidebar({ project }: { project: Project }) {
                         );
                     })}
                 </div>
+
+                {pluginSidebarTabs.length > 0 && (
+                    <div
+                        className="border-t border-[var(--border-default)] pt-3 space-y-0.5"
+                        data-testid="project-sidebar-plugin-tabs"
+                    >
+                        {!collapsed && (
+                            <p className="hidden px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] md:block">
+                                {t('m6.slots.projectAppsSection')}
+                            </p>
+                        )}
+                        {pluginSidebarTabs.map((tab) => {
+                            const href = `/projects/${project.id}/apps/${tab.plugin_id}`;
+                            const active = url.startsWith(href);
+                            return (
+                                <Link
+                                    key={`${tab.plugin_id}:${tab.slot_id}`}
+                                    href={href}
+                                    title={tab.title}
+                                    aria-label={tab.title}
+                                    data-testid={`sidebar-plugin-tab-${tab.plugin_id}`}
+                                    className={`flex items-center justify-center gap-2.5 rounded-md px-2 py-2 text-sm font-medium transition-colors md:justify-start md:px-2.5 ${
+                                        active
+                                            ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                                    }`}
+                                >
+                                    <PluginIcon icon={tab.icon} className="h-4 w-4 shrink-0" />
+                                    {!collapsed && <span className="hidden truncate md:inline">{tab.title}</span>}
+                                </Link>
+                            );
+                        })}
+                    </div>
+                )}
             </div>
 
             <button

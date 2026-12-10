@@ -1,3 +1,5 @@
+import type { UiSlotPayload } from './m6';
+
 export type Locale = 'en' | 'vi';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type DensityMode = 'comfortable' | 'compact';
@@ -19,6 +21,8 @@ export interface UserSummary {
     active_organization_id: number | null;
     has_password: boolean;
     provider: string | null;
+    auth_source?: string;
+    is_super_admin?: boolean;
 }
 
 export interface OrgSummary {
@@ -85,6 +89,7 @@ export interface SharedPageProps {
     oauthProviders: OAuthProviders;
     auth: SharedAuth;
     navProjects: NavProject[];
+    pluginSidebarTabs?: UiSlotPayload[];
     errors: Record<string, string>;
     [key: string]: unknown;
 }

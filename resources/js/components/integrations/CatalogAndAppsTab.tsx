@@ -1,0 +1,686 @@
+import { router } from '@inertiajs/react';
+import { Activity, CheckCircle2, Layers, Plus, Search, Settings2, ShieldAlert, Trash2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { toast } from 'sonner';
+import { EmptyState } from '@/components/empty/EmptyState';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
+import { useTranslation } from '@/i18n';
+import { buildJsonHeaders } from '@/lib/http';
+import type { PluginCategory, PluginDescriptor, PluginHealthStatusDto, PluginInstallationDto } from '@/types/m6';
+import type { Project } from '@/types/org';
+import { PluginIcon } from './PluginUiSlotRenderer';
+
+const CATEGORIES: PluginCategory[] = ['identity', 'wiki', 'scm_cicd', 'chat_ops', 'email', 'monitoring'];
+
+function healthBadgeVariant(status: string): 'success' | 'warning' | 'danger' | 'default' {
+    switch (status.toLowerCase()) {
+        case 'healthy':
+            return 'success';
+        case 'degraded':
+            return 'warning';
+        case 'unhealthy':
+            return 'danger';
+        default:
+            return 'default';
+    }
+}
+
+export function CatalogAndAppsTab({
+    catalog,
+    installations,
+    projects,
+}: {
+    catalog: PluginDescriptor[];
+    installations: PluginInstallationDto[];
+    projects: Project[];
+}) {
+    const { t } = useTranslation();
+    const [search, setSearch] = useState('');
+    const [categoryFilter, setCategoryFilter] = useState<string>('all');
+    const [checkingId, setCheckingId] = useState<number | null>(null);
+    const [uninstallTarget, setUninstallTarget] = useState<PluginInstallationDto | null>(null);
+
+    // Install / Configure dialog state
+    const [modalOpen, setModalOpen] = useState(false);
+    const [editingInst, setEditingInst] = useState<PluginInstallationDto | null>(null);
+    const [activeDescriptor, setActiveDescriptor] = useState<PluginDescriptor | null>(null);
+    const [displayName, setDisplayName] = useState('');
+    const [scopeProjectId, setScopeProjectId] = useState<string>('__org__');
+    const [configText, setConfigText] = useState('{}');
+    const [secretValues, setSecretValues] = useState<Record<string, string>>({});
+    const [allowlistText, setAllowlistText] = useState('');
+    const [customCaPem, setCustomCaPem] = useState('');
+    const [allowInsecureTls, setAllowInsecureTls] = useState(false);
+    const [enabled, setEnabled] = useState(true);
+    const [submitting, setSubmitting] = useState(false);
+    const [formError, setFormError] = useState<string | null>(null);
+
+    const descriptorById = useMemo(() => {
+        const map = new Map<string, PluginDescriptor>();
+        for (const d of catalog) map.set(d.id, d);
+        return map;
+    }, [catalog]);
+
+    const filteredCatalog = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        return catalog.filter((item) => {
+            if (categoryFilter !== 'all' && item.category !== categoryFilter) return false;
+            if (!q) return true;
+            return (
+                item.name.toLowerCase().includes(q) ||
+                item.id.toLowerCase().includes(q) ||
+                item.description.toLowerCase().includes(q)
+            );
+        });
+    }, [catalog, search, categoryFilter]);
+
+    const filteredInstallations = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        return installations.filter((inst) => {
+            if (categoryFilter !== 'all' && inst.category !== categoryFilter) return false;
+            if (!q) return true;
+            return inst.display_name.toLowerCase().includes(q) || inst.plugin_id.toLowerCase().includes(q);
+        });
+    }, [installations, search, categoryFilter]);
+
+    const openInstallModal = (desc: PluginDescriptor) => {
+        setEditingInst(null);
+        setActiveDescriptor(desc);
+        setDisplayName(desc.name);
+        setScopeProjectId('__org__');
+        setConfigText('{}');
+        setSecretValues({});
+        setAllowlistText('');
+        setCustomCaPem('');
+        setAllowInsecureTls(false);
+        setEnabled(true);
+        setFormError(null);
+        setModalOpen(true);
+    };
+
+    const openConfigureModal = (inst: PluginInstallationDto) => {
+        const desc = descriptorById.get(inst.plugin_id) ?? null;
+        setEditingInst(inst);
+        setActiveDescriptor(desc);
+        setDisplayName(inst.display_name);
+        setScopeProjectId(inst.project_id ? String(inst.project_id) : '__org__');
+        setConfigText(JSON.stringify(inst.config_json ?? {}, null, 2));
+        setSecretValues({});
+        setAllowlistText((inst.ssrf_allowlist ?? []).join('\n'));
+        setCustomCaPem(inst.custom_ca_pem ?? '');
+        setAllowInsecureTls(Boolean(inst.allow_insecure_tls));
+        setEnabled(Boolean(inst.enabled));
+        setFormError(null);
+        setModalOpen(true);
+    };
+
+    const submitModal = (e: React.FormEvent) => {
+        e.preventDefault();
+        setFormError(null);
+        let parsedConfig: Record<string, unknown> = {};
+        try {
+            const raw = configText.trim() || '{}';
+            const parsed = JSON.parse(raw) as unknown;
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                setFormError(t('m6.marketplace.errConfigNotObject'));
+                return;
+            }
+            parsedConfig = parsed as Record<string, unknown>;
+        } catch {
+            setFormError(t('m6.marketplace.errConfigInvalidJson'));
+            return;
+        }
+
+        const ssrfAllowlist = allowlistText
+            .split(/\r?\n|,/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+
+        const secretsPayload: Record<string, string> = {};
+        for (const [k, v] of Object.entries(secretValues)) {
+            if (v.trim() !== '') {
+                secretsPayload[k] = v;
+            }
+        }
+
+        setSubmitting(true);
+        if (editingInst) {
+            router.patch(
+                `/admin/apps/${editingInst.id}`,
+                {
+                    display_name: displayName.trim() || editingInst.display_name,
+                    enabled,
+                    config_json: parsedConfig,
+                    secrets: Object.keys(secretsPayload).length > 0 ? secretsPayload : undefined,
+                    ssrf_allowlist: ssrfAllowlist,
+                    custom_ca_pem: customCaPem.trim() || null,
+                    allow_insecure_tls: allowInsecureTls,
+                } as never,
+                {
+                    preserveScroll: true,
+                    onFinish: () => setSubmitting(false),
+                    onSuccess: () => setModalOpen(false),
+                },
+            );
+        } else if (activeDescriptor) {
+            router.post(
+                '/admin/apps/install',
+                {
+                    plugin_id: activeDescriptor.id,
+                    display_name: displayName.trim() || activeDescriptor.name,
+                    project_id: scopeProjectId !== '__org__' ? Number(scopeProjectId) : null,
+                    enabled,
+                    config_json: parsedConfig,
+                    secrets: secretsPayload,
+                    ssrf_allowlist: ssrfAllowlist,
+                    custom_ca_pem: customCaPem.trim() || null,
+                    allow_insecure_tls: allowInsecureTls,
+                } as never,
+                {
+                    preserveScroll: true,
+                    onFinish: () => setSubmitting(false),
+                    onSuccess: () => setModalOpen(false),
+                },
+            );
+        } else {
+            setSubmitting(false);
+        }
+    };
+
+    const toggleEnabled = (inst: PluginInstallationDto) => {
+        router.patch(`/admin/apps/${inst.id}`, { enabled: !inst.enabled }, { preserveScroll: true });
+    };
+
+    const runHealthCheck = async (inst: PluginInstallationDto) => {
+        setCheckingId(inst.id);
+        try {
+            const res = await fetch(`/admin/apps/${inst.id}/health-check`, {
+                method: 'POST',
+                headers: buildJsonHeaders(),
+            });
+            if (res.ok) {
+                const status = (await res.json().catch(() => null)) as PluginHealthStatusDto | null;
+                if (status) {
+                    const resolvedState = status.state ?? status.health_status ?? 'unknown';
+                    const resolvedMessage = status.message ?? status.health_message;
+                    toast.success(
+                        `${inst.display_name}: ${resolvedState}${resolvedMessage ? ` — ${resolvedMessage}` : ''}`,
+                    );
+                }
+                router.reload({ only: ['installations'] });
+            } else {
+                const body = (await res.json().catch(() => ({}))) as { message?: string };
+                toast.error(body.message || t('errors.serverErrorTitle'));
+            }
+        } finally {
+            setCheckingId(null);
+        }
+    };
+
+    const confirmUninstall = () => {
+        if (!uninstallTarget) return;
+        router.delete(`/admin/apps/${uninstallTarget.id}`, {
+            preserveScroll: true,
+            onFinish: () => setUninstallTarget(null),
+        });
+    };
+
+    const categoryLabel = (cat: string): string => {
+        switch (cat) {
+            case 'identity':
+                return t('m6.marketplace.categories.identity');
+            case 'wiki':
+                return t('m6.marketplace.categories.wiki');
+            case 'scm_cicd':
+                return t('m6.marketplace.categories.scm_cicd');
+            case 'chat_ops':
+                return t('m6.marketplace.categories.chat_ops');
+            case 'email':
+                return t('m6.marketplace.categories.email');
+            case 'monitoring':
+                return t('m6.marketplace.categories.monitoring');
+            default:
+                return cat;
+        }
+    };
+
+    const healthLabel = (state: string): string => {
+        switch (state.toLowerCase()) {
+            case 'healthy':
+                return t('m6.marketplace.healthStates.healthy');
+            case 'degraded':
+                return t('m6.marketplace.healthStates.degraded');
+            case 'unhealthy':
+                return t('m6.marketplace.healthStates.unhealthy');
+            case 'unknown':
+                return t('m6.marketplace.healthStates.unknown');
+            default:
+                return state;
+        }
+    };
+
+    const secretFields = activeDescriptor?.secret_fields ?? ['api_token', 'webhook_secret'];
+
+    return (
+        <div className="space-y-6" data-testid="hub-marketplace-panel">
+            {/* Search & Category Filter */}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="relative flex-1 max-w-md">
+                    <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-[var(--text-muted)]" />
+                    <Input
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder={t('m6.marketplace.searchPlaceholder')}
+                        className="pl-9"
+                        data-testid="marketplace-search-input"
+                    />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                        type="button"
+                        size="sm"
+                        variant={categoryFilter === 'all' ? 'default' : 'outline'}
+                        onClick={() => setCategoryFilter('all')}
+                    >
+                        {t('m6.marketplace.allCategories')}
+                    </Button>
+                    {CATEGORIES.map((cat) => (
+                        <Button
+                            key={cat}
+                            type="button"
+                            size="sm"
+                            variant={categoryFilter === cat ? 'default' : 'outline'}
+                            onClick={() => setCategoryFilter(cat)}
+                        >
+                            {categoryLabel(cat)}
+                        </Button>
+                    ))}
+                </div>
+            </div>
+
+            {/* Installed Apps */}
+            <div className="space-y-3">
+                <h2 className="text-sm font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    {t('m6.marketplace.installedApps')} ({filteredInstallations.length})
+                </h2>
+
+                {filteredInstallations.length === 0 ? (
+                    <EmptyState
+                        variant="generic"
+                        title={t('m6.marketplace.installedApps')}
+                        description={t('m6.marketplace.noInstalled')}
+                    />
+                ) : (
+                    <div className="grid gap-3 md:grid-cols-2">
+                        {filteredInstallations.map((inst) => {
+                            const proj = inst.project_id ? projects.find((p) => p.id === inst.project_id) : null;
+                            return (
+                                <Card key={inst.id} data-testid={`installed-app-card-${inst.id}`}>
+                                    <CardContent className="p-4 space-y-3">
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div className="min-w-0 space-y-1">
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <PluginIcon
+                                                        icon={inst.category}
+                                                        className="h-4 w-4 text-[var(--accent-fg)] shrink-0"
+                                                    />
+                                                    <span className="font-semibold text-[var(--text-primary)] truncate">
+                                                        {inst.display_name}
+                                                    </span>
+                                                    <Badge variant="outline" className="text-[10px]">
+                                                        {categoryLabel(inst.category)}
+                                                    </Badge>
+                                                </div>
+                                                <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--text-muted)]">
+                                                    <span className="font-mono text-[11px]">{inst.plugin_id}</span>
+                                                    <span>·</span>
+                                                    <Badge variant="outline" className="text-[10px]">
+                                                        {proj
+                                                            ? `${proj.key} — ${proj.name}`
+                                                            : t('m6.marketplace.orgScopeBadge')}
+                                                    </Badge>
+                                                    <Badge
+                                                        variant={healthBadgeVariant(inst.health_status)}
+                                                        className="text-[10px]"
+                                                        data-testid={`app-health-badge-${inst.id}`}
+                                                    >
+                                                        {healthLabel(inst.health_status)}
+                                                    </Badge>
+                                                </div>
+                                                {inst.health_message && (
+                                                    <p className="text-xs text-[var(--text-muted)]">
+                                                        {inst.health_message}
+                                                    </p>
+                                                )}
+                                            </div>
+                                            <Switch
+                                                checked={inst.enabled}
+                                                onCheckedChange={() => toggleEnabled(inst)}
+                                                aria-label={t('common.enabled')}
+                                            />
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5">
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                disabled={checkingId === inst.id}
+                                                onClick={() => void runHealthCheck(inst)}
+                                                data-testid={`health-check-btn-${inst.id}`}
+                                            >
+                                                <Activity className="mr-1.5 h-3.5 w-3.5" />
+                                                {t('m6.marketplace.healthCheck')}
+                                            </Button>
+                                            <div className="flex items-center gap-1.5">
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    onClick={() => openConfigureModal(inst)}
+                                                    data-testid={`configure-app-btn-${inst.id}`}
+                                                >
+                                                    <Settings2 className="mr-1 h-3.5 w-3.5" />
+                                                    {t('m6.marketplace.configureApp')}
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    className="text-[var(--danger-fg)]"
+                                                    aria-label={t('common.delete')}
+                                                    onClick={() => setUninstallTarget(inst)}
+                                                >
+                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                </Button>
+                                            </div>
+                                        </div>
+                                    </CardContent>
+                                </Card>
+                            );
+                        })}
+                    </div>
+                )}
+            </div>
+
+            {/* Catalog */}
+            <div className="space-y-3">
+                <h2 className="text-sm font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    {t('m6.marketplace.catalogTitle')} ({filteredCatalog.length})
+                </h2>
+
+                {filteredCatalog.length === 0 ? (
+                    <EmptyState
+                        variant="generic"
+                        title={t('m6.marketplace.catalogTitle')}
+                        description={t('m6.marketplace.noCatalogMatch')}
+                    />
+                ) : (
+                    <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                        {filteredCatalog.map((desc) => {
+                            const isInstalledOrg = installations.some(
+                                (inst) => inst.plugin_id === desc.id && inst.project_id === null,
+                            );
+                            return (
+                                <Card key={desc.id} className="flex flex-col" data-testid={`catalog-card-${desc.id}`}>
+                                    <CardHeader className="pb-2">
+                                        <div className="flex items-start justify-between gap-2">
+                                            <CardTitle className="flex items-center gap-2 text-sm">
+                                                <PluginIcon
+                                                    icon={desc.category}
+                                                    className="h-4 w-4 text-[var(--accent-fg)] shrink-0"
+                                                />
+                                                <span>{desc.name}</span>
+                                            </CardTitle>
+                                            <Badge variant="outline" className="font-mono text-[10px] shrink-0">
+                                                {t('m6.marketplace.versionLabel', { version: desc.version })}
+                                            </Badge>
+                                        </div>
+                                    </CardHeader>
+                                    <CardContent className="flex flex-1 flex-col justify-between gap-3 pt-0">
+                                        <div className="space-y-2">
+                                            <p className="text-xs text-[var(--text-muted)]">{desc.description}</p>
+                                            <div className="flex flex-wrap gap-1">
+                                                <Badge variant="default" className="text-[10px]">
+                                                    {categoryLabel(desc.category)}
+                                                </Badge>
+                                                {desc.supports_org_scope && (
+                                                    <Badge variant="outline" className="text-[10px]">
+                                                        {t('m6.marketplace.supportsOrg')}
+                                                    </Badge>
+                                                )}
+                                                {desc.supports_project_scope && (
+                                                    <Badge variant="outline" className="text-[10px]">
+                                                        <Layers className="mr-1 h-2.5 w-2.5" />
+                                                        {t('m6.marketplace.supportsProject')}
+                                                    </Badge>
+                                                )}
+                                                {desc.ui_slots.length > 0 && (
+                                                    <Badge variant="outline" className="text-[10px]">
+                                                        {t('m6.marketplace.uiSlotsCount', {
+                                                            count: desc.ui_slots.length,
+                                                        })}
+                                                    </Badge>
+                                                )}
+                                                {desc.automation_actions.length > 0 && (
+                                                    <Badge variant="outline" className="text-[10px]">
+                                                        {t('m6.marketplace.actionsCount', {
+                                                            count: desc.automation_actions.length,
+                                                        })}
+                                                    </Badge>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
+                                            {isInstalledOrg ? (
+                                                <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--success-fg)]">
+                                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                                    {t('m6.marketplace.orgScopeBadge')}
+                                                </span>
+                                            ) : (
+                                                <span className="text-[11px] font-mono text-[var(--text-muted)]">
+                                                    {desc.id}
+                                                </span>
+                                            )}
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                onClick={() => openInstallModal(desc)}
+                                                data-testid={`install-app-btn-${desc.id}`}
+                                            >
+                                                <Plus className="mr-1 h-3.5 w-3.5" />
+                                                {t('m6.marketplace.installApp')}
+                                            </Button>
+                                        </div>
+                                    </CardContent>
+                                </Card>
+                            );
+                        })}
+                    </div>
+                )}
+            </div>
+
+            {/* Install / Configure Modal */}
+            <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+                <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto">
+                    <DialogHeader>
+                        <DialogTitle>
+                            {editingInst ? t('m6.marketplace.configureApp') : t('m6.marketplace.installApp')}
+                            {activeDescriptor ? ` — ${activeDescriptor.name}` : ''}
+                        </DialogTitle>
+                        <DialogDescription>{activeDescriptor?.description || editingInst?.plugin_id}</DialogDescription>
+                    </DialogHeader>
+
+                    <form onSubmit={submitModal} className="space-y-4">
+                        <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="space-y-1">
+                                <Label className="text-xs">{t('m6.marketplace.displayName')}</Label>
+                                <Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} required />
+                            </div>
+                            {!editingInst && activeDescriptor?.supports_project_scope && (
+                                <div className="space-y-1">
+                                    <Label className="text-xs">{t('m6.marketplace.scopeLabel')}</Label>
+                                    <Select value={scopeProjectId} onValueChange={setScopeProjectId}>
+                                        <SelectTrigger>
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {activeDescriptor.supports_org_scope && (
+                                                <SelectItem value="__org__">{t('m6.marketplace.scopeOrg')}</SelectItem>
+                                            )}
+                                            {projects.map((p) => (
+                                                <SelectItem key={p.id} value={String(p.id)}>
+                                                    {p.key} — {p.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="space-y-1">
+                            <Label className="text-xs">{t('m6.marketplace.configJson')}</Label>
+                            <Textarea
+                                rows={4}
+                                value={configText}
+                                onChange={(e) => setConfigText(e.target.value)}
+                                className="font-mono text-xs"
+                            />
+                        </div>
+
+                        {secretFields.length > 0 && (
+                            <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3 space-y-2.5">
+                                <div>
+                                    <p className="text-xs font-semibold text-[var(--text-primary)]">
+                                        {t('m6.marketplace.secretsTitle')}
+                                    </p>
+                                    <p className="text-[11px] text-[var(--text-muted)]">
+                                        {t('m6.marketplace.secretsHint')}
+                                    </p>
+                                </div>
+                                <div className="grid gap-2 sm:grid-cols-2">
+                                    {secretFields.map((fieldKey) => (
+                                        <div key={fieldKey} className="space-y-1">
+                                            <Label className="font-mono text-[11px]">{fieldKey}</Label>
+                                            <Input
+                                                type="password"
+                                                autoComplete="new-password"
+                                                value={secretValues[fieldKey] ?? ''}
+                                                onChange={(e) =>
+                                                    setSecretValues((prev) => ({
+                                                        ...prev,
+                                                        [fieldKey]: e.target.value,
+                                                    }))
+                                                }
+                                                placeholder={
+                                                    editingInst
+                                                        ? t('m6.marketplace.secretsUnchangedPlaceholder')
+                                                        : fieldKey
+                                                }
+                                            />
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        <div className="space-y-1">
+                            <Label className="text-xs">{t('m6.marketplace.ssrfAllowlist')}</Label>
+                            <Textarea
+                                rows={2}
+                                value={allowlistText}
+                                onChange={(e) => setAllowlistText(e.target.value)}
+                                placeholder={'10.0.0.0/8\n*.corp.local\ngitlab.internal'}
+                                className="font-mono text-xs"
+                            />
+                            <p className="text-[11px] text-[var(--text-muted)]">
+                                {t('m6.marketplace.ssrfAllowlistHint')}
+                            </p>
+                        </div>
+
+                        <div className="space-y-1">
+                            <Label className="text-xs">{t('m6.marketplace.customCaPem')}</Label>
+                            <Textarea
+                                rows={3}
+                                value={customCaPem}
+                                onChange={(e) => setCustomCaPem(e.target.value)}
+                                placeholder="-----BEGIN CERTIFICATE-----"
+                                className="font-mono text-xs"
+                            />
+                        </div>
+
+                        <div className="flex flex-col gap-2 rounded-md border border-[var(--border-subtle)] p-2.5">
+                            <label className="flex items-center justify-between gap-2 text-xs">
+                                <span>
+                                    <span className="font-medium text-[var(--text-primary)]">
+                                        {t('m6.marketplace.allowInsecureTls')}
+                                    </span>
+                                    <span className="block text-[11px] text-[var(--text-muted)]">
+                                        {t('m6.marketplace.allowInsecureTlsHint')}
+                                    </span>
+                                </span>
+                                <Switch checked={allowInsecureTls} onCheckedChange={setAllowInsecureTls} />
+                            </label>
+                            <label className="flex items-center justify-between gap-2 text-xs">
+                                <span className="font-medium text-[var(--text-primary)]">{t('common.enabled')}</span>
+                                <Switch checked={enabled} onCheckedChange={setEnabled} />
+                            </label>
+                        </div>
+
+                        {formError && (
+                            <p className="flex items-center gap-1.5 text-xs text-[var(--danger-fg)]">
+                                <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                                <span>{formError}</span>
+                            </p>
+                        )}
+
+                        <div className="flex justify-end gap-2">
+                            <Button type="button" variant="ghost" onClick={() => setModalOpen(false)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit" disabled={submitting}>
+                                {t('common.save')}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            {/* Uninstall Confirm */}
+            <AlertDialog open={Boolean(uninstallTarget)} onOpenChange={(open) => !open && setUninstallTarget(null)}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>{t('m6.marketplace.uninstallTitle')}</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            {t('m6.marketplace.uninstallDesc', { name: uninstallTarget?.display_name ?? '' })}
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+                        <AlertDialogAction onClick={confirmUninstall}>{t('common.delete')}</AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+        </div>
+    );
+}
