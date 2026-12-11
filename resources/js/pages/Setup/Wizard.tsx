@@ -23,6 +23,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from '@/i18n';
 import { AuthLayout } from '@/layouts/AuthLayout';
+import { slugify, stripDiacritics } from '@/lib/utils';
 import type { Locale, SharedPageProps, ThemeMode } from '@/types/auth';
 import type { Organization, ProjectTemplateBlueprintDto } from '@/types/org';
 
@@ -99,7 +100,7 @@ export default function SetupWizard({
 
     // Step 2 state
     const [orgName, setOrgName] = useState(organization?.name ?? '');
-    const [orgSlug, setOrgSlug] = useState(organization?.slug ?? '');
+    const [orgSlug, setOrgSlug] = useState(organization?.slug ? slugify(organization.slug, 80) : '');
     const [slugTouched, setSlugTouched] = useState(false);
     const [logoFile, setLogoFile] = useState<File | null>(null);
     const [logoPreview, setLogoPreview] = useState<string | null>(iconUrl);
@@ -108,7 +109,7 @@ export default function SetupWizard({
     useEffect(() => {
         if (organization) {
             setOrgName(organization.name);
-            setOrgSlug(organization.slug);
+            setOrgSlug(slugify(organization.slug, 80));
         }
     }, [organization]);
 
@@ -125,12 +126,7 @@ export default function SetupWizard({
     const handleOrgNameChange = (val: string) => {
         setOrgName(val);
         if (!slugTouched) {
-            const generated = val
-                .toLowerCase()
-                .replace(/[^a-z0-9]+/g, '-')
-                .replace(/^-+|-+$/g, '')
-                .slice(0, 48);
-            setOrgSlug(generated);
+            setOrgSlug(slugify(val));
         }
     };
 
@@ -453,7 +449,7 @@ export default function SetupWizard({
                                     value={orgSlug}
                                     onChange={(e) => {
                                         setSlugTouched(true);
-                                        setOrgSlug(e.target.value.toLowerCase());
+                                        setOrgSlug(stripDiacritics(e.target.value).toLowerCase());
                                     }}
                                     placeholder="acme-engineering"
                                 />

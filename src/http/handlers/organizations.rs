@@ -73,10 +73,18 @@ pub async fn store(
     Valid(input): Valid<CreateOrganizationInput>,
 ) -> laravel::Result<Redirect> {
     user.authorize(OrganizationPolicy::create, ()).await?;
-    if let Some(slug) = input.slug.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let normalized = slug.to_lowercase();
+    let normalized_slug = input
+        .slug
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.ascii().slug());
+    if let Some(ref normalized) = normalized_slug {
+        if normalized.is_empty() {
+            invalid!(slug => "The slug must contain at least one letter or number.");
+        }
         let taken = Organization::query()
-            .filter(Organization::slug.eq(&normalized))
+            .filter(Organization::slug.eq(normalized))
             .exists()
             .await?;
         if taken {
@@ -84,7 +92,7 @@ pub async fn store(
         }
     }
 
-    let org = create_organization_with_defaults(&user, &input.name, input.slug.as_deref()).await?;
+    let org = create_organization_with_defaults(&user, &input.name, normalized_slug.as_deref()).await?;
     update!(user {
         active_organization_id: Some(org.id),
     })
@@ -124,8 +132,12 @@ pub async fn update(
     let mut org = ensure_user_has_organization(&mut user).await?;
     user.authorize(OrganizationPolicy::update, &org).await?;
 
-    if let Sometimes::Present(slug) = &input.slug {
-        let normalized = slug.trim().to_lowercase();
+    let mut input = input;
+    if let Sometimes::Present(slug) = &mut input.slug {
+        let normalized = slug.trim().ascii().slug();
+        if normalized.is_empty() {
+            invalid!(slug => "The slug must contain at least one letter or number.");
+        }
         let taken = Organization::query()
             .filter(Organization::slug.eq(&normalized) & Organization::id.ne(org.id))
             .exists()
@@ -133,6 +145,7 @@ pub async fn update(
         if taken {
             invalid!(slug => "This organization slug is already taken.");
         }
+        *slug = normalized;
     }
 
     update!(org { ..input }).await?;

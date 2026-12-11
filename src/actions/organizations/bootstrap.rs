@@ -363,8 +363,9 @@ async fn create_organization_with_defaults_inner(
     let base_slug = requested_slug
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|s| s.slug())
-        .unwrap_or_else(|| name.slug());
+        .map(|s| s.ascii().slug())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| name.ascii().slug());
     let base_slug = if base_slug.is_empty() {
         "workspace".to_owned()
     } else {

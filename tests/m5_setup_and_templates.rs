@@ -739,3 +739,64 @@ async fn density_and_onboarding_checklist_persist_and_share_inertia_props(app: A
 
     Ok(())
 }
+
+#[laravel::test]
+async fn setup_organization_slug_strips_diacritics_and_non_latin_characters(app: Application) -> laravel::Result<()> {
+    // Step 1 with Vietnamese name creates default org with ASCII slug
+    app.post("/setup/admin")
+        .json(json!({
+            "name": "Đức Nguyễn",
+            "email": "duc@example.com",
+            "password": "password123",
+            "password_confirmation": "password123",
+            "locale": "vi",
+            "theme": "light"
+        }))
+        .await
+        .assert_redirect_to("/setup?step=2");
+
+    let admin = User::query().first().await?.expect("admin created");
+    let org_id = admin.active_organization_id.expect("active org set");
+    let org = Organization::find_or_fail(org_id).await?;
+    assert_eq!(org.slug, "ducs-workspace");
+    assert!(org.slug.is_ascii());
+
+    // Step 2 submitting accented slug and SVG logo normalizes slug to ASCII and stores SVG
+    let valid_svg =
+        br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>"#;
+    app.post("/setup/organization")
+        .acting_as(&admin)
+        .form([("name", "Công ty Cổ phần Đổi mới"), ("slug", "công-ty-đổi-mới")])
+        .attach(
+            "logo",
+            Attachment::from_data(valid_svg.to_vec(), "compasify-mark.svg").mime("image/svg+xml"),
+        )
+        .await
+        .assert_redirect_to("/setup?step=3");
+
+    let updated = Organization::find_or_fail(org_id).await?;
+    assert_eq!(updated.name, "Công ty Cổ phần Đổi mới");
+    assert_eq!(updated.slug, "cong-ty-doi-moi");
+    assert!(
+        updated.icon_path.as_deref().is_some_and(|p| p.ends_with(".svg")),
+        "expected .svg logo path, got {:?}",
+        updated.icon_path
+    );
+
+    // Unsafe SVG containing <script> is rejected
+    let unsafe_svg = br#"<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>"#;
+    app.post("/organizations/logo")
+        .acting_as(&admin)
+        .attach(
+            "logo",
+            Attachment::from_data(unsafe_svg.to_vec(), "evil.svg").mime("image/svg+xml"),
+        )
+        .await
+        .assert_invalid(&["logo"]);
+
+    // Creating an org with non-ASCII / diacritics auto-generates ASCII slug
+    let intl_org = create_organization_with_defaults(&admin, "Café München — Việt Nam", None).await?;
+    assert_eq!(intl_org.slug, "cafe-munchen-viet-nam");
+
+    Ok(())
+}

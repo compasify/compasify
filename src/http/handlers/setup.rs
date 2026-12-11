@@ -6,13 +6,13 @@ use laravel::http::UploadedFile;
 use laravel::inertia::{self, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::storage;
 use laravel::validation::invalid;
 use serde_json::{Value, json};
 
 use crate::actions::organizations::bootstrap::{create_organization_with_defaults, find_user_active_organization};
 use crate::actions::organizations::invite::{CreateInvitationParams, create_invitation};
 use crate::actions::projects::from_template::{CreateProjectFromTemplateParams, create_project_from_template};
+use crate::http::handlers::organization_logos::store_org_logo;
 use crate::models::{
     DefaultAssignee, OrgRole, Organization, OrganizationMember, OrganizationPolicy, ProjectAccessLevel,
     ProjectTemplate, User,
@@ -57,7 +57,7 @@ pub struct SetupOrgInput {
     pub name: String,
     #[validate(max_length(80), alpha_dash)]
     pub slug: Option<String>,
-    #[validate(image, max_kilobytes(2048))]
+    #[validate(file, max_kilobytes(2048))]
     pub logo: Option<UploadedFile>,
 }
 
@@ -238,7 +238,10 @@ pub async fn store_organization(
 
     let trimmed_name = input.name.trim().to_owned();
     let next_slug = if let Some(raw_slug) = input.slug.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let normalized = raw_slug.to_lowercase();
+        let normalized = raw_slug.ascii().slug();
+        if normalized.is_empty() {
+            invalid!(slug => "The slug must contain at least one letter or number.");
+        }
         let taken = Organization::query()
             .filter(Organization::slug.eq(&normalized) & Organization::id.ne(org.id))
             .exists()
@@ -252,20 +255,7 @@ pub async fn store_organization(
     };
 
     if let Some(logo_file) = input.logo {
-        let ext = logo_file.extension().unwrap_or("png");
-        let filename = format!("{}-{}.{ext}", org.id, laravel::str::random(8));
-        let new_path = logo_file.store_as("org-logos", &filename).disk("local").await?;
-
-        if let Some(old_path) = org.icon_path.clone()
-            && old_path != new_path
-        {
-            let _ = storage::disk("local")?.delete(&old_path).await;
-        }
-
-        update!(org {
-            icon_path: Some(new_path),
-        })
-        .await?;
+        store_org_logo(&mut org, &logo_file).await?;
     }
 
     let mut settings = org.settings.as_object().cloned().unwrap_or_default();

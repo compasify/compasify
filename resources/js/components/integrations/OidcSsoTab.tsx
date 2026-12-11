@@ -23,6 +23,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
+import { slugify } from '@/lib/utils';
 import { buildJsonHeaders } from '@/lib/http';
 import type { OidcDiscoveryReport, OidcPreset, OidcProviderDto } from '@/types/m6';
 
@@ -448,12 +449,7 @@ export function OidcSsoTab({ providers }: { providers: OidcProviderDto[] }) {
                                         const val = e.target.value;
                                         setName(val);
                                         if (!editing && !slug) {
-                                            setSlug(
-                                                val
-                                                    .toLowerCase()
-                                                    .replace(/[^a-z0-9]+/g, '-')
-                                                    .replace(/^-|-$/g, ''),
-                                            );
+                                            setSlug(slugify(val, 80));
                                         }
                                     }}
                                     placeholder="Acme Keycloak"
