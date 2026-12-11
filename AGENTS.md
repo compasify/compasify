@@ -4,10 +4,9 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 
 ## Product Decisions: SaaS and Self-Hosted
 
-- Design both the hosted SaaS offering and downloadable self-hosted deployments from the same codebase. Share domain logic, data models, and authorization policies; vary only the defaults and workflows that need to differ by deployment.
-- Use a server-side `DEPLOY_MODE` setting for deployment-specific behavior: `self-hosted` by default, `saas` when explicitly configured. Keep it separate from `APP_ENV`, reject invalid values at startup, and derive UI capabilities from server-side policies.
-- In self-hosted mode, default to administrator-managed onboarding and restrict organization creation to system super-admins. In SaaS mode, support public sign-up and self-service organization creation by eligible users. In either mode, joining an existing organization should not automatically create a separate workspace.
-- Keep project creation scoped to an explicit permission in the target organization; deployment mode does not grant project permissions. Use groups and projects for teams within an organization, and separate organizations when independent administration, access, or integration settings are needed.
+- Support SaaS and downloadable self-hosted deployments from the same codebase. Share domain logic, data models, and authorization policies. Use independent system settings for behavior an operator needs to control; do not introduce a `DEPLOY_MODE` switch.
+- Keep self-service organization creation off by default. A system super-admin can always create organizations and can enable self-service creation for signed-in users from system settings in either deployment. Enforce the same rule on the server and in the UI. Keep first-run setup available, and do not automatically create a workspace when a user signs in or joins an existing organization.
+- Keep project creation scoped to an explicit permission in the target organization and independent of the organization-creation setting. Use groups and projects for teams within an organization, and separate organizations when independent administration, access, or integration settings are needed.
 - Keep SaaS-specific dependencies such as managed billing optional for self-hosted deployments.
 
 ## Project Layout
