@@ -19,21 +19,79 @@ Compasify is a full-stack project management platform built with **Laravel for R
 
 See [docs/BRAND_GUIDELINES.md](docs/BRAND_GUIDELINES.md) for the Compasify brand identity, logo system, and color palette, and [docs/ROADMAP.md](docs/ROADMAP.md) for the implementation roadmap.
 
-## Docker Development
+## Running Compasify
 
-With Docker Desktop running, start the development stack from the project root:
+Choose the setup that best fits your machine:
+
+| Mode | Services in Docker | App & Vite | Best for |
+| --- | --- | --- | --- |
+| **1. Hybrid Dev (Recommended)** | PostgreSQL + Redis (`docker-compose.services.yml`) | Native on host (`npm run dev`) | Fastest builds/HMR and lowest WSL2/Docker RAM usage (~300–500 MB) |
+| **2. Full Docker Dev** | PostgreSQL + Redis + Rust + Vite (`docker-compose.dev.yml`) | Inside Docker (`npm run docker:dev`) | Zero local Rust/Node toolchain setup |
+| **3. Production / Self-Hosted** | Full release stack (`docker-compose.yml`) | Built release image | Staging, self-hosted deployments, production |
+
+### Option 1: Hybrid Development (Docker Postgres + Redis, Local App)
+
+Requires Rust (`rustup`, stable toolchain) and Node.js (`>= 22.18`) installed locally, plus Docker Desktop for PostgreSQL and Redis.
+
+1. Start PostgreSQL and Redis in Docker:
+
+```bash
+npm run docker:services
+```
+
+*(Override host ports with `POSTGRES_PORT` / `REDIS_PORT` if `5432` or `6379` are already in use.)*
+
+2. Copy `.env.example` to `.env` (if not already present) and point it at the Docker services:
+
+```env
+DATABASE_URL=postgres://compasify:compasify_secret@127.0.0.1:5432/compasify
+REDIS_URL=redis://127.0.0.1:6379
+CACHE_STORE=redis
+SESSION_DRIVER=redis
+QUEUE_CONNECTION=redis
+```
+
+*(To enable real-time WebSockets locally, also set `BROADCAST_CONNECTION=reverb`, `REVERB_APP_ID=compasify-app`, `REVERB_APP_KEY=compasify-key`, `REVERB_APP_SECRET=compasify-secret` and use `npm run dev:full` below.)*
+
+3. Install dependencies, run database migrations, and start the dev servers:
+
+```bash
+npm install
+cargo run -- migrate --force
+npm run dev
+```
+
+- Use `npm run dev` for `server` + `queue` + `vite`, or `npm run dev:full` to also run `reverb` and `scheduler`.
+- Open <http://localhost:8000>.
+- Stop background Docker services with `npm run docker:services:stop` (or remove containers with `npm run docker:services:down`).
+
+### Option 2: Full Docker Development
+
+Runs PostgreSQL, Redis, Rust (`server`, `queue`, `reverb`, `scheduler`), and Vite inside Docker with no local Rust toolchain required:
 
 ```bash
 npm run docker:dev
 ```
 
-Alternatively, run `docker compose -f docker-compose.dev.yml up --build` directly. The app is available at <http://localhost:8000>. Stop it with Ctrl+C or `npm run docker:stop`.
+Alternatively, run `docker compose -f docker-compose.dev.yml up --build` directly. The app is available at <http://localhost:8000>. Stop it with `Ctrl+C` or `npm run docker:stop`.
 
 If a new migration is added while the stack is already running, apply it explicitly:
 
 ```bash
 docker compose -f docker-compose.dev.yml exec app cargo run -- migrate --force
 ```
+
+> **Windows / WSL2 RAM tip:** `docker-compose.dev.yml` uses `lld` and defaults `CARGO_BUILD_JOBS=2` + `CARGO_PROFILE_DEV_DEBUG=0` to keep `rustc` memory low. To prevent `VmmemWSL` from holding Linux page cache indefinitely, add `%USERPROFILE%\.wslconfig` with `memory=6GB` and `autoMemoryReclaim=gradual`, then run `wsl --shutdown`.
+
+### Option 3: Production / Self-Hosted Docker
+
+Build and run the full release stack (app, worker, reverb, scheduler, PostgreSQL, Redis):
+
+```bash
+docker compose up -d --build
+```
+
+Configure `APP_KEY`, `APP_URL`, `POSTGRES_*`, and `REVERB_*` in `.env` before deploying.
 
 ## Local Development Commands
 

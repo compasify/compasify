@@ -4,6 +4,8 @@ import react from '@vitejs/plugin-react';
 import laravel from 'laravel-vite-plugin';
 import { defineConfig, lazyPlugins } from 'vite-plus';
 
+const enableInertiaSsr = process.env.INERTIA_SSR === 'true' || process.argv.includes('--ssr');
+
 export default defineConfig({
     lint: {
         ignorePatterns: ['public/**', 'bootstrap/ssr/**', 'storage/**', 'target/**', '**/target/**'],
@@ -22,7 +24,7 @@ export default defineConfig({
             // The Rust server uses HTTP by default.
             detectTls: false,
         }),
-        inertia(),
+        inertia(enableInertiaSsr ? undefined : { ssr: false }),
         react(),
         tailwindcss(),
     ]),
