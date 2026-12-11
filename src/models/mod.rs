@@ -15,6 +15,7 @@ mod metadata;
 mod notification;
 mod oauth_app;
 mod organization;
+mod page;
 mod permission_scheme;
 mod personal_api_token;
 mod plugin;
@@ -72,6 +73,11 @@ pub use oauth_app::{
 pub use organization::{
     OrgRole, Organization, OrganizationFactory, OrganizationInvitation, OrganizationMember, OrganizationMemberFactory,
     OrganizationPolicy,
+};
+pub use page::{
+    Page, PageAccess, PageAsset, PageAssetKind, PageComment, PageCommentPolicy, PageCommentReaction, PageFactory,
+    PageFavorite, PageLabel, PageLabelAssignment, PageLog, PageLogEntityType, PagePolicy, PageScope, PageShare,
+    PageShareRole, PageShareSubjectType, PageTemplate, PageTemplatePolicy, PageVersion, PageVersionReason, ProjectPage,
 };
 pub use permission_scheme::{
     GranteeType, PermissionScheme, PermissionSchemeFactory, PermissionSchemeGrant, PermissionSchemeGrantFactory,

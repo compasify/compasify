@@ -4,6 +4,7 @@ use serde::Serialize;
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{Issue, OrganizationMember, Team, User};
 use crate::services::issue_security::IssueSecurityService;
+use crate::services::page_search::{PageSearchHit, PageSearchService};
 use crate::services::permissions::PermissionService;
 
 #[laravel::query]
@@ -49,6 +50,8 @@ pub struct QuickSearchIssueItem {
     pub url: String,
 }
 
+pub type QuickSearchPageItem = PageSearchHit;
+
 #[derive(Serialize)]
 pub struct QuickSearchResponse {
     pub query: String,
@@ -56,6 +59,7 @@ pub struct QuickSearchResponse {
     pub teams: Vec<QuickSearchTeamItem>,
     pub people: Vec<QuickSearchPersonItem>,
     pub issues: Vec<QuickSearchIssueItem>,
+    pub pages: Vec<QuickSearchPageItem>,
 }
 
 pub async fn index(
@@ -145,11 +149,14 @@ pub async fn index(
         })
         .collect();
 
+    let pages = PageSearchService::search(&user, org.id, &term, 8, false).await?;
+
     Ok(Json(QuickSearchResponse {
         query: q,
         projects,
         teams,
         people,
         issues,
+        pages,
     }))
 }

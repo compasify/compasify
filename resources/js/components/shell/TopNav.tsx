@@ -106,6 +106,14 @@ export function TopNav({
                                 {t('nav.allIssues')}
                             </Link>
                             <Link
+                                href="/docs"
+                                onClick={() => setMobileOpen(false)}
+                                data-testid="mobile-nav-docs"
+                                className={mobileLinkClass(isActive('/docs'))}
+                            >
+                                {t('docs.nav')}
+                            </Link>
+                            <Link
                                 href="/filters"
                                 onClick={() => setMobileOpen(false)}
                                 className={mobileLinkClass(isActive('/filters'))}
@@ -243,6 +251,14 @@ export function TopNav({
                         {t('nav.allIssues')}
                     </Link>
 
+                    <Link
+                        href="/docs"
+                        data-testid="nav-docs"
+                        className={`hidden xl:inline ${navLinkClass(isActive('/docs'))}`}
+                    >
+                        {t('docs.nav')}
+                    </Link>
+
                     <Link href="/filters" className={`hidden xl:inline ${navLinkClass(isActive('/filters'))}`}>
                         {t('nav.filters')}
                     </Link>
@@ -262,6 +278,9 @@ export function TopNav({
                             </button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="start">
+                            <DropdownMenuItem asChild>
+                                <Link href="/docs">{t('docs.nav')}</Link>
+                            </DropdownMenuItem>
                             <DropdownMenuItem asChild>
                                 <Link href="/filters">{t('nav.filters')}</Link>
                             </DropdownMenuItem>

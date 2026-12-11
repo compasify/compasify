@@ -5,6 +5,7 @@ import {
     ChevronLeft,
     ChevronRight,
     Columns3,
+    FileText,
     GitFork,
     Layers,
     ListTodo,
@@ -34,6 +35,7 @@ export function ProjectSidebar({ project }: { project: Project }) {
     const releasesUrl = `/projects/${project.id}/releases`;
     const componentsUrl = `/projects/${project.id}/components`;
     const reportsUrl = `/projects/${project.id}/reports`;
+    const docsUrl = `/projects/${project.id}/docs`;
     const confluenceUrl = `/projects/${project.id}/confluence`;
     const deploymentsUrl = `/projects/${project.id}/deployments`;
     const settingsUrl = `/projects/${project.id}/settings`;
@@ -60,6 +62,12 @@ export function ProjectSidebar({ project }: { project: Project }) {
     const planningItems = allPlanningItems.filter((item) => effectiveViews.includes(item.key));
 
     const deliveryItems = [
+        {
+            label: t('docs.projectDocs'),
+            icon: FileText,
+            href: docsUrl,
+            testId: 'sidebar-link-docs',
+        },
         {
             label: t('m7.sidebar.confluence'),
             icon: BookOpen,

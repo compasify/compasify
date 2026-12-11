@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { BookOpen, Check, Copy, Download, ExternalLink, FileText, Plus, Search, Trash2 } from 'lucide-react';
+import { BookOpen, Check, Copy, Download, ExternalLink, FileText, FileUp, Plus, Search, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { TipTapRenderer } from '@/components/editor/TipTapEditor';
@@ -15,6 +15,7 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
+import { docsRequest } from '@/lib/docsApi';
 import type {
     ConfluenceImportBatchDto,
     ConfluenceInstanceDto,
@@ -157,6 +158,47 @@ export default function ProjectConfluence({
                 },
             },
         );
+    };
+
+    const [promotingDraftId, setPromotingDraftId] = useState<number | null>(null);
+    const [promotingBatchId, setPromotingBatchId] = useState<number | null>(null);
+
+    const promoteDraft = async (draft: ImportedDocDraftDto) => {
+        setPromotingDraftId(draft.id);
+        const res = await docsRequest<{ page: { id: number; title: string; url: string }; created: boolean }>(
+            'POST',
+            `/projects/${project.id}/confluence/drafts/${draft.id}/promote`,
+            {},
+        );
+        setPromotingDraftId(null);
+        if (res.ok && res.data) {
+            const url = res.data.page.url;
+            toast.success(res.data.created ? t('docs.confluence.promoted') : t('docs.confluence.alreadyPromoted'), {
+                action: { label: t('docs.confluence.openDoc'), onClick: () => router.visit(url) },
+            });
+        } else {
+            toast.error(res.message ?? t('errors.serverErrorTitle'));
+        }
+    };
+
+    const promoteBatch = async (batch: ConfluenceImportBatchDto) => {
+        setPromotingBatchId(batch.id);
+        const res = await docsRequest<{ pages: { id: number; title: string; url: string }[] }>(
+            'POST',
+            `/projects/${project.id}/confluence/batches/${batch.id}/promote`,
+            {},
+        );
+        setPromotingBatchId(null);
+        if (res.ok && res.data) {
+            toast.success(t('docs.confluence.batchPromoted', { count: res.data.pages.length }), {
+                action: {
+                    label: t('docs.confluence.openDocs'),
+                    onClick: () => router.visit(`/projects/${project.id}/docs`),
+                },
+            });
+        } else {
+            toast.error(res.message ?? t('errors.serverErrorTitle'));
+        }
     };
 
     const copyMarkdown = async (text: string) => {
@@ -430,7 +472,38 @@ export default function ProjectConfluence({
                             </CardDescription>
                         )}
                     </CardHeader>
-                    <CardContent>
+                    <CardContent className="space-y-3">
+                        {importBatches.length > 0 && (
+                            <div className="flex flex-wrap gap-2" data-testid="confluence-batches">
+                                {importBatches.map((b) => (
+                                    <div
+                                        key={b.id}
+                                        className="flex items-center gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs"
+                                    >
+                                        <span className="font-mono font-semibold text-[var(--text-primary)]">
+                                            {b.space_key}
+                                        </span>
+                                        <span className="text-[var(--text-muted)]">
+                                            {t('m7.confluence.pagesImported', { count: b.pages_imported })}
+                                        </span>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            className="h-7 gap-1"
+                                            disabled={promotingBatchId === b.id}
+                                            onClick={() => void promoteBatch(b)}
+                                            data-testid={`promote-batch-btn-${b.id}`}
+                                        >
+                                            <FileUp className="h-3.5 w-3.5" />
+                                            {promotingBatchId === b.id
+                                                ? t('docs.confluence.promoting')
+                                                : t('docs.confluence.promoteAll')}
+                                        </Button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                         {drafts.length === 0 ? (
                             <EmptyState
                                 variant="generic"
@@ -462,6 +535,20 @@ export default function ProjectConfluence({
                                                 data-testid={`view-draft-btn-${d.id}`}
                                             >
                                                 {t('m7.confluence.viewDraft')}
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                className="gap-1"
+                                                disabled={promotingDraftId === d.id}
+                                                onClick={() => void promoteDraft(d)}
+                                                data-testid={`promote-draft-btn-${d.id}`}
+                                            >
+                                                <FileUp className="h-3.5 w-3.5" />
+                                                {promotingDraftId === d.id
+                                                    ? t('docs.confluence.promoting')
+                                                    : t('docs.confluence.promote')}
                                             </Button>
                                         </div>
                                     </div>
@@ -528,6 +615,21 @@ export default function ProjectConfluence({
                     <DialogHeader>
                         <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
                             <DialogTitle>{activeDraft?.title}</DialogTitle>
+                            {activeDraft && (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    className="gap-1"
+                                    disabled={promotingDraftId === activeDraft.id}
+                                    onClick={() => void promoteDraft(activeDraft)}
+                                    data-testid="promote-draft-dialog-btn"
+                                >
+                                    <FileUp className="h-3.5 w-3.5" />
+                                    {promotingDraftId === activeDraft.id
+                                        ? t('docs.confluence.promoting')
+                                        : t('docs.confluence.promote')}
+                                </Button>
+                            )}
                             {activeDraft && (
                                 <Button
                                     type="button"

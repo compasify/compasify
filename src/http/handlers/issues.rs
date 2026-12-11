@@ -927,11 +927,13 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
         .limit(20)
         .get()
         .await?;
+    let linked_docs = crate::services::docs::linked_docs_for_issue(user, &issue).await?;
 
     Ok(inertia::render(
         "Issues/Show",
         props! {
             "issue" => issue_dto,
+            "linkedDocs" => linked_docs,
             "subtasks" => subtasks,
             "epicChildren" => epic_children,
             "comments" => comments,

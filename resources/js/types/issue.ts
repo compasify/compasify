@@ -1,7 +1,10 @@
 import type { UserSummary } from './auth';
 import type { AvailableTransitionDto, SprintDto } from './board';
+import type { LinkedPage } from './docs';
 import type { CustomFieldDto, IssueSecurityLevelDto, ScreenFieldEntryDto } from './m3';
 import type { Project, TeamDto } from './org';
+
+export type LinkedDocDto = LinkedPage;
 
 export type StatusCategory = 'to_do' | 'in_progress' | 'done';
 

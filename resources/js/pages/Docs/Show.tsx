@@ -1,0 +1,951 @@
+import { Head, router, usePage } from '@inertiajs/react';
+import { useEcho } from '@laravel/echo-react';
+import type { Editor } from '@tiptap/react';
+import { AlertTriangle, Archive, Lock, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
+import { AssetsTab } from '@/components/docs/AssetsTab';
+import { ConvertSelectionToIssueModal, type ConvertedIssue } from '@/components/docs/ConvertSelectionToIssueModal';
+import { DocsLayout } from '@/components/docs/DocsLayout';
+import { DocumentInfoTab } from '@/components/docs/DocumentInfoTab';
+import { ExportPageModal } from '@/components/docs/ExportPageModal';
+import { MovePageModal } from '@/components/docs/MovePageModal';
+import { OutlineTab } from '@/components/docs/OutlineTab';
+import { PageBannerTitle } from '@/components/docs/PageBannerTitle';
+import { PageCommentsDrawer, type PendingAnchor } from '@/components/docs/PageCommentsDrawer';
+import { PageHeader } from '@/components/docs/PageHeader';
+import type { SyncStatus } from '@/components/docs/PresenceSyncBar';
+import { PANE_TABS, type PaneTab, RightNavigationPane } from '@/components/docs/RightNavigationPane';
+import { SharePageModal } from '@/components/docs/SharePageModal';
+import { useCreatePage } from '@/components/docs/useCreatePage';
+import { VersionHistoryTab, type RestoredVersion } from '@/components/docs/VersionHistoryTab';
+import { DocumentEditor, type DocumentEditorSelection } from '@/components/editor/DocumentEditor';
+import { DocEditorContext } from '@/components/editor/extensions/DocEditorContext';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { useTranslation } from '@/i18n';
+import { docsIndexUrl, docsRequest, extractHeadings } from '@/lib/docsApi';
+import type { SharedPageProps } from '@/types/auth';
+import type {
+    DocHeading,
+    DocIssuePreview,
+    DocsShowPayload,
+    PageCommentChangedPayload,
+    PageCommentDto,
+    PageContentSyncedPayload,
+    PageDto,
+    PageMetadataUpdatedPayload,
+    PageTemplateDto,
+    SaveContentConflict,
+    SaveContentOk,
+    TipTapDoc,
+} from '@/types/docs';
+
+const AUTOSAVE_DELAY = 800;
+const OFFLINE_RETRY_DELAY = 5000;
+
+type BlockedState = { kind: 'locked' | 'denied' | 'validation' | 'error'; message?: string | null };
+
+function newAnchorId(): string {
+    if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
+    return `a-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function readPaneTab(): PaneTab | null {
+    if (typeof window === 'undefined') return null;
+    const raw = new URL(window.location.href).searchParams.get('paneTab');
+    return PANE_TABS.includes(raw as PaneTab) ? (raw as PaneTab) : null;
+}
+
+function writePaneTab(tab: PaneTab | null) {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (tab) url.searchParams.set('paneTab', tab);
+    else url.searchParams.delete('paneTab');
+    window.history.replaceState(window.history.state, '', url.toString());
+}
+
+export default function DocsShow({ docs }: { docs: DocsShowPayload }) {
+    return <DocsShowPage key={docs.page.id} docs={docs} />;
+}
+
+function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
+    const { t } = useTranslation();
+    const { props } = usePage<SharedPageProps>();
+    const currentUserId = props.auth?.user?.id ?? null;
+    const permissions = docs.permissions;
+    const space = docs.space;
+    const indexUrl = docsIndexUrl(space.scope, space.project?.id ?? null);
+    const { createPage } = useCreatePage(space);
+
+    const [page, setPage] = useState<PageDto>(docs.page);
+    const [tree, setTree] = useState(docs.tree);
+    const [title, setTitle] = useState(docs.page.title);
+    const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
+    const [blocked, setBlocked] = useState<BlockedState | null>(null);
+    const [conflict, setConflict] = useState<SaveContentConflict | null>(null);
+    const [remoteNewer, setRemoteNewer] = useState<PageContentSyncedPayload | null>(null);
+    const [issuePreviews, setIssuePreviews] = useState<Record<string, DocIssuePreview>>(docs.issuePreviews ?? {});
+    const [linkedIssues, setLinkedIssues] = useState(docs.links.issues);
+    const [stats, setStats] = useState(docs.stats);
+    const [headings, setHeadings] = useState<DocHeading[]>(docs.headings);
+    const [assets, setAssets] = useState(docs.assets);
+    const [versions, setVersions] = useState(docs.versions);
+    const [comments, setComments] = useState<PageCommentDto[]>(docs.comments);
+    const [shares, setShares] = useState(docs.shares);
+    const [orgLabels, setOrgLabels] = useState(docs.orgLabels);
+
+    const [paneTab, setPaneTabState] = useState<PaneTab>('outline');
+    const [paneOpen, setPaneOpen] = useState(Boolean(docs.page.view_props?.show_outline));
+    const [commentsOpen, setCommentsOpen] = useState(false);
+    const [pendingAnchor, setPendingAnchor] = useState<PendingAnchor | null>(null);
+    const [activeAnchorId, setActiveAnchorId] = useState<string | null>(null);
+    const [shareOpen, setShareOpen] = useState(false);
+    const [moveOpen, setMoveOpen] = useState(false);
+    const [exportOpen, setExportOpen] = useState(false);
+    const [deleteOpen, setDeleteOpen] = useState(false);
+    const [templateOpen, setTemplateOpen] = useState(false);
+    const [templateForm, setTemplateForm] = useState({ name: '', description: '', category: '' });
+    const [convertSelection, setConvertSelection] = useState<DocumentEditorSelection | null>(null);
+
+    const editorRef = useRef<Editor | null>(null);
+    const versionRef = useRef(docs.page.content_version);
+    const titleRef = useRef(docs.page.title);
+    const dirtyRef = useRef(false);
+    const savingRef = useRef(false);
+    const pendingRef = useRef(false);
+    const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const canEdit = permissions.canEdit && !page.is_locked && !page.archived_at && blocked?.kind !== 'denied';
+    const canEditRef = useRef(canEdit);
+    canEditRef.current = canEdit;
+    const fullWidth = Boolean(page.view_props?.full_width);
+
+    useEffect(() => {
+        setPage((prev) => ({ ...docs.page, content_json: prev.content_json }));
+        setTree(docs.tree);
+        setShares(docs.shares);
+        setOrgLabels(docs.orgLabels);
+    }, [docs.page, docs.tree, docs.shares, docs.orgLabels]);
+
+    useEffect(() => {
+        const fromUrl = readPaneTab();
+        if (fromUrl) {
+            setPaneTabState(fromUrl);
+            setPaneOpen(true);
+        }
+    }, []);
+
+    const setPaneTab = (tab: PaneTab) => {
+        setPaneTabState(tab);
+        setPaneOpen(true);
+        writePaneTab(tab);
+    };
+
+    const togglePane = () => {
+        setPaneOpen((open) => {
+            writePaneTab(open ? null : paneTab);
+            return !open;
+        });
+    };
+
+    // ---------- Autosave ----------
+    const flushRef = useRef<(expectedOverride?: number) => Promise<void>>(async () => {});
+
+    const schedule = useCallback(() => {
+        if (timerRef.current) clearTimeout(timerRef.current);
+        setSyncStatus('saving');
+        timerRef.current = setTimeout(() => void flushRef.current(), AUTOSAVE_DELAY);
+    }, []);
+
+    flushRef.current = async (expectedOverride?: number) => {
+        if (timerRef.current) {
+            clearTimeout(timerRef.current);
+            timerRef.current = null;
+        }
+        if (retryRef.current) {
+            clearTimeout(retryRef.current);
+            retryRef.current = null;
+        }
+        const ed = editorRef.current;
+        if (!ed || !canEditRef.current) return;
+        if (savingRef.current) {
+            pendingRef.current = true;
+            return;
+        }
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            setSyncStatus('offline');
+            return;
+        }
+
+        savingRef.current = true;
+        pendingRef.current = false;
+        setSyncStatus('saving');
+        const doc = ed.getJSON() as TipTapDoc;
+        const snapshot = JSON.stringify(doc);
+        const sentTitle = titleRef.current;
+        const res = await docsRequest<SaveContentOk | SaveContentConflict>('PATCH', `/docs/${page.id}/content`, {
+            title: sentTitle,
+            content_json: doc,
+            expected_version: expectedOverride ?? versionRef.current,
+        });
+        savingRef.current = false;
+
+        if (res.networkError) {
+            setSyncStatus('offline');
+            retryRef.current = setTimeout(() => void flushRef.current(), OFFLINE_RETRY_DELAY);
+            return;
+        }
+        if (res.status === 409 && res.data && (res.data as SaveContentConflict).conflict) {
+            setConflict(res.data as SaveContentConflict);
+            setSyncStatus('conflict');
+            return;
+        }
+        if (!res.ok || !res.data) {
+            if (res.status === 403) setBlocked({ kind: page.is_locked || page.archived_at ? 'locked' : 'denied' });
+            else if (res.status === 404) setBlocked({ kind: 'denied' });
+            else if (res.status === 422) setBlocked({ kind: 'validation', message: res.message });
+            else setBlocked({ kind: 'error', message: res.message });
+            setSyncStatus('blocked');
+            return;
+        }
+
+        const saved = res.data as SaveContentOk;
+        versionRef.current = saved.content_version;
+        setStats(saved.stats);
+        setPage((prev) => ({
+            ...prev,
+            title: saved.title,
+            updated_at: saved.updated_at,
+            content_version: saved.content_version,
+        }));
+        setTree((prev) => prev.map((item) => (item.id === page.id ? { ...item, title: saved.title } : item)));
+
+        const unchanged = JSON.stringify(editorRef.current?.getJSON()) === snapshot && titleRef.current === sentTitle;
+        if (unchanged && !pendingRef.current) {
+            dirtyRef.current = false;
+            setSyncStatus('saved');
+        } else {
+            schedule();
+        }
+    };
+
+    useEffect(() => {
+        const onOnline = () => {
+            if (dirtyRef.current) void flushRef.current();
+        };
+        const onOffline = () => {
+            if (dirtyRef.current) setSyncStatus('offline');
+        };
+        const onBeforeUnload = (e: BeforeUnloadEvent) => {
+            if (dirtyRef.current) e.preventDefault();
+        };
+        window.addEventListener('online', onOnline);
+        window.addEventListener('offline', onOffline);
+        window.addEventListener('beforeunload', onBeforeUnload);
+        return () => {
+            window.removeEventListener('online', onOnline);
+            window.removeEventListener('offline', onOffline);
+            window.removeEventListener('beforeunload', onBeforeUnload);
+            if (timerRef.current) clearTimeout(timerRef.current);
+            if (retryRef.current) clearTimeout(retryRef.current);
+            if (dirtyRef.current && canEditRef.current) void flushRef.current();
+        };
+    }, []);
+
+    const handleEditorChange = useCallback(
+        (doc: TipTapDoc) => {
+            setHeadings(extractHeadings(doc));
+            if (!canEditRef.current) return;
+            dirtyRef.current = true;
+            schedule();
+        },
+        [schedule],
+    );
+
+    const handleTitleChange = (next: string) => {
+        setTitle(next);
+        titleRef.current = next;
+        if (!canEditRef.current) return;
+        dirtyRef.current = true;
+        schedule();
+    };
+
+    const applyContent = useCallback((doc: TipTapDoc | null, nextTitle: string, version: number) => {
+        const ed = editorRef.current;
+        const scrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+        if (ed) {
+            ed.commands.setContent(doc ?? { type: 'doc', content: [{ type: 'paragraph' }] }, { emitUpdate: false });
+        }
+        if (typeof window !== 'undefined') window.scrollTo({ top: scrollY });
+        setTitle(nextTitle);
+        titleRef.current = nextTitle;
+        versionRef.current = version;
+        dirtyRef.current = false;
+        setHeadings(extractHeadings(doc));
+        setRemoteNewer(null);
+        setConflict(null);
+        setSyncStatus('saved');
+    }, []);
+
+    const fetchLatest = useCallback(async () => {
+        const res = await docsRequest<PageDto & { issuePreviews?: Record<string, DocIssuePreview> }>(
+            'GET',
+            `/docs/${page.id}`,
+        );
+        if (!res.ok || !res.data) {
+            toast.error(res.message ?? t('docs.errors.generic'));
+            return;
+        }
+        const latest = res.data;
+        if (latest.issuePreviews) setIssuePreviews((prev) => ({ ...prev, ...latest.issuePreviews }));
+        setPage((prev) => ({ ...prev, ...latest }));
+        applyContent(latest.content_json, latest.title, latest.content_version);
+    }, [applyContent, page.id, t]);
+
+    // ---------- Realtime ----------
+    const realtimeRef = useRef({ applyContent, fetchLatest });
+    realtimeRef.current = { applyContent, fetchLatest };
+
+    useEcho(`pages.${page.id}`, 'PageContentSynced', (raw: unknown) => {
+        const payload = raw as PageContentSyncedPayload;
+        if (payload.content_version <= versionRef.current) return;
+        if (dirtyRef.current || savingRef.current) {
+            setRemoteNewer(payload);
+            return;
+        }
+        if (payload.content_json && !payload.requires_refresh) {
+            realtimeRef.current.applyContent(payload.content_json, payload.title, payload.content_version);
+        } else {
+            void realtimeRef.current.fetchLatest();
+        }
+    });
+
+    useEcho(`pages.${page.id}`, 'PageMetadataUpdated', (raw: unknown) => {
+        const payload = raw as PageMetadataUpdatedPayload;
+        if (payload.change === 'deleted') {
+            dirtyRef.current = false;
+            toast.info(t('docs.realtime.deleted'));
+            router.visit(indexUrl);
+            return;
+        }
+        setPage((prev) => ({
+            ...prev,
+            is_locked: payload.is_locked,
+            access: payload.access,
+            archived_at: payload.archived ? (prev.archived_at ?? new Date().toISOString()) : null,
+            view_props: payload.view_props ?? prev.view_props,
+        }));
+        if (payload.actor_id !== currentUserId) {
+            router.reload({ only: ['docs'] });
+        }
+    });
+
+    useEcho(`pages.${page.id}`, 'PageCommentChanged', (raw: unknown) => {
+        const payload = raw as PageCommentChangedPayload;
+        if (payload.page_id !== page.id) return;
+        void docsRequest<{ comments: PageCommentDto[] }>('GET', `/docs/${page.id}/comments`).then((res) => {
+            if (res.ok && res.data) setComments(res.data.comments);
+        });
+    });
+
+    // ---------- Metadata actions ----------
+    const patchMeta = async (body: Record<string, unknown>) => {
+        const res = await docsRequest<PageDto>('PATCH', `/docs/${page.id}`, body);
+        if (res.ok && res.data) {
+            const updated = res.data;
+            setPage((prev) => ({ ...updated, content_json: prev.content_json, title: prev.title }));
+            setTree((prev) =>
+                prev.map((item) => (item.id === page.id ? { ...item, icon_emoji: updated.icon_emoji } : item)),
+            );
+            return true;
+        }
+        toast.error(res.message ?? t('docs.errors.generic'));
+        return false;
+    };
+
+    const toggleFavorite = async () => {
+        const res = await docsRequest<{ is_favorite: boolean }>(
+            page.is_favorite ? 'DELETE' : 'POST',
+            `/docs/${page.id}/favorite`,
+            {},
+        );
+        if (res.ok && res.data) {
+            const fav = res.data.is_favorite;
+            setPage((prev) => ({ ...prev, is_favorite: fav }));
+            setTree((prev) => prev.map((item) => (item.id === page.id ? { ...item, is_favorite: fav } : item)));
+        } else {
+            toast.error(res.message ?? t('docs.errors.generic'));
+        }
+    };
+
+    const toggleLock = async () => {
+        if (dirtyRef.current) await flushRef.current();
+        const res = await docsRequest<PageDto>(page.is_locked ? 'DELETE' : 'POST', `/docs/${page.id}/lock`, {});
+        if (res.ok && res.data) {
+            const locked = res.data.is_locked;
+            setPage((prev) => ({ ...prev, is_locked: locked }));
+            setBlocked(null);
+            toast.success(locked ? t('docs.header.lockedToast') : t('docs.header.unlockedToast'));
+            router.reload({ only: ['docs'] });
+        } else {
+            toast.error(res.message ?? t('docs.errors.generic'));
+        }
+    };
+
+    const toggleArchive = async () => {
+        if (dirtyRef.current) await flushRef.current();
+        const archived = Boolean(page.archived_at);
+        const res = await docsRequest<PageDto>(archived ? 'DELETE' : 'POST', `/docs/${page.id}/archive`, {});
+        if (res.ok && res.data) {
+            const next = res.data.archived_at;
+            setPage((prev) => ({ ...prev, archived_at: next }));
+            toast.success(next ? t('docs.header.archivedToast') : t('docs.header.restoredToast'));
+            router.reload({ only: ['docs'] });
+        } else {
+            toast.error(res.message ?? t('docs.errors.generic'));
+        }
+    };
+
+    const deletePage = async () => {
+        const res = await docsRequest('DELETE', `/docs/${page.id}`);
+        if (res.ok) {
+            dirtyRef.current = false;
+            toast.success(t('docs.header.deletedToast'));
+            router.visit(indexUrl);
+        } else {
+            toast.error(res.message ?? t('docs.errors.generic'));
+        }
+    };
+
+    const saveTemplate = async () => {
+        const body: Record<string, unknown> = {};
+        if (templateForm.name.trim()) body.name = templateForm.name.trim();
+        if (templateForm.description.trim()) body.description = templateForm.description.trim();
+        if (templateForm.category.trim()) body.category = templateForm.category.trim();
+        if (dirtyRef.current) await flushRef.current();
+        const res = await docsRequest<PageTemplateDto>('POST', `/docs/${page.id}/save-as-template`, body);
+        if (res.ok) {
+            setTemplateOpen(false);
+            toast.success(t('docs.templates.saved'));
+        } else {
+            toast.error(res.message ?? t('docs.errors.generic'));
+        }
+    };
+
+    const copyLink = async () => {
+        try {
+            await navigator.clipboard.writeText(new URL(page.url, window.location.origin).toString());
+            toast.success(t('docs.share.linkCopied'));
+        } catch {
+            toast.error(t('docs.errors.generic'));
+        }
+    };
+
+    const attachLabel = async (input: { page_label_id: number } | { name: string }) => {
+        const res = await docsRequest<PageDto>('POST', `/docs/${page.id}/labels`, input);
+        if (res.ok && res.data) {
+            const labels = res.data.labels;
+            setPage((prev) => ({ ...prev, labels }));
+            setOrgLabels((prev) => {
+                const known = new Set(prev.map((l) => l.id));
+                return [...prev, ...labels.filter((l) => !known.has(l.id))];
+            });
+        } else {
+            toast.error(res.message ?? t('docs.errors.generic'));
+        }
+    };
+
+    const detachLabel = async (labelId: number) => {
+        const res = await docsRequest<PageDto>('DELETE', `/docs/${page.id}/labels/${labelId}`);
+        if (res.ok && res.data) {
+            const labels = res.data.labels;
+            setPage((prev) => ({ ...prev, labels }));
+        } else {
+            toast.error(res.message ?? t('docs.errors.generic'));
+        }
+    };
+
+    // ---------- Comments ----------
+    const handleAddComment = (sel: DocumentEditorSelection) => {
+        setPendingAnchor({ anchorId: newAnchorId(), quote: sel.text, from: sel.from, to: sel.to });
+        setCommentsOpen(true);
+    };
+
+    const handleAnchorCreated = (anchor: PendingAnchor) => {
+        setPendingAnchor(null);
+        setActiveAnchorId(anchor.anchorId);
+        const ed = editorRef.current;
+        if (!ed || !canEditRef.current) return;
+        const maxPos = ed.state.doc.content.size;
+        if (anchor.to > maxPos) return;
+        const current = ed.state.doc.textBetween(anchor.from, anchor.to, '\n', ' ').trim();
+        if (current !== anchor.quote.trim()) return;
+        ed.chain()
+            .setTextSelection({ from: anchor.from, to: anchor.to })
+            .setMark('commentHighlight', { anchorId: anchor.anchorId })
+            .run();
+    };
+
+    const focusThread = (anchorId: string) => {
+        setActiveAnchorId(anchorId);
+        setCommentsOpen(true);
+        setTimeout(() => {
+            document
+                .querySelector(`[data-anchor-thread="${CSS.escape(anchorId)}"]`)
+                ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 250);
+    };
+
+    const locateAnchor = (comment: PageCommentDto) => {
+        if (comment.anchor_id) setActiveAnchorId(comment.anchor_id);
+        const el = comment.anchor_id
+            ? document.querySelector<HTMLElement>(`.doc-prose [data-anchor-id="${CSS.escape(comment.anchor_id)}"]`)
+            : null;
+        if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            el.classList.add('doc-comment-highlight-active');
+            setTimeout(() => el.classList.remove('doc-comment-highlight-active'), 1800);
+            return;
+        }
+        const ed = editorRef.current;
+        const quote = comment.anchor_quote?.trim();
+        if (!ed || !quote) return;
+        let found: { from: number; to: number } | null = null;
+        ed.state.doc.descendants((node, pos) => {
+            if (found) return false;
+            if (node.isText && node.text) {
+                const idx = node.text.indexOf(quote);
+                if (idx >= 0) found = { from: pos + idx, to: pos + idx + quote.length };
+            }
+            return true;
+        });
+        if (found) {
+            ed.chain().setTextSelection(found).scrollIntoView().run();
+        } else {
+            toast.info(t('docs.comments.quoteNotFound'));
+        }
+    };
+
+    // ---------- Issue conversion ----------
+    const handleIssueCreated = (result: ConvertedIssue) => {
+        setIssuePreviews((prev) => ({ ...prev, [result.issue_key]: result.issue }));
+        setLinkedIssues((prev) => (prev.some((i) => i.key === result.issue_key) ? prev : [...prev, result.issue]));
+        const ed = editorRef.current;
+        const sel = convertSelection;
+        setConvertSelection(null);
+        if (!ed || !sel) return;
+        ed.chain()
+            .focus()
+            .insertContentAt(
+                { from: sel.from, to: sel.to },
+                { type: 'issueEmbed', attrs: { issue_id: result.issue_id, issue_key: result.issue_key } },
+            )
+            .run();
+    };
+
+    const handleRestored = (restored: RestoredVersion) => {
+        applyContent(restored.content_json, restored.title, restored.content_version);
+        setPage((prev) => ({ ...prev, title: restored.title, updated_at: restored.updated_at }));
+    };
+
+    const pageUrlFor = useCallback((id: number) => tree.find((item) => item.id === id)?.url ?? `/docs/${id}`, [tree]);
+    const editorContext = useMemo(
+        () => ({ pageId: page.id, issuePreviews, pageUrlFor }),
+        [issuePreviews, page.id, pageUrlFor],
+    );
+
+    const openComments = comments.filter((c) => !c.parent_comment_id && !c.resolved_at).length;
+    const contentWidth = fullWidth ? 'max-w-none px-4 sm:px-8' : 'mx-auto max-w-3xl px-4 sm:px-8';
+
+    return (
+        <DocsLayout
+            space={space}
+            project={docs.project ?? null}
+            tree={tree}
+            activePageId={page.id}
+            canCreate={permissions.canCreate}
+            onCreatePage={(parentId) => void createPage({ parentId })}
+        >
+            <Head title={title || t('docs.untitled')} />
+            <DocEditorContext.Provider value={editorContext}>
+                <div className="flex min-w-0 flex-1">
+                    <div className="doc-print-root min-w-0 flex-1" data-testid="doc-show">
+                        <PageHeader
+                            space={space}
+                            page={page}
+                            tree={tree}
+                            title={title}
+                            syncStatus={syncStatus}
+                            currentUserId={currentUserId}
+                            permissions={permissions}
+                            commentCount={openComments}
+                            paneOpen={paneOpen}
+                            fullWidth={fullWidth}
+                            onTogglePane={togglePane}
+                            onToggleFavorite={() => void toggleFavorite()}
+                            onToggleLock={() => void toggleLock()}
+                            onShare={() => setShareOpen(true)}
+                            onOpenComments={() => setCommentsOpen(true)}
+                            onMove={() => setMoveOpen(true)}
+                            onToggleArchive={() => void toggleArchive()}
+                            onDelete={() => setDeleteOpen(true)}
+                            onSaveTemplate={() => {
+                                setTemplateForm({ name: title, description: '', category: '' });
+                                setTemplateOpen(true);
+                            }}
+                            onExport={() => setExportOpen(true)}
+                            onToggleFullWidth={() =>
+                                void patchMeta({ view_props: { ...page.view_props, full_width: !fullWidth } })
+                            }
+                            onCopyLink={() => void copyLink()}
+                        />
+
+                        <div className={`${contentWidth} space-y-2 pt-2`} data-print-hidden>
+                            {conflict && (
+                                <div
+                                    className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--danger-fg)]/40 bg-[var(--danger-bg)] px-3 py-2 text-sm text-[var(--danger-fg)]"
+                                    data-testid="doc-conflict-banner"
+                                    role="alert"
+                                >
+                                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                                    <span className="min-w-0 flex-1">
+                                        {t('docs.conflict.message', {
+                                            name: conflict.updated_by ?? t('docs.conflict.someone'),
+                                        })}
+                                    </span>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() =>
+                                            applyContent(
+                                                conflict.current_content_json,
+                                                conflict.current_title,
+                                                conflict.current_version,
+                                            )
+                                        }
+                                        data-testid="conflict-reload"
+                                    >
+                                        {t('docs.conflict.reload')}
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => {
+                                            const version = conflict.current_version;
+                                            setConflict(null);
+                                            void flushRef.current(version);
+                                        }}
+                                        data-testid="conflict-overwrite"
+                                    >
+                                        {t('docs.conflict.keepMine')}
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => {
+                                            dirtyRef.current = false;
+                                            void createPage({
+                                                title: t('docs.conflict.copyTitle', {
+                                                    title: title || t('docs.untitled'),
+                                                }),
+                                                parentId: page.parent_id,
+                                                contentJson: (editorRef.current?.getJSON() as TipTapDoc) ?? null,
+                                            });
+                                        }}
+                                        data-testid="conflict-save-copy"
+                                    >
+                                        {t('docs.conflict.saveCopy')}
+                                    </Button>
+                                </div>
+                            )}
+                            {remoteNewer && !conflict && (
+                                <div
+                                    className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--info-fg)]/40 bg-[var(--info-bg)] px-3 py-2 text-sm text-[var(--info-fg)]"
+                                    data-testid="doc-remote-newer-banner"
+                                    role="status"
+                                >
+                                    <RefreshCw className="h-4 w-4 shrink-0" />
+                                    <span className="min-w-0 flex-1">
+                                        {t('docs.realtime.remoteNewer', { name: remoteNewer.actor_name })}
+                                    </span>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => void fetchLatest()}
+                                    >
+                                        {t('docs.conflict.reload')}
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => setRemoteNewer(null)}
+                                    >
+                                        {t('docs.realtime.keepEditing')}
+                                    </Button>
+                                </div>
+                            )}
+                            {blocked && (
+                                <div
+                                    className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--warning-fg)]/40 bg-[var(--warning-bg)] px-3 py-2 text-sm text-[var(--warning-fg)]"
+                                    data-testid="doc-blocked-banner"
+                                    data-kind={blocked.kind}
+                                    role="alert"
+                                >
+                                    <Lock className="h-4 w-4 shrink-0" />
+                                    <span className="min-w-0 flex-1">
+                                        {blocked.kind === 'locked'
+                                            ? t('docs.blocked.locked')
+                                            : blocked.kind === 'denied'
+                                              ? t('docs.blocked.denied')
+                                              : blocked.kind === 'validation'
+                                                ? t('docs.blocked.validation', { message: blocked.message ?? '' })
+                                                : t('docs.blocked.error')}
+                                    </span>
+                                    {(blocked.kind === 'validation' || blocked.kind === 'error') && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => {
+                                                setBlocked(null);
+                                                void flushRef.current();
+                                            }}
+                                        >
+                                            {t('docs.blocked.retry')}
+                                        </Button>
+                                    )}
+                                </div>
+                            )}
+                            {page.archived_at && (
+                                <div className="flex items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-secondary)]">
+                                    <Archive className="h-4 w-4 shrink-0" />
+                                    <span className="flex-1">{t('docs.header.archivedNotice')}</span>
+                                    {permissions.canManage && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => void toggleArchive()}
+                                        >
+                                            {t('docs.header.restore')}
+                                        </Button>
+                                    )}
+                                </div>
+                            )}
+                            {page.is_locked && !page.archived_at && (
+                                <div className="flex items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                                    <Lock className="h-3.5 w-3.5 shrink-0" />
+                                    {t('docs.header.lockedNotice')}
+                                </div>
+                            )}
+                        </div>
+
+                        <div className={`${contentWidth} pb-24`}>
+                            <PageBannerTitle
+                                title={title}
+                                iconEmoji={page.icon_emoji}
+                                coverColor={page.cover_color}
+                                editable={canEdit}
+                                onTitleChange={handleTitleChange}
+                                onIconChange={(emoji) => void patchMeta({ icon_emoji: emoji })}
+                                onCoverChange={(color) => void patchMeta({ cover_color: color })}
+                            />
+                            <div className="mt-4">
+                                <DocumentEditor
+                                    pageId={page.id}
+                                    initialContent={docs.page.content_json}
+                                    editable={canEdit}
+                                    pages={tree}
+                                    canComment={permissions.canComment}
+                                    canCreateIssue={canEdit}
+                                    onChange={handleEditorChange}
+                                    onEditorReady={(ed) => {
+                                        editorRef.current = ed;
+                                    }}
+                                    onAddComment={handleAddComment}
+                                    onCreateIssue={(sel) => setConvertSelection(sel)}
+                                    onCommentAnchorClick={focusThread}
+                                    onAssetUploaded={(asset) => setAssets((prev) => [asset, ...prev])}
+                                />
+                            </div>
+                        </div>
+                    </div>
+
+                    {paneOpen && (
+                        <RightNavigationPane
+                            tab={paneTab}
+                            onTabChange={setPaneTab}
+                            onClose={togglePane}
+                            outline={<OutlineTab headings={headings} />}
+                            info={
+                                <DocumentInfoTab
+                                    page={page}
+                                    stats={stats}
+                                    contributors={docs.contributors}
+                                    orgLabels={orgLabels}
+                                    canEdit={canEdit}
+                                    linkedIssues={linkedIssues.map((i) => issuePreviews[i.key] ?? i)}
+                                    backlinks={docs.links.backlinks}
+                                    forwardLinks={docs.links.forward_links}
+                                    onAttachLabel={(input) => void attachLabel(input)}
+                                    onDetachLabel={(id) => void detachLabel(id)}
+                                />
+                            }
+                            assets={
+                                <AssetsTab
+                                    pageId={page.id}
+                                    assets={assets}
+                                    canEdit={canEdit}
+                                    onAssetsChange={setAssets}
+                                />
+                            }
+                            versions={
+                                <VersionHistoryTab
+                                    pageId={page.id}
+                                    versions={versions}
+                                    canEdit={canEdit}
+                                    onVersionsChange={setVersions}
+                                    onRestored={handleRestored}
+                                />
+                            }
+                        />
+                    )}
+                </div>
+            </DocEditorContext.Provider>
+
+            <PageCommentsDrawer
+                open={commentsOpen}
+                onOpenChange={(open) => {
+                    setCommentsOpen(open);
+                    if (!open) setPendingAnchor(null);
+                }}
+                pageId={page.id}
+                comments={comments}
+                onCommentsChange={setComments}
+                canComment={permissions.canComment}
+                currentUserId={currentUserId}
+                pendingAnchor={pendingAnchor}
+                onClearPendingAnchor={() => setPendingAnchor(null)}
+                onAnchorCommentCreated={handleAnchorCreated}
+                activeAnchorId={activeAnchorId}
+                onLocateAnchor={locateAnchor}
+            />
+
+            <SharePageModal
+                open={shareOpen}
+                onOpenChange={setShareOpen}
+                page={page}
+                shares={shares}
+                projectRoles={docs.projectRoles}
+                canManage={permissions.canManage}
+                onAccessChange={(updated) => {
+                    setPage((prev) => ({ ...prev, access: updated.access }));
+                    setTree((prev) =>
+                        prev.map((item) => (item.id === page.id ? { ...item, access: updated.access } : item)),
+                    );
+                }}
+                onSharesChange={setShares}
+            />
+
+            <MovePageModal open={moveOpen} onOpenChange={setMoveOpen} page={page} currentTree={tree} />
+
+            <ExportPageModal open={exportOpen} onOpenChange={setExportOpen} pageId={page.id} />
+
+            <ConvertSelectionToIssueModal
+                open={convertSelection !== null}
+                onOpenChange={(open) => !open && setConvertSelection(null)}
+                pageId={page.id}
+                selectionText={convertSelection?.text ?? ''}
+                defaultProjectId={page.project_id}
+                onCreated={handleIssueCreated}
+            />
+
+            <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>{t('docs.header.deleteTitle')}</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            {t('docs.header.deleteDesc', { title: title || t('docs.untitled') })}
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+                        <AlertDialogAction onClick={() => void deletePage()} data-testid="page-delete-confirm">
+                            {t('common.delete')}
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+
+            <Dialog open={templateOpen} onOpenChange={setTemplateOpen}>
+                <DialogContent className="max-w-md" data-testid="save-template-modal">
+                    <DialogHeader>
+                        <DialogTitle>{t('docs.templates.saveAs')}</DialogTitle>
+                        <DialogDescription>{t('docs.templates.saveAsDesc')}</DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-3">
+                        <div className="space-y-1">
+                            <Label htmlFor="template-name">{t('common.name')}</Label>
+                            <Input
+                                id="template-name"
+                                value={templateForm.name}
+                                maxLength={160}
+                                onChange={(e) => setTemplateForm((f) => ({ ...f, name: e.target.value }))}
+                            />
+                        </div>
+                        <div className="space-y-1">
+                            <Label htmlFor="template-desc">{t('common.description')}</Label>
+                            <Textarea
+                                id="template-desc"
+                                value={templateForm.description}
+                                maxLength={500}
+                                onChange={(e) => setTemplateForm((f) => ({ ...f, description: e.target.value }))}
+                            />
+                        </div>
+                        <div className="space-y-1">
+                            <Label htmlFor="template-category">{t('docs.templates.category')}</Label>
+                            <Input
+                                id="template-category"
+                                value={templateForm.category}
+                                maxLength={64}
+                                onChange={(e) => setTemplateForm((f) => ({ ...f, category: e.target.value }))}
+                            />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                            <Button type="button" variant="ghost" onClick={() => setTemplateOpen(false)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button
+                                type="button"
+                                onClick={() => void saveTemplate()}
+                                data-testid="save-template-submit"
+                            >
+                                {t('common.save')}
+                            </Button>
+                        </div>
+                    </div>
+                </DialogContent>
+            </Dialog>
+        </DocsLayout>
+    );
+}

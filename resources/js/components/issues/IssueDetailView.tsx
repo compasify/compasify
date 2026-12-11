@@ -1,6 +1,6 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import { useEcho } from '@laravel/echo-react';
-import { ArrowRightLeft, Check, Clock, Copy, GitBranch, Layers, Plus, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, Check, Clock, Copy, FileText, GitBranch, Layers, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { TransitionScreenModal, type TransitionSubmitPayload } from '@/components/boards/TransitionScreenModal';
 import { TipTapEditor, TipTapRenderer } from '@/components/editor/TipTapEditor';
@@ -40,6 +40,7 @@ import type {
     IssueSummaryDto,
     WorklogDto,
 } from '@/types/issue';
+import type { LinkedDocDto } from '@/types/issue';
 import type { IssueDevLinkDto } from '@/types/m4';
 import type { UiSlotPayload } from '@/types/m6';
 import type {
@@ -95,6 +96,7 @@ export function IssueDetailView({
     permissions,
     metadata,
     availableTransitions = [],
+    linkedDocs = [],
 }: {
     issue: IssueDetailDto;
     subtasks: IssueSummaryDto[];
@@ -118,6 +120,7 @@ export function IssueDetailView({
     permissions: IssuePermissions;
     metadata: IssueMetadata;
     availableTransitions?: AvailableTransitionDto[];
+    linkedDocs?: LinkedDocDto[];
 }) {
     const { t } = useTranslation();
     const pageProps = usePage<SharedPageProps>().props;
@@ -1146,6 +1149,42 @@ export function IssueDetailView({
                                 instances={confluenceInstances}
                                 canEdit={permissions.canEdit}
                             />
+
+                            {/* Native Docs mentioning this issue */}
+                            <div
+                                className="border-t border-[var(--border-subtle)] pt-3 space-y-2"
+                                data-testid="issue-linked-docs"
+                            >
+                                <span className="flex items-center gap-1 font-medium text-[var(--text-secondary)]">
+                                    <FileText className="h-3.5 w-3.5" />
+                                    <span>
+                                        {t('docs.issuePanel.title')} ({linkedDocs.length})
+                                    </span>
+                                </span>
+                                {linkedDocs.length === 0 ? (
+                                    <p className="text-xs text-[var(--text-muted)]">{t('docs.issuePanel.empty')}</p>
+                                ) : (
+                                    <ul className="space-y-1">
+                                        {linkedDocs.map((doc) => (
+                                            <li key={doc.id}>
+                                                <Link
+                                                    href={doc.url}
+                                                    data-testid={`issue-linked-doc-${doc.id}`}
+                                                    className="flex items-center gap-2 rounded-md px-1.5 py-1 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                                                >
+                                                    <span className="w-4 text-center">{doc.icon_emoji ?? '📄'}</span>
+                                                    <span className="min-w-0 flex-1 truncate font-medium">
+                                                        {doc.title || t('docs.untitled')}
+                                                    </span>
+                                                    <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
+                                                        {doc.project_key ?? t('docs.scopeWorkspace')}
+                                                    </span>
+                                                </Link>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                            </div>
 
                             {/* Plugin Issue Detail Panels */}
                             <PluginIssueDetailPanels slots={resolvedPluginSlots} />

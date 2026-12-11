@@ -12,6 +12,7 @@ import type {
     IssueMetadata,
     IssuePermissions,
     IssueSummaryDto,
+    LinkedDocDto,
     WorklogDto,
 } from '@/types/issue';
 import type { IssueDevLinkDto } from '@/types/m4';
@@ -45,6 +46,7 @@ export default function IssuesShow({
     permissions,
     metadata,
     availableTransitions = [],
+    linkedDocs = [],
 }: {
     issue: IssueDetailDto;
     subtasks: IssueSummaryDto[];
@@ -67,6 +69,7 @@ export default function IssuesShow({
     permissions: IssuePermissions;
     metadata: IssueMetadata;
     availableTransitions?: AvailableTransitionDto[];
+    linkedDocs?: LinkedDocDto[];
 }) {
     return (
         <ProjectLayout project={issue.project}>
@@ -94,6 +97,7 @@ export default function IssuesShow({
                 permissions={permissions}
                 metadata={metadata}
                 availableTransitions={availableTransitions}
+                linkedDocs={linkedDocs}
             />
         </ProjectLayout>
     );

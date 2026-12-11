@@ -2,11 +2,13 @@ use laravel::broadcast::{Channels, Member};
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::models::{ImportJob, ImportJobPolicy, Issue, IssuePolicy, Project, ProjectPolicy, User};
+use crate::models::{ImportJob, ImportJobPolicy, Issue, IssuePolicy, Page, PagePolicy, Project, ProjectPolicy, User};
 
 pub fn routes(channel: &mut Channels) {
     channel.presence("issues.{issue}", issue_presence);
     channel.private("issues.{issue}", issue_private);
+    channel.presence("pages.{page}", page_presence);
+    channel.private("pages.{page}", page_private);
     channel.private("users.{user}", user_private);
     channel.presence("projects.{project}.board", board_presence);
     channel.private("projects.{project}.board", board_private);
@@ -30,6 +32,25 @@ async fn issue_presence(issue: Issue, user: Authenticated<User>) -> laravel::Res
 
 async fn issue_private(issue: Issue, user: Authenticated<User>) -> laravel::Result<bool> {
     user.can(IssuePolicy::view, &issue).await
+}
+
+async fn page_presence(page: Page, user: Authenticated<User>) -> laravel::Result<Option<Member>> {
+    if page.is_deleted() || !user.can(PagePolicy::view, &page).await? {
+        return Ok(None);
+    }
+
+    Ok(Some(Member::new(
+        user.id.to_string(),
+        json!({
+            "id": user.id,
+            "name": user.name,
+            "avatar_url": user.avatar_url(),
+        }),
+    )?))
+}
+
+async fn page_private(page: Page, user: Authenticated<User>) -> laravel::Result<bool> {
+    Ok(!page.is_deleted() && user.can(PagePolicy::view, &page).await?)
 }
 
 async fn user_private(Params(target_user_id): Params<u64>, user: Authenticated<User>) -> bool {

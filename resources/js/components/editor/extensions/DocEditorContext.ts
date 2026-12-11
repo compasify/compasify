@@ -1,0 +1,18 @@
+import { createContext, useContext } from 'react';
+import type { DocIssuePreview } from '@/types/docs';
+
+export type DocEditorContextValue = {
+    pageId: number | null;
+    issuePreviews: Record<string, DocIssuePreview>;
+    pageUrlFor: (pageId: number) => string;
+};
+
+export const DocEditorContext = createContext<DocEditorContextValue>({
+    pageId: null,
+    issuePreviews: {},
+    pageUrlFor: (pageId) => `/docs/${pageId}`,
+});
+
+export function useDocEditorContext(): DocEditorContextValue {
+    return useContext(DocEditorContext);
+}

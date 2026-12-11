@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/react';
 import {
+    FileText,
     Filter,
     FolderKanban,
     FolderPlus,
@@ -7,6 +8,7 @@ import {
     Keyboard,
     Layers,
     LayoutDashboard,
+    Lock,
     Monitor,
     Moon,
     Plus,
@@ -67,11 +69,24 @@ interface QuickSearchIssue {
     url: string;
 }
 
+interface QuickSearchPage {
+    id: number;
+    title: string;
+    scope: 'workspace' | 'project';
+    project_id: number | null;
+    project_key: string | null;
+    icon_emoji: string | null;
+    access: 'public' | 'private';
+    snippet: string | null;
+    url: string;
+}
+
 interface QuickSearchResponse {
     projects: QuickSearchProject[];
     teams: QuickSearchTeam[];
     people: QuickSearchPerson[];
     issues: QuickSearchIssue[];
+    pages?: QuickSearchPage[];
 }
 
 export function QuickSearchModal({
@@ -286,8 +301,11 @@ export function QuickSearchModal({
     const navItems = commandActions.filter((a) => a.group === 'navigation');
     const prefItems = commandActions.filter((a) => a.group === 'preferences');
 
+    const pages = results.pages ?? [];
+
     const hasServerResults =
         results.issues.length > 0 ||
+        pages.length > 0 ||
         results.projects.length > 0 ||
         results.teams.length > 0 ||
         results.people.length > 0;
@@ -335,6 +353,44 @@ export function QuickSearchModal({
                                         <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
                                             {issue.status_name}
                                         </span>
+                                    </CommandItem>
+                                ))}
+                            </CommandGroup>
+                        )}
+
+                        {pages.length > 0 && (
+                            <CommandGroup heading={t('docs.search.group')} data-testid="quick-search-pages">
+                                {pages.map((pg) => (
+                                    <CommandItem
+                                        key={`page-${pg.id}`}
+                                        value={`page-${pg.id}-${pg.title}`}
+                                        onSelect={() => go(pg.url)}
+                                    >
+                                        {pg.icon_emoji ? (
+                                            <span className="w-4 text-center text-sm leading-none">
+                                                {pg.icon_emoji}
+                                            </span>
+                                        ) : (
+                                            <FileText className="h-4 w-4 text-[var(--text-muted)]" />
+                                        )}
+                                        <div className="min-w-0 flex-1">
+                                            <p className="truncate font-medium text-[var(--text-primary)]">
+                                                {pg.title || t('docs.untitled')}
+                                            </p>
+                                            {pg.snippet && (
+                                                <p className="truncate text-xs text-[var(--text-muted)]">
+                                                    {pg.snippet}
+                                                </p>
+                                            )}
+                                        </div>
+                                        {pg.access === 'private' && (
+                                            <Lock className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                                        )}
+                                        <CommandShortcut>
+                                            {pg.scope === 'project' && pg.project_key
+                                                ? pg.project_key
+                                                : t('docs.scopeWorkspace')}
+                                        </CommandShortcut>
                                     </CommandItem>
                                 ))}
                             </CommandGroup>

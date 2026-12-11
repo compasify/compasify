@@ -10,10 +10,10 @@ use crate::http::handlers::{
     issue_descriptions, issue_links, issue_moves, issue_navigator, issue_previews, issue_security_schemes,
     issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, jql_autocomplete, m7_integrations,
     mentions, notification_schemes, notifications, oauth_server, onboarding_checklists, organization_logos,
-    organization_switches, organizations, permission_schemes, profile, profile_locales, project_apps, project_archives,
-    project_roles, project_settings, project_templates, projects, quick_search, releases, reports, saved_filters,
-    setup, sprint_completions, sprint_starts, sprints, teams, webhooks, welcome, workflow_schemes, workflows,
-    your_work,
+    organization_switches, organizations, page_assets, page_comments, page_exports, page_issue_links, page_versions,
+    pages, permission_schemes, profile, profile_locales, project_apps, project_archives, project_roles,
+    project_settings, project_templates, projects, quick_search, releases, reports, saved_filters, setup,
+    sprint_completions, sprint_starts, sprints, teams, webhooks, welcome, workflow_schemes, workflows, your_work,
 };
 
 pub fn routes(route: &mut Router) {
@@ -603,6 +603,61 @@ pub fn routes(route: &mut Router) {
         route.get("/profile/chat-link", m7_integrations::profile_chat_link_show);
         route.post("/profile/chat-link", m7_integrations::profile_chat_link_store);
         route.delete("/profile/chat-link/{id}", m7_integrations::profile_chat_link_destroy);
+
+        route.get("/docs", pages::workspace_index);
+        route.post("/docs", pages::store_workspace);
+        route.get("/docs/templates", pages::templates_index);
+        route.delete("/docs/templates/{page_template}", pages::destroy_template);
+        route.get("/docs/issue-search", page_issue_links::search_issues);
+        route.post(
+            "/docs/comments/{page_comment}/reactions",
+            page_comments::toggle_reaction,
+        );
+        route.get("/docs/{page}", pages::show);
+        route.patch("/docs/{page}", pages::update_meta);
+        route.delete("/docs/{page}", pages::destroy);
+        route.patch("/docs/{page}/content", pages::save_content);
+        route.post("/docs/{page}/lock", pages::lock);
+        route.delete("/docs/{page}/lock", pages::unlock);
+        route.post("/docs/{page}/archive", pages::archive);
+        route.delete("/docs/{page}/archive", pages::restore);
+        route.post("/docs/{page}/favorite", pages::favorite);
+        route.delete("/docs/{page}/favorite", pages::unfavorite);
+        route.patch("/docs/{page}/move", pages::move_page);
+        route.patch("/docs/{page}/access", pages::update_access);
+        route.post("/docs/{page}/shares", pages::store_share);
+        route.delete("/docs/{page}/shares/{page_share}", pages::destroy_share);
+        route.post("/docs/{page}/labels", pages::attach_label);
+        route.delete("/docs/{page}/labels/{page_label}", pages::detach_label);
+        route.post("/docs/{page}/save-as-template", pages::save_as_template);
+        route.post("/docs/{page}/convert-to-issue", page_issue_links::convert_to_issue);
+        route.get("/docs/{page}/versions", page_versions::index);
+        route.post("/docs/{page}/versions", page_versions::store);
+        route.get("/docs/{page}/versions/{page_version}", page_versions::show);
+        route.post("/docs/{page}/versions/{page_version}/restore", page_versions::restore);
+        route.get("/docs/{page}/comments", page_comments::index);
+        route.post("/docs/{page}/comments", page_comments::store);
+        route.patch("/docs/{page}/comments/{page_comment}", page_comments::update);
+        route.delete("/docs/{page}/comments/{page_comment}", page_comments::destroy);
+        route.post("/docs/{page}/comments/{page_comment}/resolve", page_comments::resolve);
+        route.delete("/docs/{page}/comments/{page_comment}/resolve", page_comments::reopen);
+        route.get("/docs/{page}/assets", page_assets::index);
+        route.post("/docs/{page}/assets", page_assets::store);
+        route.get("/docs/{page}/assets/{page_asset}", page_assets::show);
+        route.delete("/docs/{page}/assets/{page_asset}", page_assets::destroy);
+        route.get("/docs/{page}/export", page_exports::export);
+        route.get("/docs/{page}/print", page_exports::print_view);
+        route.get("/projects/{project}/docs", pages::project_index);
+        route.post("/projects/{project}/docs", pages::store_project);
+        route.get("/projects/{project}/docs/{page}", pages::project_show);
+        route.post(
+            "/projects/{project}/confluence/drafts/{imported_doc_draft}/promote",
+            pages::promote_confluence_draft,
+        );
+        route.post(
+            "/projects/{project}/confluence/batches/{confluence_import_batch}/promote",
+            pages::promote_confluence_batch,
+        );
     });
 
     route.fallback(async || laravel::abort(404));
