@@ -35,7 +35,13 @@ COPY database ./database
 COPY resources ./resources
 COPY --from=frontend /app/public ./public
 
-RUN cargo build --release --bin compasify
+# Refresh local source timestamps so Cargo detects older files restored by Docker's layer cache.
+RUN --mount=type=cache,id=compasify-cargo-home,target=/var/cache/cargo \
+    --mount=type=cache,id=compasify-cargo-target,target=/app/target,sharing=locked \
+    touch build.rs && \
+    find crates src database resources public -type f -exec touch {} + && \
+    CARGO_HOME=/var/cache/cargo cargo build --release --bin compasify && \
+    install -D -m 0755 target/release/compasify /out/compasify
 
 # Stage 3: Minimal production runtime image
 FROM debian:bookworm-slim AS runtime
@@ -45,7 +51,7 @@ RUN apt-get update && \
 
 WORKDIR /app
 
-COPY --from=builder /app/target/release/compasify /usr/local/bin/compasify
+COPY --from=builder /out/compasify /usr/local/bin/compasify
 COPY --from=frontend /app/public /app/public
 COPY resources/views /app/resources/views
 
