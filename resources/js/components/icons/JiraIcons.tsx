@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import type { StatusCategory } from '@/types/issue';
 import { cn } from '@/lib/utils';
 
@@ -12,39 +13,58 @@ export function CompasifyLogo({
     className?: string;
     appName?: string;
 }) {
+    const id = useId();
+    const bgId = `compasify-bg-${id}`;
+    const ringId = `compasify-ring-${id}`;
+    const tailId = `compasify-tail-${id}`;
     const dim = size === 'sm' ? 'h-7 w-7' : size === 'lg' ? 'h-10 w-10' : 'h-8 w-8';
     const textClass = size === 'sm' ? 'text-sm' : size === 'lg' ? 'text-xl' : 'text-base';
 
     return (
         <span className={cn('inline-flex items-center gap-2.5 select-none', className)}>
             <svg
-                viewBox="0 0 32 32"
+                viewBox="0 0 64 64"
                 fill="none"
                 xmlns="http://www.w3.org/2000/svg"
                 aria-hidden="true"
                 className={cn(dim, 'shrink-0 rounded-lg shadow-[var(--shadow-sm)]')}
             >
                 <defs>
-                    <linearGradient id="jc-logo-bg" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-                        <stop offset="0%" stopColor="#0C66E4" />
+                    <linearGradient id={bgId} x1="4" y1="2" x2="60" y2="62" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stopColor="#2684FF" />
+                        <stop offset="52%" stopColor="#0C66E4" />
                         <stop offset="100%" stopColor="#0052CC" />
                     </linearGradient>
-                    <linearGradient id="jc-logo-fold" x1="8" y1="8" x2="24" y2="24" gradientUnits="userSpaceOnUse">
-                        <stop offset="0%" stopColor="#FFFFFF" />
-                        <stop offset="100%" stopColor="#CCE0FF" />
+                    <linearGradient id={ringId} x1="12" y1="12" x2="50" y2="52" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.96" />
+                        <stop offset="100%" stopColor="#CCE0FF" stopOpacity="0.82" />
+                    </linearGradient>
+                    <linearGradient id={tailId} x1="20" y1="44" x2="36" y2="28" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stopColor="#85B8FF" />
+                        <stop offset="100%" stopColor="#B3D4FF" />
                     </linearGradient>
                 </defs>
-                <rect width="32" height="32" rx="8" fill="url(#jc-logo-bg)" />
-                <path
-                    d="M22.2 8.5H13.4C13.4 10.6 15.1 12.3 17.2 12.3H19.4V14.5C19.4 16.6 21.1 18.3 23.2 18.3V9.5C23.2 8.95 22.75 8.5 22.2 8.5Z"
-                    fill="url(#jc-logo-fold)"
+                <rect width="64" height="64" rx="16" fill={`url(#${bgId})`} />
+                <rect
+                    x="0.75"
+                    y="0.75"
+                    width="62.5"
+                    height="62.5"
+                    rx="15.25"
+                    stroke="#FFFFFF"
+                    strokeOpacity="0.16"
+                    strokeWidth="1.5"
                 />
                 <path
-                    d="M17.6 13.1H8.8C8.8 15.2 10.5 16.9 12.6 16.9H14.8V19.1C14.8 21.2 16.5 22.9 18.6 22.9V14.1C18.6 13.55 18.15 13.1 17.6 13.1Z"
-                    fill="#FFFFFF"
-                    fillOpacity="0.9"
+                    d="M 41.8 15.2 A 19.5 19.5 0 1 0 46.8 44.6"
+                    stroke={`url(#${ringId})`}
+                    strokeWidth="5.5"
+                    strokeLinecap="round"
+                    fill="none"
                 />
-                <circle cx="11.2" cy="21.4" r="2.1" fill="#85B8FF" />
+                <path d="M 21.2 42.8 L 36.2 36.2 L 27.8 27.8 Z" fill={`url(#${tailId})`} />
+                <path d="M 48.2 15.8 L 27.8 27.8 L 36.2 36.2 Z" fill="#FFFFFF" />
+                <circle cx="32" cy="32" r="2.75" fill="#0052CC" />
             </svg>
             {showWordmark && (
                 <span className={cn('font-bold tracking-tight text-[var(--text-primary)]', textClass)}>{appName}</span>

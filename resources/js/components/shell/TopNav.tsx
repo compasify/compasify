@@ -234,12 +234,14 @@ export function TopNav({
                             <DropdownMenuItem asChild>
                                 <Link href="/projects">{t('nav.viewAllProjects')}</Link>
                             </DropdownMenuItem>
-                            <DropdownMenuItem asChild>
-                                <Link href="/projects/create">
-                                    <FolderPlus className="h-3.5 w-3.5" />
-                                    <span>{t('nav.createProject')}</span>
-                                </Link>
-                            </DropdownMenuItem>
+                            {props.canCreateProject && (
+                                <DropdownMenuItem asChild>
+                                    <Link href="/projects/create">
+                                        <FolderPlus className="h-3.5 w-3.5" />
+                                        <span>{t('nav.createProject')}</span>
+                                    </Link>
+                                </DropdownMenuItem>
+                            )}
                         </DropdownMenuContent>
                     </DropdownMenu>
 

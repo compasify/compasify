@@ -1,4 +1,6 @@
-use app::models::{Group, Organization, OrganizationInvitation, OrganizationMember, PersonalApiToken, Team, User};
+use app::models::{
+    Group, OrgRole, Organization, OrganizationInvitation, OrganizationMember, PersonalApiToken, Team, User,
+};
 use app::seeders;
 use laravel::auth::social::{self, Provider};
 use laravel::auth::{ResetPasswordEmail, VerificationEmail};
@@ -20,8 +22,9 @@ fn live_oauth_app() -> Application {
 }
 
 #[laravel::test]
-async fn user_registration_bootstraps_org_and_sends_verification(app: Application) -> laravel::Result<()> {
+async fn user_registration_sends_verification_without_creating_org(app: Application) -> laravel::Result<()> {
     let mail = mail::fake();
+    create!(User::factory() { is_super_admin: true }).await?;
 
     let response = app
         .post("/register")
@@ -41,10 +44,20 @@ async fn user_registration_bootstraps_org_and_sends_verification(app: Applicatio
         .await?
         .expect("registered user exists");
     assert_eq!(user.locale, "vi");
-    assert!(user.active_organization_id.is_some());
+    assert!(user.active_organization_id.is_none());
+    assert!(!Organization::query().exists().await?);
 
-    let org = Organization::find_or_fail(user.active_organization_id.unwrap()).await?;
-    assert_eq!(org.name, "Alpha Studio");
+    app.get("/your-work")
+        .acting_as(&user)
+        .await
+        .assert_redirect_to("/organizations/settings");
+    app.get("/organizations/settings")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("canCreateOrganization", false);
+    assert!(!Organization::query().exists().await?);
 
     let emails = mail.queued::<VerificationEmail>();
     assert_eq!(emails.len(), 1);
@@ -58,6 +71,133 @@ async fn user_registration_bootstraps_org_and_sends_verification(app: Applicatio
     let refreshed = User::find_or_fail(user.id).await?;
     assert!(refreshed.email_verified_at.is_some());
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn super_admin_controls_self_service_organization_creation(app: Application) -> laravel::Result<()> {
+    let super_admin = create!(User::factory() { is_super_admin: true }).await?;
+    let user = User::factory().create().await?;
+    let settings_path = "/admin/system-settings";
+    let enable = serde_json::json!({ "allow_self_service_organizations": true });
+
+    app.get(settings_path)
+        .acting_as(&super_admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Admin/SystemSettings")
+        .equals("allowSelfServiceOrganizations", false);
+    app.get(settings_path).acting_as(&user).await.assert_forbidden();
+    app.patch(settings_path)
+        .acting_as(&user)
+        .json(enable.clone())
+        .await
+        .assert_forbidden();
+
+    app.post("/organizations")
+        .acting_as(&user)
+        .form([("name", "Blocked")])
+        .await
+        .assert_forbidden();
+    app.post("/organizations")
+        .acting_as(&super_admin)
+        .form([("name", "Managed")])
+        .await
+        .assert_redirect();
+
+    app.patch(settings_path)
+        .acting_as(&super_admin)
+        .json(enable)
+        .await
+        .assert_redirect_to(settings_path);
+    app.get("/organizations/settings")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("canCreateOrganization", true);
+    app.post("/organizations")
+        .acting_as(&user)
+        .form([("name", "Self-service")])
+        .await
+        .assert_redirect();
+    let org = Organization::first_where(Organization::name.eq("Self-service"))
+        .await?
+        .unwrap();
+    let membership = OrganizationMember::first_where(
+        OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(user.id),
+    )
+    .await?
+    .unwrap();
+    assert_eq!(membership.role, OrgRole::Owner);
+
+    app.patch(settings_path)
+        .acting_as(&super_admin)
+        .json(serde_json::json!({ "allow_self_service_organizations": false }))
+        .await
+        .assert_redirect_to(settings_path);
+    app.post("/organizations")
+        .acting_as(&user)
+        .form([("name", "Blocked again")])
+        .await
+        .assert_forbidden();
+    assert!(Organization::find(org.id).await?.is_some());
+    Ok(())
+}
+
+#[laravel::test]
+async fn project_creation_requires_owner_or_admin_in_active_organization(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let user = User::factory().create().await?;
+    let create_org = app::actions::organizations::bootstrap::create_organization_with_defaults;
+    let allowed = create_org(&owner, "Admin workspace", None).await?;
+    let denied = create_org(&owner, "Member workspace", None).await?;
+    for (org_id, role) in [(allowed.id, OrgRole::Admin), (denied.id, OrgRole::Member)] {
+        create!(OrganizationMember {
+            organization_id: org_id,
+            user_id: user.id,
+            role
+        })
+        .await?;
+    }
+
+    app.post(format!("/organizations/switch/{}", denied.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+    let user = User::find_or_fail(user.id).await?;
+    app.get("/projects")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("canCreateProject", false);
+    app.get("/projects/create").acting_as(&user).await.assert_forbidden();
+    let project = [("name", "Admin project"), ("key", "ADM"), ("template", "scrum")];
+    app.post("/projects")
+        .acting_as(&user)
+        .form(project)
+        .await
+        .assert_forbidden();
+
+    app.post(format!("/organizations/switch/{}", allowed.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+    let user = User::find_or_fail(user.id).await?;
+    app.get("/projects/create")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("canCreateProject", true);
+    app.post("/projects")
+        .acting_as(&user)
+        .form(project)
+        .await
+        .assert_redirect()
+        .assert_session_missing("errors");
     Ok(())
 }
 
@@ -136,7 +276,8 @@ async fn database_sessions_can_be_revoked(app: Application) -> laravel::Result<(
 }
 
 #[laravel::test(app = live_oauth_app)]
-async fn live_oauth_social_fake_signs_in_and_bootstraps_org(app: Application) -> laravel::Result<()> {
+async fn live_oauth_social_fake_signs_in_without_creating_org(app: Application) -> laravel::Result<()> {
+    create!(User::factory() { is_super_admin: true }).await?;
     let social = social::fake().with(
         Provider::GOOGLE,
         social::User::fake("google-999")
@@ -153,13 +294,15 @@ async fn live_oauth_social_fake_signs_in_and_bootstraps_org(app: Application) ->
     let user = User::first_where(User::email.eq("grace@example.com"))
         .await?
         .expect("oauth user created");
-    assert!(user.active_organization_id.is_some());
+    assert!(user.active_organization_id.is_none());
+    assert!(!Organization::query().exists().await?);
 
     Ok(())
 }
 
 #[laravel::test]
 async fn stub_oauth_flow_signs_in_user(app: Application) -> laravel::Result<()> {
+    create!(User::factory() { is_super_admin: true }).await?;
     let redirect = app.get("/auth/github/redirect").await;
     redirect.assert_redirect();
     let location = redirect.header("location").expect("location header");
@@ -199,7 +342,7 @@ async fn org_switching_invitations_groups_teams_and_api_tokens(app: Application)
     let _mail = mail::fake();
     let _disk = storage::fake("local")?;
 
-    let mut owner = User::factory().create().await?;
+    let mut owner = create!(User::factory() { is_super_admin: true }).await?;
     let mut invitee = User::factory().create().await?;
 
     // Owner creates an organization via web endpoint

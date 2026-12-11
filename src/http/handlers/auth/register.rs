@@ -1,10 +1,9 @@
 use laravel::auth::{Auth, EmailVerification};
 use laravel::hash::Password;
-use laravel::inertia::{self, Page, props};
+use laravel::inertia::{self, props};
 use laravel::model::create;
 use laravel::prelude::*;
 
-use crate::actions::organizations::bootstrap::{create_organization_with_defaults, ensure_user_has_organization};
 use crate::http::handlers::your_work;
 use crate::models::User;
 use crate::services::dev_mailbox;
@@ -21,12 +20,13 @@ pub struct RegisterInput {
     pub password: Password,
     #[validate(max_length(10))]
     pub locale: Option<String>,
-    #[validate(max_length(120))]
-    pub organization_name: Option<String>,
 }
 
-pub async fn show() -> Page {
-    inertia::render("Auth/Register", props! {})
+pub async fn show() -> laravel::Result<Response> {
+    if !User::query().exists().await? {
+        return Ok(Redirect::to("/setup").into_response());
+    }
+    Ok(inertia::render("Auth/Register", props! {}).into_response())
 }
 
 pub async fn store(
@@ -34,12 +34,15 @@ pub async fn store(
     verification: EmailVerification<User>,
     Valid(input): Valid<RegisterInput>,
 ) -> laravel::Result<Redirect> {
+    if !User::query().exists().await? {
+        return Ok(Redirect::to("/setup"));
+    }
     let locale = match input.locale.as_deref() {
         Some("vi") => "vi",
         _ => "en",
     };
 
-    let mut user = create!(User {
+    let user = create!(User {
         name: input.name.trim(),
         email: &input.email,
         password: &input.password,
@@ -48,21 +51,6 @@ pub async fn store(
         theme: "system",
     })
     .await?;
-
-    if let Some(org_name) = input
-        .organization_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let org = create_organization_with_defaults(&user, org_name, None).await?;
-        laravel::model::update!(user {
-            active_organization_id: Some(org.id),
-        })
-        .await?;
-    } else {
-        ensure_user_has_organization(&mut user).await?;
-    }
 
     auth.login(&user).await?;
 

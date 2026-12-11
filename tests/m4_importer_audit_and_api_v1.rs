@@ -382,6 +382,12 @@ async fn openapi_spec_docs_and_rest_api_v1_end_to_end(app: Application) -> larav
         .await
         .assert_forbidden();
 
+    app.post("/api/v1/projects")
+        .header("Authorization", &member_auth)
+        .json(json!({ "key": "DENY", "name": "Blocked project", "template": "scrum" }))
+        .await
+        .assert_forbidden();
+
     // Owner creates project via API v1
     let proj_json: serde_json::Value = app
         .post("/api/v1/projects")

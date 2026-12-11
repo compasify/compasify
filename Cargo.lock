@@ -1087,6 +1087,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "compasify"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "cronexpr",
+ "csv",
+ "hex",
+ "hmac",
+ "integration-chat",
+ "integration-confluence",
+ "integration-gitlab",
+ "integration-ldap",
+ "integration-mail-ingest",
+ "integration-sdk",
+ "jql",
+ "jsonwebtoken",
+ "laravel-rust",
+ "mimalloc",
+ "rand 0.10.5",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "console"
 version = "0.16.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2528,36 +2558,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e"
 dependencies = [
  "jiff-tzdb 1.0.0",
-]
-
-[[package]]
-name = "compasify"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "base64 0.22.1",
- "cronexpr",
- "csv",
- "hex",
- "hmac",
- "integration-chat",
- "integration-confluence",
- "integration-gitlab",
- "integration-ldap",
- "integration-mail-ingest",
- "integration-sdk",
- "jql",
- "jsonwebtoken",
- "laravel-rust",
- "mimalloc",
- "rand 0.10.5",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
- "tokio",
- "tracing",
- "url",
 ]
 
 [[package]]

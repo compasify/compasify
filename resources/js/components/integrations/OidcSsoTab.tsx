@@ -414,12 +414,15 @@ export function OidcSsoTab({ providers }: { providers: OidcProviderDto[] }) {
 
             {/* Add / Edit OIDC Modal */}
             <Dialog open={formOpen} onOpenChange={setFormOpen}>
-                <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-                    <DialogHeader>
-                        <DialogTitle>{editing ? t('m6.oidc.editProvider') : t('m6.oidc.addProvider')}</DialogTitle>
-                        <DialogDescription>{t('m6.oidc.subtitle')}</DialogDescription>
-                    </DialogHeader>
-
+                <DialogContent
+                    className="max-w-2xl"
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>{editing ? t('m6.oidc.editProvider') : t('m6.oidc.addProvider')}</DialogTitle>
+                            <DialogDescription>{t('m6.oidc.subtitle')}</DialogDescription>
+                        </DialogHeader>
+                    }
+                >
                     <form onSubmit={submitForm} className="space-y-4">
                         <div className="grid gap-3 sm:grid-cols-3">
                             <div className="space-y-1">

@@ -19,8 +19,11 @@ if (typeof window !== 'undefined') {
     socketId.resolveUsing(() => (echoIsConfigured() ? echo().socketId() : undefined));
 }
 
+const appName = import.meta.env.VITE_APP_NAME || 'Compasify';
+
 void createInertiaApp({
     serverHead: true,
+    title: (title) => (title ? `${title} — ${appName}` : appName),
     ...(typeof window !== 'undefined' ? { live: liveEcho() } : {}),
     progress: {
         color: '#0C66E4',

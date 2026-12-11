@@ -29,6 +29,11 @@
     --border-subtle: #ebecf0;
     --border-strong: #b3b9c4;
     --focus-ring: #388bff;
+    --brand-400: #2684ff;
+    --brand-500: #0c66e4;
+    --brand-600: #0055cc;
+    --brand-700: #0052cc;
+    --brand-gradient: linear-gradient(135deg, #2684ff 0%, #0c66e4 52%, #0052cc 100%);
     --accent-primary: #0c66e4;
     --accent-primary-hover: #0055cc;
     --accent-subtle: #e9f2ff;
