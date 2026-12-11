@@ -2249,6 +2249,73 @@ dependencies = [
 ]
 
 [[package]]
+name = "integration-chat"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "hex",
+ "hmac",
+ "integration-sdk",
+ "jiff 1.1.1",
+ "reqwest",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "url",
+]
+
+[[package]]
+name = "integration-confluence"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "integration-sdk",
+ "jiff 1.1.1",
+ "reqwest",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "xmlparser",
+]
+
+[[package]]
+name = "integration-gitlab"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "hex",
+ "hmac",
+ "integration-sdk",
+ "jiff 1.1.1",
+ "reqwest",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "url",
+]
+
+[[package]]
 name = "integration-ldap"
 version = "0.1.0"
 dependencies = [
@@ -2261,6 +2328,26 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "url",
+]
+
+[[package]]
+name = "integration-mail-ingest"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "integration-sdk",
+ "jiff 1.1.1",
+ "reqwest",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
  "url",
 ]
 
@@ -2453,7 +2540,11 @@ dependencies = [
  "csv",
  "hex",
  "hmac",
+ "integration-chat",
+ "integration-confluence",
+ "integration-gitlab",
  "integration-ldap",
+ "integration-mail-ingest",
  "integration-sdk",
  "jql",
  "jsonwebtoken",

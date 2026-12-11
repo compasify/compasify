@@ -15,6 +15,13 @@ import type {
     WorklogDto,
 } from '@/types/issue';
 import type { IssueDevLinkDto } from '@/types/m4';
+import type {
+    ConfluenceInstanceDto,
+    DevDeploymentDto,
+    DevPipelineDto,
+    GitLabRepoMappingDto,
+    IssueConfluenceLinkDto,
+} from '@/types/m7';
 
 export default function IssuesShow({
     issue,
@@ -28,6 +35,11 @@ export default function IssuesShow({
     watchers,
     voters,
     devLinks = [],
+    confluenceLinks = [],
+    confluenceInstances = [],
+    gitlabMappings = [],
+    devPipelines = [],
+    devDeployments = [],
     isWatching,
     hasVoted,
     permissions,
@@ -45,6 +57,11 @@ export default function IssuesShow({
     watchers: UserSummary[];
     voters: UserSummary[];
     devLinks?: IssueDevLinkDto[];
+    confluenceLinks?: IssueConfluenceLinkDto[];
+    confluenceInstances?: ConfluenceInstanceDto[];
+    gitlabMappings?: GitLabRepoMappingDto[];
+    devPipelines?: DevPipelineDto[];
+    devDeployments?: DevDeploymentDto[];
     isWatching: boolean;
     hasVoted: boolean;
     permissions: IssuePermissions;
@@ -67,6 +84,11 @@ export default function IssuesShow({
                 watchers={watchers}
                 voters={voters}
                 devLinks={devLinks}
+                confluenceLinks={confluenceLinks}
+                confluenceInstances={confluenceInstances}
+                gitlabMappings={gitlabMappings}
+                devPipelines={devPipelines}
+                devDeployments={devDeployments}
                 isWatching={isWatching}
                 hasVoted={hasVoted}
                 permissions={permissions}

@@ -19,16 +19,20 @@ use crate::actions::issues::update::{UpdateIssueParams, update_issue};
 use crate::events::IssueCommented;
 use crate::mail::IssueNotificationMail;
 use crate::models::{
-    ActivityAction, AutomationRule, AutomationRuleRun, AutomationRunStatus, Comment, Group, GroupMember, Issue,
-    IssueActivity, IssueLink, IssueType, IssueWatcher, OrganizationMember, Priority, Project, ProjectPermission,
-    ProjectRole, ProjectRoleAssignment, Resolution, Status, StatusCategory, SubjectType, User,
+    ActivityAction, AutomationRule, AutomationRuleRun, AutomationRunStatus, ChatConnection, Comment,
+    ConfluenceInstance, Group, GroupMember, Issue, IssueActivity, IssueLink, IssueType, IssueWatcher,
+    OrganizationMember, Priority, Project, ProjectPermission, ProjectRole, ProjectRoleAssignment, Resolution, Status,
+    StatusCategory, SubjectType, User,
 };
 use crate::services::dev_mailbox;
+use crate::services::enterprise_integrations::{ChatOpsService, ConfluenceService, record_delivery_log};
 use crate::services::jql_executor::JqlExecutor;
 use crate::services::permissions::PermissionService;
 use crate::services::plugin_registry::PluginService;
 use crate::services::tiptap;
-use crate::services::url_safety::validate_outbound_url_for_delivery;
+use crate::services::url_safety::{
+    validate_outbound_url_for_delivery, validate_outbound_url_for_delivery_with_allowlist,
+};
 use crate::services::workflow_engine::{TransitionInput, WorkflowEngine};
 
 pub const MAX_AUTOMATION_DEPTH: u8 = 3;
@@ -415,6 +419,17 @@ impl AutomationRunWorkflow {
                     target_issue.as_ref(),
                     &planned.action,
                     &self.trigger_payload,
+                ))
+                .await?
+            }
+            "send_chat_message" => {
+                Box::pin(execute_send_chat_message(&rule, target_issue.as_ref(), &planned.action)).await?
+            }
+            "create_confluence_page" => {
+                Box::pin(execute_create_confluence_page(
+                    &rule,
+                    target_issue.as_ref(),
+                    &planned.action,
                 ))
                 .await?
             }
@@ -1220,6 +1235,7 @@ async fn execute_send_email(
                 actor_name: actor.name.clone(),
                 body: body.clone(),
                 issue_url: issue_url.clone(),
+                message_id: None,
             })
             .await?;
 
@@ -1321,6 +1337,303 @@ async fn execute_plugin_action(
         return Err(laravel::Error::msg(result.detail));
     }
 
+    Ok(result.detail)
+}
+
+async fn execute_send_chat_message(
+    rule: &AutomationRule,
+    issue: Option<&Issue>,
+    action: &Value,
+) -> laravel::Result<String> {
+    let params = action.get("params").unwrap_or(action);
+    let raw_channel = params
+        .get("channel")
+        .or_else(|| params.get("channel_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("#general");
+    let raw_text = params
+        .get("text")
+        .or_else(|| params.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or("Compasify automation notification for {{issue.key}}: {{issue.summary}}");
+    let raw_title = params
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("Automation Alert: {{issue.key}}");
+
+    let (channel, text, title, issue_key, issue_url) = if let Some(iss) = issue {
+        let base_url = laravel::config().app.url.trim_end_matches('/').to_owned();
+        (
+            render_template(raw_channel, iss),
+            render_template(raw_text, iss),
+            render_template(raw_title, iss),
+            Some(iss.key.clone()),
+            Some(format!("{base_url}/browse/{}", iss.key)),
+        )
+    } else {
+        (
+            raw_channel.to_owned(),
+            raw_text.to_owned(),
+            raw_title.to_owned(),
+            None,
+            None,
+        )
+    };
+
+    if let Some(conn_id) = params.get("chat_connection_id").and_then(Value::as_u64) {
+        let conn = ChatConnection::first_where(
+            ChatConnection::id.eq(conn_id)
+                & ChatConnection::organization_id.eq(rule.organization_id)
+                & ChatConnection::is_active.eq(true),
+        )
+        .await?
+        .ok_or_else(|| workflow::fatal(laravel::Error::msg("Active ChatConnection not found in organization")))?;
+
+        let ctx = ChatOpsService::build_context(&conn)?;
+        let started = Instant::now();
+        let notif = integration_chat::ChatNotificationPayload {
+            event_type: "automation".to_owned(),
+            title,
+            body: text,
+            issue_key,
+            issue_url,
+            status: None,
+            priority: None,
+            assignee: None,
+            actor: Some("Automation".to_owned()),
+            color: Some("#0C66E4".to_owned()),
+        };
+        let res = integration_chat::ChatOpsPlugin::new()
+            .send_notification(&ctx, &channel, &notif)
+            .await;
+        let duration_ms = started.elapsed().as_millis() as i32;
+        return match res {
+            Ok(receipt) => {
+                record_delivery_log(
+                    rule.organization_id,
+                    "slack-chatops",
+                    "outbound",
+                    "automation.send_chat_message",
+                    None,
+                    Some(200),
+                    Some(duration_ms),
+                    json!({ "channel": channel, "message_id": receipt.message_id }),
+                    None,
+                )
+                .await;
+                Ok(format!("Sent ChatOps message to {channel} ({})", receipt.message_id))
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                record_delivery_log(
+                    rule.organization_id,
+                    "slack-chatops",
+                    "outbound",
+                    "automation.send_chat_message",
+                    None,
+                    Some(502),
+                    Some(duration_ms),
+                    json!({ "channel": channel }),
+                    Some(msg.clone()),
+                )
+                .await;
+                Err(laravel::Error::msg(msg))
+            }
+        };
+    }
+
+    let mut plugin_params = json!({
+        "channel": channel,
+        "text": text,
+        "title": title,
+    });
+    if let Some(url) = params
+        .get("url")
+        .or_else(|| params.get("webhook_url"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        plugin_params["url"] = Value::String(url.to_owned());
+    }
+    if let Some(ik) = issue_key {
+        plugin_params["issue_key"] = Value::String(ik);
+    }
+    if let Some(iu) = issue_url {
+        plugin_params["issue_url"] = Value::String(iu);
+    }
+
+    let project_id = issue.map(|i| i.project_id).or(rule.project_id);
+    if let Ok(result) = PluginService::execute_automation_action(
+        rule.organization_id,
+        project_id,
+        "slack-chatops",
+        "send_chat_message",
+        plugin_params.clone(),
+    )
+    .await
+    {
+        if result.status == "failed" {
+            return Err(laravel::Error::msg(result.detail));
+        }
+        return Ok(result.detail);
+    }
+
+    // Fallback: direct SSRF-validated webhook URL via SelfHostedHttpClient (DNS-pinned, no redirects)
+    let target_url = plugin_params
+        .get("url")
+        .and_then(Value::as_str)
+        .ok_or_else(|| workflow::fatal(laravel::Error::msg("Missing chat_connection_id or webhook url")))?;
+    let validated = validate_outbound_url_for_delivery_with_allowlist(target_url, &[])
+        .await
+        .map_err(|msg| workflow::fatal(laravel::Error::msg(msg)))?;
+    let http_client = integration_sdk::SelfHostedHttpClient::build_client(
+        &integration_sdk::SelfHostedTlsConfig::default(),
+        Some(&validated),
+    )
+    .map_err(|err| workflow::fatal(laravel::Error::msg(err.to_string())))?;
+    let resp = http_client
+        .post(&validated.url)
+        .json(&json!({ "channel": channel, "text": text }))
+        .send()
+        .await
+        .map_err(|err| laravel::Error::msg(format!("ChatOps webhook request failed: {err}")))?;
+    let status_code = resp.status().as_u16();
+    if !resp.status().is_success() {
+        return Err(laravel::Error::msg(format!(
+            "ChatOps webhook returned HTTP {status_code}"
+        )));
+    }
+    Ok(format!("Sent ChatOps message (HTTP {status_code})"))
+}
+
+async fn execute_create_confluence_page(
+    rule: &AutomationRule,
+    issue: Option<&Issue>,
+    action: &Value,
+) -> laravel::Result<String> {
+    let params = action.get("params").unwrap_or(action);
+    let raw_space = params.get("space_key").and_then(Value::as_str).unwrap_or("ENG");
+    let raw_title = params
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("{{issue.key}}: {{issue.summary}}");
+    let raw_md = params
+        .get("content_markdown")
+        .or_else(|| params.get("content"))
+        .or_else(|| params.get("body"))
+        .and_then(Value::as_str)
+        .unwrap_or("Automated documentation page for {{issue.key}}.");
+    let parent_id = params
+        .get("parent_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
+    let (space_key, title, content_markdown) = if let Some(iss) = issue {
+        (
+            render_template(raw_space, iss),
+            render_template(raw_title, iss),
+            render_template(raw_md, iss),
+        )
+    } else {
+        (raw_space.to_owned(), raw_title.to_owned(), raw_md.to_owned())
+    };
+
+    let inst = if let Some(cid) = params.get("confluence_instance_id").and_then(Value::as_u64) {
+        let found = ConfluenceInstance::first_where(
+            ConfluenceInstance::id.eq(cid)
+                & ConfluenceInstance::organization_id.eq(rule.organization_id)
+                & ConfluenceInstance::is_active.eq(true),
+        )
+        .await?
+        .ok_or_else(|| {
+            workflow::fatal(laravel::Error::msg(format!(
+                "Active ConfluenceInstance #{cid} not found in organization"
+            )))
+        })?;
+        Some(found)
+    } else {
+        ConfluenceInstance::query()
+            .filter(
+                ConfluenceInstance::organization_id.eq(rule.organization_id) & ConfluenceInstance::is_active.eq(true),
+            )
+            .order_by(ConfluenceInstance::id.asc())
+            .first()
+            .await?
+    };
+
+    if let Some(instance) = inst {
+        let ctx = ConfluenceService::build_context(&instance)?;
+        let started = Instant::now();
+        let res = integration_confluence::ConfluenceClient::new()
+            .create_page(
+                &ctx,
+                integration_sdk::CreateWikiPageInput {
+                    space_key: space_key.clone(),
+                    parent_id: parent_id.clone(),
+                    title: title.clone(),
+                    content_markdown: content_markdown.clone(),
+                },
+            )
+            .await;
+        let duration_ms = started.elapsed().as_millis() as i32;
+        return match res {
+            Ok(page) => {
+                record_delivery_log(
+                    rule.organization_id,
+                    "confluence-wiki",
+                    "outbound",
+                    "automation.create_confluence_page",
+                    Some(page.url.clone()),
+                    Some(201),
+                    Some(duration_ms),
+                    json!({ "page_id": page.id, "space_key": page.space_key, "title": page.title }),
+                    None,
+                )
+                .await;
+                Ok(format!("Created Confluence page '{}' (id {})", page.title, page.id))
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                record_delivery_log(
+                    rule.organization_id,
+                    "confluence-wiki",
+                    "outbound",
+                    "automation.create_confluence_page",
+                    Some(instance.base_url.clone()),
+                    Some(502),
+                    Some(duration_ms),
+                    json!({ "space_key": space_key, "title": title }),
+                    Some(msg.clone()),
+                )
+                .await;
+                Err(laravel::Error::msg(msg))
+            }
+        };
+    }
+
+    let project_id = issue.map(|i| i.project_id).or(rule.project_id);
+    let result = PluginService::execute_automation_action(
+        rule.organization_id,
+        project_id,
+        "confluence-wiki",
+        "create_confluence_page",
+        json!({
+            "space_key": space_key,
+            "parent_id": parent_id,
+            "title": title,
+            "content_markdown": content_markdown,
+        }),
+    )
+    .await?;
+
+    if result.status == "failed" {
+        return Err(laravel::Error::msg(result.detail));
+    }
     Ok(result.detail)
 }
 

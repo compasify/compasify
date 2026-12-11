@@ -1,0 +1,25 @@
+pub mod ci_alerts;
+pub mod client;
+pub mod env;
+pub mod plugin;
+pub mod smart_commits;
+pub mod types;
+pub mod webhooks;
+
+pub use ci_alerts::{
+    AlertProviderKind, CiProviderKind, NormalizedAlertEvent, NormalizedCiDeploymentEvent,
+    compute_deterministic_fingerprint, normalize_alert_webhook, normalize_alert_webhook_batch, normalize_ci_webhook,
+    verify_hmac_sha256_or_bearer, verify_sentry_signature,
+};
+pub use client::{GitLabClient, encode_gitlab_id};
+pub use env::GitLabEnvDefaults;
+pub use plugin::{GITLAB_PLUGIN_ID, GitLabPlugin};
+pub use smart_commits::{SmartCommitCommand, extract_issue_keys, parse_duration_sequence, parse_smart_commits};
+pub use types::{
+    CreateGitLabIssueInput, GitLabAuthMode, GitLabConnectionReport, GitLabDeployment, GitLabEnvironment, GitLabGroup,
+    GitLabIssueDto, GitLabIssueNote, GitLabMergeRequestDetail, GitLabOAuthTokenResponse, GitLabPipelineDetail,
+    GitLabPipelineJob, GitLabProjectDto, GitLabWebhookInfo, RegisterWebhookInput, UpdateGitLabIssueInput,
+};
+pub use webhooks::{
+    GitLabWebhookKind, NormalizedGitLabCommit, NormalizedGitLabEvent, normalize_gitlab_webhook, verify_gitlab_token,
+};

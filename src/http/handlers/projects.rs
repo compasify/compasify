@@ -9,11 +9,16 @@ use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defa
 use crate::actions::projects::create::{CreateProjectParams, create_project};
 use crate::actions::projects::from_template::{CreateProjectFromTemplateParams, create_project_from_template};
 use crate::models::{
-    DefaultAssignee, FieldScreenScheme, Group, IssueSecurityScheme, IssueType, NotificationScheme, OrganizationMember,
-    OrganizationPolicy, PermissionScheme, Project, ProjectAccessLevel, ProjectCategory, ProjectPolicy, ProjectRole,
-    ProjectRoleAssignment, ProjectTemplate, SubjectType, User, WorkflowScheme,
+    ChatConnection, ChatProjectChannel, CiAlertReceiver, ConfluenceInstance, ConfluenceSpaceMapping, DefaultAssignee,
+    FieldScreenScheme, GitLabInstance, GitLabRepoMapping, Group, IssueSecurityScheme, IssueType, NotificationScheme,
+    OrganizationMember, OrganizationPolicy, PermissionScheme, Project, ProjectAccessLevel, ProjectCategory,
+    ProjectPolicy, ProjectRole, ProjectRoleAssignment, ProjectTemplate, SubjectType, User, WorkflowScheme,
 };
 use crate::services::audit_logger::AuditLogger;
+use crate::services::enterprise_integrations::{
+    chat_connection_to_dto, chat_project_channel_to_dto, ci_alert_receiver_to_dto, confluence_instance_to_dto,
+    confluence_space_mapping_to_dto, gitlab_instance_to_dto, gitlab_repo_mapping_to_dto,
+};
 use crate::services::permissions::PermissionService;
 use crate::support::project_blueprints;
 
@@ -359,6 +364,87 @@ pub async fn settings(Authenticated(user): Authenticated<User>, project: Project
 
     let permissions = PermissionService::project_permissions_map(&user, &project).await?;
 
+    let confluence_instances_raw = ConfluenceInstance::query()
+        .filter(ConfluenceInstance::organization_id.eq(project.organization_id))
+        .order_by(ConfluenceInstance::name.asc())
+        .get()
+        .await?;
+    let confluence_space_mappings_raw = ConfluenceSpaceMapping::query()
+        .filter(ConfluenceSpaceMapping::project_id.eq(project.id))
+        .order_by(ConfluenceSpaceMapping::space_key.asc())
+        .get()
+        .await?;
+    let gitlab_instances_raw = GitLabInstance::query()
+        .filter(GitLabInstance::organization_id.eq(project.organization_id))
+        .order_by(GitLabInstance::name.asc())
+        .get()
+        .await?;
+    let gitlab_repo_mappings_raw = GitLabRepoMapping::query()
+        .filter(GitLabRepoMapping::project_id.eq(project.id))
+        .order_by(GitLabRepoMapping::path_with_namespace.asc())
+        .get()
+        .await?;
+    let chat_connections_raw = ChatConnection::query()
+        .filter(ChatConnection::organization_id.eq(project.organization_id))
+        .order_by(ChatConnection::name.asc())
+        .get()
+        .await?;
+    let chat_project_channels_raw = ChatProjectChannel::query()
+        .filter(ChatProjectChannel::project_id.eq(project.id))
+        .order_by(ChatProjectChannel::id.asc())
+        .get()
+        .await?;
+    let ci_alert_receivers: Vec<serde_json::Value> = if can_administer {
+        let ci_alert_receivers_raw = CiAlertReceiver::query()
+            .filter(
+                CiAlertReceiver::organization_id.eq(project.organization_id)
+                    & CiAlertReceiver::project_id.eq(project.id),
+            )
+            .order_by(CiAlertReceiver::name.asc())
+            .get()
+            .await?;
+        ci_alert_receivers_raw
+            .iter()
+            .map(|r| ci_alert_receiver_to_dto(r, Some(&project)))
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let confluence_instances: Vec<serde_json::Value> = confluence_instances_raw
+        .iter()
+        .map(confluence_instance_to_dto)
+        .collect();
+    let confluence_space_mappings: Vec<serde_json::Value> = confluence_space_mappings_raw
+        .iter()
+        .map(|m| {
+            let inst_name = confluence_instances_raw
+                .iter()
+                .find(|i| i.id == m.confluence_instance_id)
+                .map(|i| i.name.as_str());
+            confluence_space_mapping_to_dto(m, inst_name)
+        })
+        .collect();
+    let gitlab_instances: Vec<serde_json::Value> = gitlab_instances_raw.iter().map(gitlab_instance_to_dto).collect();
+    let gitlab_repo_mappings: Vec<serde_json::Value> = gitlab_repo_mappings_raw
+        .iter()
+        .map(|m| {
+            let inst_name = gitlab_instances_raw
+                .iter()
+                .find(|i| i.id == m.gitlab_instance_id)
+                .map(|i| i.name.as_str());
+            gitlab_repo_mapping_to_dto(m, inst_name)
+        })
+        .collect();
+    let chat_connections: Vec<serde_json::Value> = chat_connections_raw.iter().map(chat_connection_to_dto).collect();
+    let chat_project_channels: Vec<serde_json::Value> = chat_project_channels_raw
+        .iter()
+        .map(|c| {
+            let conn = chat_connections_raw.iter().find(|conn| conn.id == c.chat_connection_id);
+            chat_project_channel_to_dto(c, conn)
+        })
+        .collect();
+
     Ok(inertia::render(
         "Projects/Settings",
         props! {
@@ -376,6 +462,13 @@ pub async fn settings(Authenticated(user): Authenticated<User>, project: Project
             "roleAssignments" => assignment_dtos,
             "canAdminister" => can_administer,
             "grantedPermissions" => permissions,
+            "confluenceInstances" => confluence_instances,
+            "confluenceSpaceMappings" => confluence_space_mappings,
+            "gitlabInstances" => gitlab_instances,
+            "gitlabRepoMappings" => gitlab_repo_mappings,
+            "chatConnections" => chat_connections,
+            "chatProjectChannels" => chat_project_channels,
+            "ciAlertReceivers" => ci_alert_receivers,
         },
     ))
 }

@@ -1,6 +1,7 @@
 import { Link, usePage } from '@inertiajs/react';
 import {
     BarChart3,
+    BookOpen,
     ChevronLeft,
     ChevronRight,
     Columns3,
@@ -8,6 +9,7 @@ import {
     Layers,
     ListTodo,
     Package,
+    Rocket,
     Settings,
     SlidersHorizontal,
     Tag,
@@ -32,6 +34,8 @@ export function ProjectSidebar({ project }: { project: Project }) {
     const releasesUrl = `/projects/${project.id}/releases`;
     const componentsUrl = `/projects/${project.id}/components`;
     const reportsUrl = `/projects/${project.id}/reports`;
+    const confluenceUrl = `/projects/${project.id}/confluence`;
+    const deploymentsUrl = `/projects/${project.id}/deployments`;
     const settingsUrl = `/projects/${project.id}/settings`;
     const boardSettingsUrl = `/projects/${project.id}/board/settings`;
     const workflowsUrl = `/organizations/workflows?project_id=${project.id}`;
@@ -54,6 +58,21 @@ export function ProjectSidebar({ project }: { project: Project }) {
     ];
 
     const planningItems = allPlanningItems.filter((item) => effectiveViews.includes(item.key));
+
+    const deliveryItems = [
+        {
+            label: t('m7.sidebar.confluence'),
+            icon: BookOpen,
+            href: confluenceUrl,
+            testId: 'sidebar-link-confluence',
+        },
+        {
+            label: t('m7.sidebar.deployments'),
+            icon: Rocket,
+            href: deploymentsUrl,
+            testId: 'sidebar-link-deployments',
+        },
+    ];
 
     const settingsItems = [
         {
@@ -130,6 +149,30 @@ export function ProjectSidebar({ project }: { project: Project }) {
                             );
                         })}
                     </div>
+                </div>
+
+                <div className="border-t border-[var(--border-default)] pt-3 space-y-0.5">
+                    {deliveryItems.map((item) => {
+                        const Icon = item.icon;
+                        const active = url.startsWith(item.href);
+                        return (
+                            <Link
+                                key={item.href}
+                                href={item.href}
+                                title={item.label}
+                                aria-label={item.label}
+                                data-testid={item.testId}
+                                className={`flex items-center justify-center gap-2.5 rounded-md px-2 py-2 text-sm font-medium transition-colors md:justify-start md:px-2.5 ${
+                                    active
+                                        ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                                }`}
+                            >
+                                <Icon className="h-4 w-4 shrink-0" />
+                                {!collapsed && <span className="hidden truncate md:inline">{item.label}</span>}
+                            </Link>
+                        );
+                    })}
                 </div>
 
                 <div className="border-t border-[var(--border-default)] pt-3 space-y-0.5">

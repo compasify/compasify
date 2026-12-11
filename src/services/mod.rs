@@ -5,6 +5,7 @@ pub mod custom_fields;
 pub mod dev_mailbox;
 pub mod dev_webhooks;
 pub mod directory_auth;
+pub mod enterprise_integrations;
 pub mod issue_security;
 pub mod jql_executor;
 pub mod oauth;

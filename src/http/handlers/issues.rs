@@ -14,12 +14,14 @@ use crate::actions::issues::update::{UpdateIssueParams, update_description_optim
 use crate::actions::issues::worklog::parse_jira_duration;
 use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defaults, ensure_user_has_organization};
 use crate::models::{
-    ActivityAction, Attachment, Comment, Component, CustomField, Issue, IssueActivity, IssueDevLink, IssueKeyRedirect,
+    ActivityAction, Attachment, Comment, Component, ConfluenceInstance, CustomField, DevDeployment, DevPipeline,
+    GitLabInstance, GitLabRepoMapping, Issue, IssueActivity, IssueConfluenceLink, IssueDevLink, IssueKeyRedirect,
     IssueLink, IssueLinkType, IssuePolicy, IssueSecurityLevel, IssueType, IssueVote, IssueWatcher, Label,
     OrganizationMember, Priority, Project, ProjectPermission, ProjectPolicy, Resolution, Sprint, SprintState, Status,
     Team, User, UserSummary, Version, Worklog,
 };
 use crate::services::custom_fields::CustomFieldService;
+use crate::services::enterprise_integrations::{confluence_instance_to_dto, gitlab_repo_mapping_to_dto};
 use crate::services::issue_security::IssueSecurityService;
 use crate::services::permissions::PermissionService;
 use crate::services::plugin_registry::PluginService;
@@ -880,6 +882,52 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
         .await?;
     let plugin_slots = PluginService::resolve_ui_slots_for_issue(user, &issue).await?;
 
+    let confluence_links = IssueConfluenceLink::query()
+        .filter(IssueConfluenceLink::issue_id.eq(issue.id))
+        .order_by(IssueConfluenceLink::created_at.desc())
+        .get()
+        .await?;
+    let confluence_instances_raw = ConfluenceInstance::query()
+        .filter(ConfluenceInstance::organization_id.eq(issue.organization_id) & ConfluenceInstance::is_active.eq(true))
+        .order_by(ConfluenceInstance::name.asc())
+        .get()
+        .await?;
+    let confluence_instances: Vec<Value> = confluence_instances_raw
+        .iter()
+        .map(confluence_instance_to_dto)
+        .collect();
+    let gitlab_instances_raw = GitLabInstance::query()
+        .filter(GitLabInstance::organization_id.eq(issue.organization_id))
+        .get()
+        .await?;
+    let gitlab_mappings_raw = GitLabRepoMapping::query()
+        .filter(GitLabRepoMapping::project_id.eq(issue.project_id))
+        .order_by(GitLabRepoMapping::path_with_namespace.asc())
+        .get()
+        .await?;
+    let gitlab_mappings: Vec<Value> = gitlab_mappings_raw
+        .iter()
+        .map(|m| {
+            let inst_name = gitlab_instances_raw
+                .iter()
+                .find(|i| i.id == m.gitlab_instance_id)
+                .map(|i| i.name.as_str());
+            gitlab_repo_mapping_to_dto(m, inst_name)
+        })
+        .collect();
+    let dev_pipelines = DevPipeline::query()
+        .filter(DevPipeline::issue_id.eq(issue.id))
+        .order_by(DevPipeline::occurred_at.desc())
+        .limit(20)
+        .get()
+        .await?;
+    let dev_deployments = DevDeployment::query()
+        .filter(DevDeployment::issue_id.eq(issue.id))
+        .order_by(DevDeployment::occurred_at.desc())
+        .limit(20)
+        .get()
+        .await?;
+
     Ok(inertia::render(
         "Issues/Show",
         props! {
@@ -895,6 +943,11 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
             "voters" => voters,
             "devLinks" => dev_links,
             "pluginSlots" => plugin_slots,
+            "confluenceLinks" => confluence_links,
+            "confluenceInstances" => confluence_instances,
+            "gitlabMappings" => gitlab_mappings,
+            "devPipelines" => dev_pipelines,
+            "devDeployments" => dev_deployments,
             "isWatching" => is_watching,
             "hasVoted" => has_voted,
             "permissions" => permissions,

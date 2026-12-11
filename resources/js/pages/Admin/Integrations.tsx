@@ -1,10 +1,31 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import { Blocks, Check, Copy, FileText, GitBranch, Globe, KeyRound, Plus, Server, Trash2 } from 'lucide-react';
+import {
+    Activity,
+    Blocks,
+    BookOpen,
+    Check,
+    Copy,
+    FileText,
+    GitBranch,
+    GitMerge,
+    Globe,
+    KeyRound,
+    Mail,
+    MessageSquare,
+    Plus,
+    Server,
+    Trash2,
+} from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { CatalogAndAppsTab } from '@/components/integrations/CatalogAndAppsTab';
+import { ChatOpsTab } from '@/components/integrations/ChatOpsTab';
+import { CiAlertsTab } from '@/components/integrations/CiAlertsTab';
+import { ConfluenceTab } from '@/components/integrations/ConfluenceTab';
 import { DirectoryTab } from '@/components/integrations/DirectoryTab';
+import { GitLabTab } from '@/components/integrations/GitLabTab';
 import { LogsTab } from '@/components/integrations/LogsTab';
+import { MailIngestTab } from '@/components/integrations/MailIngestTab';
 import { OAuthAppsTab } from '@/components/integrations/OAuthAppsTab';
 import { OidcSsoTab } from '@/components/integrations/OidcSsoTab';
 import {
@@ -37,9 +58,31 @@ import type {
     PluginInstallationDto,
     PluginSyncLogDto,
 } from '@/types/m6';
+import type {
+    AlertIncidentDto,
+    ChatConnectionDto,
+    CiAlertReceiverDto,
+    ConfluenceEnvDefaultsDto,
+    ConfluenceInstanceDto,
+    GitLabEnvDefaultsDto,
+    GitLabInstanceDto,
+    MailIngestConfigDto,
+} from '@/types/m7';
 import type { Organization, Project } from '@/types/org';
 
-const VALID_TABS = new Set(['marketplace', 'directory', 'oidc', 'oauth', 'git', 'logs']);
+const VALID_TABS = new Set([
+    'marketplace',
+    'directory',
+    'oidc',
+    'oauth',
+    'confluence',
+    'gitlab',
+    'chatops',
+    'mail',
+    'ci_alerts',
+    'git',
+    'logs',
+]);
 
 function getInitialTab(): string {
     if (typeof window === 'undefined') return 'marketplace';
@@ -59,6 +102,14 @@ export default function AdminIntegrations({
     projects = [],
     ldapEnvStatus = null,
     ldapEnvDefaults = null,
+    confluenceInstances = [],
+    confluenceEnvDefaults = null,
+    gitlabInstances = [],
+    gitlabEnvDefaults = null,
+    chatConnections = [],
+    mailIngestConfigs = [],
+    ciAlertReceivers = [],
+    alertIncidents = [],
 }: {
     organization: Organization;
     integrations: DevIntegrationDto[];
@@ -72,6 +123,14 @@ export default function AdminIntegrations({
     projects?: Project[];
     ldapEnvStatus?: LdapEnvStatusDto | null;
     ldapEnvDefaults?: LdapEnvStatusDto | null;
+    confluenceInstances?: ConfluenceInstanceDto[];
+    confluenceEnvDefaults?: ConfluenceEnvDefaultsDto | null;
+    gitlabInstances?: GitLabInstanceDto[];
+    gitlabEnvDefaults?: GitLabEnvDefaultsDto | null;
+    chatConnections?: ChatConnectionDto[];
+    mailIngestConfigs?: MailIngestConfigDto[];
+    ciAlertReceivers?: CiAlertReceiverDto[];
+    alertIncidents?: AlertIncidentDto[];
 }) {
     const { t } = useTranslation();
     const [activeTab, setActiveTab] = useState<string>(getInitialTab);
@@ -172,6 +231,26 @@ export default function AdminIntegrations({
                             <KeyRound className="h-3.5 w-3.5" />
                             <span>{t('m6.hub.tabOAuth')}</span>
                         </TabsTrigger>
+                        <TabsTrigger value="confluence" className="gap-1.5 text-xs" data-testid="hub-tab-confluence">
+                            <BookOpen className="h-3.5 w-3.5" />
+                            <span>{t('m7.hub.tabConfluence')}</span>
+                        </TabsTrigger>
+                        <TabsTrigger value="gitlab" className="gap-1.5 text-xs" data-testid="hub-tab-gitlab">
+                            <GitMerge className="h-3.5 w-3.5" />
+                            <span>{t('m7.hub.tabGitlab')}</span>
+                        </TabsTrigger>
+                        <TabsTrigger value="chatops" className="gap-1.5 text-xs" data-testid="hub-tab-chatops">
+                            <MessageSquare className="h-3.5 w-3.5" />
+                            <span>{t('m7.hub.tabChatops')}</span>
+                        </TabsTrigger>
+                        <TabsTrigger value="mail" className="gap-1.5 text-xs" data-testid="hub-tab-mail">
+                            <Mail className="h-3.5 w-3.5" />
+                            <span>{t('m7.hub.tabMail')}</span>
+                        </TabsTrigger>
+                        <TabsTrigger value="ci_alerts" className="gap-1.5 text-xs" data-testid="hub-tab-ci-alerts">
+                            <Activity className="h-3.5 w-3.5" />
+                            <span>{t('m7.hub.tabCiAlerts')}</span>
+                        </TabsTrigger>
                         <TabsTrigger value="git" className="gap-1.5 text-xs" data-testid="hub-tab-git">
                             <GitBranch className="h-3.5 w-3.5" />
                             <span>{t('m6.hub.tabGit')}</span>
@@ -196,6 +275,26 @@ export default function AdminIntegrations({
 
                     <TabsContent value="oauth">
                         <OAuthAppsTab apps={oauthApps} />
+                    </TabsContent>
+
+                    <TabsContent value="confluence">
+                        <ConfluenceTab instances={confluenceInstances} envDefaults={confluenceEnvDefaults} />
+                    </TabsContent>
+
+                    <TabsContent value="gitlab">
+                        <GitLabTab instances={gitlabInstances} envDefaults={gitlabEnvDefaults} />
+                    </TabsContent>
+
+                    <TabsContent value="chatops">
+                        <ChatOpsTab connections={chatConnections} />
+                    </TabsContent>
+
+                    <TabsContent value="mail">
+                        <MailIngestTab configs={mailIngestConfigs} projects={projects} />
+                    </TabsContent>
+
+                    <TabsContent value="ci_alerts">
+                        <CiAlertsTab receivers={ciAlertReceivers} incidents={alertIncidents} projects={projects} />
                     </TabsContent>
 
                     <TabsContent value="git" className="space-y-4">

@@ -21,8 +21,9 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { Head, router } from '@inertiajs/react';
 import { useEcho } from '@laravel/echo-react';
-import { Calendar, ChevronDown, ChevronRight, GripVertical, Layers, Play, Plus, Trash2 } from 'lucide-react';
+import { BookOpen, Calendar, ChevronDown, ChevronRight, GripVertical, Layers, Play, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
 import { IssueSlideOver } from '@/components/boards/IssueSlideOver';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
@@ -38,6 +39,7 @@ import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import { buildJsonHeaders } from '@/lib/http';
 import type { BoardIssueDto, BoardMetadata, BoardPermissions, EpicBacklogProgressDto, SprintDto } from '@/types/board';
+import type { ConfluenceInstanceDto, ConfluenceSpaceMappingDto } from '@/types/m7';
 import type { Project } from '@/types/org';
 
 function EpicDropRow({
@@ -267,6 +269,7 @@ function SprintContainer({
     onQuickCreate,
     onStartSprint,
     onCompleteSprint,
+    onCreateRetroPage,
     onEditSprint,
     onDeleteSprint,
 }: {
@@ -285,6 +288,7 @@ function SprintContainer({
     onQuickCreate: (sprintId: number | null, summary: string) => void;
     onStartSprint?: (s: SprintDto) => void;
     onCompleteSprint?: (s: SprintDto) => void;
+    onCreateRetroPage?: (s: SprintDto) => void;
     onEditSprint?: (s: SprintDto) => void;
     onDeleteSprint?: (s: SprintDto) => void;
 }) {
@@ -355,6 +359,19 @@ function SprintContainer({
                                     className="h-7 text-xs"
                                 >
                                     {t('m2.backlog.completeSprint')}
+                                </Button>
+                            )}
+                            {onCreateRetroPage && (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => onCreateRetroPage(sprint)}
+                                    data-testid={`sprint-retro-btn-${sprint.id}`}
+                                    className="h-7 gap-1 text-xs"
+                                >
+                                    <BookOpen className="h-3 w-3" />
+                                    <span>{t('m7.confluence.createRetroPage')}</span>
                                 </Button>
                             )}
                             {onEditSprint && (
@@ -471,6 +488,8 @@ export default function ProjectBacklog({
     issues: initialIssues,
     permissions,
     metadata,
+    confluenceInstances = [],
+    confluenceSpaceMappings = [],
 }: {
     project: Project;
     sprints: SprintDto[];
@@ -478,6 +497,8 @@ export default function ProjectBacklog({
     issues: BoardIssueDto[];
     permissions: BoardPermissions;
     metadata: BoardMetadata;
+    confluenceInstances?: ConfluenceInstanceDto[];
+    confluenceSpaceMappings?: ConfluenceSpaceMappingDto[];
 }) {
     const { t } = useTranslation();
     const [issues, setIssues] = useState<BoardIssueDto[]>(initialIssues);
@@ -495,6 +516,19 @@ export default function ProjectBacklog({
 
     const [completeTarget, setCompleteTarget] = useState<SprintDto | null>(null);
     const [rolloverSprintId, setRolloverSprintId] = useState<string>('backlog');
+
+    const [retroTarget, setRetroTarget] = useState<SprintDto | null>(null);
+    const [retroInstanceId, setRetroInstanceId] = useState(
+        confluenceSpaceMappings[0]?.confluence_instance_id
+            ? String(confluenceSpaceMappings[0].confluence_instance_id)
+            : confluenceInstances[0]?.id
+              ? String(confluenceInstances[0].id)
+              : '',
+    );
+    const [retroSpaceKey, setRetroSpaceKey] = useState(confluenceSpaceMappings[0]?.space_key ?? '');
+    const [retroTitle, setRetroTitle] = useState('');
+    const [retroSubmitting, setRetroSubmitting] = useState(false);
+    const [retroError, setRetroError] = useState<string | null>(null);
 
     const [newEpicSummary, setNewEpicSummary] = useState('');
     const [addingEpic, setAddingEpic] = useState(false);
@@ -891,6 +925,15 @@ export default function ProjectBacklog({
                                         );
                                         setCompleteTarget(s);
                                     }}
+                                    onCreateRetroPage={
+                                        permissions.canManageSprints
+                                            ? (s) => {
+                                                  setRetroTitle(`${project.key} — ${s.name} Retrospective`);
+                                                  setRetroError(null);
+                                                  setRetroTarget(s);
+                                              }
+                                            : undefined
+                                    }
                                     onEditSprint={(s) => openSprintModal(s, 'edit')}
                                     onDeleteSprint={(s) => router.delete(`/sprints/${s.id}`, { preserveScroll: true })}
                                 />
@@ -1039,6 +1082,88 @@ export default function ProjectBacklog({
                             </Button>
                             <Button type="submit" data-testid="complete-sprint-submit">
                                 {t('m2.backlog.completeSprint')}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            {/* Create Confluence Retro Page Modal */}
+            <Dialog open={Boolean(retroTarget)} onOpenChange={(o) => !o && setRetroTarget(null)}>
+                <DialogContent className="max-w-md" data-testid="sprint-retro-modal">
+                    <DialogHeader>
+                        <DialogTitle>{t('m7.confluence.createRetroTitle')}</DialogTitle>
+                    </DialogHeader>
+                    <form
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!retroTarget) return;
+                            setRetroSubmitting(true);
+                            setRetroError(null);
+                            router.post(
+                                `/sprints/${retroTarget.id}/confluence/retro-page`,
+                                {
+                                    ...(retroInstanceId ? { confluence_instance_id: Number(retroInstanceId) } : {}),
+                                    ...(retroSpaceKey.trim() ? { space_key: retroSpaceKey.trim() } : {}),
+                                    title: retroTitle.trim() || undefined,
+                                },
+                                {
+                                    preserveScroll: true,
+                                    onFinish: () => setRetroSubmitting(false),
+                                    onSuccess: () => setRetroTarget(null),
+                                    onError: (errors) => {
+                                        const first = Object.values(errors)[0];
+                                        const msg = typeof first === 'string' ? first : t('errors.serverErrorTitle');
+                                        setRetroError(msg);
+                                        toast.error(msg);
+                                    },
+                                },
+                            );
+                        }}
+                        className="space-y-4"
+                    >
+                        {retroError && (
+                            <div className="rounded-md bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]">
+                                {retroError}
+                            </div>
+                        )}
+                        {confluenceInstances.length > 0 && (
+                            <div className="space-y-1">
+                                <Label>{t('m7.confluence.instanceLabel')}</Label>
+                                <Select value={retroInstanceId} onValueChange={setRetroInstanceId}>
+                                    <SelectTrigger>
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {confluenceInstances.map((inst) => (
+                                            <SelectItem key={inst.id} value={String(inst.id)}>
+                                                {inst.name}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        )}
+                        <div className="space-y-1">
+                            <Label>
+                                {t('m7.confluence.spaceKey')} ({t('common.optional')})
+                            </Label>
+                            <Input
+                                value={retroSpaceKey}
+                                onChange={(e) => setRetroSpaceKey(e.target.value)}
+                                placeholder="ENG"
+                            />
+                        </div>
+                        <div className="space-y-1">
+                            <Label>{t('m7.confluence.pageTitle')}</Label>
+                            <Input value={retroTitle} onChange={(e) => setRetroTitle(e.target.value)} />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                            <Button type="button" variant="ghost" onClick={() => setRetroTarget(null)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit" disabled={retroSubmitting} data-testid="sprint-retro-submit">
+                                {retroSubmitting ? t('common.creating') : t('m7.confluence.createPage')}
                             </Button>
                         </div>
                     </form>

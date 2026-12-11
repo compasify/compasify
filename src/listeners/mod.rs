@@ -1,4 +1,5 @@
 pub mod automation_triggers;
+pub mod chatops_notifications;
 pub mod issue_notifications;
 
 use laravel::event::{Event, listener};

@@ -6,6 +6,7 @@ mod dashboard;
 mod dev_integration;
 mod directory;
 mod enterprise;
+mod enterprise_integrations;
 mod filter;
 mod group;
 mod importer;
@@ -48,6 +49,7 @@ pub use directory::{
     OidcProvider, OidcProviderFactory, OidcProviderPolicy,
 };
 pub use enterprise::{AuditLog, Webhook, WebhookDelivery, WebhookPolicy};
+pub use enterprise_integrations::*;
 pub use filter::{
     FilterFavorite, FilterShareScope, FilterSubscription, SavedFilter, SavedFilterFactory, SavedFilterPolicy,
     SubscriptionFrequency, SubscriptionRecipientType,

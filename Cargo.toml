@@ -1,5 +1,14 @@
 [workspace]
-members = [".", "crates/jql", "crates/integration-sdk", "crates/integration-ldap"]
+members = [
+    ".",
+    "crates/jql",
+    "crates/integration-sdk",
+    "crates/integration-ldap",
+    "crates/integration-confluence",
+    "crates/integration-gitlab",
+    "crates/integration-chat",
+    "crates/integration-mail-ingest",
+]
 
 [package]
 name = "compasify"
@@ -19,7 +28,11 @@ cronexpr = "1"
 csv = "1"
 hex = "0.4"
 hmac = "0.13"
+integration-chat = { path = "crates/integration-chat" }
+integration-confluence = { path = "crates/integration-confluence" }
+integration-gitlab = { path = "crates/integration-gitlab" }
 integration-ldap = { path = "crates/integration-ldap" }
+integration-mail-ingest = { path = "crates/integration-mail-ingest" }
 integration-sdk = { path = "crates/integration-sdk" }
 jql = { path = "crates/jql" }
 jsonwebtoken = { version = "12", features = ["rust_crypto"] }

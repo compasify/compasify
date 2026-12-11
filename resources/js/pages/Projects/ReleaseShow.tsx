@@ -1,14 +1,20 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { ArrowLeft, Check, Copy } from 'lucide-react';
+import { ArrowLeft, BookOpen, Check, Copy } from 'lucide-react';
 import { useState } from 'react';
+import { toast } from 'sonner';
 import { IssueTypeIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { UserSummary } from '@/types/auth';
 import type { IssueTypeDto, StatusCategory, VersionDto } from '@/types/issue';
+import type { ConfluenceInstanceDto, ConfluenceSpaceMappingDto } from '@/types/m7';
 import type { Project } from '@/types/org';
 
 interface ReleaseIssueItem {
@@ -33,6 +39,8 @@ export default function ReleaseShow({
     issues,
     releaseNotes,
     canAdminister,
+    confluenceInstances = [],
+    confluenceSpaceMappings = [],
 }: {
     project: Project;
     version: VersionDto;
@@ -40,9 +48,23 @@ export default function ReleaseShow({
     issues: ReleaseIssueItem[];
     releaseNotes: ReleaseNoteGroup[];
     canAdminister: boolean;
+    confluenceInstances?: ConfluenceInstanceDto[];
+    confluenceSpaceMappings?: ConfluenceSpaceMappingDto[];
 }) {
     const { t } = useTranslation();
     const [copied, setCopied] = useState(false);
+    const [publishOpen, setPublishOpen] = useState(false);
+    const [pubInstanceId, setPubInstanceId] = useState(
+        confluenceSpaceMappings[0]?.confluence_instance_id
+            ? String(confluenceSpaceMappings[0].confluence_instance_id)
+            : confluenceInstances[0]?.id
+              ? String(confluenceInstances[0].id)
+              : '',
+    );
+    const [pubSpaceKey, setPubSpaceKey] = useState(confluenceSpaceMappings[0]?.space_key ?? '');
+    const [pubTitle, setPubTitle] = useState(`${project.key} — ${version.name} Release Notes`);
+    const [publishing, setPublishing] = useState(false);
+    const [publishError, setPublishError] = useState<string | null>(null);
 
     const copyMarkdown = () => {
         const lines: string[] = [`# ${project.name} - ${version.name}`, ''];
@@ -135,14 +157,38 @@ export default function ReleaseShow({
                 <Card data-testid="release-notes-card">
                     <CardHeader className="flex flex-row items-center justify-between py-3 px-4 border-b border-[var(--border-default)]">
                         <CardTitle className="text-base">{t('m2.releases.releaseNotes')}</CardTitle>
-                        <Button type="button" size="sm" variant="outline" onClick={copyMarkdown} className="gap-1.5">
-                            {copied ? (
-                                <Check className="h-3.5 w-3.5 text-[#1F845A]" />
-                            ) : (
-                                <Copy className="h-3.5 w-3.5" />
+                        <div className="flex items-center gap-2">
+                            {canAdminister && (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                        setPublishError(null);
+                                        setPublishOpen(true);
+                                    }}
+                                    data-testid="publish-release-confluence-btn"
+                                    className="gap-1.5"
+                                >
+                                    <BookOpen className="h-3.5 w-3.5" />
+                                    <span>{t('m7.confluence.publishReleaseNotes')}</span>
+                                </Button>
                             )}
-                            <span>{copied ? t('common.copied') : t('m2.releases.copyMarkdown')}</span>
-                        </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={copyMarkdown}
+                                className="gap-1.5"
+                            >
+                                {copied ? (
+                                    <Check className="h-3.5 w-3.5 text-[#1F845A]" />
+                                ) : (
+                                    <Copy className="h-3.5 w-3.5" />
+                                )}
+                                <span>{copied ? t('common.copied') : t('m2.releases.copyMarkdown')}</span>
+                            </Button>
+                        </div>
                     </CardHeader>
                     <CardContent className="p-4 space-y-4">
                         {releaseNotes.length === 0 ? (
@@ -228,6 +274,86 @@ export default function ReleaseShow({
                     </Card>
                 )}
             </div>
+
+            <Dialog open={publishOpen} onOpenChange={setPublishOpen}>
+                <DialogContent className="max-w-md" data-testid="publish-release-confluence-modal">
+                    <DialogHeader>
+                        <DialogTitle>{t('m7.confluence.publishReleaseNotesTitle')}</DialogTitle>
+                    </DialogHeader>
+                    <form
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            setPublishing(true);
+                            setPublishError(null);
+                            router.post(
+                                `/projects/${project.id}/releases/${version.id}/confluence/release-notes`,
+                                {
+                                    ...(pubInstanceId ? { confluence_instance_id: Number(pubInstanceId) } : {}),
+                                    ...(pubSpaceKey.trim() ? { space_key: pubSpaceKey.trim() } : {}),
+                                    title: pubTitle.trim() || undefined,
+                                },
+                                {
+                                    preserveScroll: true,
+                                    onFinish: () => setPublishing(false),
+                                    onSuccess: () => setPublishOpen(false),
+                                    onError: (errors) => {
+                                        const first = Object.values(errors)[0];
+                                        const msg = typeof first === 'string' ? first : t('errors.serverErrorTitle');
+                                        setPublishError(msg);
+                                        toast.error(msg);
+                                    },
+                                },
+                            );
+                        }}
+                        className="space-y-4"
+                    >
+                        {publishError && (
+                            <div className="rounded-md bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]">
+                                {publishError}
+                            </div>
+                        )}
+                        {confluenceInstances.length > 0 && (
+                            <div className="space-y-1">
+                                <Label>{t('m7.confluence.instanceLabel')}</Label>
+                                <Select value={pubInstanceId} onValueChange={setPubInstanceId}>
+                                    <SelectTrigger>
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {confluenceInstances.map((inst) => (
+                                            <SelectItem key={inst.id} value={String(inst.id)}>
+                                                {inst.name}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        )}
+                        <div className="space-y-1">
+                            <Label>
+                                {t('m7.confluence.spaceKey')} ({t('common.optional')})
+                            </Label>
+                            <Input
+                                value={pubSpaceKey}
+                                onChange={(e) => setPubSpaceKey(e.target.value)}
+                                placeholder="ENG"
+                            />
+                        </div>
+                        <div className="space-y-1">
+                            <Label>{t('m7.confluence.pageTitle')}</Label>
+                            <Input value={pubTitle} onChange={(e) => setPubTitle(e.target.value)} />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                            <Button type="button" variant="ghost" onClick={() => setPublishOpen(false)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit" disabled={publishing} data-testid="publish-release-confluence-submit">
+                                {publishing ? t('common.saving') : t('m7.confluence.publishReleaseNotes')}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
         </ProjectLayout>
     );
 }

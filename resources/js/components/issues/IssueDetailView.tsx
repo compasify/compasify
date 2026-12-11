@@ -42,9 +42,17 @@ import type {
 } from '@/types/issue';
 import type { IssueDevLinkDto } from '@/types/m4';
 import type { UiSlotPayload } from '@/types/m6';
+import type {
+    ConfluenceInstanceDto,
+    DevDeploymentDto,
+    DevPipelineDto,
+    GitLabRepoMappingDto,
+    IssueConfluenceLinkDto,
+} from '@/types/m7';
 import { ActivityStream } from './ActivityStream';
 import { AttachmentLightbox } from './AttachmentLightbox';
 import { ConcurrencyBanner } from './ConcurrencyBanner';
+import { ConfluencePagesPanel } from './ConfluencePagesPanel';
 import { DevPanel } from './DevPanel';
 import { IssueLinksPanel } from './IssueLinksPanel';
 import { PresenceBar } from './PresenceBar';
@@ -76,6 +84,11 @@ export function IssueDetailView({
     watchers,
     voters,
     devLinks = [],
+    confluenceLinks = [],
+    confluenceInstances = [],
+    gitlabMappings = [],
+    devPipelines = [],
+    devDeployments = [],
     pluginSlots,
     isWatching,
     hasVoted,
@@ -94,6 +107,11 @@ export function IssueDetailView({
     watchers: UserSummary[];
     voters: UserSummary[];
     devLinks?: IssueDevLinkDto[];
+    confluenceLinks?: IssueConfluenceLinkDto[];
+    confluenceInstances?: ConfluenceInstanceDto[];
+    gitlabMappings?: GitLabRepoMappingDto[];
+    devPipelines?: DevPipelineDto[];
+    devDeployments?: DevDeploymentDto[];
     pluginSlots?: UiSlotPayload[];
     isWatching: boolean;
     hasVoted: boolean;
@@ -1106,8 +1124,28 @@ export function IssueDetailView({
 
                             {/* Development Panel */}
                             <div className="border-t border-[var(--border-subtle)] pt-3">
-                                <DevPanel links={devLinks} />
+                                <DevPanel
+                                    links={devLinks}
+                                    canEdit={permissions.canEdit}
+                                    issueId={issue.id}
+                                    issueKey={issue.key}
+                                    projectId={issue.project_id}
+                                    gitlabMappings={gitlabMappings}
+                                    pipelines={devPipelines}
+                                    deployments={devDeployments}
+                                />
                             </div>
+
+                            {/* Confluence Pages Panel */}
+                            <ConfluencePagesPanel
+                                issueId={issue.id}
+                                issueKey={issue.key}
+                                issueSummary={issue.summary}
+                                projectId={issue.project_id}
+                                links={confluenceLinks}
+                                instances={confluenceInstances}
+                                canEdit={permissions.canEdit}
+                            />
 
                             {/* Plugin Issue Detail Panels */}
                             <PluginIssueDetailPanels slots={resolvedPluginSlots} />

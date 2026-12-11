@@ -9,18 +9,37 @@ import { TableHeader } from '@tiptap/extension-table-header';
 import { TableRow } from '@tiptap/extension-table-row';
 import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
-import { type Editor, EditorContent, Extension, ReactRenderer, useEditor } from '@tiptap/react';
+import {
+    type Editor,
+    EditorContent,
+    Extension,
+    mergeAttributes,
+    Node,
+    type NodeViewProps,
+    NodeViewWrapper,
+    ReactNodeViewRenderer,
+    ReactRenderer,
+    useEditor,
+} from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Suggestion, { type SuggestionOptions, type SuggestionProps } from '@tiptap/suggestion';
 import { common, createLowlight } from 'lowlight';
 import {
+    Activity,
+    AlertTriangle,
     Bold,
+    BookOpen,
     CheckSquare,
     Code2,
+    ExternalLink,
+    GitMerge,
+    GitPullRequest,
+    Globe,
     Heading1,
     Heading2,
     ImagePlus,
     Italic,
+    Layers,
     List,
     ListOrdered,
     Minus,
@@ -32,9 +51,10 @@ import {
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { useTranslation } from '@/i18n';
+import { type TranslationKey, useTranslation } from '@/i18n';
 import { buildUploadHeaders } from '@/lib/http';
 import type { IssuePreviewDto, MentionSearchResponse } from '@/types/issue';
+import type { SmartLinkMetadataDto } from '@/types/m7';
 
 const lowlight = createLowlight(common);
 
@@ -47,51 +67,51 @@ type MentionChoice = {
 };
 
 type SlashItem = {
-    title: string;
-    description: string;
+    titleKey: TranslationKey;
+    descriptionKey: TranslationKey;
     command: (editor: Editor, range: { from: number; to: number }) => void;
 };
 
 const SLASH_ITEMS: SlashItem[] = [
     {
-        title: 'Heading 1',
-        description: 'Large section heading',
+        titleKey: 'm5Extra.cmdHeading1',
+        descriptionKey: 'm5Extra.cmdHeading1Desc',
         command: (editor, range) => editor.chain().focus().deleteRange(range).setHeading({ level: 1 }).run(),
     },
     {
-        title: 'Heading 2',
-        description: 'Medium section heading',
+        titleKey: 'm5Extra.cmdHeading2',
+        descriptionKey: 'm5Extra.cmdHeading2Desc',
         command: (editor, range) => editor.chain().focus().deleteRange(range).setHeading({ level: 2 }).run(),
     },
     {
-        title: 'Bullet List',
-        description: 'Unordered list',
+        titleKey: 'm5Extra.cmdBulletList',
+        descriptionKey: 'm5Extra.cmdBulletListDesc',
         command: (editor, range) => editor.chain().focus().deleteRange(range).toggleBulletList().run(),
     },
     {
-        title: 'Checklist',
-        description: 'Interactive task list',
+        titleKey: 'm5Extra.cmdChecklist',
+        descriptionKey: 'm5Extra.cmdChecklistDesc',
         command: (editor, range) => editor.chain().focus().deleteRange(range).toggleTaskList().run(),
     },
     {
-        title: 'Code Block',
-        description: 'Syntax-highlighted snippet',
+        titleKey: 'm5Extra.cmdCodeBlock',
+        descriptionKey: 'm5Extra.cmdCodeBlockDesc',
         command: (editor, range) => editor.chain().focus().deleteRange(range).toggleCodeBlock().run(),
     },
     {
-        title: 'Table',
-        description: 'Insert 3x3 table',
+        titleKey: 'm5Extra.cmdTable',
+        descriptionKey: 'm5Extra.cmdTableDesc',
         command: (editor, range) =>
             editor.chain().focus().deleteRange(range).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
     },
     {
-        title: 'Quote',
-        description: 'Blockquote callout',
+        titleKey: 'm5Extra.cmdBlockquote',
+        descriptionKey: 'm5Extra.cmdBlockquoteDesc',
         command: (editor, range) => editor.chain().focus().deleteRange(range).toggleBlockquote().run(),
     },
     {
-        title: 'Divider',
-        description: 'Horizontal rule',
+        titleKey: 'm5Extra.cmdDivider',
+        descriptionKey: 'm5Extra.cmdDividerDesc',
         command: (editor, range) => editor.chain().focus().deleteRange(range).setHorizontalRule().run(),
     },
 ];
@@ -220,7 +240,7 @@ const SlashSuggestionList = forwardRef<PopupRef, SuggestionProps<SlashItem>>((pr
             ) : (
                 props.items.map((item, idx) => (
                     <button
-                        key={item.title}
+                        key={item.titleKey}
                         type="button"
                         onClick={() => selectItem(idx)}
                         className={`flex w-full flex-col rounded-md px-2.5 py-1.5 text-left text-xs cursor-pointer ${
@@ -229,8 +249,8 @@ const SlashSuggestionList = forwardRef<PopupRef, SuggestionProps<SlashItem>>((pr
                                 : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                         }`}
                     >
-                        <span className="font-semibold">{item.title}</span>
-                        <span className="text-[10px] text-[var(--text-muted)]">{item.description}</span>
+                        <span className="font-semibold">{t(item.titleKey)}</span>
+                        <span className="text-[10px] text-[var(--text-muted)]">{t(item.descriptionKey)}</span>
                     </button>
                 ))
             )}
@@ -291,9 +311,17 @@ function createSuggestionRenderer<T>(
     };
 }
 
-const SlashCommandExtension = Extension.create({
+const SlashCommandExtension = Extension.create<{
+    getTranslate: () => (key: TranslationKey) => string;
+}>({
     name: 'slashCommands',
+    addOptions() {
+        return {
+            getTranslate: () => (key) => key,
+        };
+    },
     addProseMirrorPlugins() {
+        const getTranslate = this.options.getTranslate;
         return [
             Suggestion<SlashItem>({
                 editor: this.editor,
@@ -301,8 +329,11 @@ const SlashCommandExtension = Extension.create({
                 startOfLine: false,
                 items: ({ query }) => {
                     const q = query.trim().toLowerCase();
+                    const translate = getTranslate();
                     return SLASH_ITEMS.filter(
-                        (item) => item.title.toLowerCase().includes(q) || item.description.toLowerCase().includes(q),
+                        (item) =>
+                            translate(item.titleKey).toLowerCase().includes(q) ||
+                            translate(item.descriptionKey).toLowerCase().includes(q),
                     );
                 },
                 command: ({ editor, range, props }) => {
@@ -332,6 +363,153 @@ const CustomMention = Mention.extend({
     },
 });
 
+function SmartLinkIcon({ kind }: { kind: string }) {
+    switch (kind) {
+        case 'confluence':
+            return <BookOpen className="h-4 w-4 text-[#0C66E4]" />;
+        case 'gitlab_mr':
+            return <GitMerge className="h-4 w-4 text-[#E24329]" />;
+        case 'github_pr':
+            return <GitPullRequest className="h-4 w-4 text-[#1F845A]" />;
+        case 'figma':
+            return <Layers className="h-4 w-4 text-[#904EE2]" />;
+        case 'grafana':
+            return <Activity className="h-4 w-4 text-[#F46800]" />;
+        case 'sentry':
+            return <AlertTriangle className="h-4 w-4 text-[#E11D48]" />;
+        default:
+            return <Globe className="h-4 w-4 text-[var(--accent-fg)]" />;
+    }
+}
+
+function SmartLinkCard({
+    url,
+    kind,
+    title,
+    description,
+    siteName,
+    providerLabel,
+}: {
+    url: string;
+    kind: string;
+    title?: string | null;
+    description?: string | null;
+    siteName?: string | null;
+    providerLabel?: string | null;
+}) {
+    const { t } = useTranslation();
+    let hostname = url;
+    try {
+        hostname = new URL(url).hostname;
+    } catch {
+        // Keep raw string
+    }
+    const resolvedProviderLabel =
+        providerLabel && !(kind === 'generic' && providerLabel === 'Web Link')
+            ? providerLabel
+            : kind === 'generic'
+              ? t('m7.smartLinks.webLink')
+              : kind;
+
+    return (
+        <a
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+            data-testid="smart-link-card"
+            data-smart-link-kind={kind}
+            className="my-1.5 flex items-start gap-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 text-left no-underline transition-colors hover:bg-[var(--bg-hover)]"
+        >
+            <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+                <SmartLinkIcon kind={kind} />
+            </div>
+            <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline" className="text-[10px]">
+                        {resolvedProviderLabel}
+                    </Badge>
+                    <span className="truncate text-[11px] text-[var(--text-muted)]">{siteName || hostname}</span>
+                </div>
+                <p className="truncate text-sm font-semibold text-[var(--text-primary)]">{title || url}</p>
+                {description && <p className="line-clamp-2 text-xs text-[var(--text-secondary)]">{description}</p>}
+            </div>
+            <ExternalLink className="mt-1 h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+        </a>
+    );
+}
+
+function SmartLinkEditorView({ node }: NodeViewProps) {
+    const attrs = node.attrs as Partial<SmartLinkMetadataDto>;
+    return (
+        <NodeViewWrapper className="not-prose select-none">
+            <SmartLinkCard
+                url={attrs.url ?? ''}
+                kind={String(attrs.kind ?? 'generic')}
+                title={attrs.title}
+                description={attrs.description}
+                siteName={attrs.site_name}
+                providerLabel={attrs.provider_label}
+            />
+        </NodeViewWrapper>
+    );
+}
+
+const SmartLinkNode = Node.create({
+    name: 'smartLink',
+    group: 'block',
+    atom: true,
+    selectable: true,
+    draggable: true,
+    addAttributes() {
+        return {
+            url: { default: '' },
+            kind: { default: 'generic' },
+            title: { default: null },
+            description: { default: null },
+            site_name: { default: null },
+            icon_url: { default: null },
+            image_url: { default: null },
+            provider_label: { default: null },
+        };
+    },
+    parseHTML() {
+        return [{ tag: 'div[data-smart-link]' }];
+    },
+    renderHTML({ HTMLAttributes }) {
+        return ['div', mergeAttributes({ 'data-smart-link': 'true' }, HTMLAttributes)];
+    },
+    addNodeView() {
+        return ReactNodeViewRenderer(SmartLinkEditorView);
+    },
+});
+
+function isSmartLinkCandidate(text: string): boolean {
+    if (!/^https?:\/\/\S+$/i.test(text)) return false;
+    const lower = text.toLowerCase();
+    return (
+        lower.includes('confluence') ||
+        lower.includes('/wiki/') ||
+        lower.includes('viewpage.action') ||
+        lower.includes('/-/merge_requests/') ||
+        /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(lower) ||
+        lower.includes('figma.com') ||
+        lower.includes('grafana') ||
+        lower.includes('sentry')
+    );
+}
+
+async function resolveSmartLink(url: string): Promise<SmartLinkMetadataDto | null> {
+    try {
+        const res = await fetch(`/smart-links/resolve?url=${encodeURIComponent(url)}`, {
+            headers: { Accept: 'application/json' },
+        });
+        if (!res.ok) return null;
+        return (await res.json()) as SmartLinkMetadataDto;
+    } catch {
+        return null;
+    }
+}
+
 async function uploadEditorImage(file: File): Promise<string | null> {
     const formData = new FormData();
     formData.append('image', file);
@@ -359,8 +537,11 @@ export function TipTapEditor({
     testId?: string;
 }) {
     const { t } = useTranslation();
+    const tRef = useRef(t);
+    tRef.current = t;
     const effectivePlaceholder = placeholder ?? t('issues.descriptionPlaceholder');
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const editorRef = useRef<Editor | null>(null);
 
     const editor = useEditor({
         extensions: [
@@ -387,6 +568,7 @@ export function TipTapEditor({
             CodeBlockLowlight.configure({
                 lowlight,
             }),
+            SmartLinkNode,
             CustomMention.configure({
                 HTMLAttributes: {
                     class: 'tiptap-mention',
@@ -421,7 +603,9 @@ export function TipTapEditor({
                     render: createSuggestionRenderer(MentionSuggestionList),
                 },
             }),
-            SlashCommandExtension,
+            SlashCommandExtension.configure({
+                getTranslate: () => tRef.current,
+            }),
         ],
         content: value ?? { type: 'doc', content: [{ type: 'paragraph' }] },
         onUpdate: ({ editor: ed }) => {
@@ -434,20 +618,50 @@ export function TipTapEditor({
             },
             handlePaste: (_view, event) => {
                 const items = event.clipboardData?.items;
-                if (!items) return false;
-                for (const item of Array.from(items)) {
-                    if (item.type.startsWith('image/')) {
-                        const file = item.getAsFile();
-                        if (file) {
-                            event.preventDefault();
-                            void uploadEditorImage(file).then((url) => {
-                                if (url && editor) {
-                                    editor.chain().focus().setImage({ src: url }).run();
-                                }
-                            });
-                            return true;
+                if (items) {
+                    for (const item of Array.from(items)) {
+                        if (item.type.startsWith('image/')) {
+                            const file = item.getAsFile();
+                            if (file) {
+                                event.preventDefault();
+                                void uploadEditorImage(file).then((url) => {
+                                    if (url && editorRef.current) {
+                                        editorRef.current.chain().focus().setImage({ src: url }).run();
+                                    }
+                                });
+                                return true;
+                            }
                         }
                     }
+                }
+                const pastedText = event.clipboardData?.getData('text/plain')?.trim() ?? '';
+                if (pastedText && isSmartLinkCandidate(pastedText)) {
+                    event.preventDefault();
+                    void resolveSmartLink(pastedText).then((meta) => {
+                        const ed = editorRef.current;
+                        if (!ed) return;
+                        if (meta) {
+                            ed.chain()
+                                .focus()
+                                .insertContent({
+                                    type: 'smartLink',
+                                    attrs: {
+                                        url: meta.url,
+                                        kind: meta.kind,
+                                        title: meta.title,
+                                        description: meta.description,
+                                        site_name: meta.site_name,
+                                        icon_url: meta.icon_url,
+                                        image_url: meta.image_url,
+                                        provider_label: meta.provider_label,
+                                    },
+                                })
+                                .run();
+                        } else {
+                            ed.chain().focus().insertContent(pastedText).run();
+                        }
+                    });
+                    return true;
                 }
                 return false;
             },
@@ -458,14 +672,16 @@ export function TipTapEditor({
                 if (!imageFile) return false;
                 event.preventDefault();
                 void uploadEditorImage(imageFile).then((url) => {
-                    if (url && editor) {
-                        editor.chain().focus().setImage({ src: url }).run();
+                    if (url && editorRef.current) {
+                        editorRef.current.chain().focus().setImage({ src: url }).run();
                     }
                 });
                 return true;
             },
         },
     });
+
+    editorRef.current = editor;
 
     useEffect(() => {
         if (!editor || !value) return;
@@ -509,79 +725,79 @@ export function TipTapEditor({
             <div className="flex flex-wrap items-center gap-0.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1">
                 {toolbarBtn(
                     editor.isActive('heading', { level: 1 }),
-                    'Heading 1',
+                    t('m5Extra.cmdHeading1'),
                     () => editor.chain().focus().toggleHeading({ level: 1 }).run(),
                     <Heading1 className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('heading', { level: 2 }),
-                    'Heading 2',
+                    t('m5Extra.cmdHeading2'),
                     () => editor.chain().focus().toggleHeading({ level: 2 }).run(),
                     <Heading2 className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('bold'),
-                    'Bold',
+                    t('m5Extra.toolbarBold'),
                     () => editor.chain().focus().toggleBold().run(),
                     <Bold className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('italic'),
-                    'Italic',
+                    t('m5Extra.toolbarItalic'),
                     () => editor.chain().focus().toggleItalic().run(),
                     <Italic className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('strike'),
-                    'Strike',
+                    t('m5Extra.toolbarStrike'),
                     () => editor.chain().focus().toggleStrike().run(),
                     <Strikethrough className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('bulletList'),
-                    'Bullet List',
+                    t('m5Extra.cmdBulletList'),
                     () => editor.chain().focus().toggleBulletList().run(),
                     <List className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('orderedList'),
-                    'Ordered List',
+                    t('m5Extra.cmdOrderedList'),
                     () => editor.chain().focus().toggleOrderedList().run(),
                     <ListOrdered className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('taskList'),
-                    'Checklist',
+                    t('m5Extra.cmdChecklist'),
                     () => editor.chain().focus().toggleTaskList().run(),
                     <CheckSquare className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('blockquote'),
-                    'Quote',
+                    t('m5Extra.cmdBlockquote'),
                     () => editor.chain().focus().toggleBlockquote().run(),
                     <Quote className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('codeBlock'),
-                    'Code Block',
+                    t('m5Extra.cmdCodeBlock'),
                     () => editor.chain().focus().toggleCodeBlock().run(),
                     <Code2 className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('table'),
-                    'Insert Table',
+                    t('m5Extra.cmdTable'),
                     () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
                     <TableIcon className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     false,
-                    'Divider',
+                    t('m5Extra.cmdDivider'),
                     () => editor.chain().focus().setHorizontalRule().run(),
                     <Minus className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     false,
-                    'Upload Image',
+                    t('m5Extra.cmdUploadImage'),
                     () => fileInputRef.current?.click(),
                     <ImagePlus className="h-3.5 w-3.5" />,
                 )}
@@ -807,6 +1023,21 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
                     className="max-h-80 rounded-md border border-[var(--border-default)]"
                 />
             ) : null;
+        }
+        case 'smartLink': {
+            const url = typeof node.attrs?.url === 'string' ? node.attrs.url : '';
+            if (!url) return null;
+            return (
+                <SmartLinkCard
+                    key={idx}
+                    url={url}
+                    kind={typeof node.attrs?.kind === 'string' ? node.attrs.kind : 'generic'}
+                    title={typeof node.attrs?.title === 'string' ? node.attrs.title : null}
+                    description={typeof node.attrs?.description === 'string' ? node.attrs.description : null}
+                    siteName={typeof node.attrs?.site_name === 'string' ? node.attrs.site_name : null}
+                    providerLabel={typeof node.attrs?.provider_label === 'string' ? node.attrs.provider_label : null}
+                />
+            );
         }
         case 'mention': {
             const label =

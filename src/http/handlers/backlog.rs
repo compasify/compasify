@@ -11,9 +11,11 @@ use crate::actions::organizations::bootstrap::ensure_organization_metadata_defau
 use crate::actions::sprints::reorder::{ReorderIssueParams, reorder_issue};
 use crate::http::handlers::boards::{EpicSummaryMini, build_board_issue_dtos};
 use crate::models::{
-    Component, Issue, IssueLink, IssueLinkType, IssuePolicy, IssueType, Label, OrganizationMember, Priority, Project,
-    ProjectPolicy, Resolution, Sprint, SprintState, Status, StatusCategory, Team, User, UserSummary, Version,
+    Component, ConfluenceInstance, ConfluenceSpaceMapping, Issue, IssueLink, IssueLinkType, IssuePolicy, IssueType,
+    Label, OrganizationMember, Priority, Project, ProjectPolicy, Resolution, Sprint, SprintState, Status,
+    StatusCategory, Team, User, UserSummary, Version,
 };
+use crate::services::enterprise_integrations::{confluence_instance_to_dto, confluence_space_mapping_to_dto};
 use crate::services::issue_security::IssueSecurityService;
 use crate::services::workflow_engine::{TransitionError, TransitionInput};
 
@@ -224,6 +226,33 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
         "canAdminister": user.can(ProjectPolicy::administer, &project).await?,
     });
 
+    let confluence_instances_raw = ConfluenceInstance::query()
+        .filter(
+            ConfluenceInstance::organization_id.eq(project.organization_id) & ConfluenceInstance::is_active.eq(true),
+        )
+        .order_by(ConfluenceInstance::name.asc())
+        .get()
+        .await?;
+    let confluence_space_mappings_raw = ConfluenceSpaceMapping::query()
+        .filter(ConfluenceSpaceMapping::project_id.eq(project.id))
+        .order_by(ConfluenceSpaceMapping::space_key.asc())
+        .get()
+        .await?;
+    let confluence_instances: Vec<Value> = confluence_instances_raw
+        .iter()
+        .map(confluence_instance_to_dto)
+        .collect();
+    let confluence_space_mappings: Vec<Value> = confluence_space_mappings_raw
+        .iter()
+        .map(|m| {
+            let inst_name = confluence_instances_raw
+                .iter()
+                .find(|i| i.id == m.confluence_instance_id)
+                .map(|i| i.name.as_str());
+            confluence_space_mapping_to_dto(m, inst_name)
+        })
+        .collect();
+
     Ok(inertia::render(
         "Projects/Backlog",
         props! {
@@ -232,6 +261,8 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
             "epics" => epics_progress,
             "issues" => issue_dtos,
             "permissions" => permissions,
+            "confluenceInstances" => confluence_instances,
+            "confluenceSpaceMappings" => confluence_space_mappings,
             "metadata" => json!({
                 "issueTypes": issue_types,
                 "statuses": statuses,

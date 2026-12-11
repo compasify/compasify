@@ -1,3 +1,5 @@
+use integration_confluence::ConfluenceEnvDefaults;
+use integration_gitlab::GitLabEnvDefaults;
 use integration_ldap::LdapEnvDefaults;
 use integration_sdk::{SdkResult, SecretCipher};
 use laravel::config::Section;
@@ -49,6 +51,14 @@ pub struct GitIntegrationsConfig {
 
 pub fn ldap_env_defaults() -> LdapEnvDefaults {
     LdapEnvDefaults::from_env()
+}
+
+pub fn confluence_env_defaults() -> ConfluenceEnvDefaults {
+    ConfluenceEnvDefaults::from_env()
+}
+
+pub fn gitlab_env_defaults() -> GitLabEnvDefaults {
+    GitLabEnvDefaults::from_env()
 }
 
 pub fn app_secret_cipher() -> SdkResult<SecretCipher> {

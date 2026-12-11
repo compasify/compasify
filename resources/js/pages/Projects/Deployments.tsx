@@ -1,0 +1,309 @@
+import { Head, Link } from '@inertiajs/react';
+import { Activity, AlertTriangle, ExternalLink, GitCommit, Rocket, Server } from 'lucide-react';
+import { EmptyState } from '@/components/empty/EmptyState';
+import { Badge } from '@/components/ui/badge';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { useTranslation } from '@/i18n';
+import { ProjectLayout } from '@/layouts/ProjectLayout';
+import type { AlertIncidentDto, DevDeploymentDto, DevPipelineDto } from '@/types/m7';
+import type { Project } from '@/types/org';
+
+interface EnvironmentItem {
+    name?: string;
+    environment_name?: string;
+    status?: string;
+    latest_status?: string;
+    web_url?: string | null;
+    external_url?: string | null;
+    occurred_at?: string | null;
+    last_deployed_at?: string | null;
+}
+
+function statusVariant(status: string): 'success' | 'danger' | 'warning' | 'default' {
+    const s = status.toLowerCase();
+    if (s === 'success' || s === 'passed' || s === 'resolved' || s === 'available') return 'success';
+    if (s === 'failed' || s === 'failure' || s === 'firing' || s === 'canceled') return 'danger';
+    if (s === 'running' || s === 'pending' || s === 'created') return 'warning';
+    return 'default';
+}
+
+export default function ProjectDeployments({
+    project,
+    environments = [],
+    pipelines = [],
+    deployments = [],
+    alertIncidents = [],
+}: {
+    project: Project;
+    environments?: Array<string | EnvironmentItem>;
+    pipelines?: DevPipelineDto[];
+    deployments?: DevDeploymentDto[];
+    alertIncidents?: AlertIncidentDto[];
+}) {
+    const { t } = useTranslation();
+
+    const normalizedEnvs: EnvironmentItem[] = environments.map((env) =>
+        typeof env === 'string' ? { name: env } : env,
+    );
+
+    return (
+        <ProjectLayout project={project}>
+            <Head title={`${project.key} · ${t('m7.sidebar.deployments')}`} />
+            <div className="space-y-6" data-testid="project-deployments-page">
+                <div>
+                    <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
+                        <Rocket className="h-5 w-5 text-[var(--accent-fg)]" />
+                        <span>{t('m7.sidebar.deployments')}</span>
+                    </h1>
+                    <p className="text-sm text-[var(--text-muted)]">
+                        {project.name} ({project.key})
+                    </p>
+                </div>
+
+                {/* Environments */}
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-base">
+                            <Server className="h-4 w-4 text-[var(--accent-fg)]" />
+                            <span>
+                                {t('m7.gitlab.environmentsTitle')} ({normalizedEnvs.length})
+                            </span>
+                        </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                        {normalizedEnvs.length === 0 ? (
+                            <p className="text-xs text-[var(--text-muted)]">{t('m7.gitlab.noEnvironments')}</p>
+                        ) : (
+                            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                {normalizedEnvs.map((env, idx) => {
+                                    const envName = env.name ?? env.environment_name ?? `env-${idx}`;
+                                    const st = env.latest_status ?? env.status ?? 'available';
+                                    const url = env.web_url ?? env.external_url;
+                                    return (
+                                        <div
+                                            key={`${envName}-${idx}`}
+                                            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 space-y-1.5"
+                                        >
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="font-semibold text-sm text-[var(--text-primary)]">
+                                                    {envName}
+                                                </span>
+                                                <Badge variant={statusVariant(st)} className="text-[10px]">
+                                                    {st}
+                                                </Badge>
+                                            </div>
+                                            {url && (
+                                                <a
+                                                    href={url}
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                    className="inline-flex items-center gap-1 text-xs text-[var(--accent-fg)] hover:underline"
+                                                >
+                                                    <span className="truncate max-w-[200px]">{url}</span>
+                                                    <ExternalLink className="h-3 w-3 shrink-0" />
+                                                </a>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+
+                {/* Deployments */}
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-base">
+                            <Rocket className="h-4 w-4 text-[var(--accent-fg)]" />
+                            <span>
+                                {t('m7.gitlab.deploymentsTitle')} ({deployments.length})
+                            </span>
+                        </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                        {deployments.length === 0 ? (
+                            <EmptyState
+                                variant="generic"
+                                title={t('m7.gitlab.deploymentsTitle')}
+                                description={t('m7.gitlab.noDeployments')}
+                            />
+                        ) : (
+                            <div className="divide-y divide-[var(--border-subtle)] text-xs">
+                                {deployments.map((dep) => (
+                                    <div
+                                        key={dep.id}
+                                        className="flex flex-wrap items-center justify-between gap-3 py-2.5"
+                                        data-testid={`deployment-row-${dep.id}`}
+                                    >
+                                        <div className="min-w-0 space-y-0.5">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <Badge variant="outline" className="text-[10px] uppercase">
+                                                    {dep.environment_name}
+                                                </Badge>
+                                                <Badge variant={statusVariant(dep.status)} className="text-[10px]">
+                                                    {dep.status}
+                                                </Badge>
+                                                <span className="font-medium text-[var(--text-primary)]">
+                                                    {dep.repo_name}
+                                                </span>
+                                                <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                                                    {dep.git_ref}
+                                                </span>
+                                                {dep.commit_sha && (
+                                                    <span className="inline-flex items-center gap-0.5 font-mono text-[11px] text-[var(--text-muted)]">
+                                                        <GitCommit className="h-3 w-3" />
+                                                        {dep.commit_sha.slice(0, 7)}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <p className="text-[11px] text-[var(--text-muted)]">
+                                                {dep.provider}
+                                                {dep.actor_name ? ` · ${dep.actor_name}` : ''} ·{' '}
+                                                {new Date(dep.occurred_at).toLocaleString()}
+                                            </p>
+                                        </div>
+                                        {dep.web_url && (
+                                            <a
+                                                href={dep.web_url}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="text-[var(--accent-fg)] hover:underline inline-flex items-center gap-1"
+                                            >
+                                                <span>{t('m6.slots.openExternal')}</span>
+                                                <ExternalLink className="h-3 w-3" />
+                                            </a>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+
+                {/* Pipelines */}
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-base">
+                            <Activity className="h-4 w-4 text-[var(--accent-fg)]" />
+                            <span>
+                                {t('m7.gitlab.pipelinesTitle')} ({pipelines.length})
+                            </span>
+                        </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                        {pipelines.length === 0 ? (
+                            <p className="text-xs text-[var(--text-muted)]">{t('m7.gitlab.noPipelines')}</p>
+                        ) : (
+                            <div className="divide-y divide-[var(--border-subtle)] text-xs">
+                                {pipelines.map((pl) => (
+                                    <div
+                                        key={pl.id}
+                                        className="flex flex-wrap items-center justify-between gap-3 py-2.5"
+                                        data-testid={`pipeline-row-${pl.id}`}
+                                    >
+                                        <div className="min-w-0 space-y-0.5">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <Badge variant={statusVariant(pl.status)} className="text-[10px]">
+                                                    {pl.status}
+                                                </Badge>
+                                                <span className="font-mono font-semibold text-[var(--text-primary)]">
+                                                    #{pl.external_id}
+                                                </span>
+                                                <span>{pl.repo_name}</span>
+                                                <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                                                    {pl.git_ref}
+                                                </span>
+                                            </div>
+                                            <p className="text-[11px] text-[var(--text-muted)]">
+                                                {pl.provider}
+                                                {pl.duration_secs !== null ? ` · ${pl.duration_secs}s` : ''} ·{' '}
+                                                {new Date(pl.occurred_at).toLocaleString()}
+                                            </p>
+                                        </div>
+                                        <a
+                                            href={pl.web_url}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="text-[var(--accent-fg)] hover:underline inline-flex items-center gap-1"
+                                        >
+                                            <span>{t('m6.slots.openExternal')}</span>
+                                            <ExternalLink className="h-3 w-3" />
+                                        </a>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+
+                {/* Alert Incidents */}
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-base">
+                            <AlertTriangle className="h-4 w-4 text-[var(--warning-fg)]" />
+                            <span>
+                                {t('m7.ciAlerts.incidentsTitle')} ({alertIncidents.length})
+                            </span>
+                        </CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                        {alertIncidents.length === 0 ? (
+                            <p className="text-xs text-[var(--text-muted)]">{t('m7.ciAlerts.noIncidents')}</p>
+                        ) : (
+                            <div className="divide-y divide-[var(--border-subtle)] text-xs">
+                                {alertIncidents.map((inc) => (
+                                    <div
+                                        key={inc.id}
+                                        className="flex flex-wrap items-center justify-between gap-3 py-2.5"
+                                    >
+                                        <div className="min-w-0 space-y-0.5">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <Badge
+                                                    variant={inc.status === 'resolved' ? 'success' : 'danger'}
+                                                    className="text-[10px] uppercase"
+                                                >
+                                                    {inc.status}
+                                                </Badge>
+                                                <Badge variant="outline" className="text-[10px]">
+                                                    {inc.provider} · {inc.severity}
+                                                </Badge>
+                                                <span className="font-semibold text-[var(--text-primary)]">
+                                                    {inc.title}
+                                                </span>
+                                            </div>
+                                            <p className="text-[11px] text-[var(--text-muted)]">
+                                                {t('m7.ciAlerts.occurrences', { count: inc.occurrence_count })} ·{' '}
+                                                {new Date(inc.last_seen_at).toLocaleString()}
+                                            </p>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            {inc.issue_key && (
+                                                <Link
+                                                    href={`/browse/${inc.issue_key}`}
+                                                    className="rounded bg-[var(--accent-subtle)] px-2 py-0.5 font-mono font-semibold text-[var(--accent-fg)] hover:underline"
+                                                >
+                                                    {inc.issue_key}
+                                                </Link>
+                                            )}
+                                            {inc.external_url && (
+                                                <a
+                                                    href={inc.external_url}
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                                >
+                                                    <ExternalLink className="h-3.5 w-3.5" />
+                                                </a>
+                                            )}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
+            </div>
+        </ProjectLayout>
+    );
+}

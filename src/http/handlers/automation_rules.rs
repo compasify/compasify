@@ -8,12 +8,14 @@ use serde_json::{Value, json};
 use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defaults, ensure_user_has_organization};
 use crate::console::is_valid_cron_expression;
 use crate::models::{
-    AutomationRule, AutomationRulePolicy, AutomationRuleRun, Group, OrganizationMember, OrganizationPolicy, Priority,
-    Project, ProjectPolicy, ProjectRole, Status, User,
+    AutomationRule, AutomationRulePolicy, AutomationRuleRun, ChatConnection, ConfluenceInstance, GitLabInstance, Group,
+    OrganizationMember, OrganizationPolicy, PluginInstallation, Priority, Project, ProjectPolicy, ProjectRole, Status,
+    User,
 };
 use crate::services::audit_logger::AuditLogger;
+use crate::services::enterprise_integrations::{chat_connection_to_dto, confluence_instance_to_dto};
 use crate::services::plugin_registry::global_registry;
-use crate::services::url_safety::validate_outbound_url;
+use crate::services::url_safety::validate_outbound_url_with_allowlist;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -355,7 +357,7 @@ async fn create_rule_inner(
         json!({})
     };
 
-    validate_rule_payload(&trigger_type, &trigger_config, &rule_tree)?;
+    validate_rule_payload(org_id, &trigger_type, &trigger_config, &rule_tree).await?;
 
     let webhook_token = if trigger_type == "incoming_webhook" {
         Some(generate_webhook_token())
@@ -421,7 +423,7 @@ async fn update_rule_inner(
         Sometimes::Missing => rule.rule_tree.clone(),
     };
 
-    validate_rule_payload(&next_tt, &next_cfg, &next_tree)?;
+    validate_rule_payload(rule.organization_id, &next_tt, &next_cfg, &next_tree).await?;
 
     if let Sometimes::Present(name) = form.name {
         update!(rule { name: name.trim() }).await?;
@@ -496,7 +498,12 @@ async fn delete_rule_inner(user: &User, rule: AutomationRule, request: &Request)
     Ok(Redirect::back().into_response())
 }
 
-fn validate_rule_payload(trigger_type: &str, trigger_config: &Value, rule_tree: &Value) -> laravel::Result<()> {
+async fn validate_rule_payload(
+    org_id: u64,
+    trigger_type: &str,
+    trigger_config: &Value,
+    rule_tree: &Value,
+) -> laravel::Result<()> {
     if trigger_type == "scheduled" {
         let cron_expr = trigger_config
             .get("cron")
@@ -508,13 +515,14 @@ fn validate_rule_payload(trigger_type: &str, trigger_config: &Value, rule_tree: 
         }
     }
 
+    let allowlist = load_org_ssrf_allowlist(org_id).await?;
     if let Some(actions) = rule_tree.get("actions").and_then(Value::as_array) {
-        validate_actions_urls(actions)?;
+        validate_actions_urls(actions, &allowlist)?;
     }
     if let Some(branches) = rule_tree.get("branches").and_then(Value::as_array) {
         for br in branches {
             if let Some(actions) = br.get("actions").and_then(Value::as_array) {
-                validate_actions_urls(actions)?;
+                validate_actions_urls(actions, &allowlist)?;
             }
         }
     }
@@ -522,13 +530,61 @@ fn validate_rule_payload(trigger_type: &str, trigger_config: &Value, rule_tree: 
     Ok(())
 }
 
-fn validate_actions_urls(actions: &[Value]) -> laravel::Result<()> {
+async fn load_org_ssrf_allowlist(org_id: u64) -> laravel::Result<Vec<String>> {
+    let (confs, gls, chats, plugins) = tokio::try_join!(
+        ConfluenceInstance::query()
+            .filter(ConfluenceInstance::organization_id.eq(org_id) & ConfluenceInstance::is_active.eq(true))
+            .get(),
+        GitLabInstance::query()
+            .filter(GitLabInstance::organization_id.eq(org_id) & GitLabInstance::is_active.eq(true))
+            .get(),
+        ChatConnection::query()
+            .filter(ChatConnection::organization_id.eq(org_id) & ChatConnection::is_active.eq(true))
+            .get(),
+        PluginInstallation::query()
+            .filter(PluginInstallation::organization_id.eq(org_id) & PluginInstallation::enabled.eq(true))
+            .get(),
+    )?;
+    let mut allowlist = Vec::new();
+    for c in confs {
+        allowlist.extend(c.ssrf_allowlist.0);
+    }
+    for g in gls {
+        allowlist.extend(g.ssrf_allowlist.0);
+    }
+    for ch in chats {
+        allowlist.extend(ch.ssrf_allowlist.0);
+    }
+    for p in plugins {
+        allowlist.extend(p.ssrf_allowlist.0);
+    }
+    Ok(allowlist)
+}
+
+fn validate_actions_urls(actions: &[Value], allowlist: &[String]) -> laravel::Result<()> {
     for act in actions {
-        if act.get("type").and_then(Value::as_str) == Some("send_webhook")
-            && let Some(raw_url) = act.get("url").and_then(Value::as_str)
-            && let Err(msg) = validate_outbound_url(raw_url)
-        {
-            invalid!(rule_tree => msg);
+        let kind = act.get("type").and_then(Value::as_str).unwrap_or("");
+        if matches!(
+            kind,
+            "send_webhook" | "send_chat_message" | "create_confluence_page" | "plugin_action"
+        ) {
+            let params = act.get("params").unwrap_or(act);
+            for candidate in [
+                act.get("url").and_then(Value::as_str),
+                act.get("webhook_url").and_then(Value::as_str),
+                params.get("url").and_then(Value::as_str),
+                params.get("webhook_url").and_then(Value::as_str),
+                params.get("base_url").and_then(Value::as_str),
+            ]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            {
+                if let Err(msg) = validate_outbound_url_with_allowlist(candidate, allowlist) {
+                    invalid!(rule_tree => msg);
+                }
+            }
         }
     }
     Ok(())
@@ -539,7 +595,7 @@ fn generate_webhook_token() -> String {
 }
 
 async fn build_builder_metadata(org_id: u64) -> laravel::Result<Value> {
-    let (statuses, priorities, projects, groups, roles, members) = tokio::try_join!(
+    let (statuses, priorities, projects, groups, roles, members, chat_connections_raw, confluence_instances_raw) = tokio::try_join!(
         Status::query()
             .filter(Status::organization_id.eq(org_id))
             .order_by(Status::id)
@@ -564,10 +620,23 @@ async fn build_builder_metadata(org_id: u64) -> laravel::Result<Value> {
             .filter(OrganizationMember::organization_id.eq(org_id))
             .with(OrganizationMember::user)
             .get(),
+        ChatConnection::query()
+            .filter(ChatConnection::organization_id.eq(org_id) & ChatConnection::is_active.eq(true))
+            .order_by(ChatConnection::name.asc())
+            .get(),
+        ConfluenceInstance::query()
+            .filter(ConfluenceInstance::organization_id.eq(org_id) & ConfluenceInstance::is_active.eq(true))
+            .order_by(ConfluenceInstance::name.asc())
+            .get(),
     )?;
 
     let users: Vec<_> = members.into_iter().map(|m| m.user.to_summary()).collect();
     let plugin_actions = global_registry().all_automation_actions();
+    let chat_connections: Vec<Value> = chat_connections_raw.iter().map(chat_connection_to_dto).collect();
+    let confluence_instances: Vec<Value> = confluence_instances_raw
+        .iter()
+        .map(confluence_instance_to_dto)
+        .collect();
     Ok(json!({
         "statuses": statuses,
         "priorities": priorities,
@@ -576,5 +645,7 @@ async fn build_builder_metadata(org_id: u64) -> laravel::Result<Value> {
         "roles": roles,
         "users": users,
         "pluginActions": plugin_actions,
+        "chatConnections": chat_connections,
+        "confluenceInstances": confluence_instances,
     }))
 }

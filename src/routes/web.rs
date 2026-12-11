@@ -8,8 +8,8 @@ use crate::http::handlers::{
     custom_fields, dashboard_gadgets, dashboards, dev_integrations, editor_uploads, field_screens,
     filter_subscriptions, groups, importer, invitation_accepts, invitations, issue_attachments, issue_comments,
     issue_descriptions, issue_links, issue_moves, issue_navigator, issue_previews, issue_security_schemes,
-    issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, jql_autocomplete, mentions,
-    notification_schemes, notifications, oauth_server, onboarding_checklists, organization_logos,
+    issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, jql_autocomplete, m7_integrations,
+    mentions, notification_schemes, notifications, oauth_server, onboarding_checklists, organization_logos,
     organization_switches, organizations, permission_schemes, profile, profile_locales, project_apps, project_archives,
     project_roles, project_settings, project_templates, projects, quick_search, releases, reports, saved_filters,
     setup, sprint_completions, sprint_starts, sprints, teams, webhooks, welcome, workflow_schemes, workflows,
@@ -408,6 +408,201 @@ pub fn routes(route: &mut Router) {
         route.post("/admin/webhooks", webhooks::store);
         route.patch("/admin/webhooks/{webhook}", webhooks::update);
         route.delete("/admin/webhooks/{webhook}", webhooks::destroy);
+
+        // M7: Enterprise Integrations Hub (Confluence, GitLab, CI/Alert Receivers, ChatOps, Mail Ingest, Smart Links)
+        route.post(
+            "/admin/confluence-instances",
+            m7_integrations::store_confluence_instance,
+        );
+        route.patch(
+            "/admin/confluence-instances/{confluence_instance}",
+            m7_integrations::update_confluence_instance,
+        );
+        route.delete(
+            "/admin/confluence-instances/{confluence_instance}",
+            m7_integrations::destroy_confluence_instance,
+        );
+        route.post(
+            "/admin/confluence-instances/{confluence_instance}/test-connection",
+            m7_integrations::test_confluence_instance,
+        );
+        route.get(
+            "/admin/confluence-instances/{confluence_instance}/spaces",
+            m7_integrations::list_confluence_spaces,
+        );
+
+        route.post("/admin/gitlab-instances", m7_integrations::store_gitlab_instance);
+        route.patch(
+            "/admin/gitlab-instances/{gitlab_instance}",
+            m7_integrations::update_gitlab_instance,
+        );
+        route.delete(
+            "/admin/gitlab-instances/{gitlab_instance}",
+            m7_integrations::destroy_gitlab_instance,
+        );
+        route.post(
+            "/admin/gitlab-instances/{gitlab_instance}/test-connection",
+            m7_integrations::test_gitlab_instance,
+        );
+        route.get(
+            "/admin/gitlab-instances/{gitlab_instance}/groups",
+            m7_integrations::list_gitlab_groups,
+        );
+        route.get(
+            "/admin/gitlab-instances/{gitlab_instance}/projects",
+            m7_integrations::list_gitlab_projects,
+        );
+        route.get(
+            "/admin/gitlab-instances/{gitlab_instance}/oauth/authorize",
+            m7_integrations::gitlab_oauth_authorize,
+        );
+        route.get(
+            "/admin/gitlab-instances/{gitlab_instance}/oauth/callback",
+            m7_integrations::gitlab_oauth_callback,
+        );
+
+        route.post("/admin/chat-connections", m7_integrations::store_chat_connection);
+        route.patch(
+            "/admin/chat-connections/{chat_connection}",
+            m7_integrations::update_chat_connection,
+        );
+        route.delete(
+            "/admin/chat-connections/{chat_connection}",
+            m7_integrations::destroy_chat_connection,
+        );
+        route.post(
+            "/admin/chat-connections/{chat_connection}/test-message",
+            m7_integrations::test_chat_connection,
+        );
+
+        route.post("/admin/mail-ingest", m7_integrations::store_mail_ingest);
+        route.patch(
+            "/admin/mail-ingest/{mail_ingest_config}",
+            m7_integrations::update_mail_ingest,
+        );
+        route.delete(
+            "/admin/mail-ingest/{mail_ingest_config}",
+            m7_integrations::destroy_mail_ingest,
+        );
+        route.post(
+            "/admin/mail-ingest/{mail_ingest_config}/test-connection",
+            m7_integrations::test_mail_ingest,
+        );
+        route.post(
+            "/admin/mail-ingest/{mail_ingest_config}/poll",
+            m7_integrations::poll_mail_ingest,
+        );
+
+        route.post("/admin/ci-alert-receivers", m7_integrations::store_ci_alert_receiver);
+        route.patch(
+            "/admin/ci-alert-receivers/{ci_alert_receiver}",
+            m7_integrations::update_ci_alert_receiver,
+        );
+        route.delete(
+            "/admin/ci-alert-receivers/{ci_alert_receiver}",
+            m7_integrations::destroy_ci_alert_receiver,
+        );
+
+        route.get("/projects/{project}/confluence", m7_integrations::project_confluence);
+        route.get(
+            "/projects/{project}/confluence/imports/{batch_id}/assets/{filename}",
+            m7_integrations::confluence_import_asset,
+        );
+        route.post(
+            "/projects/{project}/confluence/space-mappings",
+            m7_integrations::store_confluence_space_mapping,
+        );
+        route.delete(
+            "/projects/{project}/confluence/space-mappings/{mapping}",
+            m7_integrations::destroy_confluence_space_mapping,
+        );
+        route.get(
+            "/projects/{project}/confluence/search",
+            m7_integrations::search_confluence_pages,
+        );
+        route.post(
+            "/projects/{project}/confluence/import",
+            m7_integrations::import_confluence_pages,
+        );
+
+        route.get("/projects/{project}/deployments", m7_integrations::project_deployments);
+
+        route.post(
+            "/projects/{project}/gitlab/repo-mappings",
+            m7_integrations::store_gitlab_repo_mapping,
+        );
+        route.patch(
+            "/projects/{project}/gitlab/repo-mappings/{mapping}",
+            m7_integrations::update_gitlab_repo_mapping,
+        );
+        route.delete(
+            "/projects/{project}/gitlab/repo-mappings/{mapping}",
+            m7_integrations::destroy_gitlab_repo_mapping,
+        );
+        route.post(
+            "/projects/{project}/gitlab/repo-mappings/{mapping}/webhook",
+            m7_integrations::register_gitlab_repo_webhook,
+        );
+        route.delete(
+            "/projects/{project}/gitlab/repo-mappings/{mapping}/webhook",
+            m7_integrations::remove_gitlab_repo_webhook,
+        );
+
+        route.post(
+            "/projects/{project}/chat-channels",
+            m7_integrations::store_chat_project_channel,
+        );
+        route.delete(
+            "/projects/{project}/chat-channels/{channel}",
+            m7_integrations::destroy_chat_project_channel,
+        );
+        route.post(
+            "/projects/{project}/ci-alert-receivers",
+            m7_integrations::store_project_ci_alert_receiver,
+        );
+        route.delete(
+            "/projects/{project}/ci-alert-receivers/{receiver}",
+            m7_integrations::destroy_project_ci_alert_receiver,
+        );
+
+        route.post(
+            "/sprints/{sprint}/confluence/retro-page",
+            sprints::create_confluence_retro_page,
+        );
+        route.post(
+            "/projects/{project}/releases/{version}/confluence/release-notes",
+            releases::publish_confluence_release_notes,
+        );
+
+        route.post(
+            "/issues/{issue}/confluence-links",
+            m7_integrations::store_issue_confluence_link,
+        );
+        route.delete(
+            "/issues/{issue}/confluence-links/{link}",
+            m7_integrations::destroy_issue_confluence_link,
+        );
+        route.get(
+            "/issues/{issue}/confluence-links/{link}/preview",
+            m7_integrations::preview_issue_confluence_link,
+        );
+        route.post(
+            "/issues/{issue}/confluence-pages",
+            m7_integrations::create_issue_confluence_page,
+        );
+        route.post(
+            "/issues/{issue}/gitlab/branches",
+            m7_integrations::create_issue_gitlab_branch,
+        );
+        route.post(
+            "/issues/{issue}/gitlab/merge-requests",
+            m7_integrations::create_issue_gitlab_mr,
+        );
+
+        route.get("/smart-links/resolve", m7_integrations::resolve_smart_link);
+        route.get("/profile/chat-link", m7_integrations::profile_chat_link_show);
+        route.post("/profile/chat-link", m7_integrations::profile_chat_link_store);
+        route.delete("/profile/chat-link/{id}", m7_integrations::profile_chat_link_destroy);
     });
 
     route.fallback(async || laravel::abort(404));

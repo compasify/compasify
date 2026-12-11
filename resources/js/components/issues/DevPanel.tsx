@@ -1,16 +1,57 @@
-import { Activity, ExternalLink, GitBranch, GitCommit, GitPullRequest } from 'lucide-react';
+import { router } from '@inertiajs/react';
+import {
+    Activity,
+    AlertTriangle,
+    CheckCircle2,
+    ExternalLink,
+    GitBranch,
+    GitCommit,
+    GitPullRequest,
+    Plus,
+    Rocket,
+} from 'lucide-react';
+import { useState } from 'react';
+import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import type { IssueDevLinkDto } from '@/types/m4';
+import type { DevDeploymentDto, DevPipelineDto, GitLabRepoMappingDto } from '@/types/m7';
 
-function statusBadgeVariant(status: string): 'success' | 'danger' | 'default' | 'outline' {
+function statusBadgeVariant(status: string): 'success' | 'danger' | 'warning' | 'default' | 'outline' {
     const s = status.toLowerCase();
     if (s === 'merged' || s === 'success' || s === 'passed' || s === 'active') return 'success';
     if (s === 'failure' || s === 'failed' || s === 'error' || s === 'closed' || s === 'deleted') return 'danger';
+    if (s === 'running' || s === 'pending' || s === 'opened') return 'warning';
     return 'default';
 }
 
-export function DevPanel({ links, compact = false }: { links: IssueDevLinkDto[]; compact?: boolean }) {
+export function DevPanel({
+    links,
+    compact = false,
+    canEdit = false,
+    issueId,
+    issueKey,
+    gitlabMappings = [],
+    pipelines = [],
+    deployments = [],
+}: {
+    links: IssueDevLinkDto[];
+    compact?: boolean;
+    canEdit?: boolean;
+    issueId?: number;
+    issueKey?: string;
+    projectId?: number;
+    gitlabMappings?: GitLabRepoMappingDto[];
+    pipelines?: DevPipelineDto[];
+    deployments?: DevDeploymentDto[];
+}) {
     const { t } = useTranslation();
 
     const branches = links.filter((l) => l.kind === 'branch');
@@ -18,19 +59,137 @@ export function DevPanel({ links, compact = false }: { links: IssueDevLinkDto[];
     const prs = links.filter((l) => l.kind === 'pull_request');
     const ciRuns = links.filter((l) => l.kind === 'ci_run');
 
+    const [branchModalOpen, setBranchModalOpen] = useState(false);
+    const [mrModalOpen, setMrModalOpen] = useState(false);
+    const [selectedMappingId, setSelectedMappingId] = useState(
+        gitlabMappings[0]?.id ? String(gitlabMappings[0].id) : '',
+    );
+    const [branchName, setBranchName] = useState(issueKey ? `feat/${issueKey.toLowerCase()}` : '');
+    const [sourceBranch, setSourceBranch] = useState(gitlabMappings[0]?.default_branch ?? 'main');
+    const [targetBranch, setTargetBranch] = useState(gitlabMappings[0]?.default_branch ?? 'main');
+    const [mrTitle, setMrTitle] = useState(issueKey ? `${issueKey}: ` : '');
+    const [mrDescription, setMrDescription] = useState('');
+    const [mrDraft, setMrDraft] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
+    const [branchError, setBranchError] = useState<string | null>(null);
+    const [mrError, setMrError] = useState<string | null>(null);
+
+    const activeMappingId = selectedMappingId || (gitlabMappings[0]?.id ? String(gitlabMappings[0].id) : '');
+    const showGitLabActions = !compact && canEdit && Boolean(issueId) && gitlabMappings.length > 0;
+    const totalCount = links.length + pipelines.length + deployments.length;
+
+    const submitCreateBranch = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!issueId || !activeMappingId || !branchName.trim()) return;
+        setSubmitting(true);
+        setBranchError(null);
+        router.post(
+            `/issues/${issueId}/gitlab/branches`,
+            {
+                mapping_id: Number(activeMappingId),
+                branch_name: branchName.trim(),
+                source_ref: sourceBranch.trim() || 'main',
+            },
+            {
+                preserveScroll: true,
+                onFinish: () => setSubmitting(false),
+                onSuccess: () => setBranchModalOpen(false),
+                onError: (errors) => {
+                    const first = Object.values(errors)[0];
+                    const msg = typeof first === 'string' ? first : t('errors.serverErrorTitle');
+                    setBranchError(msg);
+                    toast.error(msg);
+                },
+            },
+        );
+    };
+
+    const submitCreateMr = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!issueId || !activeMappingId || !branchName.trim() || !mrTitle.trim()) return;
+        setSubmitting(true);
+        setMrError(null);
+        router.post(
+            `/issues/${issueId}/gitlab/merge-requests`,
+            {
+                mapping_id: Number(activeMappingId),
+                source_branch: branchName.trim(),
+                target_branch: targetBranch.trim() || 'main',
+                title: mrDraft && !mrTitle.trim().startsWith('Draft:') ? `Draft: ${mrTitle.trim()}` : mrTitle.trim(),
+                description: mrDescription.trim() || null,
+            },
+            {
+                preserveScroll: true,
+                onFinish: () => setSubmitting(false),
+                onSuccess: () => setMrModalOpen(false),
+                onError: (errors) => {
+                    const first = Object.values(errors)[0];
+                    const msg = typeof first === 'string' ? first : t('errors.serverErrorTitle');
+                    setMrError(msg);
+                    toast.error(msg);
+                },
+            },
+        );
+    };
+
     return (
         <div className="space-y-3" data-testid="dev-panel">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
                     <GitBranch className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
                     <span>{t('m4.devPanel.title')}</span>
                 </span>
-                <Badge variant="outline" className="text-[10px]">
-                    {links.length}
-                </Badge>
+                <div className="flex items-center gap-1">
+                    {showGitLabActions && (
+                        <>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                    const mapping = gitlabMappings.find((m) => String(m.id) === activeMappingId);
+                                    setSourceBranch(mapping?.default_branch ?? 'main');
+                                    setBranchName(issueKey ? `feat/${issueKey.toLowerCase()}` : '');
+                                    setBranchError(null);
+                                    setBranchModalOpen(true);
+                                }}
+                                data-testid="dev-panel-create-branch-btn"
+                                className="h-6 px-1.5 text-[11px] text-[var(--accent-fg)]"
+                            >
+                                <Plus className="mr-0.5 h-3 w-3" />
+                                {t('m7.gitlab.createBranch')}
+                            </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                    const mapping = gitlabMappings.find((m) => String(m.id) === activeMappingId);
+                                    setTargetBranch(mapping?.default_branch ?? 'main');
+                                    setBranchName(
+                                        branches[0]?.branch_name ??
+                                            branches[0]?.title ??
+                                            (issueKey ? `feat/${issueKey.toLowerCase()}` : ''),
+                                    );
+                                    setMrTitle(issueKey ? `${issueKey}: ` : '');
+                                    setMrError(null);
+                                    setMrModalOpen(true);
+                                }}
+                                data-testid="dev-panel-create-mr-btn"
+                                className="h-6 px-1.5 text-[11px] text-[var(--accent-fg)]"
+                            >
+                                <GitPullRequest className="mr-0.5 h-3 w-3" />
+                                MR
+                            </Button>
+                        </>
+                    )}
+                    <Badge variant="outline" className="text-[10px]">
+                        {totalCount}
+                    </Badge>
+                </div>
             </div>
 
-            {links.length === 0 ? (
+            {totalCount === 0 ? (
                 <p className="text-xs text-[var(--text-muted)]">{t('m4.devPanel.empty')}</p>
             ) : (
                 <div className="space-y-2.5 text-xs">
@@ -39,28 +198,57 @@ export function DevPanel({ links, compact = false }: { links: IssueDevLinkDto[];
                             <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                                 {t('m4.devPanel.pullRequests')} ({prs.length})
                             </span>
-                            {prs.slice(0, compact ? 2 : 8).map((pr) => (
-                                <a
-                                    key={pr.id}
-                                    href={pr.url || '#'}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
-                                >
-                                    <span className="flex min-w-0 items-center gap-1.5">
-                                        <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
-                                        <span className="truncate font-medium text-[var(--text-primary)]">
-                                            {pr.title}
+                            {prs.slice(0, compact ? 2 : 8).map((pr) => {
+                                const meta = pr.metadata ?? {};
+                                const isDraft = Boolean(meta.draft);
+                                const hasConflicts = Boolean(meta.has_conflicts);
+                                const approvalsCount =
+                                    typeof meta.approvals_count === 'number' ? meta.approvals_count : null;
+                                const approvalsReq =
+                                    typeof meta.approvals_required === 'number' ? meta.approvals_required : null;
+                                return (
+                                    <a
+                                        key={pr.id}
+                                        href={pr.url || '#'}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
+                                    >
+                                        <span className="flex min-w-0 items-center gap-1.5">
+                                            <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
+                                            <span className="truncate font-medium text-[var(--text-primary)]">
+                                                {pr.title}
+                                            </span>
                                         </span>
-                                    </span>
-                                    <span className="flex shrink-0 items-center gap-1.5">
-                                        <Badge variant={statusBadgeVariant(pr.status)} className="text-[10px]">
-                                            {pr.status}
-                                        </Badge>
-                                        <ExternalLink className="h-3 w-3 text-[var(--text-muted)]" />
-                                    </span>
-                                </a>
-                            ))}
+                                        <span className="flex shrink-0 items-center gap-1">
+                                            {isDraft && (
+                                                <Badge variant="outline" className="text-[9px]">
+                                                    {t('m7.gitlab.mrDraftBadge')}
+                                                </Badge>
+                                            )}
+                                            {hasConflicts && (
+                                                <Badge variant="danger" className="text-[9px]">
+                                                    <AlertTriangle className="mr-0.5 h-2.5 w-2.5" />
+                                                    {t('m7.gitlab.mrConflictsBadge')}
+                                                </Badge>
+                                            )}
+                                            {approvalsCount !== null && approvalsReq !== null && approvalsReq > 0 && (
+                                                <Badge variant="outline" className="text-[9px]">
+                                                    <CheckCircle2 className="mr-0.5 h-2.5 w-2.5" />
+                                                    {t('m7.gitlab.mrApprovals', {
+                                                        count: approvalsCount,
+                                                        required: approvalsReq,
+                                                    })}
+                                                </Badge>
+                                            )}
+                                            <Badge variant={statusBadgeVariant(pr.status)} className="text-[10px]">
+                                                {pr.status}
+                                            </Badge>
+                                            <ExternalLink className="h-3 w-3 text-[var(--text-muted)]" />
+                                        </span>
+                                    </a>
+                                );
+                            })}
                         </div>
                     )}
 
@@ -114,11 +302,30 @@ export function DevPanel({ links, compact = false }: { links: IssueDevLinkDto[];
                         </div>
                     )}
 
-                    {ciRuns.length > 0 && (
+                    {(ciRuns.length > 0 || pipelines.length > 0) && (
                         <div className="space-y-1">
                             <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('m4.devPanel.ciStatus')} ({ciRuns.length})
+                                {t('m4.devPanel.ciStatus')} ({ciRuns.length + pipelines.length})
                             </span>
+                            {pipelines.slice(0, compact ? 2 : 5).map((pl) => (
+                                <a
+                                    key={`pl-${pl.id}`}
+                                    href={pl.web_url || '#'}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
+                                >
+                                    <span className="flex min-w-0 items-center gap-1.5">
+                                        <Activity className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
+                                        <span className="truncate font-mono text-[11px]">
+                                            #{pl.external_id} · {pl.git_ref}
+                                        </span>
+                                    </span>
+                                    <Badge variant={statusBadgeVariant(pl.status)} className="text-[10px]">
+                                        {pl.status}
+                                    </Badge>
+                                </a>
+                            ))}
                             {ciRuns.slice(0, compact ? 2 : 5).map((ci) => (
                                 <a
                                     key={ci.id}
@@ -138,8 +345,158 @@ export function DevPanel({ links, compact = false }: { links: IssueDevLinkDto[];
                             ))}
                         </div>
                     )}
+
+                    {deployments.length > 0 && !compact && (
+                        <div className="space-y-1">
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                {t('m7.gitlab.deploymentsTitle')} ({deployments.length})
+                            </span>
+                            {deployments.slice(0, 5).map((dep) => (
+                                <a
+                                    key={`dep-${dep.id}`}
+                                    href={dep.web_url || '#'}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
+                                >
+                                    <span className="flex min-w-0 items-center gap-1.5">
+                                        <Rocket className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
+                                        <span className="truncate font-medium">{dep.environment_name}</span>
+                                        <span className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+                                            {dep.git_ref}
+                                        </span>
+                                    </span>
+                                    <Badge variant={statusBadgeVariant(dep.status)} className="text-[10px]">
+                                        {dep.status}
+                                    </Badge>
+                                </a>
+                            ))}
+                        </div>
+                    )}
                 </div>
             )}
+
+            {!compact && issueKey && gitlabMappings.length > 0 && (
+                <p className="rounded bg-[var(--bg-subtle)] px-2 py-1 font-mono text-[10px] text-[var(--text-muted)]">
+                    {t('m7.gitlab.smartCommitHint', { key: issueKey })}
+                </p>
+            )}
+
+            {/* Create Branch Modal */}
+            <Dialog open={branchModalOpen} onOpenChange={setBranchModalOpen}>
+                <DialogContent className="max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>{t('m7.gitlab.createBranchTitle')}</DialogTitle>
+                    </DialogHeader>
+                    <form onSubmit={submitCreateBranch} className="space-y-3">
+                        {branchError && (
+                            <div className="rounded-md bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]">
+                                {branchError}
+                            </div>
+                        )}
+                        <div className="space-y-1">
+                            <Label>{t('m7.gitlab.repoLabel')}</Label>
+                            <Select value={activeMappingId} onValueChange={setSelectedMappingId}>
+                                <SelectTrigger>
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {gitlabMappings.map((m) => (
+                                        <SelectItem key={m.id} value={String(m.id)}>
+                                            {m.path_with_namespace}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <div className="space-y-1">
+                            <Label>{t('m7.gitlab.branchName')}</Label>
+                            <Input value={branchName} onChange={(e) => setBranchName(e.target.value)} required />
+                        </div>
+                        <div className="space-y-1">
+                            <Label>{t('m7.gitlab.sourceBranch')}</Label>
+                            <Input value={sourceBranch} onChange={(e) => setSourceBranch(e.target.value)} required />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                            <Button type="button" variant="ghost" onClick={() => setBranchModalOpen(false)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit" disabled={submitting} data-testid="submit-create-branch-btn">
+                                {submitting ? t('common.creating') : t('m7.gitlab.createBranch')}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            {/* Create MR Modal */}
+            <Dialog open={mrModalOpen} onOpenChange={setMrModalOpen}>
+                <DialogContent className="max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>{t('m7.gitlab.createMrTitle')}</DialogTitle>
+                    </DialogHeader>
+                    <form onSubmit={submitCreateMr} className="space-y-3">
+                        {mrError && (
+                            <div className="rounded-md bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]">
+                                {mrError}
+                            </div>
+                        )}
+                        <div className="space-y-1">
+                            <Label>{t('m7.gitlab.repoLabel')}</Label>
+                            <Select value={activeMappingId} onValueChange={setSelectedMappingId}>
+                                <SelectTrigger>
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {gitlabMappings.map((m) => (
+                                        <SelectItem key={m.id} value={String(m.id)}>
+                                            {m.path_with_namespace}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                            <div className="space-y-1">
+                                <Label>{t('m7.gitlab.sourceBranch')}</Label>
+                                <Input value={branchName} onChange={(e) => setBranchName(e.target.value)} required />
+                            </div>
+                            <div className="space-y-1">
+                                <Label>{t('m7.gitlab.targetBranch')}</Label>
+                                <Input
+                                    value={targetBranch}
+                                    onChange={(e) => setTargetBranch(e.target.value)}
+                                    required
+                                />
+                            </div>
+                        </div>
+                        <div className="space-y-1">
+                            <Label>{t('m7.gitlab.mrTitle')}</Label>
+                            <Input value={mrTitle} onChange={(e) => setMrTitle(e.target.value)} required />
+                        </div>
+                        <div className="space-y-1">
+                            <Label>{t('m7.gitlab.mrDescription')}</Label>
+                            <Textarea
+                                rows={3}
+                                value={mrDescription}
+                                onChange={(e) => setMrDescription(e.target.value)}
+                            />
+                        </div>
+                        <label className="flex items-center gap-2 text-xs">
+                            <Switch checked={mrDraft} onCheckedChange={setMrDraft} />
+                            <span>{t('m7.gitlab.mrDraft')}</span>
+                        </label>
+                        <div className="flex justify-end gap-2">
+                            <Button type="button" variant="ghost" onClick={() => setMrModalOpen(false)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit" disabled={submitting} data-testid="submit-create-mr-btn">
+                                {submitting ? t('common.creating') : t('m7.gitlab.createMr')}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

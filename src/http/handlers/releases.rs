@@ -11,7 +11,11 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::models::{
-    Issue, IssueType, Project, ProjectPolicy, StatusCategory, User, UserSummary, Version, VersionStatus,
+    ConfluenceInstance, ConfluenceSpaceMapping, Issue, IssueType, Project, ProjectPolicy, StatusCategory, User,
+    UserSummary, Version, VersionStatus,
+};
+use crate::services::enterprise_integrations::{
+    ConfluenceService, confluence_instance_to_dto, confluence_space_mapping_to_dto,
 };
 use crate::services::issue_security::IssueSecurityService;
 
@@ -246,6 +250,33 @@ pub async fn show(
         })
         .collect();
 
+    let confluence_instances_raw = ConfluenceInstance::query()
+        .filter(
+            ConfluenceInstance::organization_id.eq(project.organization_id) & ConfluenceInstance::is_active.eq(true),
+        )
+        .order_by(ConfluenceInstance::name.asc())
+        .get()
+        .await?;
+    let confluence_space_mappings_raw = ConfluenceSpaceMapping::query()
+        .filter(ConfluenceSpaceMapping::project_id.eq(project.id))
+        .order_by(ConfluenceSpaceMapping::space_key.asc())
+        .get()
+        .await?;
+    let confluence_instances: Vec<serde_json::Value> = confluence_instances_raw
+        .iter()
+        .map(confluence_instance_to_dto)
+        .collect();
+    let confluence_space_mappings: Vec<serde_json::Value> = confluence_space_mappings_raw
+        .iter()
+        .map(|m| {
+            let inst_name = confluence_instances_raw
+                .iter()
+                .find(|i| i.id == m.confluence_instance_id)
+                .map(|i| i.name.as_str());
+            confluence_space_mapping_to_dto(m, inst_name)
+        })
+        .collect();
+
     Ok(inertia::render(
         "Projects/ReleaseShow",
         props! {
@@ -260,6 +291,8 @@ pub async fn show(
             "issues" => flat_issues,
             "releaseNotes" => release_notes,
             "canAdminister" => can_administer,
+            "confluenceInstances" => confluence_instances,
+            "confluenceSpaceMappings" => confluence_space_mappings,
         },
     ))
 }
@@ -367,4 +400,132 @@ pub async fn destroy(
     version.delete().await?;
     inertia::flash("toast", "Version deleted.")?;
     Ok(Redirect::to(format!("/projects/{}/releases", project.id)))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct PublishConfluenceReleaseNotesInput {
+    pub confluence_instance_id: Option<u64>,
+    #[validate(max_length(64))]
+    pub space_key: Option<String>,
+    #[validate(max_length(64))]
+    pub parent_id: Option<String>,
+    #[validate(max_length(255))]
+    pub title: Option<String>,
+}
+
+pub async fn publish_confluence_release_notes(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    version: Version,
+    input: ValidRequest<PublishConfluenceReleaseNotesInput>,
+) -> laravel::Result<Response> {
+    if version.project_id != project.id {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(ProjectPolicy::administer, &project).await?;
+    let (form, request) = input.into_parts();
+
+    let space_mapping = ConfluenceSpaceMapping::query()
+        .filter(ConfluenceSpaceMapping::project_id.eq(project.id))
+        .order_by(ConfluenceSpaceMapping::id.asc())
+        .first()
+        .await?;
+
+    let inst_id = form
+        .confluence_instance_id
+        .or_else(|| space_mapping.as_ref().map(|m| m.confluence_instance_id));
+
+    let instance = if let Some(id) = inst_id {
+        ConfluenceInstance::first_where(
+            ConfluenceInstance::id.eq(id)
+                & ConfluenceInstance::organization_id.eq(project.organization_id)
+                & ConfluenceInstance::is_active.eq(true),
+        )
+        .await?
+        .or_abort(404)?
+    } else {
+        ConfluenceInstance::query()
+            .filter(
+                ConfluenceInstance::organization_id.eq(project.organization_id)
+                    & ConfluenceInstance::is_active.eq(true),
+            )
+            .order_by(ConfluenceInstance::id.asc())
+            .first()
+            .await?
+            .or_abort(422)?
+    };
+
+    let space_key = match form
+        .space_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| space_mapping.map(|m| m.space_key))
+    {
+        Some(k) => k,
+        None => invalid!(space_key => "Confluence space_key is required."),
+    };
+
+    let title = form
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("{} — Release Notes {}", project.key, version.name));
+
+    let vid = version.id as i64;
+    let mappings: Vec<IssueFixVersionRow> = db::default_connection()?
+        .query(laravel::db::AssertSqlSafe(
+            "SELECT issue_id, version_id FROM issue_fix_versions WHERE version_id = $1".to_owned(),
+        ))
+        .bind(vid)
+        .select_as::<IssueFixVersionRow>()
+        .await?;
+    let issue_ids: Vec<u64> = mappings.into_iter().map(|m| m.issue_id as u64).collect();
+
+    let visible_issues = if issue_ids.is_empty() {
+        Vec::new()
+    } else {
+        let raw_issues = Issue::query()
+            .filter(Issue::project_id.eq(project.id) & Issue::id.is_in(issue_ids))
+            .with(Issue::issue_type)
+            .with(Issue::status)
+            .with(Issue::priority)
+            .order_by(Issue::id.asc())
+            .get()
+            .await?;
+        IssueSecurityService::filter_visible_issues(&user, project.organization_id, raw_issues).await?
+    };
+
+    let mut groups: Vec<(IssueType, Vec<Issue>)> = Vec::new();
+    for iss in visible_issues {
+        if let Some((_, list)) = groups.iter_mut().find(|(it, _)| it.id == iss.issue_type.id) {
+            list.push(iss);
+        } else {
+            let it = (*iss.issue_type).clone();
+            groups.push((it, vec![iss]));
+        }
+    }
+
+    let storage_xhtml = ConfluenceService::build_release_notes_xhtml(&project, &version, &groups);
+    let fallback_md = format!("# {title}\n\nRelease notes for {} ({}).", version.name, project.key);
+    let page = ConfluenceService::create_page_from_storage(
+        &instance,
+        &space_key,
+        &title,
+        form.parent_id.as_deref(),
+        &storage_xhtml,
+        &fallback_md,
+    )
+    .await?;
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Created(json!({ "ok": true, "page": page })).into_response());
+    }
+
+    inertia::flash("toast", format!("Published Confluence release notes '{}'.", page.title))?;
+    Ok(Redirect::back().into_response())
 }

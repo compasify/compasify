@@ -1,0 +1,26 @@
+[package]
+name = "integration-mail-ingest"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "Pure-Rust TLS IMAP client, RFC 5322/MIME parser, inbound webhook normalizer, and Smart Link resolver for Compasify"
+
+[dependencies]
+async-trait = "0.1"
+base64 = "0.22"
+integration-sdk = { path = "../integration-sdk" }
+jiff = { version = "1", features = ["serde"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["io-util", "net", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+url = "2.5"
+
+[dev-dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time"] }

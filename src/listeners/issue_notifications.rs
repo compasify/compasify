@@ -1,9 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
 use laravel::auth::Access;
+use laravel::db;
 use laravel::event::{Event, listener};
 use laravel::mail;
 use laravel::model::create;
+use laravel::time::Timestamp;
 
 use crate::events::{IssueCommented, IssueCreated, IssueUpdated, UserNotificationCreated};
 use crate::mail::IssueNotificationMail;
@@ -211,6 +213,31 @@ pub async fn dispatch_notifications(
 
     let url = format!("/browse/{}", issue.key);
     let full_url = format!("{}{}", laravel::config().app.url.trim_end_matches('/'), url);
+    let has_email_recipient = recipient_channels.values().any(|(_, email)| *email);
+    let outbound_message_id = if has_email_recipient {
+        let mid_raw = format!(
+            "compasify-issue-{}-{}@compasify.local",
+            issue.id,
+            laravel::str::random(16)
+        );
+        let oid = issue.organization_id as i64;
+        let iid = issue.id as i64;
+        let subj: String = format!("[Compasify] {}: {}", issue.key, title)
+            .chars()
+            .take(480)
+            .collect();
+        let now: Timestamp = laravel::now().into();
+        let _ = db::query!(
+            "INSERT INTO email_message_threads (organization_id, issue_id, message_id, subject, sender_email, created_at)
+             VALUES ({oid}, {iid}, {mid_raw}, {subj}, NULL, {now})
+             ON CONFLICT (organization_id, message_id) DO NOTHING"
+        )
+        .insert()
+        .await;
+        Some(mid_raw)
+    } else {
+        None
+    };
 
     for (uid, (in_app, email)) in recipient_channels {
         if !valid_members.contains(&uid) {
@@ -263,8 +290,26 @@ pub async fn dispatch_notifications(
                 actor_name: actor_name.clone(),
                 body: body.clone(),
                 issue_url: full_url.clone(),
+                message_id: outbound_message_id.clone(),
             };
-            mail::to(&recipient).send(mail_item).await?;
+            let sent = mail::to(&recipient).send(mail_item).await?;
+            if let Some(provider_mid) = sent.id().map(str::trim).filter(|s| !s.is_empty()) {
+                let norm_mid = provider_mid.trim_start_matches('<').trim_end_matches('>').to_owned();
+                let oid = issue.organization_id as i64;
+                let iid = issue.id as i64;
+                let subj: String = format!("[Compasify] {}: {}", issue.key, title)
+                    .chars()
+                    .take(480)
+                    .collect();
+                let now: Timestamp = laravel::now().into();
+                let _ = db::query!(
+                    "INSERT INTO email_message_threads (organization_id, issue_id, message_id, subject, sender_email, created_at)
+                     VALUES ({oid}, {iid}, {norm_mid}, {subj}, NULL, {now})
+                     ON CONFLICT (organization_id, message_id) DO NOTHING"
+                )
+                .insert()
+                .await;
+            }
             dev_mailbox::record(
                 &recipient.email,
                 format!("[Compasify] {}: {}", issue.key, title),

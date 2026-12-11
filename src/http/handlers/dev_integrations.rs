@@ -9,12 +9,17 @@ use serde_json::{Value, json};
 
 use crate::actions::directory::sync::normalize_tls_mode;
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
-use crate::config::services::ldap_env_defaults;
+use crate::config::services::{confluence_env_defaults, gitlab_env_defaults, ldap_env_defaults};
 use crate::models::{
-    DevIntegration, DevIntegrationPolicy, DevProvider, DirectoryConfig, Group, IntegrationDeliveryLog, OauthApp,
+    AlertIncident, ChatConnection, CiAlertReceiver, ConfluenceInstance, DevIntegration, DevIntegrationPolicy,
+    DevProvider, DirectoryConfig, GitLabInstance, Group, IntegrationDeliveryLog, MailIngestConfig, OauthApp,
     OidcProvider, OrganizationMember, OrganizationPolicy, PluginInstallation, PluginSyncLog, Project, User,
 };
 use crate::services::audit_logger::AuditLogger;
+use crate::services::enterprise_integrations::{
+    alert_incident_to_dto, chat_connection_to_dto, ci_alert_receiver_to_dto, confluence_instance_to_dto,
+    gitlab_instance_to_dto, mail_ingest_config_to_dto,
+};
 use crate::services::plugin_registry::{PluginService, global_registry};
 
 #[derive(Serialize)]
@@ -235,6 +240,65 @@ pub async fn index(Authenticated(mut user): Authenticated<User>, request: Reques
     let oidc_providers: Vec<Value> = oidc_providers_raw.iter().map(oidc_provider_to_dto).collect();
     let oauth_apps: Vec<Value> = oauth_apps_raw.iter().map(oauth_app_to_dto).collect();
     let ldap_env_defaults = ldap_env_defaults().to_sanitized_json();
+    let confluence_env = confluence_env_defaults().to_sanitized_json();
+    let gitlab_env = gitlab_env_defaults().to_sanitized_json();
+
+    let confluence_instances_raw = ConfluenceInstance::query()
+        .filter(ConfluenceInstance::organization_id.eq(org.id))
+        .order_by(ConfluenceInstance::name.asc())
+        .get()
+        .await?;
+    let gitlab_instances_raw = GitLabInstance::query()
+        .filter(GitLabInstance::organization_id.eq(org.id))
+        .order_by(GitLabInstance::name.asc())
+        .get()
+        .await?;
+    let chat_connections_raw = ChatConnection::query()
+        .filter(ChatConnection::organization_id.eq(org.id))
+        .order_by(ChatConnection::name.asc())
+        .get()
+        .await?;
+    let mail_ingest_configs_raw = MailIngestConfig::query()
+        .filter(MailIngestConfig::organization_id.eq(org.id))
+        .order_by(MailIngestConfig::name.asc())
+        .get()
+        .await?;
+    let ci_alert_receivers_raw = CiAlertReceiver::query()
+        .filter(CiAlertReceiver::organization_id.eq(org.id))
+        .order_by(CiAlertReceiver::name.asc())
+        .get()
+        .await?;
+    let alert_incidents_raw = AlertIncident::query()
+        .filter(AlertIncident::organization_id.eq(org.id))
+        .order_by(AlertIncident::last_seen_at.desc())
+        .limit(50)
+        .get()
+        .await?;
+
+    let confluence_instances: Vec<Value> = confluence_instances_raw
+        .iter()
+        .map(confluence_instance_to_dto)
+        .collect();
+    let gitlab_instances: Vec<Value> = gitlab_instances_raw.iter().map(gitlab_instance_to_dto).collect();
+    let chat_connections: Vec<Value> = chat_connections_raw.iter().map(chat_connection_to_dto).collect();
+    let mail_ingest_configs: Vec<Value> = mail_ingest_configs_raw
+        .iter()
+        .map(|cfg| {
+            let proj = projects.iter().find(|p| p.id == cfg.project_id);
+            mail_ingest_config_to_dto(cfg, proj)
+        })
+        .collect();
+    let ci_alert_receivers: Vec<Value> = ci_alert_receivers_raw
+        .iter()
+        .map(|rec| {
+            let proj = projects.iter().find(|p| p.id == rec.project_id);
+            ci_alert_receiver_to_dto(rec, proj)
+        })
+        .collect();
+    let alert_incidents: Vec<Value> = alert_incidents_raw
+        .iter()
+        .map(|inc| alert_incident_to_dto(inc, None))
+        .collect();
 
     let project_dtos: Vec<Value> = projects
         .into_iter()
@@ -272,6 +336,14 @@ pub async fn index(Authenticated(mut user): Authenticated<User>, request: Reques
             "syncLogs" => sync_logs,
             "deliveryLogs" => delivery_logs,
             "ldapEnvDefaults" => ldap_env_defaults,
+            "confluenceEnvDefaults" => confluence_env,
+            "gitlabEnvDefaults" => gitlab_env,
+            "confluenceInstances" => confluence_instances,
+            "gitlabInstances" => gitlab_instances,
+            "chatConnections" => chat_connections,
+            "mailIngestConfigs" => mail_ingest_configs,
+            "ciAlertReceivers" => ci_alert_receivers,
+            "alertIncidents" => alert_incidents,
             "oauthScopes" => OAUTH_SCOPES,
             "projects" => project_dtos,
             "groups" => group_dtos,

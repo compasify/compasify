@@ -1,6 +1,7 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { ArrowDown, ArrowLeft, GitBranch, Play, Plus, ShieldCheck, Trash2, Zap } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -14,6 +15,7 @@ import type { UserSummary } from '@/types/auth';
 import type { PriorityDto, StatusDto } from '@/types/issue';
 import type { AutomationRuleDto } from '@/types/m4';
 import type { AutomationActionDescriptor } from '@/types/m6';
+import type { ChatConnectionDto, ConfluenceInstanceDto } from '@/types/m7';
 import type { GroupDto, Project, ProjectRole } from '@/types/org';
 
 interface BuilderMetadata {
@@ -24,6 +26,8 @@ interface BuilderMetadata {
     roles: ProjectRole[];
     users: UserSummary[];
     pluginActions?: AutomationActionDescriptor[];
+    chatConnections?: ChatConnectionDto[];
+    confluenceInstances?: ConfluenceInstanceDto[];
 }
 
 function asStr(val: unknown, fallback = ''): string {
@@ -118,14 +122,21 @@ export default function AutomationBuilder({
             },
         };
 
+        const onError = (errors: Record<string, string | undefined>) => {
+            const first = Object.values(errors)[0];
+            toast.error(typeof first === 'string' ? first : t('errors.serverErrorTitle'));
+        };
+
         if (rule) {
             router.patch(`${basePath}/${rule.id}`, payload as never, {
                 onFinish: () => setSaving(false),
                 onSuccess: () => router.visit(basePath),
+                onError,
             });
         } else {
             router.post(basePath, payload as never, {
                 onFinish: () => setSaving(false),
+                onError,
             });
         }
     };
@@ -821,20 +832,41 @@ export default function AutomationBuilder({
                                                                     url: 'https://example.com/hook',
                                                                     message: '{{issue.key}} updated',
                                                                 }
-                                                              : v === 'plugin_action'
-                                                                ? (() => {
-                                                                      const firstPa = (metadata.pluginActions ?? [])[0];
-                                                                      return {
-                                                                          type: 'plugin_action',
-                                                                          plugin_id: firstPa?.plugin_id ?? '',
-                                                                          action_id: firstPa?.action_id ?? '',
-                                                                          params: {},
+                                                              : v === 'send_chat_message'
+                                                                ? {
+                                                                      type: 'send_chat_message',
+                                                                      chat_connection_id:
+                                                                          metadata.chatConnections?.[0]?.id ?? '',
+                                                                      channel: '#general',
+                                                                      message: '{{issue.key}}: {{issue.summary}}',
+                                                                  }
+                                                                : v === 'create_confluence_page'
+                                                                  ? {
+                                                                        type: 'create_confluence_page',
+                                                                        confluence_instance_id:
+                                                                            metadata.confluenceInstances?.[0]?.id ?? '',
+                                                                        space_key: 'ENG',
+                                                                        title: '{{issue.key}}: {{issue.summary}}',
+                                                                        parent_id: '',
+                                                                        content_markdown:
+                                                                            '## {{issue.key}}\n\n{{issue.summary}}',
+                                                                    }
+                                                                  : v === 'plugin_action'
+                                                                    ? (() => {
+                                                                          const firstPa = (
+                                                                              metadata.pluginActions ?? []
+                                                                          )[0];
+                                                                          return {
+                                                                              type: 'plugin_action',
+                                                                              plugin_id: firstPa?.plugin_id ?? '',
+                                                                              action_id: firstPa?.action_id ?? '',
+                                                                              params: {},
+                                                                          };
+                                                                      })()
+                                                                    : {
+                                                                          type: 'add_comment',
+                                                                          body: 'Automated comment on {{issue.key}}.',
                                                                       };
-                                                                  })()
-                                                                : {
-                                                                      type: 'add_comment',
-                                                                      body: 'Automated comment on {{issue.key}}.',
-                                                                  };
                                             setActions(next);
                                         }}
                                     >
@@ -854,6 +886,12 @@ export default function AutomationBuilder({
                                             <SelectItem value="send_email">{t('m5Extra.actSendEmail')}</SelectItem>
                                             <SelectItem value="send_webhook">
                                                 {t('m5Extra.actSendWebhookFull')}
+                                            </SelectItem>
+                                            <SelectItem value="send_chat_message">
+                                                {t('m7.automation.actSendChatMessage')}
+                                            </SelectItem>
+                                            <SelectItem value="create_confluence_page">
+                                                {t('m7.automation.actCreateConfluencePage')}
                                             </SelectItem>
                                             <SelectItem value="plugin_action">
                                                 {t('m6.automation.actPluginAction')}
@@ -1271,6 +1309,163 @@ export default function AutomationBuilder({
                                             </div>
                                         );
                                     })()}
+
+                                {act.type === 'send_chat_message' && (
+                                    <div className="space-y-2" data-testid={`chat-action-editor-${idx}`}>
+                                        <div className="grid gap-2 sm:grid-cols-2">
+                                            {metadata.chatConnections && metadata.chatConnections.length > 0 ? (
+                                                <Select
+                                                    value={asStr(act.chat_connection_id)}
+                                                    onValueChange={(v) => {
+                                                        const next = [...actions];
+                                                        next[idx] = { ...act, chat_connection_id: Number(v) };
+                                                        setActions(next);
+                                                    }}
+                                                >
+                                                    <SelectTrigger className="h-8 text-xs">
+                                                        <SelectValue
+                                                            placeholder={t('m7.automation.chatConnectionLabel')}
+                                                        />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        {metadata.chatConnections.map((cc) => (
+                                                            <SelectItem key={cc.id} value={String(cc.id)}>
+                                                                {cc.name} ({cc.platform})
+                                                            </SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
+                                            ) : (
+                                                <Input
+                                                    type="number"
+                                                    value={asStr(act.chat_connection_id)}
+                                                    onChange={(e) => {
+                                                        const next = [...actions];
+                                                        next[idx] = {
+                                                            ...act,
+                                                            chat_connection_id: e.target.value
+                                                                ? Number(e.target.value)
+                                                                : '',
+                                                        };
+                                                        setActions(next);
+                                                    }}
+                                                    placeholder={t('m7.automation.chatConnectionLabel')}
+                                                    className="h-8 text-xs"
+                                                />
+                                            )}
+                                            <Input
+                                                value={asStr(act.channel ?? act.channel_id)}
+                                                onChange={(e) => {
+                                                    const next = [...actions];
+                                                    const { channel_id: _legacyChannelId, ...rest } = act;
+                                                    next[idx] = { ...rest, channel: e.target.value };
+                                                    setActions(next);
+                                                }}
+                                                placeholder={t('m7.automation.chatChannelLabel')}
+                                                className="h-8 text-xs"
+                                            />
+                                        </div>
+                                        <Textarea
+                                            rows={2}
+                                            value={asStr(act.message)}
+                                            onChange={(e) => {
+                                                const next = [...actions];
+                                                next[idx] = { ...act, message: e.target.value };
+                                                setActions(next);
+                                            }}
+                                            placeholder={t('m7.automation.chatMessageLabel')}
+                                            className="text-xs"
+                                        />
+                                    </div>
+                                )}
+
+                                {act.type === 'create_confluence_page' && (
+                                    <div className="space-y-2" data-testid={`confluence-action-editor-${idx}`}>
+                                        <div className="grid gap-2 sm:grid-cols-3">
+                                            {metadata.confluenceInstances && metadata.confluenceInstances.length > 0 ? (
+                                                <Select
+                                                    value={asStr(act.confluence_instance_id)}
+                                                    onValueChange={(v) => {
+                                                        const next = [...actions];
+                                                        next[idx] = { ...act, confluence_instance_id: Number(v) };
+                                                        setActions(next);
+                                                    }}
+                                                >
+                                                    <SelectTrigger className="h-8 text-xs">
+                                                        <SelectValue
+                                                            placeholder={t('m7.automation.confluenceInstanceLabel')}
+                                                        />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        {metadata.confluenceInstances.map((ci) => (
+                                                            <SelectItem key={ci.id} value={String(ci.id)}>
+                                                                {ci.name}
+                                                            </SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
+                                            ) : (
+                                                <Input
+                                                    type="number"
+                                                    value={asStr(act.confluence_instance_id)}
+                                                    onChange={(e) => {
+                                                        const next = [...actions];
+                                                        next[idx] = {
+                                                            ...act,
+                                                            confluence_instance_id: e.target.value
+                                                                ? Number(e.target.value)
+                                                                : '',
+                                                        };
+                                                        setActions(next);
+                                                    }}
+                                                    placeholder={t('m7.automation.confluenceInstanceLabel')}
+                                                    className="h-8 text-xs"
+                                                />
+                                            )}
+                                            <Input
+                                                value={asStr(act.space_key)}
+                                                onChange={(e) => {
+                                                    const next = [...actions];
+                                                    next[idx] = { ...act, space_key: e.target.value };
+                                                    setActions(next);
+                                                }}
+                                                placeholder={t('m7.automation.spaceKeyLabel')}
+                                                className="h-8 text-xs"
+                                            />
+                                            <Input
+                                                value={asStr(act.parent_id)}
+                                                onChange={(e) => {
+                                                    const next = [...actions];
+                                                    next[idx] = { ...act, parent_id: e.target.value };
+                                                    setActions(next);
+                                                }}
+                                                placeholder={t('m7.automation.pageParentLabel')}
+                                                className="h-8 text-xs"
+                                            />
+                                        </div>
+                                        <Input
+                                            value={asStr(act.title)}
+                                            onChange={(e) => {
+                                                const next = [...actions];
+                                                next[idx] = { ...act, title: e.target.value };
+                                                setActions(next);
+                                            }}
+                                            placeholder={t('m7.automation.pageTitleLabel')}
+                                            className="h-8 text-xs"
+                                        />
+                                        <Textarea
+                                            rows={3}
+                                            value={asStr(act.content_markdown)}
+                                            onChange={(e) => {
+                                                const next = [...actions];
+                                                next[idx] = { ...act, content_markdown: e.target.value };
+                                                setActions(next);
+                                            }}
+                                            placeholder={t('m7.automation.pageContentLabel')}
+                                            className="text-xs"
+                                        />
+                                    </div>
+                                )}
                             </div>
                         ))}
                     </CardContent>

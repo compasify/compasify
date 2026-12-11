@@ -56,6 +56,26 @@ fn collect_text(node: &Value, out: &mut String) {
             }
             return;
         }
+        "smartLink" => {
+            if let Some(attrs) = node.get("attrs") {
+                let mut parts = Vec::new();
+                for field in ["title", "site_name", "url"] {
+                    if let Some(val) = attrs.get(field).and_then(Value::as_str).map(str::trim)
+                        && !val.is_empty()
+                    {
+                        parts.push(val);
+                    }
+                }
+                if !parts.is_empty() {
+                    if !out.is_empty() && !out.ends_with(['\n', ' ']) {
+                        out.push(' ');
+                    }
+                    out.push_str(&parts.join(" "));
+                    out.push(' ');
+                }
+            }
+            return;
+        }
         _ => {}
     }
 

@@ -42,6 +42,8 @@ pub mod issue_watchers;
 pub mod issue_worklogs;
 pub mod issues;
 pub mod jql_autocomplete;
+pub mod m7_integrations;
+pub mod m7_webhooks;
 pub mod mentions;
 pub mod notification_schemes;
 pub mod notifications;
