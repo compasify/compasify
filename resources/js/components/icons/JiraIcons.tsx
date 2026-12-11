@@ -15,8 +15,8 @@ export function CompasifyLogo({
 }) {
     const id = useId();
     const bgId = `compasify-bg-${id}`;
-    const ringId = `compasify-ring-${id}`;
-    const tailId = `compasify-tail-${id}`;
+    const lowerId = `compasify-lower-${id}`;
+    const foldId = `compasify-fold-${id}`;
     const dim = size === 'sm' ? 'h-7 w-7' : size === 'lg' ? 'h-10 w-10' : 'h-8 w-8';
     const textClass = size === 'sm' ? 'text-sm' : size === 'lg' ? 'text-xl' : 'text-base';
 
@@ -35,13 +35,13 @@ export function CompasifyLogo({
                         <stop offset="52%" stopColor="#0C66E4" />
                         <stop offset="100%" stopColor="#0052CC" />
                     </linearGradient>
-                    <linearGradient id={ringId} x1="12" y1="12" x2="50" y2="52" gradientUnits="userSpaceOnUse">
-                        <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.96" />
-                        <stop offset="100%" stopColor="#CCE0FF" stopOpacity="0.82" />
-                    </linearGradient>
-                    <linearGradient id={tailId} x1="20" y1="44" x2="36" y2="28" gradientUnits="userSpaceOnUse">
+                    <linearGradient id={lowerId} x1="16" y1="32" x2="48" y2="50" gradientUnits="userSpaceOnUse">
                         <stop offset="0%" stopColor="#85B8FF" />
-                        <stop offset="100%" stopColor="#B3D4FF" />
+                        <stop offset="100%" stopColor="#D6E6FF" />
+                    </linearGradient>
+                    <linearGradient id={foldId} x1="15" y1="31" x2="27" y2="41" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stopColor="#0041A3" stopOpacity="0.38" />
+                        <stop offset="100%" stopColor="#0041A3" stopOpacity="0" />
                     </linearGradient>
                 </defs>
                 <rect width="64" height="64" rx="16" fill={`url(#${bgId})`} />
@@ -56,15 +56,14 @@ export function CompasifyLogo({
                     strokeWidth="1.5"
                 />
                 <path
-                    d="M 41.8 15.2 A 19.5 19.5 0 1 0 46.8 44.6"
-                    stroke={`url(#${ringId})`}
-                    strokeWidth="5.5"
-                    strokeLinecap="round"
-                    fill="none"
+                    d="M 15 32 H 26.5 V 36.5 C 26.5 38.7 28.3 40.5 30.5 40.5 H 45.5 C 48 40.5 50 42.5 50 45 V 46 C 50 48.8 47.8 51 45 51 H 27.5 C 20.6 51 15 45.4 15 38.5 V 32 Z"
+                    fill={`url(#${lowerId})`}
                 />
-                <path d="M 21.2 42.8 L 36.2 36.2 L 27.8 27.8 Z" fill={`url(#${tailId})`} />
-                <path d="M 48.2 15.8 L 27.8 27.8 L 36.2 36.2 Z" fill="#FFFFFF" />
-                <circle cx="32" cy="32" r="2.75" fill="#0052CC" />
+                <path d="M 15 32 H 26.5 V 41 L 15 37 Z" fill={`url(#${foldId})`} />
+                <path
+                    d="M 45 13 C 47.8 13 50 15.2 50 18 V 19 C 50 21.5 48 23.5 45.5 23.5 H 30.5 C 28.3 23.5 26.5 25.3 26.5 27.5 V 33 C 26.5 34.9 24.9 36.5 23 36.5 H 15 V 25.5 C 15 18.6 20.6 13 27.5 13 H 45 Z"
+                    fill="#FFFFFF"
+                />
             </svg>
             {showWordmark && (
                 <span className={cn('font-bold tracking-tight text-[var(--text-primary)]', textClass)}>{appName}</span>

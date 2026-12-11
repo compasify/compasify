@@ -1,16 +1,16 @@
 # Compasify — Bộ Nhận Diện Thương Hiệu (Brand Guidelines)
 
-**Compasify** (kết hợp từ *Compass* + *-ify*) là nền tảng quản lý dự án, theo dõi công việc (issue tracking), Agile boards, tài liệu nội bộ và tự động hóa quy trình — giúp đội ngũ kỹ thuật và sản phẩm luôn giữ đúng hướng, rõ mục tiêu và duy trì tốc độ triển khai.
+**Compasify** (cách điệu từ *Company* + *-ify*) là nền tảng quản lý dự án, theo dõi công việc (issue tracking), Agile boards, tài liệu nội bộ và tự động hóa quy trình — giúp các đội ngũ trong doanh nghiệp phối hợp đồng bộ, minh bạch và triển khai hiệu quả.
 
 ---
 
 ## 1. Biểu Tượng & Logo (Logo System)
 
-### Ý tưởng thiết kế
-Biểu tượng **Compasify** kết hợp hai hình khối tối giản, sắc nét ở mọi kích thước (từ `16×16px` favicon đến `512×512px` app icon):
-- **Vòng cung hình chữ "C" mở (Compass Dial)**: Đại diện cho chữ cái đầu của *Compasify* và mặt la bàn chính xác, mở về hướng Đông-Bắc.
-- **Kim la bàn hai tông màu hướng Đông-Bắc (45°)**: Biểu trưng cho định hướng rõ ràng, tiến độ tăng trưởng và động lực đẩy công việc về phía trước — kế thừa cảm giác hiện đại, đáng tin cậy của hệ sinh thái Jira/Atlassian.
-- **Khung vuông bo góc (`rx = 25%`)**: Tạo sự cân đối khi hiển thị làm app icon, favicon, thanh điều hướng và màn hình đăng nhập.
+### Ý tưởng thiết kế (Layered Ribbon C)
+Biểu tượng **Compasify** sử dụng hình khối tối giản, hiện đại và đọc rõ ở mọi kích thước (từ `16×16px` favicon đến `512×512px` app icon):
+- **Chữ "C" gấp lớp 2 tầng (Flat-Depth Ribbon)**: Đại diện cho *Compasify / Company*, gồm hai dải băng bo góc chồng lớp tạo chiều sâu phẳng — kế thừa trực tiếp ngôn ngữ hình học sắc nét, đáng tin cậy của hệ sinh thái Jira/Atlassian.
+- **Hai sắc độ tương phản (`#FFFFFF` & `#85B8FF → #D6E6FF`)**: Biểu trưng cho sự phối hợp liền mạch giữa các tầng tổ chức (*Company → Projects → Issues*) với bóng gấp nhẹ (`#0041A3`) tạo điểm nhấn tinh tế.
+- **Khung vuông bo góc (`rx = 25%`)**: Cân đối khi hiển thị làm app icon, favicon, thanh điều hướng và màn hình đăng nhập.
 
 ### Bộ file tài sản (Brand Assets)
 
@@ -32,7 +32,7 @@ Biểu tượng **Compasify** kết hợp hai hình khối tối giản, sắc n
   - Icon mark: `16×16px` (favicon), `28×28px` (TopNav).
   - Horizontal lockup: chiều rộng tối thiểu `110px`.
 - **Nên làm (Do)**: Giữ đúng tỷ lệ gốc, dùng `compasify-logo.svg` trên nền sáng (`#FFFFFF` / `#F7F8F9`) và `compasify-logo-dark.svg` trên nền tối (`#1D2125` / `#22272B`).
-- **Không nên làm (Don't)**: Không xoay, kéo giãn, đổi hướng kim la bàn, đặt gradient lệch bảng màu, hoặc đặt chữ tối trên nền tối.
+- **Không nên làm (Don't)**: Không xoay, kéo giãn, đảo ngược hai tầng gấp của chữ C, đặt gradient lệch bảng màu, hoặc đặt chữ tối trên nền tối.
 
 ---
 
@@ -47,12 +47,12 @@ Bảng màu **Compasify** kế thừa ngôn ngữ xanh dương chuyên nghiệp,
 | Brand Bright | `--brand-400` | `#2684FF` | `#579DFF` | Điểm đầu gradient logo, highlight |
 | **Brand Primary** | `--brand-500` / `--accent-primary` | **`#0C66E4`** | **`#579DFF`** | CTA chính, liên kết, active state, theme-color |
 | Brand Hover | `--brand-600` / `--accent-primary-hover` | `#0055CC` | `#85B8FF` | Trạng thái hover của nút chính |
-| Brand Deep | `--brand-700` | `#0052CC` | `#0052CC` | Điểm cuối gradient logo, tâm kim la bàn |
+| Brand Deep | `--brand-700` | `#0052CC` | `#0052CC` | Điểm cuối gradient logo |
 | Brand Subtle | `--accent-subtle` | `#E9F2FF` | `#1C2B41` | Nền active nav, badge thông tin, highlight |
 | Focus Ring | `--focus-ring` | `#388BFF` | `#579DFF` | Viền focus hỗ trợ bàn phím |
 
 - **Logo Gradient**: `linear-gradient(135deg, #2684FF 0%, #0C66E4 52%, #0052CC 100%)` (`--brand-gradient`)
-- **Needle Sky Tint**: `#85B8FF` → `#B3D4FF` (đuôi kim la bàn tạo chiều sâu 2 tông)
+- **Lower Ribbon Tint**: `#85B8FF` → `#D6E6FF` (dải dưới của chữ C tạo chiều sâu 2 tầng)
 
 ### Màu Trung Tính (Surfaces & Typography)
 
