@@ -29,11 +29,21 @@ export default defineConfig({
     server: {
         host: process.env.DOCKER_DEV === 'true' ? '0.0.0.0' : 'localhost',
         ...(process.env.DOCKER_DEV === 'true' && {
+            cors: true,
             origin: `http://localhost:${process.env.VITE_DEV_PORT || '5173'}`,
             hmr: { host: 'localhost', clientPort: Number(process.env.VITE_DEV_PORT || '5173') },
             strictPort: true,
         }),
-        // The app writes to storage/ and Cargo to target/: neither is a change to the frontend.
-        watch: { ignored: ['**/storage/**', '**/target/**'], usePolling: process.env.DOCKER_DEV === 'true' },
+        // The app writes to storage/ and Cargo to target/ (and crates/*/target): none of these are frontend sources.
+        watch: {
+            ignored: [
+                /(^|[\\/])(\.agents|\.cargo|\.git|\.idea|crates|database|docs|node_modules|public[\\/]build|src|storage|target|tests)([\\/]|$)/,
+            ],
+            ...(process.env.DOCKER_DEV === 'true' && {
+                usePolling: true,
+                interval: 1000,
+                binaryInterval: 3000,
+            }),
+        },
     },
 });

@@ -33,6 +33,7 @@ services:
         command: ['sh', '-c', 'npm ci && cargo run -- migrate --force && exec npm run dev:docker']
         environment:
             DOCKER_DEV: 'true'
+            CHOKIDAR_INTERVAL: '1000'
             APP_ENV: local
             APP_DEBUG: 'true'
             APP_KEY: ${APP_KEY:-base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=}
