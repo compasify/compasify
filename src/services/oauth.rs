@@ -1,7 +1,7 @@
 use laravel::auth::social::{self, Provider};
 use laravel::model::{create, update};
 
-use crate::actions::organizations::bootstrap::ensure_user_has_organization;
+use crate::actions::organizations::bootstrap::sync_active_organization;
 use crate::config::services::OAuthConfig;
 use crate::models::User;
 
@@ -88,7 +88,7 @@ pub async fn find_or_create_user(profile: &OAuthProfile) -> laravel::Result<Opti
         if linked.suspended_at.is_some() {
             return Ok(None);
         }
-        ensure_user_has_organization(&mut linked).await?;
+        sync_active_organization(&mut linked).await?;
         return Ok(Some(linked));
     }
 
@@ -125,7 +125,7 @@ pub async fn find_or_create_user(profile: &OAuthProfile) -> laravel::Result<Opti
             .await?;
         }
 
-        ensure_user_has_organization(&mut user).await?;
+        sync_active_organization(&mut user).await?;
         return Ok(Some(user));
     }
 
@@ -137,7 +137,7 @@ pub async fn find_or_create_user(profile: &OAuthProfile) -> laravel::Result<Opti
         .unwrap_or(&email)
         .to_owned();
 
-    let mut user = create!(User {
+    let user = create!(User {
         name: display_name,
         email,
         email_verified_at: laravel::now(),
@@ -149,6 +149,5 @@ pub async fn find_or_create_user(profile: &OAuthProfile) -> laravel::Result<Opti
     })
     .await?;
 
-    ensure_user_has_organization(&mut user).await?;
     Ok(Some(user))
 }

@@ -83,6 +83,7 @@ export interface SharedPageProps {
     theme: ThemeMode;
     uiDensity?: DensityMode;
     canAccessAdmin?: boolean;
+    canCreateProject: boolean;
     needsSetup?: boolean;
     onboarding?: OnboardingProp | null;
     status: string | null;

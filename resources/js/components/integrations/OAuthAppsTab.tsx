@@ -294,11 +294,14 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
 
             {/* Create / Edit Dialog */}
             <Dialog open={formOpen} onOpenChange={setFormOpen}>
-                <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
-                    <DialogHeader>
-                        <DialogTitle>{editing ? t('m6.oauth.editApp') : t('m6.oauth.addApp')}</DialogTitle>
-                        <DialogDescription>{t('m6.oauth.subtitle')}</DialogDescription>
-                    </DialogHeader>
+                <DialogContent
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>{editing ? t('m6.oauth.editApp') : t('m6.oauth.addApp')}</DialogTitle>
+                            <DialogDescription>{t('m6.oauth.subtitle')}</DialogDescription>
+                        </DialogHeader>
+                    }
+                >
                     <form onSubmit={(e) => void submitForm(e)} className="space-y-4">
                         <div className="space-y-1">
                             <Label className="text-xs">{t('m6.oauth.name')}</Label>

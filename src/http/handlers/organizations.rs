@@ -4,7 +4,9 @@ use laravel::prelude::*;
 use laravel::validation::{Sometimes, invalid};
 use serde::Serialize;
 
-use crate::actions::organizations::bootstrap::{create_organization_with_defaults, ensure_user_has_organization};
+use crate::actions::organizations::bootstrap::{
+    create_organization_with_defaults, ensure_user_has_organization, sync_active_organization,
+};
 use crate::models::{OrgRole, Organization, OrganizationMember, OrganizationPolicy, User};
 
 #[derive(Serialize)]
@@ -36,7 +38,7 @@ pub struct UpdateOrganizationInput {
 }
 
 pub async fn index(Authenticated(mut user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
-    let active_org = ensure_user_has_organization(&mut user).await?;
+    let active_org = sync_active_organization(&mut user).await?;
     let memberships = OrganizationMember::query()
         .filter(OrganizationMember::user_id.eq(user.id))
         .with(OrganizationMember::organization)
@@ -55,7 +57,7 @@ pub async fn index(Authenticated(mut user): Authenticated<User>, request: Reques
             slug: m.organization.slug.clone(),
             role: m.role,
             member_count,
-            is_active: m.organization.id == active_org.id,
+            is_active: active_org.as_ref().is_some_and(|org| org.id == m.organization.id),
         });
     }
 
@@ -70,6 +72,7 @@ pub async fn store(
     Authenticated(mut user): Authenticated<User>,
     Valid(input): Valid<CreateOrganizationInput>,
 ) -> laravel::Result<Redirect> {
+    user.authorize(OrganizationPolicy::create, ()).await?;
     if let Some(slug) = input.slug.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let normalized = slug.to_lowercase();
         let taken = Organization::query()
@@ -92,13 +95,16 @@ pub async fn store(
 }
 
 pub async fn settings(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Page> {
-    let org = ensure_user_has_organization(&mut user).await?;
-    user.authorize(OrganizationPolicy::view, &org).await?;
-    let can_manage = user.can(OrganizationPolicy::update, &org).await?;
+    let org = sync_active_organization(&mut user).await?;
+    let can_manage = if let Some(ref org) = org {
+        user.can(OrganizationPolicy::update, org).await?
+    } else {
+        false
+    };
     let icon_url = org
-        .icon_path
         .as_ref()
-        .map(|_| format!("/organizations/{}/logo", org.id));
+        .filter(|org| org.icon_path.is_some())
+        .map(|org| format!("/organizations/{}/logo", org.id));
 
     Ok(inertia::render(
         "Organizations/Settings",
@@ -106,6 +112,7 @@ pub async fn settings(Authenticated(mut user): Authenticated<User>) -> laravel::
             "organization" => org,
             "iconUrl" => icon_url,
             "canManage" => can_manage,
+            "canCreateOrganization" => user.can(OrganizationPolicy::create, ()).await?,
         },
     ))
 }

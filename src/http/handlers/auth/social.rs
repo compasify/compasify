@@ -134,7 +134,6 @@ pub async fn callback(
     session: Session,
 ) -> laravel::Result<Redirect> {
     laravel::abort_unless(oauth::is_supported_provider(&provider), 404)?;
-
     let profile: OAuthProfile = match oauth::resolve_mode(&provider, &oauth_cfg) {
         OAuthMode::Live => match social::user(provider).await {
             Ok(user) => user.into(),
@@ -168,6 +167,9 @@ pub async fn callback(
         }
     };
 
+    if !User::query().exists().await? {
+        return Ok(Redirect::to("/setup"));
+    }
     let Some(user) = oauth::find_or_create_user(&profile).await? else {
         return Ok(redirect!(login::show).with("status", "We couldn't confirm your email address or account."));
     };

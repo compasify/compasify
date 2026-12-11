@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { LogOut, User as UserIcon } from 'lucide-react';
+import { LogOut, Settings, User as UserIcon } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
     DropdownMenu,
@@ -48,6 +48,14 @@ export function AccountSwitcher() {
                         <span>{t('nav.profileSettings')}</span>
                     </Link>
                 </DropdownMenuItem>
+                {user.is_super_admin && (
+                    <DropdownMenuItem asChild>
+                        <Link href="/admin/system-settings">
+                            <Settings className="h-4 w-4" />
+                            <span>{t('nav.systemSettings')}</span>
+                        </Link>
+                    </DropdownMenuItem>
+                )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem asChild>
                     <Link href="/logout" method="post" as="button" className="w-full text-[var(--danger-fg)]">

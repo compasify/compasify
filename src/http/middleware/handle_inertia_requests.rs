@@ -10,7 +10,7 @@ use crate::actions::organizations::bootstrap::find_user_active_organization;
 use crate::config::services::OAuthConfig;
 use crate::models::{
     Board, BoardColumn, Issue, Notification, OrgRole, Organization, OrganizationInvitation, OrganizationMember,
-    Project, ProjectTemplate, User, WorkflowScheme,
+    OrganizationPolicy, Project, ProjectTemplate, User, WorkflowScheme,
 };
 use crate::services::oauth::{self, OAuthMode};
 use crate::services::permissions::PermissionService;
@@ -107,6 +107,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             "stubMode": stub_mode,
         });
 
+        let can_create_project;
         let (auth_prop, nav_projects, can_access_admin, onboarding, plugin_sidebar_tabs) = if let Some(ref u) = user {
             let active_org = find_user_active_organization(u).await?;
             let memberships = OrganizationMember::query()
@@ -141,6 +142,11 @@ impl inertia::Middleware for HandleInertiaRequests {
             });
 
             let can_access_admin = active_org_prop.as_ref().is_some_and(|o| o.role.is_admin());
+            can_create_project = if let Some(ref org) = active_org {
+                u.can(OrganizationPolicy::create_project, org).await?
+            } else {
+                false
+            };
 
             let projects = if let Some(ref ao) = active_org {
                 PermissionService::browsable_projects(u, ao.id).await?
@@ -151,7 +157,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             let plugin_sidebar_tabs = resolve_project_tabs_for_request(request, u, active_org.as_ref()).await?;
 
             let onboarding = if let Some(ref ao) = active_org {
-                Some(build_onboarding_prop(u, ao, &projects).await?)
+                Some(build_onboarding_prop(u, ao, &projects, can_create_project).await?)
             } else {
                 None
             };
@@ -187,6 +193,7 @@ impl inertia::Middleware for HandleInertiaRequests {
                 plugin_sidebar_tabs,
             )
         } else {
+            can_create_project = false;
             (
                 serde_json::json!({
                     "user": serde_json::Value::Null,
@@ -207,6 +214,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             "theme" => theme,
             "uiDensity" => ui_density,
             "canAccessAdmin" => can_access_admin,
+            "canCreateProject" => can_create_project,
             "needsSetup" => needs_setup,
             "onboarding" => onboarding,
             "status" => status,
@@ -255,6 +263,7 @@ async fn build_onboarding_prop(
     user: &User,
     org: &Organization,
     projects: &[Project],
+    can_create_project: bool,
 ) -> laravel::Result<OnboardingProp> {
     let dismissed = user
         .onboarding_state
@@ -324,23 +333,23 @@ async fn build_onboarding_prop(
         }
     };
 
+    let fallback_href = if can_create_project {
+        "/projects/create"
+    } else {
+        "/projects"
+    };
     let board_href = first_project_id
         .map(|pid| format!("/projects/{pid}/board"))
-        .unwrap_or_else(|| "/projects/create".to_owned());
+        .unwrap_or_else(|| fallback_href.to_owned());
     let board_settings_href = first_project_id
         .map(|pid| format!("/projects/{pid}/board/settings"))
-        .unwrap_or_else(|| "/projects/create".to_owned());
+        .unwrap_or_else(|| fallback_href.to_owned());
 
-    let items = vec![
+    let mut items = vec![
         OnboardingItemProp {
             key: "create_org",
             completed: true,
             href: "/organizations/settings".to_owned(),
-        },
-        OnboardingItemProp {
-            key: "create_project",
-            completed: has_project || manual_steps.contains("create_project"),
-            href: "/projects/create".to_owned(),
         },
         OnboardingItemProp {
             key: "create_issue",
@@ -358,6 +367,16 @@ async fn build_onboarding_prop(
             href: board_settings_href,
         },
     ];
+    if can_create_project {
+        items.insert(
+            1,
+            OnboardingItemProp {
+                key: "create_project",
+                completed: has_project || manual_steps.contains("create_project"),
+                href: "/projects/create".to_owned(),
+            },
+        );
+    }
 
     let completed_count = items.iter().filter(|item| item.completed).count();
     let total_count = items.len();

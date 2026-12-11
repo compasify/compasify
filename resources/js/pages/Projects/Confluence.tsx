@@ -611,42 +611,44 @@ export default function ProjectConfluence({
 
             {/* Draft Viewer Dialog */}
             <Dialog open={Boolean(activeDraft)} onOpenChange={(o) => !o && setActiveDraft(null)}>
-                <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
-                    <DialogHeader>
-                        <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
+                <DialogContent
+                    className="max-h-[85dvh] max-w-3xl"
+                    header={
+                        <DialogHeader>
                             <DialogTitle>{activeDraft?.title}</DialogTitle>
-                            {activeDraft && (
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    className="gap-1"
-                                    disabled={promotingDraftId === activeDraft.id}
-                                    onClick={() => void promoteDraft(activeDraft)}
-                                    data-testid="promote-draft-dialog-btn"
-                                >
-                                    <FileUp className="h-3.5 w-3.5" />
-                                    {promotingDraftId === activeDraft.id
-                                        ? t('docs.confluence.promoting')
-                                        : t('docs.confluence.promote')}
-                                </Button>
-                            )}
-                            {activeDraft && (
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() => void copyMarkdown(activeDraft.content_markdown)}
-                                >
-                                    {copiedMd ? (
-                                        <Check className="mr-1.5 h-3.5 w-3.5 text-[var(--success-fg)]" />
-                                    ) : (
-                                        <Copy className="mr-1.5 h-3.5 w-3.5" />
-                                    )}
-                                    {copiedMd ? t('common.copied') : t('m2.releases.copyMarkdown')}
-                                </Button>
-                            )}
+                        </DialogHeader>
+                    }
+                >
+                    {activeDraft && (
+                        <div className="flex flex-wrap gap-2 pb-4">
+                            <Button
+                                type="button"
+                                size="sm"
+                                className="gap-1"
+                                disabled={promotingDraftId === activeDraft.id}
+                                onClick={() => void promoteDraft(activeDraft)}
+                                data-testid="promote-draft-dialog-btn"
+                            >
+                                <FileUp className="h-3.5 w-3.5" />
+                                {promotingDraftId === activeDraft.id
+                                    ? t('docs.confluence.promoting')
+                                    : t('docs.confluence.promote')}
+                            </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => void copyMarkdown(activeDraft.content_markdown)}
+                            >
+                                {copiedMd ? (
+                                    <Check className="mr-1.5 h-3.5 w-3.5 text-[var(--success-fg)]" />
+                                ) : (
+                                    <Copy className="mr-1.5 h-3.5 w-3.5" />
+                                )}
+                                {copiedMd ? t('common.copied') : t('m2.releases.copyMarkdown')}
+                            </Button>
                         </div>
-                    </DialogHeader>
+                    )}
                     {activeDraft && (
                         <Tabs defaultValue="tiptap" className="w-full">
                             <TabsList>

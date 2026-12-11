@@ -6,7 +6,7 @@ use laravel::rate_limit::{self, Limit};
 use laravel::validation::{ValidRequest, invalid};
 use serde::Serialize;
 
-use crate::actions::organizations::bootstrap::ensure_user_has_organization;
+use crate::actions::organizations::bootstrap::sync_active_organization;
 use crate::http::handlers::your_work;
 use crate::models::{DirectoryConfig, ExternalIdentity, OidcProvider, OrgRole, OrganizationMember, User};
 use crate::services::directory_auth::{DirectoryAuthOutcome, authenticate_via_directories};
@@ -124,7 +124,7 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<LoginInput>) -> laravel
 
     rate_limit::clear(&key).await?;
 
-    ensure_user_has_organization(&mut user).await?;
+    sync_active_organization(&mut user).await?;
     auth.login(&user).remember(login.remember).await?;
 
     Ok(Redirect::intended(your_work::index, ()))

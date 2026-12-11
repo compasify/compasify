@@ -1,4 +1,4 @@
-import { Link, router, useForm } from '@inertiajs/react';
+import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { FolderPlus, Layers } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { TipTapEditor } from '@/components/editor/TipTapEditor';
@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
-import type { UserSummary } from '@/types/auth';
+import type { SharedPageProps, UserSummary } from '@/types/auth';
 import type { IssueTypeDto, PriorityDto } from '@/types/issue';
 import type { CustomFieldDto, IssueSecurityLevelDto } from '@/types/m3';
 import type { Project, TeamDto } from '@/types/org';
@@ -30,6 +30,7 @@ interface CreateMetaResponse {
 
 export function GlobalCreateModal({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
     const { t } = useTranslation();
+    const { canCreateProject } = usePage<SharedPageProps>().props;
     const [tab, setTab] = useState<'issue' | 'project'>('issue');
     const [meta, setMeta] = useState<CreateMetaResponse | null>(null);
     const [loadingMeta, setLoadingMeta] = useState(false);
@@ -74,7 +75,7 @@ export function GlobalCreateModal({ open, onOpenChange }: { open: boolean; onOpe
                 if (data.projects.length > 0 && !issueProjectId) {
                     setIssueProjectId(String(data.projects[0].id));
                 }
-                if (data.projects.length === 0) {
+                if (canCreateProject && data.projects.length === 0) {
                     setTab('project');
                 }
                 if (data.issueTypes.length > 0) {
@@ -92,7 +93,7 @@ export function GlobalCreateModal({ open, onOpenChange }: { open: boolean; onOpe
         return () => {
             cancelled = true;
         };
-    }, [open, issueProjectId]);
+    }, [open, issueProjectId, canCreateProject]);
 
     const selectedType = meta?.issueTypes.find((it) => String(it.id) === issueTypeId);
     const selectedProject = meta?.projects.find((p) => String(p.id) === issueProjectId);
@@ -185,22 +186,32 @@ export function GlobalCreateModal({ open, onOpenChange }: { open: boolean; onOpe
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto" data-testid="global-create-modal">
-                <DialogHeader>
-                    <DialogTitle>{t('globalCreate.title')}</DialogTitle>
-                    <DialogDescription>{t('globalCreate.subtitle')}</DialogDescription>
-                </DialogHeader>
-
-                <Tabs value={tab} onValueChange={(v) => setTab(v as 'issue' | 'project')}>
+            <DialogContent
+                className="max-w-2xl"
+                data-testid="global-create-modal"
+                header={
+                    <DialogHeader>
+                        <DialogTitle>{t('globalCreate.title')}</DialogTitle>
+                        <DialogDescription>{t('globalCreate.subtitle')}</DialogDescription>
+                    </DialogHeader>
+                }
+            >
+                <Tabs value={canCreateProject ? tab : 'issue'} onValueChange={(v) => setTab(v as 'issue' | 'project')}>
                     <TabsList className="w-full">
                         <TabsTrigger value="issue" className="flex-1 gap-1.5" data-testid="global-create-issue-tab">
                             <Layers className="h-3.5 w-3.5" />
                             <span>{t('globalCreate.issueTab')}</span>
                         </TabsTrigger>
-                        <TabsTrigger value="project" className="flex-1 gap-1.5" data-testid="global-create-project-tab">
-                            <FolderPlus className="h-3.5 w-3.5" />
-                            <span>{t('globalCreate.projectTab')}</span>
-                        </TabsTrigger>
+                        {canCreateProject && (
+                            <TabsTrigger
+                                value="project"
+                                className="flex-1 gap-1.5"
+                                data-testid="global-create-project-tab"
+                            >
+                                <FolderPlus className="h-3.5 w-3.5" />
+                                <span>{t('globalCreate.projectTab')}</span>
+                            </TabsTrigger>
+                        )}
                     </TabsList>
 
                     <TabsContent value="issue" className="pt-2">
@@ -211,9 +222,11 @@ export function GlobalCreateModal({ open, onOpenChange }: { open: boolean; onOpe
                         ) : !meta || meta.projects.length === 0 ? (
                             <div className="rounded-md border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] p-5 text-center space-y-3">
                                 <p className="text-sm text-[var(--text-secondary)]">{t('globalCreate.issueM1Hint')}</p>
-                                <Button type="button" variant="outline" size="sm" onClick={() => setTab('project')}>
-                                    {t('projects.createProject')}
-                                </Button>
+                                {canCreateProject && (
+                                    <Button type="button" variant="outline" size="sm" onClick={() => setTab('project')}>
+                                        {t('projects.createProject')}
+                                    </Button>
+                                )}
                             </div>
                         ) : (
                             <form onSubmit={submitIssue} className="space-y-3.5">

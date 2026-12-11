@@ -2,7 +2,7 @@ use laravel::auth::Authenticate;
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::actions::organizations::bootstrap::ensure_user_has_organization;
+use crate::actions::organizations::bootstrap::sync_active_organization;
 use crate::http::guards::{ApiTokens, require_oauth_scope};
 use crate::http::handlers::{api_v1, automation_webhooks, openapi};
 use crate::models::{OrganizationMember, User};
@@ -56,7 +56,9 @@ pub fn routes(route: &mut Router) {
 }
 
 async fn api_v1_me(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Json<serde_json::Value>> {
-    let active_org = ensure_user_has_organization(&mut user).await?;
+    let active_org = sync_active_organization(&mut user)
+        .await?
+        .map(|org| json!({ "id": org.id, "name": org.name, "slug": org.slug }));
     let memberships = OrganizationMember::query()
         .filter(OrganizationMember::user_id.eq(user.id))
         .with(OrganizationMember::organization)
@@ -77,11 +79,7 @@ async fn api_v1_me(Authenticated(mut user): Authenticated<User>) -> laravel::Res
 
     Ok(Json(json!({
         "user": user.to_summary(),
-        "active_organization": {
-            "id": active_org.id,
-            "name": active_org.name,
-            "slug": active_org.slug,
-        },
+        "active_organization": active_org,
         "organizations": organizations,
     })))
 }

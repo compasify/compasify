@@ -409,11 +409,15 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
             )}
 
             <Dialog open={formOpen} onOpenChange={setFormOpen}>
-                <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
-                    <DialogHeader>
-                        <DialogTitle>{editing ? t('m7.mail.editConfig') : t('m7.mail.addConfig')}</DialogTitle>
-                        <DialogDescription>{t('m7.mail.subtitle')}</DialogDescription>
-                    </DialogHeader>
+                <DialogContent
+                    className="max-w-xl"
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>{editing ? t('m7.mail.editConfig') : t('m7.mail.addConfig')}</DialogTitle>
+                            <DialogDescription>{t('m7.mail.subtitle')}</DialogDescription>
+                        </DialogHeader>
+                    }
+                >
                     <form onSubmit={submitForm} className="space-y-4">
                         {formError && (
                             <div className="rounded-md bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]">

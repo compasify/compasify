@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::models::{Group, PermissionScheme, Project, ProjectRole, Team, User};
+use crate::models::{Group, PermissionScheme, Project, ProjectRole, SystemSetting, Team, User};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -106,6 +106,10 @@ pub struct OrganizationPolicy;
 
 #[policy]
 impl OrganizationPolicy {
+    pub async fn create(user: &User) -> laravel::Result<bool> {
+        Ok(user.is_super_admin || SystemSetting::current().await?.allow_self_service_organizations)
+    }
+
     pub async fn view(user: &User, organization: &Organization) -> laravel::Result<Access> {
         let is_member = Self::membership(user, organization).await?.is_some();
         if is_member {
@@ -132,11 +136,7 @@ impl OrganizationPolicy {
     }
 
     pub async fn create_project(user: &User, organization: &Organization) -> laravel::Result<Access> {
-        if Self::membership(user, organization).await?.is_some() {
-            Ok(Access::allow())
-        } else {
-            Ok(Access::deny_as_not_found())
-        }
+        Self::require_admin(user, organization).await
     }
 }
 

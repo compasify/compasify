@@ -213,12 +213,16 @@ export default function AdminSecuritySchemes() {
             </div>
 
             <Dialog open={open} onOpenChange={setOpen}>
-                <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
-                    <DialogHeader>
-                        <DialogTitle>
-                            {editing ? `${t('common.edit')}: ${editing.name}` : t('m3.admin.newSecurityScheme')}
-                        </DialogTitle>
-                    </DialogHeader>
+                <DialogContent
+                    className="max-h-[85dvh] max-w-2xl"
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>
+                                {editing ? `${t('common.edit')}: ${editing.name}` : t('m3.admin.newSecurityScheme')}
+                            </DialogTitle>
+                        </DialogHeader>
+                    }
+                >
                     <div className="space-y-3 text-xs">
                         <div>
                             <label className="mb-1 block font-medium">{t('common.name')}</label>

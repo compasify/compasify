@@ -388,27 +388,29 @@ export function ConfluenceTab({
             )}
 
             <Dialog open={formOpen} onOpenChange={setFormOpen}>
-                <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
-                    <DialogHeader>
-                        <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
-                            <div>
-                                <DialogTitle>
-                                    {editing ? t('m7.confluence.editInstance') : t('m7.confluence.addInstance')}
-                                </DialogTitle>
-                                <DialogDescription>{t('m7.confluence.subtitle')}</DialogDescription>
-                            </div>
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                onClick={loadEnvDefaults}
-                                data-testid="load-confluence-env-defaults-btn"
-                            >
-                                <Download className="mr-1.5 h-3.5 w-3.5" />
-                                {t('m7.confluence.loadEnvDefaults')}
-                            </Button>
-                        </div>
-                    </DialogHeader>
+                <DialogContent
+                    className="max-w-xl"
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>
+                                {editing ? t('m7.confluence.editInstance') : t('m7.confluence.addInstance')}
+                            </DialogTitle>
+                            <DialogDescription>{t('m7.confluence.subtitle')}</DialogDescription>
+                        </DialogHeader>
+                    }
+                >
+                    <div className="pb-4">
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={loadEnvDefaults}
+                            data-testid="load-confluence-env-defaults-btn"
+                        >
+                            <Download className="mr-1.5 h-3.5 w-3.5" />
+                            {t('m7.confluence.loadEnvDefaults')}
+                        </Button>
+                    </div>
 
                     <form onSubmit={submitForm} className="space-y-4">
                         {formError && (

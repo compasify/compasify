@@ -521,15 +521,20 @@ export function CatalogAndAppsTab({
 
             {/* Install / Configure Modal */}
             <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-                <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto">
-                    <DialogHeader>
-                        <DialogTitle>
-                            {editingInst ? t('m6.marketplace.configureApp') : t('m6.marketplace.installApp')}
-                            {activeDescriptor ? ` — ${activeDescriptor.name}` : ''}
-                        </DialogTitle>
-                        <DialogDescription>{activeDescriptor?.description || editingInst?.plugin_id}</DialogDescription>
-                    </DialogHeader>
-
+                <DialogContent
+                    className="max-h-[85dvh] max-w-xl"
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>
+                                {editingInst ? t('m6.marketplace.configureApp') : t('m6.marketplace.installApp')}
+                                {activeDescriptor ? ` — ${activeDescriptor.name}` : ''}
+                            </DialogTitle>
+                            <DialogDescription>
+                                {activeDescriptor?.description || editingInst?.plugin_id}
+                            </DialogDescription>
+                        </DialogHeader>
+                    }
+                >
                     <form onSubmit={submitModal} className="space-y-4">
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-1">

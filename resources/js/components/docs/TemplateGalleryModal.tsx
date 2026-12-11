@@ -125,11 +125,16 @@ export function TemplateGalleryModal({
     return (
         <>
             <Dialog open={open} onOpenChange={onOpenChange}>
-                <DialogContent className="max-h-[85vh] max-w-4xl overflow-y-auto" data-testid="template-gallery-modal">
-                    <DialogHeader>
-                        <DialogTitle>{t('docs.templates.galleryTitle')}</DialogTitle>
-                        <DialogDescription>{t('docs.templates.galleryDesc')}</DialogDescription>
-                    </DialogHeader>
+                <DialogContent
+                    className="max-h-[85dvh] max-w-4xl"
+                    data-testid="template-gallery-modal"
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>{t('docs.templates.galleryTitle')}</DialogTitle>
+                            <DialogDescription>{t('docs.templates.galleryDesc')}</DialogDescription>
+                        </DialogHeader>
+                    }
+                >
                     {categories.length > 0 && (
                         <div className="flex flex-wrap gap-1">
                             {['all', ...categories].map((c) => (

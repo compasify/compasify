@@ -32,6 +32,10 @@ pub async fn find_user_active_organization(user: &User) -> laravel::Result<Optio
 }
 
 pub async fn ensure_user_has_organization(user: &mut User) -> laravel::Result<Organization> {
+    sync_active_organization(user).await?.ok_or_else(|| laravel::abort(403))
+}
+
+pub async fn sync_active_organization(user: &mut User) -> laravel::Result<Option<Organization>> {
     if let Some(org) = find_user_active_organization(user).await? {
         if user.active_organization_id != Some(org.id) {
             update!(user {
@@ -39,18 +43,10 @@ pub async fn ensure_user_has_organization(user: &mut User) -> laravel::Result<Or
             })
             .await?;
         }
-        return Ok(org);
+        return Ok(Some(org));
     }
 
-    let first_name = user.name.split_whitespace().next().unwrap_or("My");
-    let org_name = format!("{first_name}'s Workspace");
-    let org = create_organization_with_defaults(user, &org_name, None).await?;
-    update!(user {
-        active_organization_id: Some(org.id),
-    })
-    .await?;
-
-    Ok(org)
+    Ok(None)
 }
 
 pub async fn ensure_organization_metadata_defaults(org_id: u64) -> laravel::Result<()> {

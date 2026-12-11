@@ -246,6 +246,7 @@ async fn session_revocation_and_logout_other_devices_invalidate_other_sessions(
         password: "password123",
     })
     .await?;
+    create_organization_with_defaults(&user, "Multi-device workspace", None).await?;
 
     // Device A & Device B both log in
     let device_a = app
@@ -577,6 +578,7 @@ async fn microsoft_oauth_and_stub_security_work(app: Application) -> laravel::Re
 
 #[laravel::test(app = live_oauth_app)]
 async fn live_microsoft_oauth_social_fake_works(app: Application) -> laravel::Result<()> {
+    User::factory().super_admin().create().await?;
     let social = social::fake().with(
         Provider::MICROSOFT,
         social::User::fake("ms-live-777")

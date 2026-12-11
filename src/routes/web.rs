@@ -13,7 +13,8 @@ use crate::http::handlers::{
     organization_switches, organizations, page_assets, page_comments, page_exports, page_issue_links, page_versions,
     pages, permission_schemes, profile, profile_locales, project_apps, project_archives, project_roles,
     project_settings, project_templates, projects, quick_search, releases, reports, saved_filters, setup,
-    sprint_completions, sprint_starts, sprints, teams, webhooks, welcome, workflow_schemes, workflows, your_work,
+    sprint_completions, sprint_starts, sprints, system_settings, teams, webhooks, welcome, workflow_schemes, workflows,
+    your_work,
 };
 
 pub fn routes(route: &mut Router) {
@@ -58,6 +59,8 @@ pub fn routes(route: &mut Router) {
             .middleware(Throttle::per_minute(6).bucket("verification-verify"));
 
         route.get("/your-work", your_work::index);
+        route.get("/admin/system-settings", system_settings::show);
+        route.patch("/admin/system-settings", system_settings::update);
 
         route.post("/setup/organization", setup::store_organization);
         route.post("/setup/directory", setup::store_directory);

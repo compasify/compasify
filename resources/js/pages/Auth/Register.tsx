@@ -12,7 +12,6 @@ export default function Register() {
         email: '',
         password: '',
         password_confirmation: '',
-        organization_name: '',
         locale,
     });
 
@@ -52,19 +51,6 @@ export default function Register() {
                         required
                     />
                     {form.errors.email && <p className="text-xs text-[var(--danger-fg)]">{form.errors.email}</p>}
-                </div>
-
-                <div className="space-y-1">
-                    <Label htmlFor="organization_name">{t('auth.workspaceNameLabel')}</Label>
-                    <Input
-                        id="organization_name"
-                        value={form.data.organization_name}
-                        onChange={(e) => form.setData('organization_name', e.target.value)}
-                        placeholder={t('auth.workspacePlaceholder')}
-                    />
-                    {form.errors.organization_name && (
-                        <p className="text-xs text-[var(--danger-fg)]">{form.errors.organization_name}</p>
-                    )}
                 </div>
 
                 <div className="space-y-1">

@@ -1,4 +1,4 @@
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import {
     FileText,
     Filter,
@@ -33,6 +33,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useDensity } from '@/hooks/useDensity';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from '@/i18n';
+import type { SharedPageProps } from '@/types/auth';
 import type { Locale } from '@/types/auth';
 
 interface QuickSearchProject {
@@ -101,6 +102,7 @@ export function QuickSearchModal({
     onOpenShortcuts?: () => void;
 }) {
     const { t, locale } = useTranslation();
+    const { canCreateProject } = usePage<SharedPageProps>().props;
     const { setTheme } = useTheme();
     const { toggleDensity } = useDensity();
 
@@ -175,13 +177,17 @@ export function QuickSearchModal({
                       },
                   ]
                 : []),
-            {
-                id: 'create-project',
-                group: 'actions' as const,
-                label: t('commandPalette.createProject'),
-                icon: FolderPlus,
-                onSelect: () => go('/projects/create'),
-            },
+            ...(canCreateProject
+                ? [
+                      {
+                          id: 'create-project',
+                          group: 'actions' as const,
+                          label: t('commandPalette.createProject'),
+                          icon: FolderPlus,
+                          onSelect: () => go('/projects/create'),
+                      },
+                  ]
+                : []),
             {
                 id: 'go-your-work',
                 group: 'navigation' as const,
@@ -295,7 +301,7 @@ export function QuickSearchModal({
         if (!qLower) return items;
         return items.filter((item) => item.label.toLowerCase().includes(qLower) || item.id.includes(qLower));
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [qLower, locale, onOpenCreate, onOpenShortcuts, t]);
+    }, [qLower, locale, onOpenCreate, onOpenShortcuts, t, canCreateProject]);
 
     const actionItems = commandActions.filter((a) => a.group === 'actions');
     const navItems = commandActions.filter((a) => a.group === 'navigation');

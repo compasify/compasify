@@ -76,6 +76,7 @@ pub mod setup;
 pub mod sprint_completions;
 pub mod sprint_starts;
 pub mod sprints;
+pub mod system_settings;
 pub mod teams;
 pub mod webhooks;
 pub mod welcome;

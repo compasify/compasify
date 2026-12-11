@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::actions::directory::sync::{ensure_org_membership, reconcile_user_mapped_groups};
-use crate::actions::organizations::bootstrap::ensure_user_has_organization;
+use crate::actions::organizations::bootstrap::sync_active_organization;
 use crate::http::handlers::auth::login;
 use crate::http::handlers::your_work;
 use crate::models::{ExternalIdentity, OidcProvider, OrgRole, OrganizationMember, User};
@@ -330,7 +330,7 @@ pub async fn callback(
     )
     .await?;
 
-    ensure_user_has_organization(&mut user).await?;
+    sync_active_organization(&mut user).await?;
     auth.login(&user).remember(true).await?;
 
     Ok(Redirect::intended(your_work::index, ()))

@@ -10,7 +10,6 @@ import {
     Plus,
     RefreshCw,
     Server,
-    ShieldCheck,
     Trash2,
     XCircle,
 } from 'lucide-react';
@@ -396,15 +395,7 @@ export function DirectoryTab({
         <div className="space-y-4" data-testid="hub-directory-panel">
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                            {t('m6.directory.title')}
-                        </h2>
-                        <Badge variant="success" className="text-[10px]">
-                            <ShieldCheck className="mr-1 h-3 w-3" />
-                            {t('m6.directory.readOnlyBadge')}
-                        </Badge>
-                    </div>
+                    <h2 className="text-base font-semibold text-[var(--text-primary)]">{t('m6.directory.title')}</h2>
                     <p className="mt-0.5 text-xs text-[var(--text-muted)]">{t('m6.directory.subtitle')}</p>
                 </div>
                 <Button type="button" onClick={openCreate} data-testid="add-directory-btn">
@@ -735,29 +726,28 @@ export function DirectoryTab({
 
             {/* Add / Edit Directory Dialog */}
             <Dialog open={formOpen} onOpenChange={setFormOpen}>
-                <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-                    <DialogHeader>
-                        <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
-                            <div>
-                                <DialogTitle>
-                                    {editing ? t('m6.directory.editDirectory') : t('m6.directory.addDirectory')}
-                                </DialogTitle>
-                                <DialogDescription>{t('m6.directory.subtitle')}</DialogDescription>
-                            </div>
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                onClick={loadEnvDefaults}
-                                data-testid="load-ldap-env-defaults-btn"
-                            >
-                                <Download className="mr-1.5 h-3.5 w-3.5" />
-                                {t('m6.directory.loadEnvDefaults')}
-                            </Button>
-                        </div>
-                    </DialogHeader>
-
+                <DialogContent
+                    className="max-w-2xl"
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>
+                                {editing ? t('m6.directory.editDirectory') : t('m6.directory.addDirectory')}
+                            </DialogTitle>
+                            <DialogDescription>{t('m6.directory.subtitle')}</DialogDescription>
+                        </DialogHeader>
+                    }
+                >
                     <form onSubmit={submitForm} className="space-y-4">
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={loadEnvDefaults}
+                            data-testid="load-ldap-env-defaults-btn"
+                        >
+                            <Download className="mr-1.5 h-3.5 w-3.5" />
+                            {t('m6.directory.loadEnvDefaults')}
+                        </Button>
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-1">
                                 <Label className="text-xs">{t('m6.directory.name')}</Label>

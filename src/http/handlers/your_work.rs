@@ -1,13 +1,15 @@
-use laravel::inertia::{self, Page, props};
+use laravel::inertia::{self, props};
 use laravel::prelude::*;
 
-use crate::actions::organizations::bootstrap::ensure_user_has_organization;
+use crate::actions::organizations::bootstrap::sync_active_organization;
 use crate::models::{Team, User};
 use crate::services::permissions::PermissionService;
 
 #[laravel::auth::page(home)]
-pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Page> {
-    let org = ensure_user_has_organization(&mut user).await?;
+pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Response> {
+    let Some(org) = sync_active_organization(&mut user).await? else {
+        return Ok(Redirect::to("/organizations/settings").into_response());
+    };
     let projects = PermissionService::browsable_projects(&user, org.id).await?;
     let teams = Team::query()
         .filter(Team::organization_id.eq(org.id))
@@ -23,5 +25,6 @@ pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Res
             "recentProjects" => projects,
             "teams" => teams,
         },
-    ))
+    )
+    .into_response())
 }

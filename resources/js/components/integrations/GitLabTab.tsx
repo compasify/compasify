@@ -455,27 +455,29 @@ export function GitLabTab({
             )}
 
             <Dialog open={formOpen} onOpenChange={setFormOpen}>
-                <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
-                    <DialogHeader>
-                        <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
-                            <div>
-                                <DialogTitle>
-                                    {editing ? t('m7.gitlab.editInstance') : t('m7.gitlab.addInstance')}
-                                </DialogTitle>
-                                <DialogDescription>{t('m7.gitlab.subtitle')}</DialogDescription>
-                            </div>
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                onClick={loadEnvDefaults}
-                                data-testid="load-gitlab-env-defaults-btn"
-                            >
-                                <Download className="mr-1.5 h-3.5 w-3.5" />
-                                {t('m7.gitlab.loadEnvDefaults')}
-                            </Button>
-                        </div>
-                    </DialogHeader>
+                <DialogContent
+                    className="max-w-xl"
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>
+                                {editing ? t('m7.gitlab.editInstance') : t('m7.gitlab.addInstance')}
+                            </DialogTitle>
+                            <DialogDescription>{t('m7.gitlab.subtitle')}</DialogDescription>
+                        </DialogHeader>
+                    }
+                >
+                    <div className="pb-4">
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={loadEnvDefaults}
+                            data-testid="load-gitlab-env-defaults-btn"
+                        >
+                            <Download className="mr-1.5 h-3.5 w-3.5" />
+                            {t('m7.gitlab.loadEnvDefaults')}
+                        </Button>
+                    </div>
 
                     <form onSubmit={submitForm} className="space-y-4">
                         {formError && (

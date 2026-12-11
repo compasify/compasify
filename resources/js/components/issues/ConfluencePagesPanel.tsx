@@ -421,10 +421,11 @@ export function ConfluencePagesPanel({
 
             {/* Cached Preview Modal */}
             <Dialog open={Boolean(previewData)} onOpenChange={(o) => !o && setPreviewData(null)}>
-                <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
-                    <DialogHeader>
-                        <div className="flex items-center justify-between gap-2 pr-6">
-                            <DialogTitle className="flex items-center gap-2">
+                <DialogContent
+                    className="max-h-[85dvh] max-w-2xl"
+                    header={
+                        <DialogHeader>
+                            <DialogTitle className="flex flex-wrap items-center gap-2">
                                 <span>{previewData?.title}</span>
                                 {previewData?.cached && (
                                     <Badge variant="outline" className="text-[10px]">
@@ -432,11 +433,12 @@ export function ConfluencePagesPanel({
                                     </Badge>
                                 )}
                             </DialogTitle>
-                        </div>
-                        <DialogDescription className="font-mono text-xs">
-                            {previewData?.space_key} · v{previewData?.version}
-                        </DialogDescription>
-                    </DialogHeader>
+                            <DialogDescription className="font-mono text-xs">
+                                {previewData?.space_key} · v{previewData?.version}
+                            </DialogDescription>
+                        </DialogHeader>
+                    }
+                >
                     {previewData && (
                         <div className="space-y-3 text-sm">
                             <pre className="whitespace-pre-wrap rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3 font-sans text-xs text-[var(--text-primary)]">

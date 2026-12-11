@@ -10,15 +10,18 @@ import { AppShell } from '@/layouts/AppShell';
 import type { SharedPageProps } from '@/types/auth';
 import type { Organization } from '@/types/org';
 
-export default function OrganizationSettings({
-    organization,
-    iconUrl,
-    canManage,
-}: {
-    organization: Organization;
+interface OrganizationSettingsProps {
+    organization: Organization | null;
     iconUrl?: string | null;
     canManage: boolean;
-}) {
+    canCreateOrganization: boolean;
+}
+
+export default function OrganizationSettings(props: OrganizationSettingsProps) {
+    return <Settings key={props.organization?.id} {...props} />;
+}
+
+function Settings({ organization, iconUrl, canManage, canCreateOrganization }: OrganizationSettingsProps) {
     const { t } = useTranslation();
     const { props } = usePage<SharedPageProps>();
     const activeIconUrl = props.auth.activeOrganization?.icon_url || iconUrl || null;
@@ -39,8 +42,8 @@ export default function OrganizationSettings({
     }, [logoFile, activeIconUrl]);
 
     const updateForm = useForm({
-        name: organization.name,
-        slug: organization.slug,
+        name: organization?.name ?? '',
+        slug: organization?.slug ?? '',
     });
 
     const createForm = useForm({
@@ -78,161 +81,171 @@ export default function OrganizationSettings({
             <div className="space-y-6">
                 <div>
                     <h1 className="text-2xl font-bold tracking-tight">{t('orgs.settingsTitle')}</h1>
-                    <p className="text-sm text-[var(--text-muted)]">{t('orgs.settingsSubtitle')}</p>
+                    <p className="text-sm text-[var(--text-muted)]">
+                        {organization
+                            ? t('orgs.settingsSubtitle')
+                            : t(canCreateOrganization ? 'orgs.createOrJoinOrganization' : 'orgs.noOrganization')}
+                    </p>
                 </div>
 
                 <div className="grid gap-6 lg:grid-cols-2">
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2.5">
-                                {activeIconUrl ? (
-                                    <img
-                                        src={activeIconUrl}
-                                        alt={organization.name}
-                                        className="h-7 w-7 rounded-md object-cover border border-[var(--border-default)]"
-                                    />
-                                ) : (
-                                    <Building2 className="h-5 w-5 text-[var(--accent-fg)]" />
-                                )}
-                                <span>{organization.name}</span>
-                            </CardTitle>
-                            <CardDescription>/{organization.slug}</CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-6">
-                            {canManage && (
-                                <form
-                                    onSubmit={submitLogo}
-                                    className="flex flex-wrap items-center gap-4 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3.5"
-                                    data-testid="org-logo-form"
-                                >
-                                    <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)]">
-                                        {logoPreview ? (
-                                            <img
-                                                src={logoPreview}
-                                                alt={organization.name}
-                                                data-testid="org-logo-preview"
-                                                className="h-full w-full object-cover"
-                                            />
-                                        ) : (
-                                            <Building2 className="h-5 w-5 text-[var(--text-muted)]" />
-                                        )}
-                                    </div>
-                                    <div className="min-w-0 flex-1 space-y-1">
-                                        <Label htmlFor="org-logo-input" className="text-xs font-semibold">
-                                            {t('setup.orgLogoLabel')}
-                                        </Label>
-                                        <p className="text-[11px] text-[var(--text-muted)]">{t('setup.orgLogoHint')}</p>
-                                        <div className="flex flex-wrap items-center gap-2 pt-1">
-                                            <label
-                                                htmlFor="org-logo-input"
-                                                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                                            >
-                                                <Upload className="h-3.5 w-3.5" />
-                                                <span>{logoFile ? logoFile.name : t('common.upload')}</span>
-                                            </label>
-                                            <input
-                                                id="org-logo-input"
-                                                type="file"
-                                                accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                                                className="sr-only"
-                                                data-testid="org-logo-input"
-                                                onChange={(e) => setLogoFile(e.target.files?.[0] ?? null)}
-                                            />
-                                            {logoFile && (
-                                                <Button
-                                                    type="submit"
-                                                    size="sm"
-                                                    disabled={uploadingLogo}
-                                                    data-testid="org-logo-submit"
-                                                    className="h-7 text-xs"
-                                                >
-                                                    {uploadingLogo ? t('common.saving') : t('common.save')}
-                                                </Button>
+                    {organization && (
+                        <Card>
+                            <CardHeader>
+                                <CardTitle className="flex items-center gap-2.5">
+                                    {activeIconUrl ? (
+                                        <img
+                                            src={activeIconUrl}
+                                            alt={organization.name}
+                                            className="h-7 w-7 rounded-md object-cover border border-[var(--border-default)]"
+                                        />
+                                    ) : (
+                                        <Building2 className="h-5 w-5 text-[var(--accent-fg)]" />
+                                    )}
+                                    <span>{organization.name}</span>
+                                </CardTitle>
+                                <CardDescription>/{organization.slug}</CardDescription>
+                            </CardHeader>
+                            <CardContent className="space-y-6">
+                                {canManage && (
+                                    <form
+                                        onSubmit={submitLogo}
+                                        className="flex flex-wrap items-center gap-4 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3.5"
+                                        data-testid="org-logo-form"
+                                    >
+                                        <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)]">
+                                            {logoPreview ? (
+                                                <img
+                                                    src={logoPreview}
+                                                    alt={organization.name}
+                                                    data-testid="org-logo-preview"
+                                                    className="h-full w-full object-cover"
+                                                />
+                                            ) : (
+                                                <Building2 className="h-5 w-5 text-[var(--text-muted)]" />
                                             )}
                                         </div>
-                                        {errors.logo && (
-                                            <p className="text-xs text-[var(--danger-fg)]">{errors.logo}</p>
+                                        <div className="min-w-0 flex-1 space-y-1">
+                                            <Label htmlFor="org-logo-input" className="text-xs font-semibold">
+                                                {t('setup.orgLogoLabel')}
+                                            </Label>
+                                            <p className="text-[11px] text-[var(--text-muted)]">
+                                                {t('setup.orgLogoHint')}
+                                            </p>
+                                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                                                <label
+                                                    htmlFor="org-logo-input"
+                                                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                                                >
+                                                    <Upload className="h-3.5 w-3.5" />
+                                                    <span>{logoFile ? logoFile.name : t('common.upload')}</span>
+                                                </label>
+                                                <input
+                                                    id="org-logo-input"
+                                                    type="file"
+                                                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                                                    className="sr-only"
+                                                    data-testid="org-logo-input"
+                                                    onChange={(e) => setLogoFile(e.target.files?.[0] ?? null)}
+                                                />
+                                                {logoFile && (
+                                                    <Button
+                                                        type="submit"
+                                                        size="sm"
+                                                        disabled={uploadingLogo}
+                                                        data-testid="org-logo-submit"
+                                                        className="h-7 text-xs"
+                                                    >
+                                                        {uploadingLogo ? t('common.saving') : t('common.save')}
+                                                    </Button>
+                                                )}
+                                            </div>
+                                            {errors.logo && (
+                                                <p className="text-xs text-[var(--danger-fg)]">{errors.logo}</p>
+                                            )}
+                                        </div>
+                                    </form>
+                                )}
+
+                                <form onSubmit={submitUpdate} className="space-y-4">
+                                    <div className="space-y-1">
+                                        <Label htmlFor="org-name">{t('orgs.orgNameLabel')}</Label>
+                                        <Input
+                                            id="org-name"
+                                            disabled={!canManage}
+                                            value={updateForm.data.name}
+                                            onChange={(e) => updateForm.setData('name', e.target.value)}
+                                            required
+                                        />
+                                        {updateForm.errors.name && (
+                                            <p className="text-xs text-[var(--danger-fg)]">{updateForm.errors.name}</p>
                                         )}
                                     </div>
+                                    <div className="space-y-1">
+                                        <Label htmlFor="org-slug">{t('orgs.orgSlugLabel')}</Label>
+                                        <Input
+                                            id="org-slug"
+                                            disabled={!canManage}
+                                            value={updateForm.data.slug}
+                                            onChange={(e) => updateForm.setData('slug', e.target.value)}
+                                            required
+                                        />
+                                        {updateForm.errors.slug && (
+                                            <p className="text-xs text-[var(--danger-fg)]">{updateForm.errors.slug}</p>
+                                        )}
+                                    </div>
+                                    {canManage && (
+                                        <Button type="submit" disabled={updateForm.processing}>
+                                            {updateForm.processing ? t('common.saving') : t('common.save')}
+                                        </Button>
+                                    )}
                                 </form>
-                            )}
+                            </CardContent>
+                        </Card>
+                    )}
 
-                            <form onSubmit={submitUpdate} className="space-y-4">
-                                <div className="space-y-1">
-                                    <Label htmlFor="org-name">{t('orgs.orgNameLabel')}</Label>
-                                    <Input
-                                        id="org-name"
-                                        disabled={!canManage}
-                                        value={updateForm.data.name}
-                                        onChange={(e) => updateForm.setData('name', e.target.value)}
-                                        required
-                                    />
-                                    {updateForm.errors.name && (
-                                        <p className="text-xs text-[var(--danger-fg)]">{updateForm.errors.name}</p>
-                                    )}
-                                </div>
-                                <div className="space-y-1">
-                                    <Label htmlFor="org-slug">{t('orgs.orgSlugLabel')}</Label>
-                                    <Input
-                                        id="org-slug"
-                                        disabled={!canManage}
-                                        value={updateForm.data.slug}
-                                        onChange={(e) => updateForm.setData('slug', e.target.value)}
-                                        required
-                                    />
-                                    {updateForm.errors.slug && (
-                                        <p className="text-xs text-[var(--danger-fg)]">{updateForm.errors.slug}</p>
-                                    )}
-                                </div>
-                                {canManage && (
-                                    <Button type="submit" disabled={updateForm.processing}>
-                                        {updateForm.processing ? t('common.saving') : t('common.save')}
+                    {canCreateOrganization && (
+                        <Card>
+                            <CardHeader>
+                                <CardTitle className="flex items-center gap-2">
+                                    <Plus className="h-4 w-4 text-[var(--accent-fg)]" />
+                                    <span>{t('orgs.createOrgTitle')}</span>
+                                </CardTitle>
+                            </CardHeader>
+                            <CardContent>
+                                <form onSubmit={submitCreate} className="space-y-4">
+                                    <div className="space-y-1">
+                                        <Label htmlFor="new-org-name">{t('orgs.orgNameLabel')}</Label>
+                                        <Input
+                                            id="new-org-name"
+                                            value={createForm.data.name}
+                                            onChange={(e) => createForm.setData('name', e.target.value)}
+                                            placeholder="Orion Labs"
+                                            required
+                                        />
+                                        {createForm.errors.name && (
+                                            <p className="text-xs text-[var(--danger-fg)]">{createForm.errors.name}</p>
+                                        )}
+                                    </div>
+                                    <div className="space-y-1">
+                                        <Label htmlFor="new-org-slug">{t('orgs.orgSlugLabel')}</Label>
+                                        <Input
+                                            id="new-org-slug"
+                                            value={createForm.data.slug}
+                                            onChange={(e) => createForm.setData('slug', e.target.value)}
+                                            placeholder="orion-labs"
+                                        />
+                                        {createForm.errors.slug && (
+                                            <p className="text-xs text-[var(--danger-fg)]">{createForm.errors.slug}</p>
+                                        )}
+                                    </div>
+                                    <Button type="submit" variant="outline" disabled={createForm.processing}>
+                                        {t('nav.createOrg')}
                                     </Button>
-                                )}
-                            </form>
-                        </CardContent>
-                    </Card>
-
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2">
-                                <Plus className="h-4 w-4 text-[var(--accent-fg)]" />
-                                <span>{t('orgs.createOrgTitle')}</span>
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <form onSubmit={submitCreate} className="space-y-4">
-                                <div className="space-y-1">
-                                    <Label htmlFor="new-org-name">{t('orgs.orgNameLabel')}</Label>
-                                    <Input
-                                        id="new-org-name"
-                                        value={createForm.data.name}
-                                        onChange={(e) => createForm.setData('name', e.target.value)}
-                                        placeholder="Orion Labs"
-                                        required
-                                    />
-                                    {createForm.errors.name && (
-                                        <p className="text-xs text-[var(--danger-fg)]">{createForm.errors.name}</p>
-                                    )}
-                                </div>
-                                <div className="space-y-1">
-                                    <Label htmlFor="new-org-slug">{t('orgs.orgSlugLabel')}</Label>
-                                    <Input
-                                        id="new-org-slug"
-                                        value={createForm.data.slug}
-                                        onChange={(e) => createForm.setData('slug', e.target.value)}
-                                        placeholder="orion-labs"
-                                    />
-                                    {createForm.errors.slug && (
-                                        <p className="text-xs text-[var(--danger-fg)]">{createForm.errors.slug}</p>
-                                    )}
-                                </div>
-                                <Button type="submit" variant="outline" disabled={createForm.processing}>
-                                    {t('nav.createOrg')}
-                                </Button>
-                            </form>
-                        </CardContent>
-                    </Card>
+                                </form>
+                            </CardContent>
+                        </Card>
+                    )}
                 </div>
             </div>
         </AppShell>

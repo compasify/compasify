@@ -184,17 +184,22 @@ export function VersionHistoryTab({
             )}
 
             <Dialog open={preview !== null} onOpenChange={(o) => !o && setPreview(null)}>
-                <DialogContent className="max-h-[88vh] max-w-3xl overflow-y-auto" data-testid="doc-version-preview">
-                    <DialogHeader>
-                        <DialogTitle>
-                            {t('docs.versions.previewTitle', { number: preview?.version_number ?? 0 })}
-                        </DialogTitle>
-                        <DialogDescription>
-                            {preview
-                                ? `${preview.author?.name ?? '—'} · ${new Date(preview.created_at).toLocaleString(loc)} · ${reasonLabel(preview.snapshot_reason)}`
-                                : ''}
-                        </DialogDescription>
-                    </DialogHeader>
+                <DialogContent
+                    className="max-h-[88dvh] max-w-3xl"
+                    data-testid="doc-version-preview"
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>
+                                {t('docs.versions.previewTitle', { number: preview?.version_number ?? 0 })}
+                            </DialogTitle>
+                            <DialogDescription>
+                                {preview
+                                    ? `${preview.author?.name ?? '—'} · ${new Date(preview.created_at).toLocaleString(loc)} · ${reasonLabel(preview.snapshot_reason)}`
+                                    : ''}
+                            </DialogDescription>
+                        </DialogHeader>
+                    }
+                >
                     {preview ? (
                         <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-5">
                             <h1 className="mb-3 text-2xl font-bold text-[var(--text-primary)]">

@@ -21,7 +21,7 @@ export default function YourWorkIndex({
     teams: TeamSummaryDto[];
 }) {
     const { t } = useTranslation();
-    const { auth, onboarding } = usePage<SharedPageProps>().props;
+    const { auth, canCreateProject, onboarding } = usePage<SharedPageProps>().props;
     const user = auth.user;
 
     return (
@@ -35,14 +35,14 @@ export default function YourWorkIndex({
                             {t('yourWork.subtitle', { name: user?.name ?? '' })}
                         </p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    {canCreateProject && (
                         <Button asChild variant="outline" size="sm">
                             <Link href="/projects/create">
                                 <FolderPlus className="h-4 w-4" />
                                 <span>{t('projects.createProject')}</span>
                             </Link>
                         </Button>
-                    </div>
+                    )}
                 </div>
 
                 <OnboardingChecklist onboarding={onboarding} />
@@ -63,7 +63,7 @@ export default function YourWorkIndex({
                             title={t('empty.projects.title')}
                             description={t('yourWork.noProjects')}
                             actionLabel={t('yourWork.createFirstProject')}
-                            actionHref="/projects/create"
+                            actionHref={canCreateProject ? '/projects/create' : undefined}
                         />
                     ) : (
                         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

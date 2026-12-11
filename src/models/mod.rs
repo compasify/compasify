@@ -23,6 +23,7 @@ mod project;
 mod project_template;
 mod security_scheme;
 mod sprint;
+mod system_setting;
 mod team;
 mod user;
 mod workflow;
@@ -100,6 +101,7 @@ pub use security_scheme::{
     IssueSecuritySchemeFactory, SecurityMemberType,
 };
 pub use sprint::{Sprint, SprintEvent, SprintEventType, SprintFactory, SprintPolicy, SprintState};
+pub use system_setting::SystemSetting;
 pub use team::{Team, TeamFactory, TeamMember, TeamMemberFactory, TeamPolicy, TeamRole};
 pub use user::{User, UserFactory, UserSummary};
 pub use workflow::{
