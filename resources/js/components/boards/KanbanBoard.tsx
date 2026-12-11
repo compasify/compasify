@@ -11,58 +11,84 @@ import {
 } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { router } from '@inertiajs/react';
-import { useEcho, useEchoPresence } from '@laravel/echo-react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEcho } from '@laravel/echo-react';
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
+import { type CSSProperties, Fragment, useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
+import { IssueTypeIcon, PriorityIcon } from '@/components/icons/JiraIcons';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import type {
     AvailableTransitionDto,
+    BoardCardLayout,
     BoardColumnDto,
-    BoardDto,
     BoardIssueDto,
     BoardMetadata,
     BoardPermissions,
 } from '@/types/board';
-import type { PresenceMember } from '@/types/issue';
-import { BoardColumn } from './BoardColumn';
-import { IssueCard } from './IssueCard';
+import { BoardColumn, BoardColumnHeader, type ColumnCreateConfig, type ColumnMenuAction } from './BoardColumn';
+import { AddColumnButton, DeleteColumnDialog, DeleteIssueDialog } from './BoardColumnDialogs';
+import { type BoardFilters, type BoardGroupBy, initials, matchesFilters } from './boardView';
+import { IssueCard, type IssueCardActions } from './IssueCard';
+import type { CardAction } from './IssueCardMenu';
 import { TransitionScreenModal, type TransitionSubmitPayload } from './TransitionScreenModal';
 
 interface SwimlaneGroup {
     id: string;
     title: string;
     issues: BoardIssueDto[];
+    icon?: React.ReactNode;
+    createDefaults?: Record<string, unknown>;
 }
 
 export function KanbanBoard({
     projectId,
-    board,
     columns,
     initialIssues,
     querySwimlanes,
     metadata,
     permissions,
+    groupBy,
+    cardLayout,
+    filters,
+    collapsedColumns,
+    currentUserId,
+    onToggleColumn,
     onSelectIssue,
+    onCreateIssue,
     onError,
 }: {
     projectId: number;
-    board: BoardDto;
     columns: BoardColumnDto[];
     initialIssues: BoardIssueDto[];
     querySwimlanes: { name: string; issue_ids: number[] }[];
     metadata: BoardMetadata;
     permissions: BoardPermissions;
+    groupBy: BoardGroupBy;
+    cardLayout: BoardCardLayout;
+    filters: BoardFilters;
+    collapsedColumns: string[];
+    currentUserId: number | null;
+    onToggleColumn: (columnName: string) => void;
     onSelectIssue: (issue: BoardIssueDto) => void;
+    onCreateIssue?: (payload: Record<string, unknown>) => Promise<boolean>;
     onError?: (msg: string) => void;
 }) {
     const { t } = useTranslation();
     const [issues, setIssues] = useState<BoardIssueDto[]>(initialIssues);
     const [activeIssue, setActiveIssue] = useState<BoardIssueDto | null>(null);
     const [collapsedLanes, setCollapsedLanes] = useState<Record<string, boolean>>({});
+    const [limitColumn, setLimitColumn] = useState<BoardColumnDto | null>(null);
+    const [limitMin, setLimitMin] = useState('');
+    const [limitMax, setLimitMax] = useState('');
+    const [deletingColumn, setDeletingColumn] = useState<BoardColumnDto | null>(null);
+    const [deletingIssue, setDeletingIssue] = useState<BoardIssueDto | null>(null);
 
-    // Transition Screen state when a drag triggers a transition requiring screen fields
     const [pendingMove, setPendingMove] = useState<{
         issue: BoardIssueDto;
         targetStatusId: number;
@@ -77,26 +103,11 @@ export function KanbanBoard({
         setIssues(initialIssues);
     }, [initialIssues]);
 
-    // Real-time board synchronization over Echo
     useEcho(`projects.${projectId}.board`, ['BoardCardMoved', 'SprintUpdated'], () => {
         router.reload({
             only: ['issues', 'activeSprint', 'querySwimlanes'],
         });
     });
-
-    const { channel } = useEchoPresence(`projects.${projectId}.board`);
-    const [viewers, setViewers] = useState<PresenceMember[]>([]);
-    useEffect(() => {
-        const ch = channel();
-        if (!ch) return;
-        ch.here((initial: PresenceMember[]) => setViewers(initial))
-            .joining((member: PresenceMember) =>
-                setViewers((prev) => (prev.some((m) => String(m.id) === String(member.id)) ? prev : [...prev, member])),
-            )
-            .leaving((member: PresenceMember) =>
-                setViewers((prev) => prev.filter((m) => String(m.id) !== String(member.id))),
-            );
-    }, [channel]);
 
     const sensors = useSensors(
         useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -113,71 +124,148 @@ export function KanbanBoard({
         return map;
     }, [columns]);
 
+    const visibleIssues = useMemo(() => issues.filter((i) => matchesFilters(i, filters)), [issues, filters]);
+
     const swimlanes = useMemo<SwimlaneGroup[]>(() => {
-        if (board.swimlane_by === 'none') {
-            return [{ id: 'all', title: '', issues }];
-        }
-        if (board.swimlane_by === 'epic') {
+        const groupInto = (
+            keyOf: (iss: BoardIssueDto) => string,
+            describe: (iss: BoardIssueDto) => Omit<SwimlaneGroup, 'id' | 'issues'>,
+            source: BoardIssueDto[] = visibleIssues,
+        ) => {
             const groups = new Map<string, SwimlaneGroup>();
-            for (const iss of issues) {
-                const key = iss.epic ? `epic-${iss.epic.id}` : 'no-epic';
-                const title = iss.epic ? `${iss.epic.key} · ${iss.epic.summary}` : t('m2.board.noEpicLane');
-                const existing = groups.get(key) ?? { id: key, title, issues: [] };
+            for (const iss of source) {
+                const key = keyOf(iss);
+                const existing = groups.get(key) ?? { id: key, issues: [], ...describe(iss) };
                 existing.issues.push(iss);
                 groups.set(key, existing);
             }
             return Array.from(groups.values());
-        }
-        if (board.swimlane_by === 'assignee') {
-            const groups = new Map<string, SwimlaneGroup>();
-            for (const iss of issues) {
-                const key = iss.assignee ? `user-${iss.assignee.id}` : 'unassigned';
-                const title = iss.assignee ? iss.assignee.name : t('m2.board.unassignedLane');
-                const existing = groups.get(key) ?? { id: key, title, issues: [] };
-                existing.issues.push(iss);
-                groups.set(key, existing);
+        };
+        const lastWhere = (lanes: SwimlaneGroup[], id: string) => [
+            ...lanes.filter((l) => l.id !== id),
+            ...lanes.filter((l) => l.id === id),
+        ];
+
+        switch (groupBy) {
+            case 'epic':
+                return lastWhere(
+                    groupInto(
+                        (iss) => (iss.epic ? `epic-${iss.epic.id}` : 'no-epic'),
+                        (iss) =>
+                            iss.epic
+                                ? {
+                                      title: `${iss.epic.key} · ${iss.epic.summary}`,
+                                      icon: (
+                                          <span
+                                              className="h-2.5 w-2.5 rounded-sm"
+                                              style={{ backgroundColor: iss.epic.color }}
+                                          />
+                                      ),
+                                      createDefaults: { epic_id: iss.epic.id },
+                                  }
+                                : { title: t('m2.board.noEpicLane') },
+                    ),
+                    'no-epic',
+                );
+            case 'assignee':
+                return lastWhere(
+                    groupInto(
+                        (iss) => (iss.assignee ? `user-${iss.assignee.id}` : 'unassigned'),
+                        (iss) =>
+                            iss.assignee
+                                ? {
+                                      title: iss.assignee.name,
+                                      icon: (
+                                          <Avatar className="h-5 w-5">
+                                              {iss.assignee.avatar_url && <AvatarImage src={iss.assignee.avatar_url} />}
+                                              <AvatarFallback className="bg-[var(--accent-primary)] text-[9px] text-white">
+                                                  {initials(iss.assignee.name)}
+                                              </AvatarFallback>
+                                          </Avatar>
+                                      ),
+                                      createDefaults: { assignee_id: iss.assignee.id },
+                                  }
+                                : { title: t('m2.board.unassignedLane') },
+                    ),
+                    'unassigned',
+                );
+            case 'priority':
+                return groupInto(
+                    (iss) => `prio-${iss.priority.id}`,
+                    (iss) => ({
+                        title: iss.priority.name,
+                        icon: <PriorityIcon slug={iss.priority.slug} color={iss.priority.color} size={14} />,
+                        createDefaults: { priority_id: iss.priority.id },
+                    }),
+                    [...visibleIssues].sort((a, b) => a.priority.rank - b.priority.rank),
+                );
+            case 'issue_type':
+                return groupInto(
+                    (iss) => `type-${iss.issue_type.id}`,
+                    (iss) => ({
+                        title: iss.issue_type.name,
+                        icon: (
+                            <IssueTypeIcon
+                                slug={iss.issue_type.slug}
+                                icon={iss.issue_type.icon}
+                                color={iss.issue_type.color}
+                                size={14}
+                            />
+                        ),
+                    }),
+                );
+            case 'stories': {
+                const parentsWithChildren = new Set(
+                    visibleIssues.filter((i) => i.parent_id !== null).map((i) => i.parent_id as number),
+                );
+                const byId = new Map(issues.map((i) => [i.id, i]));
+                return lastWhere(
+                    groupInto(
+                        (iss) => {
+                            if (iss.parent_id !== null && parentsWithChildren.has(iss.parent_id)) {
+                                return `story-${iss.parent_id}`;
+                            }
+                            return parentsWithChildren.has(iss.id) ? `story-${iss.id}` : 'story-other';
+                        },
+                        (iss) => {
+                            const parentId =
+                                iss.parent_id !== null && parentsWithChildren.has(iss.parent_id)
+                                    ? iss.parent_id
+                                    : parentsWithChildren.has(iss.id)
+                                      ? iss.id
+                                      : null;
+                            if (parentId === null) return { title: t('m2.board.otherLane') };
+                            const parent = byId.get(parentId);
+                            return {
+                                title: parent
+                                    ? `${parent.key} · ${parent.summary}`
+                                    : t('m2.board.parentLane', { key: `#${parentId}` }),
+                            };
+                        },
+                    ),
+                    'story-other',
+                );
             }
-            return Array.from(groups.values());
-        }
-        if (board.swimlane_by === 'priority') {
-            const groups = new Map<string, SwimlaneGroup>();
-            const sorted = [...issues].sort((a, b) => a.priority.rank - b.priority.rank);
-            for (const iss of sorted) {
-                const key = `prio-${iss.priority.id}`;
-                const existing = groups.get(key) ?? { id: key, title: iss.priority.name, issues: [] };
-                existing.issues.push(iss);
-                groups.set(key, existing);
+            case 'query': {
+                const assigned = new Set<number>();
+                const lanes: SwimlaneGroup[] = [];
+                for (const qLane of querySwimlanes) {
+                    const laneIssues = visibleIssues.filter((i) => qLane.issue_ids.includes(i.id));
+                    for (const i of laneIssues) assigned.add(i.id);
+                    lanes.push({ id: `q-${qLane.name}`, title: qLane.name, issues: laneIssues });
+                }
+                const rest = visibleIssues.filter((i) => !assigned.has(i.id));
+                if (rest.length > 0) {
+                    lanes.push({ id: 'q-other', title: t('m2.board.otherLane'), issues: rest });
+                }
+                return lanes;
             }
-            return Array.from(groups.values());
+            default:
+                return [{ id: 'all', title: '', issues: visibleIssues }];
         }
-        if (board.swimlane_by === 'stories') {
-            const groups = new Map<string, SwimlaneGroup>();
-            for (const iss of issues) {
-                const isSub = iss.issue_type.is_subtask || iss.issue_type.hierarchy_level === 0;
-                const key = isSub && iss.parent_id ? `story-${iss.parent_id}` : `story-${iss.id}`;
-                const title = isSub && iss.parent_id ? `Parent #${iss.parent_id}` : `${iss.key} · ${iss.summary}`;
-                const existing = groups.get(key) ?? { id: key, title, issues: [] };
-                existing.issues.push(iss);
-                groups.set(key, existing);
-            }
-            return Array.from(groups.values());
-        }
-        if (board.swimlane_by === 'query') {
-            const assigned = new Set<number>();
-            const lanes: SwimlaneGroup[] = [];
-            for (const qLane of querySwimlanes) {
-                const laneIssues = issues.filter((i) => qLane.issue_ids.includes(i.id));
-                for (const i of laneIssues) assigned.add(i.id);
-                lanes.push({ id: `q-${qLane.name}`, title: qLane.name, issues: laneIssues });
-            }
-            const rest = issues.filter((i) => !assigned.has(i.id));
-            if (rest.length > 0) {
-                lanes.push({ id: 'q-other', title: t('m2.board.otherLane'), issues: rest });
-            }
-            return lanes;
-        }
-        return [{ id: 'all', title: '', issues }];
-    }, [board.swimlane_by, issues, querySwimlanes, t]);
+    }, [groupBy, visibleIssues, issues, querySwimlanes, t]);
+
+    const grouped = groupBy !== 'none';
 
     const columnTotals = useMemo(() => {
         const counts = new Map<number, number>();
@@ -190,6 +278,14 @@ export function KanbanBoard({
         }
         return counts;
     }, [columns, issues, statusToColumnId]);
+
+    const canAddColumn = permissions.canAdminister;
+    const gridStyle: CSSProperties = {
+        gridTemplateColumns: [
+            ...columns.map((c) => (collapsedColumns.includes(c.name) ? '2.75rem' : '17rem')),
+            ...(canAddColumn ? ['2.5rem'] : []),
+        ].join(' '),
+    };
 
     const handleDragStart = (event: DragStartEvent) => {
         const iss = event.active.data.current?.issue as BoardIssueDto | undefined;
@@ -265,6 +361,63 @@ export function KanbanBoard({
         }
     };
 
+    const issuesInColumn = (columnId: number, excludeId: number) =>
+        issues.filter((i) => i.id !== excludeId && statusToColumnId.get(i.status_id) === columnId);
+
+    const applyOptimisticMove = (dragged: BoardIssueDto, targetStatusId: number, nextIssueId: number | null) => {
+        const targetStatusObj = metadata.statuses.find((s) => s.id === targetStatusId) ?? dragged.status;
+        setIssues((prev) => {
+            const without = prev.filter((i) => i.id !== dragged.id);
+            const updatedCard: BoardIssueDto = { ...dragged, status_id: targetStatusId, status: targetStatusObj };
+            if (nextIssueId !== null) {
+                const idx = without.findIndex((i) => i.id === nextIssueId);
+                if (idx >= 0) {
+                    without.splice(idx, 0, updatedCard);
+                    return without;
+                }
+            }
+            return [...without, updatedCard];
+        });
+    };
+
+    const moveIssue = (
+        dragged: BoardIssueDto,
+        targetStatusId: number,
+        prevIssueId: number | null,
+        nextIssueId: number | null,
+    ) => {
+        if (targetStatusId !== dragged.status_id) {
+            if (!permissions.canTransition) {
+                onError?.(t('m2.board.noPermissionTransition'));
+                return;
+            }
+            const matchedTransition = dragged.available_transitions.find((tr) => tr.to_status_id === targetStatusId);
+            if (matchedTransition && !matchedTransition.allowed) {
+                onError?.(matchedTransition.denial_reason || 'Transition is blocked by workflow conditions.');
+                return;
+            }
+            if (matchedTransition?.requires_screen) {
+                setPendingMove({
+                    issue: dragged,
+                    targetStatusId,
+                    prevIssueId,
+                    nextIssueId,
+                    transition: matchedTransition,
+                });
+                setTransitionErr(null);
+                return;
+            }
+        }
+
+        applyOptimisticMove(dragged, targetStatusId, nextIssueId);
+        void persistRankAndStatus(
+            dragged,
+            targetStatusId !== dragged.status_id ? targetStatusId : null,
+            prevIssueId,
+            nextIssueId,
+        );
+    };
+
     const handleDragEnd = (event: DragEndEvent) => {
         setActiveIssue(null);
         const { active, over } = event;
@@ -278,8 +431,7 @@ export function KanbanBoard({
         let overIssue: BoardIssueDto | undefined;
 
         if (overId.startsWith('col-')) {
-            const parts = overId.split('-');
-            const colId = Number(parts[1]);
+            const colId = Number(overId.split('-')[1]);
             targetCol = columns.find((c) => c.id === colId);
         } else if (overId.startsWith('issue-')) {
             const targetIssueId = Number(overId.replace('issue-', ''));
@@ -299,15 +451,7 @@ export function KanbanBoard({
                 : (dragged.available_transitions.find((tr) => targetCol.status_ids.includes(tr.to_status_id))
                       ?.to_status_id ?? targetCol.status_ids[0]);
 
-        if (targetStatusId !== dragged.status_id && !permissions.canTransition) {
-            onError?.('You do not have permission to transition issues.');
-            return;
-        }
-
-        const colIssues = issues.filter(
-            (i) => i.id !== dragged.id && statusToColumnId.get(i.status_id) === targetCol.id,
-        );
-
+        const colIssues = issuesInColumn(targetCol.id, dragged.id);
         let insertIndex = colIssues.length;
         if (overIssue && overIssue.id !== dragged.id) {
             const idx = colIssues.findIndex((i) => i.id === overIssue.id);
@@ -319,74 +463,292 @@ export function KanbanBoard({
 
         if (targetStatusId === dragged.status_id && overIssue?.id === dragged.id) return;
 
-        // Check client-side if transition requires screen before optimistic move
-        if (targetStatusId !== dragged.status_id) {
-            const matchedTransition = dragged.available_transitions.find((tr) => tr.to_status_id === targetStatusId);
-            if (matchedTransition && !matchedTransition.allowed) {
-                onError?.(matchedTransition.denial_reason || 'Transition is blocked by workflow conditions.');
+        moveIssue(dragged, targetStatusId, prevIssueId, nextIssueId);
+    };
+
+    const patchIssue = async (issue: BoardIssueDto, payload: Record<string, unknown>, optimistic: BoardIssueDto) => {
+        const snapshot = issues;
+        setIssues((prev) => prev.map((i) => (i.id === issue.id ? optimistic : i)));
+        try {
+            const res = await fetch(`/issues/${issue.id}`, {
+                method: 'PATCH',
+                headers: buildJsonHeaders(),
+                body: JSON.stringify(payload),
+            });
+            if (!res.ok) {
+                const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+                setIssues(snapshot);
+                onError?.(body.message || body.error || t('m2.board.updateFailed'));
                 return;
             }
-            if (matchedTransition && matchedTransition.requires_screen) {
-                setPendingMove({
-                    issue: dragged,
-                    targetStatusId,
-                    prevIssueId,
-                    nextIssueId,
-                    transition: matchedTransition,
-                });
-                setTransitionErr(null);
+            toast.success(t('m2.board.updated', { key: issue.key }));
+            router.reload({ only: ['issues', 'querySwimlanes'] });
+        } catch {
+            setIssues(snapshot);
+            onError?.(t('m2.board.updateFailed'));
+        }
+    };
+
+    const sendJson = async (url: string, method: string, payload?: unknown): Promise<string | null> => {
+        try {
+            const res = await fetch(url, {
+                method,
+                headers: buildJsonHeaders(),
+                body: payload === undefined ? undefined : JSON.stringify(payload),
+            });
+            if (res.ok) return null;
+            const body = (await res.json().catch(() => ({}))) as {
+                message?: string;
+                error?: string;
+                errors?: Record<string, string | string[]>;
+            };
+            const firstError = body.errors ? Object.values(body.errors)[0] : undefined;
+            return (
+                (Array.isArray(firstError) ? firstError[0] : firstError) ||
+                body.message ||
+                body.error ||
+                t('m2.board.requestFailed')
+            );
+        } catch {
+            return t('m2.board.requestFailed');
+        }
+    };
+
+    const reloadBoard = () => router.reload({ only: ['issues', 'querySwimlanes', 'columns'] });
+
+    const setFlag = async (issue: BoardIssueDto, flagged: boolean) => {
+        const snapshot = issues;
+        setIssues((prev) => prev.map((i) => (i.id === issue.id ? { ...i, is_flagged: flagged } : i)));
+        const err = await sendJson(`/issues/${issue.id}/flag`, flagged ? 'POST' : 'DELETE');
+        if (err) {
+            setIssues(snapshot);
+            onError?.(err);
+            return;
+        }
+        toast.success(t(flagged ? 'm2.board.flagAdded' : 'm2.board.flagRemoved', { key: issue.key }));
+    };
+
+    const deleteIssue = async (issue: BoardIssueDto) => {
+        setDeletingIssue(null);
+        const snapshot = issues;
+        setIssues((prev) => prev.filter((i) => i.id !== issue.id));
+        const err = await sendJson(`/issues/${issue.id}`, 'DELETE');
+        if (err) {
+            setIssues(snapshot);
+            onError?.(err);
+            return;
+        }
+        toast.success(t('m2.board.issueDeleted', { key: issue.key }));
+        reloadBoard();
+    };
+
+    const updateColumn = async (column: BoardColumnDto, payload: Record<string, unknown>) => {
+        const err = await sendJson(`/projects/${projectId}/board/columns/${column.id}`, 'PATCH', payload);
+        if (err) {
+            onError?.(err);
+            return false;
+        }
+        reloadBoard();
+        return true;
+    };
+
+    const addColumn = async (name: string, category: string) => {
+        const err = await sendJson(`/projects/${projectId}/board/columns`, 'POST', { name, category });
+        if (err) {
+            onError?.(err);
+            return err;
+        }
+        toast.success(t('m2.board.columnAdded', { name }));
+        router.reload({ only: ['columns', 'issues', 'metadata'] });
+        return null;
+    };
+
+    const deleteColumn = async (column: BoardColumnDto, moveToColumnId: number | null) => {
+        setDeletingColumn(null);
+        const query = moveToColumnId ? `?move_to_column_id=${moveToColumnId}` : '';
+        const err = await sendJson(`/projects/${projectId}/board/columns/${column.id}${query}`, 'DELETE');
+        if (err) {
+            onError?.(err);
+            return;
+        }
+        toast.success(t('m2.board.columnDeleted', { name: column.name }));
+        reloadBoard();
+    };
+
+    const copyText = async (text: string) => {
+        try {
+            await navigator.clipboard.writeText(text);
+            toast.success(t('m2.board.copied'));
+        } catch {
+            onError?.(text);
+        }
+    };
+
+    const handleCardAction = (issue: BoardIssueDto, action: CardAction) => {
+        switch (action.type) {
+            case 'open':
+                onSelectIssue(issue);
+                return;
+            case 'copyLink':
+                void copyText(`${window.location.origin}/browse/${issue.key}`);
+                return;
+            case 'copyKey':
+                void copyText(issue.key);
+                return;
+            case 'flag':
+                void setFlag(issue, action.flagged);
+                return;
+            case 'rename':
+                void patchIssue(issue, { summary: action.summary }, { ...issue, summary: action.summary });
+                return;
+            case 'delete':
+                setDeletingIssue(issue);
+                return;
+            case 'editSummary':
+                return;
+            case 'assign': {
+                if (action.userId === issue.assignee_id) return;
+                const user = metadata.users.find((u) => u.id === action.userId) ?? null;
+                void patchIssue(
+                    issue,
+                    { assignee_id: action.userId },
+                    { ...issue, assignee_id: action.userId, assignee: user },
+                );
+                return;
+            }
+            case 'priority': {
+                const priority = metadata.priorities.find((p) => p.id === action.priorityId);
+                if (!priority || priority.id === issue.priority_id) return;
+                void patchIssue(issue, { priority_id: priority.id }, { ...issue, priority_id: priority.id, priority });
+                return;
+            }
+            case 'move': {
+                const colId = statusToColumnId.get(issue.status_id);
+                if (colId === undefined) return;
+                const others = issuesInColumn(colId, issue.id);
+                if (others.length === 0) return;
+                if (action.where === 'top') {
+                    moveIssue(issue, issue.status_id, null, others[0].id);
+                } else {
+                    moveIssue(issue, issue.status_id, others[others.length - 1].id, null);
+                }
+                return;
+            }
+            case 'transition': {
+                const tr = action.transition;
+                const targetColId = statusToColumnId.get(tr.to_status_id);
+                const others = targetColId === undefined ? [] : issuesInColumn(targetColId, issue.id);
+                const prev = others.length > 0 ? others[others.length - 1].id : null;
+                if (tr.requires_screen) {
+                    setPendingMove({
+                        issue,
+                        targetStatusId: tr.to_status_id,
+                        prevIssueId: prev,
+                        nextIssueId: null,
+                        transition: tr,
+                    });
+                    setTransitionErr(null);
+                    return;
+                }
+                moveIssue(issue, tr.to_status_id, prev, null);
                 return;
             }
         }
+    };
 
-        // Optimistic update
-        const targetStatusObj = metadata.statuses.find((s) => s.id === targetStatusId) ?? dragged.status;
-        setIssues((prev) => {
-            const without = prev.filter((i) => i.id !== dragged.id);
-            const updatedCard: BoardIssueDto = {
-                ...dragged,
-                status_id: targetStatusId,
-                status: targetStatusObj,
-            };
-            if (nextIssueId !== null) {
-                const idx = without.findIndex((i) => i.id === nextIssueId);
-                if (idx >= 0) {
-                    without.splice(idx, 0, updatedCard);
-                    return without;
-                }
-            }
-            return [...without, updatedCard];
-        });
-
-        void persistRankAndStatus(
-            dragged,
-            targetStatusId !== dragged.status_id ? targetStatusId : null,
-            prevIssueId,
-            nextIssueId,
+    const saveColumns = (next: BoardColumnDto[]) => {
+        router.patch(
+            `/projects/${projectId}/board/settings`,
+            {
+                columns: next.map((c) => ({
+                    name: c.name,
+                    min_wip: c.min_wip,
+                    max_wip: c.max_wip,
+                    status_ids: c.status_ids,
+                })),
+            },
+            { preserveScroll: true },
         );
     };
 
+    const handleColumnMenu = (column: BoardColumnDto, action: ColumnMenuAction) => {
+        if (action === 'delete') {
+            setDeletingColumn(column);
+            return;
+        }
+        if (action === 'setLimit') {
+            setLimitColumn(column);
+            setLimitMin(column.min_wip !== null ? String(column.min_wip) : '');
+            setLimitMax(column.max_wip !== null ? String(column.max_wip) : '');
+            return;
+        }
+        const idx = columns.findIndex((c) => c.id === column.id);
+        const target = action === 'moveLeft' ? idx - 1 : idx + 1;
+        if (idx < 0 || target < 0 || target >= columns.length) return;
+        const next = [...columns];
+        [next[idx], next[target]] = [next[target], next[idx]];
+        saveColumns(next);
+    };
+
+    const parseLimit = (v: string) => (v.trim() === '' ? null : Math.max(0, Math.floor(Number(v))));
+    const limitMinValue = parseLimit(limitMin);
+    const limitMaxValue = parseLimit(limitMax);
+    const limitInvalid = limitMinValue !== null && limitMaxValue !== null && limitMinValue > limitMaxValue;
+
+    const creatableTypes = useMemo(
+        () => metadata.issueTypes.filter((it) => !it.is_subtask && it.hierarchy_level < 2),
+        [metadata.issueTypes],
+    );
+    const defaultCreateTypeId =
+        (creatableTypes.find((it) => it.slug === 'task') ?? creatableTypes.find((it) => it.slug === 'story'))?.id ??
+        creatableTypes[0]?.id ??
+        null;
+
+    const createConfigFor = (lane: SwimlaneGroup): ColumnCreateConfig | undefined => {
+        if (!onCreateIssue || !permissions.canCreate || creatableTypes.length === 0) return undefined;
+        return {
+            issueTypes: creatableTypes,
+            defaultTypeId: defaultCreateTypeId,
+            onCreate: (column, summary, issueTypeId) =>
+                onCreateIssue({
+                    issue_type_id: issueTypeId,
+                    summary,
+                    status_id: column.status_ids[0],
+                    ...lane.createDefaults,
+                }),
+        };
+    };
+
+    const cardActions: IssueCardActions = {
+        metadata,
+        permissions,
+        currentUserId,
+        onAction: handleCardAction,
+    };
+
     const canDrag = permissions.canEdit || permissions.canTransition;
+    const allLanesCollapsed = grouped && swimlanes.every((l) => collapsedLanes[l.id]);
 
     return (
-        <div className="space-y-4">
-            {viewers.length > 0 && (
-                <div className="flex items-center justify-end gap-2 text-xs text-[var(--text-muted)]">
-                    <span>{t('m2.board.liveViewers')}:</span>
-                    <div className="flex items-center -space-x-1.5">
-                        {viewers.slice(0, 6).map((m) => (
-                            <Avatar
-                                key={String(m.id)}
-                                className="h-6 w-6 ring-2 ring-[var(--bg-canvas)]"
-                                title={m.name}
-                            >
-                                {m.avatar_url && <AvatarImage src={m.avatar_url} alt={m.name} />}
-                                <AvatarFallback className="text-[10px] bg-[var(--accent-primary)] text-white">
-                                    {m.name.slice(0, 2).toUpperCase()}
-                                </AvatarFallback>
-                            </Avatar>
-                        ))}
-                    </div>
+        <div className="space-y-2">
+            {grouped && swimlanes.length > 1 && (
+                <div className="flex justify-end">
+                    <button
+                        type="button"
+                        onClick={() =>
+                            setCollapsedLanes(
+                                allLanesCollapsed ? {} : Object.fromEntries(swimlanes.map((l) => [l.id, true])),
+                            )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded px-2 py-1 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                        {allLanesCollapsed ? (
+                            <ChevronsUpDown className="h-3.5 w-3.5" />
+                        ) : (
+                            <ChevronsDownUp className="h-3.5 w-3.5" />
+                        )}
+                        {allLanesCollapsed ? t('m2.board.expandAllLanes') : t('m2.board.collapseAllLanes')}
+                    </button>
                 </div>
             )}
 
@@ -396,57 +758,83 @@ export function KanbanBoard({
                 onDragStart={handleDragStart}
                 onDragEnd={handleDragEnd}
             >
-                <div className="space-y-5">
-                    {swimlanes.map((lane) => {
-                        const isCollapsed = collapsedLanes[lane.id] ?? false;
-                        return (
-                            <div key={lane.id} className="space-y-2">
-                                {board.swimlane_by !== 'none' && (
-                                    <button
-                                        type="button"
-                                        onClick={() =>
-                                            setCollapsedLanes((prev) => ({ ...prev, [lane.id]: !isCollapsed }))
-                                        }
-                                        className="flex w-full items-center gap-2 rounded-md bg-[var(--bg-subtle)]/70 px-3 py-1.5 text-left text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                                    >
-                                        {isCollapsed ? (
-                                            <ChevronRight className="h-3.5 w-3.5" />
-                                        ) : (
-                                            <ChevronDown className="h-3.5 w-3.5" />
-                                        )}
-                                        <span>{lane.title}</span>
-                                        <span className="text-[var(--text-muted)]">({lane.issues.length})</span>
-                                    </button>
-                                )}
+                <div className="overflow-x-auto pb-3">
+                    <div
+                        className={`grid w-max gap-x-2 ${grouped ? 'gap-y-2' : ''}`}
+                        style={gridStyle}
+                        data-testid="board-grid"
+                    >
+                        {columns.map((col, index) => (
+                            <BoardColumnHeader
+                                key={`head-${col.id}`}
+                                column={col}
+                                count={columnTotals.get(col.id) ?? 0}
+                                collapsed={collapsedColumns.includes(col.name)}
+                                index={index}
+                                columnCount={columns.length}
+                                canAdminister={permissions.canAdminister}
+                                settingsHref={`/projects/${projectId}/board/settings`}
+                                detached={grouped}
+                                onToggleCollapse={() => onToggleColumn(col.name)}
+                                onMenuAction={(action) => handleColumnMenu(col, action)}
+                                onRename={(name) => void updateColumn(col, { name })}
+                            />
+                        ))}
+                        {canAddColumn && <AddColumnButton onAdd={addColumn} />}
 
-                                {!isCollapsed && (
-                                    <div className="flex overflow-x-auto pb-2" style={{ gap: 'var(--density-gap)' }}>
-                                        {columns.map((col) => {
-                                            const colIssues = lane.issues.filter((i) =>
-                                                col.status_ids.includes(i.status_id),
-                                            );
-                                            return (
-                                                <BoardColumn
-                                                    key={`${lane.id}-${col.id}`}
-                                                    column={col}
-                                                    droppableId={`col-${col.id}-${lane.id}`}
-                                                    issues={colIssues}
-                                                    totalColumnCount={columnTotals.get(col.id) ?? 0}
-                                                    cardLayout={board.card_layout}
-                                                    canDrag={canDrag}
-                                                    onSelectIssue={onSelectIssue}
-                                                />
-                                            );
-                                        })}
-                                    </div>
-                                )}
-                            </div>
-                        );
-                    })}
+                        {swimlanes.map((lane) => {
+                            const isCollapsed = collapsedLanes[lane.id] ?? false;
+                            return (
+                                <Fragment key={lane.id}>
+                                    {grouped && (
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setCollapsedLanes((prev) => ({ ...prev, [lane.id]: !isCollapsed }))
+                                            }
+                                            style={{ gridColumn: '1 / -1' }}
+                                            data-testid={`board-lane-${lane.id}`}
+                                            className="sticky left-0 mt-1 flex w-fit max-w-full items-center gap-2 rounded px-1.5 py-1 text-left text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                                        >
+                                            {isCollapsed ? (
+                                                <ChevronRight className="h-4 w-4 shrink-0" />
+                                            ) : (
+                                                <ChevronDown className="h-4 w-4 shrink-0" />
+                                            )}
+                                            {lane.icon}
+                                            <span className="truncate">{lane.title}</span>
+                                            <span className="shrink-0 rounded-full bg-[var(--bg-subtle)] px-2 py-px text-xs font-medium text-[var(--text-secondary)]">
+                                                {lane.issues.length}
+                                            </span>
+                                        </button>
+                                    )}
+
+                                    {!isCollapsed &&
+                                        columns.map((col) => (
+                                            <BoardColumn
+                                                key={`${lane.id}-${col.id}`}
+                                                column={col}
+                                                droppableId={`col-${col.id}-${lane.id}`}
+                                                issues={lane.issues.filter((i) => col.status_ids.includes(i.status_id))}
+                                                totalColumnCount={columnTotals.get(col.id) ?? 0}
+                                                cardLayout={cardLayout}
+                                                canDrag={canDrag}
+                                                collapsed={collapsedColumns.includes(col.name)}
+                                                detached={grouped}
+                                                onSelectIssue={onSelectIssue}
+                                                cardActions={cardActions}
+                                                create={createConfigFor(lane)}
+                                            />
+                                        ))}
+                                    {!isCollapsed && canAddColumn && <div aria-hidden="true" />}
+                                </Fragment>
+                            );
+                        })}
+                    </div>
                 </div>
 
                 <DragOverlay>
-                    {activeIssue ? <IssueCard issue={activeIssue} layout={board.card_layout} isOverlay /> : null}
+                    {activeIssue ? <IssueCard issue={activeIssue} layout={cardLayout} isOverlay /> : null}
                 </DragOverlay>
             </DndContext>
 
@@ -475,6 +863,77 @@ export function KanbanBoard({
                     ).finally(() => setSubmittingTransition(false));
                 }}
             />
+
+            <DeleteColumnDialog
+                key={deletingColumn?.id ?? 'none'}
+                column={deletingColumn}
+                columns={columns}
+                issueCount={deletingColumn ? (columnTotals.get(deletingColumn.id) ?? 0) : 0}
+                onOpenChange={(open) => !open && setDeletingColumn(null)}
+                onConfirm={(moveTo) => deletingColumn && void deleteColumn(deletingColumn, moveTo)}
+            />
+
+            <DeleteIssueDialog
+                issue={deletingIssue}
+                onOpenChange={(open) => !open && setDeletingIssue(null)}
+                onConfirm={() => deletingIssue && void deleteIssue(deletingIssue)}
+            />
+
+            <Dialog open={limitColumn !== null} onOpenChange={(open) => !open && setLimitColumn(null)}>
+                <DialogContent className="max-w-sm" data-testid="column-limit-modal">
+                    <DialogHeader>
+                        <DialogTitle>
+                            {t('m2.board.setLimitTitle')}: {limitColumn?.name}
+                        </DialogTitle>
+                        <DialogDescription>{t('m2.board.setLimitHint')}</DialogDescription>
+                    </DialogHeader>
+                    <form
+                        className="space-y-4"
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!limitColumn || limitInvalid) return;
+                            void updateColumn(limitColumn, { min_wip: limitMinValue, max_wip: limitMaxValue }).then(
+                                (ok) => ok && setLimitColumn(null),
+                            );
+                        }}
+                    >
+                        <div className="grid grid-cols-2 gap-3">
+                            <div className="space-y-1">
+                                <Label htmlFor="wip-min">{t('m2.board.minWip')}</Label>
+                                <Input
+                                    id="wip-min"
+                                    type="number"
+                                    min={0}
+                                    value={limitMin}
+                                    onChange={(e) => setLimitMin(e.target.value)}
+                                />
+                            </div>
+                            <div className="space-y-1">
+                                <Label htmlFor="wip-max">{t('m2.board.maxWip')}</Label>
+                                <Input
+                                    id="wip-max"
+                                    type="number"
+                                    min={0}
+                                    value={limitMax}
+                                    onChange={(e) => setLimitMax(e.target.value)}
+                                    data-testid="column-limit-max"
+                                />
+                            </div>
+                        </div>
+                        {limitInvalid && (
+                            <p className="text-xs text-[var(--danger-fg)]">{t('m2.board.limitInvalid')}</p>
+                        )}
+                        <div className="flex justify-end gap-2">
+                            <Button type="button" variant="ghost" onClick={() => setLimitColumn(null)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit" disabled={limitInvalid}>
+                                {t('common.save')}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

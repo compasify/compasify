@@ -1,11 +1,20 @@
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { AlertTriangle, Calendar, GitBranch } from 'lucide-react';
+import { AlertTriangle, CalendarDays, Flag, GitBranch, UserRound } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { IssueTypeIcon, PriorityIcon } from '@/components/icons/JiraIcons';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { Badge } from '@/components/ui/badge';
 import { useTranslation } from '@/i18n';
-import type { BoardCardLayout, BoardIssueDto } from '@/types/board';
+import type { BoardCardLayout, BoardIssueDto, BoardMetadata, BoardPermissions } from '@/types/board';
+import { dueState, formatShortDate, initials } from './boardView';
+import { type CardAction, IssueCardMenu } from './IssueCardMenu';
+
+export interface IssueCardActions {
+    metadata: BoardMetadata;
+    permissions: BoardPermissions;
+    currentUserId: number | null;
+    onAction: (issue: BoardIssueDto, action: CardAction) => void;
+}
 
 export function IssueCard({
     issue,
@@ -13,27 +22,54 @@ export function IssueCard({
     disabled = false,
     isOverlay = false,
     onSelect,
+    actions,
 }: {
     issue: BoardIssueDto;
     layout: BoardCardLayout;
     disabled?: boolean;
     isOverlay?: boolean;
     onSelect?: (issue: BoardIssueDto) => void;
+    actions?: IssueCardActions;
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
+    const [menuOpen, setMenuOpen] = useState(false);
+    const [editing, setEditing] = useState(false);
+    const [draft, setDraft] = useState(issue.summary);
+    const editRef = useRef<HTMLTextAreaElement>(null);
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
         id: `issue-${issue.id}`,
         data: {
             type: 'issue',
             issue,
         },
-        disabled,
+        disabled: disabled || editing,
     });
+
+    useEffect(() => {
+        if (editing) {
+            editRef.current?.focus();
+            editRef.current?.select();
+        }
+    }, [editing]);
+
+    const handleAction = (action: CardAction) => {
+        if (action.type === 'editSummary') {
+            setDraft(issue.summary);
+            setEditing(true);
+            return;
+        }
+        actions?.onAction(issue, action);
+    };
+
+    const commitEdit = () => {
+        const next = draft.trim();
+        setEditing(false);
+        if (next && next !== issue.summary) actions?.onAction(issue, { type: 'rename', summary: next });
+    };
 
     const style = {
         transform: CSS.Transform.toString(transform),
         transition,
-        opacity: isDragging && !isOverlay ? 0.4 : 1,
         padding: 'var(--density-card-p)',
     };
 
@@ -45,6 +81,10 @@ export function IssueCard({
     const showEpic = layout.show_epic !== false;
     const showDueDate = layout.show_due_date !== false;
 
+    const isDone = issue.status.category === 'done';
+    const due = showDueDate ? dueState(issue.due_date, isDone) : null;
+    const hasTags = (showEpic && issue.epic) || (showLabels && issue.labels.length > 0);
+
     return (
         <div
             ref={setNodeRef}
@@ -52,59 +92,162 @@ export function IssueCard({
             {...attributes}
             {...listeners}
             onClick={() => {
-                if (!isDragging && onSelect) onSelect(issue);
+                if (!isDragging && !editing && onSelect) onSelect(issue);
             }}
             data-testid={`board-card-${issue.key}`}
-            className={`group rounded-lg border bg-[var(--bg-canvas)] text-left shadow-xs transition-all cursor-pointer select-none ${
+            data-flagged={issue.is_flagged || undefined}
+            className={`group/card relative rounded-md border text-left transition-[box-shadow,background-color,border-color] cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+                issue.is_flagged ? 'bg-amber-50 dark:bg-amber-500/10' : 'bg-[var(--bg-elevated)]'
+            } ${
                 isOverlay
-                    ? 'border-[var(--accent-primary)] shadow-lg ring-2 ring-[var(--accent-primary)]/30'
-                    : 'border-[var(--border-default)] hover:border-[var(--accent-primary)]/60 hover:bg-[var(--bg-surface)]'
+                    ? 'rotate-[1.5deg] border-[var(--accent-primary)] shadow-[var(--shadow-lg)]'
+                    : isDragging
+                      ? 'border-dashed border-[var(--accent-primary)]/50 bg-[var(--accent-subtle)]/40 opacity-50 shadow-none'
+                      : issue.is_flagged
+                        ? 'border-amber-300/70 shadow-[var(--shadow-card)] hover:bg-amber-100/70 dark:border-amber-500/30 dark:hover:bg-amber-500/15'
+                        : 'border-transparent shadow-[var(--shadow-card)] hover:bg-[var(--bg-surface)]'
             }`}
         >
-            {showEpic && issue.epic && (
-                <div className="mb-1.5">
-                    <span
-                        className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold text-white"
-                        style={{ backgroundColor: issue.epic.color || '#904EE2' }}
+            <div className="flex items-start gap-2">
+                {editing ? (
+                    <textarea
+                        ref={editRef}
+                        value={draft}
+                        rows={3}
+                        maxLength={500}
+                        aria-label={t('m2.board.editSummary')}
+                        data-testid={`board-card-edit-${issue.key}`}
+                        onChange={(e) => setDraft(e.target.value)}
+                        onClick={(e) => e.stopPropagation()}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === 'Enter' && !e.shiftKey) {
+                                e.preventDefault();
+                                commitEdit();
+                            } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                setEditing(false);
+                            }
+                        }}
+                        onBlur={commitEdit}
+                        className="min-w-0 flex-1 resize-none rounded border-2 border-[var(--accent-primary)] bg-[var(--bg-canvas)] px-1.5 py-1 text-sm leading-snug text-[var(--text-primary)] outline-none"
+                    />
+                ) : (
+                    <p
+                        className={`min-w-0 flex-1 text-sm leading-snug break-words line-clamp-3 ${
+                            isDone ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'
+                        }`}
                     >
-                        {issue.epic.summary}
+                        {issue.summary}
+                    </p>
+                )}
+                {actions && !isOverlay && !editing && (
+                    <div
+                        className={`-mt-0.5 -mr-1 shrink-0 transition-opacity ${
+                            menuOpen
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover/card:opacity-100 group-focus-within/card:opacity-100 pointer-coarse:opacity-100'
+                        }`}
+                    >
+                        <IssueCardMenu
+                            issue={issue}
+                            metadata={actions.metadata}
+                            permissions={actions.permissions}
+                            currentUserId={actions.currentUserId}
+                            open={menuOpen}
+                            onOpenChange={setMenuOpen}
+                            onAction={handleAction}
+                        />
+                    </div>
+                )}
+            </div>
+
+            {hasTags && (
+                <div className="mt-2 flex flex-wrap gap-1">
+                    {showEpic && issue.epic && (
+                        <span
+                            className="inline-flex max-w-full items-center truncate rounded-sm px-1.5 py-px text-[11px] font-semibold"
+                            style={{
+                                color: issue.epic.color || '#6E5DC6',
+                                backgroundColor: `color-mix(in srgb, ${issue.epic.color || '#6E5DC6'} 14%, transparent)`,
+                            }}
+                            title={`${issue.epic.key} · ${issue.epic.summary}`}
+                        >
+                            {issue.epic.summary}
+                        </span>
+                    )}
+                    {showLabels &&
+                        issue.labels.slice(0, 3).map((label) => (
+                            <span
+                                key={label.id}
+                                className="inline-flex items-center rounded-sm bg-[var(--bg-subtle)] px-1.5 py-px text-[11px] font-medium text-[var(--text-secondary)]"
+                            >
+                                {label.name}
+                            </span>
+                        ))}
+                    {showLabels && issue.labels.length > 3 && (
+                        <span className="text-[11px] text-[var(--text-muted)]">+{issue.labels.length - 3}</span>
+                    )}
+                </div>
+            )}
+
+            {due && issue.due_date && (
+                <div className="mt-2">
+                    <span
+                        className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-px text-[11px] font-medium ${
+                            due === 'overdue'
+                                ? 'border-[var(--danger-fg)]/40 bg-[var(--danger-fg)]/10 text-[var(--danger-fg)]'
+                                : due === 'soon'
+                                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400'
+                                  : 'border-[var(--border-default)] text-[var(--text-secondary)]'
+                        }`}
+                        title={due === 'overdue' ? t('m2.board.overdue') : undefined}
+                    >
+                        <CalendarDays className="h-3 w-3" />
+                        {formatShortDate(issue.due_date, locale)}
                     </span>
                 </div>
             )}
 
-            <p className="text-sm font-medium text-[var(--text-primary)] line-clamp-2">{issue.summary}</p>
-
-            {showLabels && issue.labels.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1">
-                    {issue.labels.slice(0, 3).map((label) => (
-                        <Badge key={label.id} variant="outline" className="text-[10px] px-1.5 py-0">
-                            {label.name}
-                        </Badge>
-                    ))}
-                </div>
-            )}
-
             <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
-                <div className="flex items-center gap-1.5 min-w-0">
+                <div className="flex min-w-0 items-center gap-1.5">
                     <IssueTypeIcon
                         slug={issue.issue_type.slug}
                         icon={issue.issue_type.icon}
                         color={issue.issue_type.color}
-                        size={14}
+                        size={16}
                         title={issue.issue_type.name}
                     />
-                    {showKey && <span className="font-mono text-[11px] font-semibold">{issue.key}</span>}
+                    {showKey && (
+                        <span
+                            className={`truncate text-xs font-semibold text-[var(--text-secondary)] ${
+                                isDone ? 'line-through decoration-[var(--text-muted)]' : ''
+                            }`}
+                        >
+                            {issue.key}
+                        </span>
+                    )}
+                    {issue.is_flagged && (
+                        <span
+                            className="inline-flex items-center rounded-sm bg-amber-500/15 p-0.5 text-amber-700 dark:text-amber-400"
+                            title={t('m2.board.flagged')}
+                            data-testid={`board-card-flagged-${issue.key}`}
+                        >
+                            <Flag className="h-3 w-3 fill-current" />
+                        </span>
+                    )}
                     {issue.is_blocked && (
                         <span
-                            className="inline-flex items-center gap-0.5 rounded bg-[var(--danger-fg)]/10 px-1 py-0.5 text-[10px] font-semibold text-[var(--danger-fg)]"
+                            className="inline-flex items-center rounded-sm bg-[var(--danger-fg)]/10 p-0.5 text-[var(--danger-fg)]"
                             title={t('m2.board.blocked')}
                         >
-                            <AlertTriangle className="h-2.5 w-2.5" />
+                            <AlertTriangle className="h-3 w-3" />
                         </span>
                     )}
                     {issue.subtask_count > 0 && (
                         <span
-                            className="inline-flex items-center gap-0.5 text-[10px]"
+                            className="inline-flex items-center gap-0.5 text-[11px]"
                             title={t('m2.board.subtasks', { count: issue.subtask_count })}
                         >
                             <GitBranch className="h-3 w-3" />
@@ -113,36 +256,41 @@ export function IssueCard({
                     )}
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                    {showDueDate && issue.due_date && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] text-[var(--text-muted)]">
-                            <Calendar className="h-2.5 w-2.5" />
-                            <span>{issue.due_date}</span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                    {showPoints && issue.story_points !== null && (
+                        <span
+                            className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--bg-subtle)] px-1.5 text-[11px] font-semibold text-[var(--text-primary)]"
+                            title={t('m2.board.fieldStoryPoints')}
+                        >
+                            {issue.story_points}
                         </span>
                     )}
                     {showPriority && (
                         <PriorityIcon
                             slug={issue.priority.slug}
                             color={issue.priority.color}
-                            size={14}
+                            size={16}
                             title={issue.priority.name}
                         />
                     )}
-                    {showPoints && issue.story_points !== null && (
-                        <span className="rounded-full bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-primary)]">
-                            {issue.story_points}
-                        </span>
-                    )}
-                    {showAssignee && issue.assignee && (
-                        <Avatar className="h-5 w-5" title={issue.assignee.name}>
-                            {issue.assignee.avatar_url && (
-                                <AvatarImage src={issue.assignee.avatar_url} alt={issue.assignee.name} />
-                            )}
-                            <AvatarFallback className="text-[9px] bg-[var(--accent-primary)] text-white">
-                                {issue.assignee.name.slice(0, 2).toUpperCase()}
-                            </AvatarFallback>
-                        </Avatar>
-                    )}
+                    {showAssignee &&
+                        (issue.assignee ? (
+                            <Avatar className="h-6 w-6" title={issue.assignee.name}>
+                                {issue.assignee.avatar_url && (
+                                    <AvatarImage src={issue.assignee.avatar_url} alt={issue.assignee.name} />
+                                )}
+                                <AvatarFallback className="bg-[var(--accent-primary)] text-[10px] text-white">
+                                    {initials(issue.assignee.name)}
+                                </AvatarFallback>
+                            </Avatar>
+                        ) : (
+                            <span
+                                className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)]"
+                                title={t('m2.board.unassigned')}
+                            >
+                                <UserRound className="h-3.5 w-3.5" />
+                            </span>
+                        ))}
                 </div>
             </div>
         </div>

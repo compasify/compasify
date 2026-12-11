@@ -5,37 +5,85 @@ use crate::models::{
     BoardType, CustomFieldType, OrganizationProjectTemplate, ProjectTemplate, SprintState, StatusCategory,
 };
 
+mod catalog;
+
+use catalog::*;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BlueprintCategory {
     Software,
+    ServiceManagement,
     WorkManagement,
-    ProductDesign,
-    ItOps,
-    MarketingHr,
+    #[serde(alias = "product_design")]
+    ProductManagement,
+    #[serde(alias = "marketing_hr")]
+    Marketing,
+    HumanResources,
+    Finance,
+    Design,
+    Operations,
+    Legal,
+    Sales,
+    #[serde(alias = "it_ops")]
+    It,
+    Facilities,
+    Nonprofit,
+    Personal,
     Custom,
 }
 
 impl BlueprintCategory {
+    pub const ALL: [Self; 16] = [
+        Self::Software,
+        Self::ServiceManagement,
+        Self::WorkManagement,
+        Self::ProductManagement,
+        Self::Marketing,
+        Self::HumanResources,
+        Self::Finance,
+        Self::Design,
+        Self::Operations,
+        Self::Legal,
+        Self::Sales,
+        Self::It,
+        Self::Facilities,
+        Self::Nonprofit,
+        Self::Personal,
+        Self::Custom,
+    ];
+
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Software => "software",
+            Self::ServiceManagement => "service_management",
             Self::WorkManagement => "work_management",
-            Self::ProductDesign => "product_design",
-            Self::ItOps => "it_ops",
-            Self::MarketingHr => "marketing_hr",
+            Self::ProductManagement => "product_management",
+            Self::Marketing => "marketing",
+            Self::HumanResources => "human_resources",
+            Self::Finance => "finance",
+            Self::Design => "design",
+            Self::Operations => "operations",
+            Self::Legal => "legal",
+            Self::Sales => "sales",
+            Self::It => "it",
+            Self::Facilities => "facilities",
+            Self::Nonprofit => "nonprofit",
+            Self::Personal => "personal",
             Self::Custom => "custom",
         }
     }
 
+    /// Also accepts the slugs used before the catalog was split into Jira-style categories.
     pub fn from_slug(s: &str) -> Self {
         match s.trim() {
-            "software" => Self::Software,
-            "work_management" => Self::WorkManagement,
-            "product_design" => Self::ProductDesign,
-            "it_ops" => Self::ItOps,
-            "marketing_hr" => Self::MarketingHr,
-            _ => Self::Custom,
+            "product_design" => Self::ProductManagement,
+            "it_ops" => Self::It,
+            "marketing_hr" => Self::Marketing,
+            slug => Self::ALL
+                .into_iter()
+                .find(|c| c.as_str() == slug)
+                .unwrap_or(Self::Custom),
         }
     }
 }
@@ -160,6 +208,8 @@ pub struct BlueprintSampleData {
 pub struct ProjectTemplateBlueprint {
     pub key: String,
     pub category: BlueprintCategory,
+    #[serde(default)]
+    pub extra_categories: Vec<BlueprintCategory>,
     pub name_key: String,
     pub description_key: String,
     pub display_name: String,
@@ -235,6 +285,7 @@ pub struct BlueprintAutomationPresetDto {
 pub struct ProjectTemplateBlueprintDto {
     pub key: String,
     pub category: BlueprintCategory,
+    pub extra_categories: Vec<BlueprintCategory>,
     pub is_custom: bool,
     pub custom_template_id: Option<u64>,
     pub name_key: String,
@@ -258,6 +309,7 @@ impl ProjectTemplateBlueprint {
         ProjectTemplateBlueprintDto {
             key: self.key.clone(),
             category: self.category,
+            extra_categories: self.extra_categories.clone(),
             is_custom,
             custom_template_id,
             name_key: self.name_key.clone(),
@@ -348,12 +400,120 @@ pub fn all_builtin_blueprints() -> Vec<ProjectTemplateBlueprint> {
         it_service_desk(),
         marketing_campaign(),
         recruitment_onboarding(),
+        dev_requests(),
+        product_roadmap(),
+        prioritization(),
+        general_service(),
+        it_asset_management(),
+        hr_service(),
+        finance_service(),
+        facilities_service(),
+        legal_service(),
+        personal_task_planner(),
+        project_approvals(),
+        go_to_market(),
+        content_management(),
+        email_campaign(),
+        event_planning(),
+        marketing_asset_creation(),
+        sales_pipeline(),
+        sales_lead_tracking(),
+        recruitment_tracking(),
+        employee_review(),
+        policy_management(),
+        budget_planning(),
+        budget_approvals(),
+        financial_close(),
+        procurement(),
+        rfp_process(),
+        document_management(),
+        ip_infringement(),
+        grant_tracking(),
+        nonprofit_programs(),
+        community_management(),
         blank(),
     ]
 }
 
 pub fn find_builtin(key: &str) -> Option<ProjectTemplateBlueprint> {
     all_builtin_blueprints().into_iter().find(|bp| bp.key == key)
+}
+
+/// Re-targets a blueprint at a Scrum or Kanban board while keeping its workflow, issue types, fields, and
+/// automation. Scrum gains a backlog, reports, and sample sprints; Kanban drops sprints and the backlog view.
+pub fn with_board_model(mut bp: ProjectTemplateBlueprint, model: ProjectTemplate) -> ProjectTemplateBlueprint {
+    let has_view = |bp: &ProjectTemplateBlueprint, view: &str| bp.enabled_views.iter().any(|v| v == view);
+
+    match model {
+        ProjectTemplate::Scrum => {
+            bp.board.board_type = BoardType::Scrum;
+            if !bp.enabled_views.is_empty() {
+                if !has_view(&bp, "backlog") {
+                    bp.enabled_views.insert(0, "backlog".to_owned());
+                }
+                if !has_view(&bp, "reports") {
+                    bp.enabled_views.push("reports".to_owned());
+                }
+            }
+            if bp.base_template != ProjectTemplate::Scrum && bp.sample_data.sprints.is_empty() {
+                plan_sample_sprints(&mut bp);
+            }
+        }
+        ProjectTemplate::Kanban => {
+            bp.board.board_type = BoardType::Kanban;
+            bp.enabled_views.retain(|v| v != "backlog");
+            bp.sample_data.sprints.clear();
+            for issue in &mut bp.sample_data.issues {
+                issue.sprint_index = None;
+            }
+        }
+    }
+    bp.base_template = model;
+    bp
+}
+
+/// Started and in-flight work joins an active sprint, untouched work stays in the backlog, and sub-tasks
+/// follow their parent.
+fn plan_sample_sprints(bp: &mut ProjectTemplateBlueprint) {
+    if bp.sample_data.issues.is_empty() {
+        return;
+    }
+    let category_of = |slug: &str| {
+        bp.workflow
+            .statuses
+            .iter()
+            .find(|s| s.slug == slug)
+            .map_or(StatusCategory::ToDo, |s| s.category)
+    };
+    let is_epic_level = |slug: &str| bp.issue_types.iter().any(|t| t.slug == slug && t.hierarchy_level >= 2);
+
+    let mut sprint_of: Vec<Option<usize>> = Vec::with_capacity(bp.sample_data.issues.len());
+    for issue in &bp.sample_data.issues {
+        let sprint = if let Some(parent) = issue.parent_index {
+            sprint_of.get(parent).copied().flatten()
+        } else if is_epic_level(&issue.issue_type_slug) || category_of(&issue.status_slug) == StatusCategory::ToDo {
+            None
+        } else {
+            Some(0)
+        };
+        sprint_of.push(sprint);
+    }
+    for (issue, sprint) in bp.sample_data.issues.iter_mut().zip(sprint_of) {
+        issue.sprint_index = sprint;
+    }
+
+    bp.sample_data.sprints = vec![
+        BlueprintSampleSprint {
+            name: "Sprint 1".to_owned(),
+            goal: Some(format!("Deliver the first increment of {}", bp.display_name)),
+            state: SprintState::Active,
+        },
+        BlueprintSampleSprint {
+            name: "Sprint 2".to_owned(),
+            goal: None,
+            state: SprintState::Future,
+        },
+    ];
 }
 
 pub fn all_builtin_blueprint_dtos() -> Vec<ProjectTemplateBlueprintDto> {
@@ -540,6 +700,7 @@ fn software_scrum() -> ProjectTemplateBlueprint {
     ProjectTemplateBlueprint {
         key: "software_scrum".to_owned(),
         category: BlueprintCategory::Software,
+        extra_categories: Vec::new(),
         name_key: "templates.software_scrum.name".to_owned(),
         description_key: "templates.software_scrum.description".to_owned(),
         display_name: "Scrum".to_owned(),
@@ -666,6 +827,7 @@ fn software_kanban() -> ProjectTemplateBlueprint {
     ProjectTemplateBlueprint {
         key: "software_kanban".to_owned(),
         category: BlueprintCategory::Software,
+        extra_categories: Vec::new(),
         name_key: "templates.software_kanban.name".to_owned(),
         description_key: "templates.software_kanban.description".to_owned(),
         display_name: "Kanban".to_owned(),
@@ -770,6 +932,7 @@ fn bug_tracking() -> ProjectTemplateBlueprint {
     ProjectTemplateBlueprint {
         key: "bug_tracking".to_owned(),
         category: BlueprintCategory::Software,
+        extra_categories: Vec::new(),
         name_key: "templates.bug_tracking.name".to_owned(),
         description_key: "templates.bug_tracking.description".to_owned(),
         display_name: "Bug Tracking".to_owned(),
@@ -874,6 +1037,7 @@ fn devops_release() -> ProjectTemplateBlueprint {
     ProjectTemplateBlueprint {
         key: "devops_release".to_owned(),
         category: BlueprintCategory::Software,
+        extra_categories: Vec::new(),
         name_key: "templates.devops_release.name".to_owned(),
         description_key: "templates.devops_release.description".to_owned(),
         display_name: "DevOps & Release".to_owned(),
@@ -974,6 +1138,7 @@ fn work_project_management() -> ProjectTemplateBlueprint {
     ProjectTemplateBlueprint {
         key: "work_project_management".to_owned(),
         category: BlueprintCategory::WorkManagement,
+        extra_categories: vec![BlueprintCategory::Marketing, BlueprintCategory::Design],
         name_key: "templates.work_project_management.name".to_owned(),
         description_key: "templates.work_project_management.description".to_owned(),
         display_name: "Project Management".to_owned(),
@@ -1074,6 +1239,7 @@ fn work_task_tracking() -> ProjectTemplateBlueprint {
     ProjectTemplateBlueprint {
         key: "work_task_tracking".to_owned(),
         category: BlueprintCategory::WorkManagement,
+        extra_categories: vec![BlueprintCategory::Personal],
         name_key: "templates.work_task_tracking.name".to_owned(),
         description_key: "templates.work_task_tracking.description".to_owned(),
         display_name: "Task Tracking".to_owned(),
@@ -1166,6 +1332,7 @@ fn work_process_control() -> ProjectTemplateBlueprint {
     ProjectTemplateBlueprint {
         key: "work_process_control".to_owned(),
         category: BlueprintCategory::WorkManagement,
+        extra_categories: vec![BlueprintCategory::Operations],
         name_key: "templates.work_process_control.name".to_owned(),
         description_key: "templates.work_process_control.description".to_owned(),
         display_name: "Process Control".to_owned(),
@@ -1256,7 +1423,8 @@ fn product_discovery() -> ProjectTemplateBlueprint {
 
     ProjectTemplateBlueprint {
         key: "product_discovery".to_owned(),
-        category: BlueprintCategory::ProductDesign,
+        category: BlueprintCategory::ProductManagement,
+        extra_categories: vec![BlueprintCategory::Software],
         name_key: "templates.product_discovery.name".to_owned(),
         description_key: "templates.product_discovery.description".to_owned(),
         display_name: "Product Discovery".to_owned(),
@@ -1358,7 +1526,8 @@ fn design_ux() -> ProjectTemplateBlueprint {
 
     ProjectTemplateBlueprint {
         key: "design_ux".to_owned(),
-        category: BlueprintCategory::ProductDesign,
+        category: BlueprintCategory::Design,
+        extra_categories: vec![BlueprintCategory::ProductManagement],
         name_key: "templates.design_ux.name".to_owned(),
         description_key: "templates.design_ux.description".to_owned(),
         display_name: "Design & UX".to_owned(),
@@ -1464,7 +1633,8 @@ fn it_service_desk() -> ProjectTemplateBlueprint {
 
     ProjectTemplateBlueprint {
         key: "it_service_desk".to_owned(),
-        category: BlueprintCategory::ItOps,
+        category: BlueprintCategory::ServiceManagement,
+        extra_categories: vec![BlueprintCategory::It],
         name_key: "templates.it_service_desk.name".to_owned(),
         description_key: "templates.it_service_desk.description".to_owned(),
         display_name: "IT Service Desk".to_owned(),
@@ -1594,7 +1764,8 @@ fn marketing_campaign() -> ProjectTemplateBlueprint {
 
     ProjectTemplateBlueprint {
         key: "marketing_campaign".to_owned(),
-        category: BlueprintCategory::MarketingHr,
+        category: BlueprintCategory::Marketing,
+        extra_categories: Vec::new(),
         name_key: "templates.marketing_campaign.name".to_owned(),
         description_key: "templates.marketing_campaign.description".to_owned(),
         display_name: "Marketing Campaign".to_owned(),
@@ -1695,7 +1866,8 @@ fn recruitment_onboarding() -> ProjectTemplateBlueprint {
 
     ProjectTemplateBlueprint {
         key: "recruitment_onboarding".to_owned(),
-        category: BlueprintCategory::MarketingHr,
+        category: BlueprintCategory::HumanResources,
+        extra_categories: Vec::new(),
         name_key: "templates.recruitment_onboarding.name".to_owned(),
         description_key: "templates.recruitment_onboarding.description".to_owned(),
         display_name: "Recruitment & Onboarding".to_owned(),
@@ -1802,6 +1974,7 @@ fn blank() -> ProjectTemplateBlueprint {
     ProjectTemplateBlueprint {
         key: "blank".to_owned(),
         category: BlueprintCategory::Custom,
+        extra_categories: Vec::new(),
         name_key: "templates.blank.name".to_owned(),
         description_key: "templates.blank.description".to_owned(),
         display_name: "Blank Project".to_owned(),

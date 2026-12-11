@@ -54,6 +54,7 @@ pub struct BoardIssueDto {
     pub fix_versions: Vec<Version>,
     pub epic: Option<EpicSummaryMini>,
     pub is_blocked: bool,
+    pub is_flagged: bool,
     pub subtask_count: usize,
     pub dev_links: Vec<IssueDevLink>,
     pub available_transitions: Vec<AvailableTransitionDto>,
@@ -134,6 +135,7 @@ pub async fn build_board_issue_dtos(
             fix_versions: iss.fix_versions.to_vec(),
             epic,
             is_blocked,
+            is_flagged: iss.is_flagged,
             subtask_count,
             dev_links: dev_links_by_issue.remove(&iss.id).unwrap_or_default(),
             available_transitions: transitions,
@@ -221,6 +223,12 @@ pub async fn show(
             *subtask_counts.entry(pid).or_insert(0) += 1;
         }
     }
+
+    let used_type_ids: HashSet<u64> = all_project_issues.iter().map(|i| i.issue_type_id).collect();
+    let issue_types: Vec<IssueType> = issue_types
+        .into_iter()
+        .filter(|t| project.allows_issue_type(t.id) || used_type_ids.contains(&t.id))
+        .collect();
 
     let raw_board_issues: Vec<Issue> = all_project_issues
         .into_iter()
@@ -388,6 +396,7 @@ pub async fn show(
         "canEdit": user.can(ProjectPolicy::edit_issues, &project).await?,
         "canTransition": user.can(ProjectPolicy::transition_issues, &project).await?,
         "canAssign": user.can(ProjectPolicy::assign_issues, &project).await?,
+        "canDelete": user.can(ProjectPolicy::delete_issues, &project).await?,
         "canManageSprints": user.can(ProjectPolicy::manage_sprints, &project).await?,
         "canAdminister": user.can(ProjectPolicy::administer, &project).await?,
     });

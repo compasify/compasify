@@ -4,9 +4,9 @@ use laravel::model::create;
 use serde_json::Value;
 
 use crate::actions::importer::{
-    ImportSummary, insert_issue_link_if_missing, parse_link_type, resolve_or_create_issue_type,
-    resolve_or_create_org_user, resolve_or_create_priority, resolve_or_create_project, resolve_or_create_status,
-    update_import_progress,
+    ImportSummary, ensure_project_allows_issue_type, insert_issue_link_if_missing, parse_link_type,
+    resolve_or_create_issue_type, resolve_or_create_org_user, resolve_or_create_priority, resolve_or_create_project,
+    resolve_or_create_status, update_import_progress,
 };
 use crate::actions::issues::create::{CreateIssueParams, create_issue_with_options};
 use crate::models::{ActivityAction, Comment, ImportJob, Issue, IssueActivity, Project, ProjectTemplate, User};
@@ -109,6 +109,7 @@ pub async fn run_jira_csv_import(job: &mut ImportJob, raw_bytes: &[u8]) -> larav
 
         let issue_type_name = get_first(&["issue type", "issuetype", "type"]).unwrap_or_else(|| "Task".to_owned());
         let issue_type = resolve_or_create_issue_type(org_id, &issue_type_name).await?;
+        let project = ensure_project_allows_issue_type(project, issue_type.id, &mut projects_cache).await?;
 
         let status_name = get_first(&["status"]).unwrap_or_else(|| "To Do".to_owned());
         let status = resolve_or_create_status(org_id, &status_name).await?;

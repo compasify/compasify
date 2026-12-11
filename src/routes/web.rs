@@ -4,10 +4,10 @@ use laravel::prelude::*;
 
 use crate::http::handlers::{
     admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_user_suspensions, api_tokens,
-    audit_logs, auth, automation_rules, backlog, board_settings, boards, bulk_issues, comment_reactions, components,
-    custom_fields, dashboard_gadgets, dashboards, dev_integrations, editor_uploads, field_screens,
+    audit_logs, auth, automation_rules, backlog, board_columns, board_settings, boards, bulk_issues, comment_reactions,
+    components, custom_fields, dashboard_gadgets, dashboards, dev_integrations, editor_uploads, field_screens,
     filter_subscriptions, groups, importer, invitation_accepts, invitations, issue_attachments, issue_comments,
-    issue_descriptions, issue_links, issue_moves, issue_navigator, issue_previews, issue_security_schemes,
+    issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_previews, issue_security_schemes,
     issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, jql_autocomplete, m7_integrations,
     mentions, notification_schemes, notifications, oauth_server, onboarding_checklists, organization_logos,
     organization_switches, organizations, page_assets, page_comments, page_exports, page_issue_links, page_versions,
@@ -63,7 +63,6 @@ pub fn routes(route: &mut Router) {
         route.patch("/admin/system-settings", system_settings::update);
 
         route.post("/setup/organization", setup::store_organization);
-        route.post("/setup/directory", setup::store_directory);
         route.post("/setup/project", setup::store_project);
         route.post("/setup/invite", setup::store_invite);
 
@@ -226,6 +225,17 @@ pub fn routes(route: &mut Router) {
         route.get("/projects/{project}/board", boards::show);
         route.get("/projects/{project}/board/settings", board_settings::edit);
         route.patch("/projects/{project}/board/settings", board_settings::update);
+        route.post("/projects/{project}/board/columns", board_columns::store);
+        route.patch(
+            "/projects/{project}/board/columns/{board_column}",
+            board_columns::update,
+        );
+        route.delete(
+            "/projects/{project}/board/columns/{board_column}",
+            board_columns::destroy,
+        );
+        route.post("/issues/{issue}/flag", issue_flags::store);
+        route.delete("/issues/{issue}/flag", issue_flags::destroy);
 
         route.post("/projects/{project}/sprints", sprints::store);
         route.patch("/sprints/{sprint}", sprints::update);

@@ -1,10 +1,259 @@
 import { useDroppable } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { AlertCircle } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
+import { Link } from '@inertiajs/react';
+import {
+    AlertCircle,
+    ArrowLeft,
+    ArrowRight,
+    ChevronsRightLeft,
+    Ellipsis,
+    Gauge,
+    Pencil,
+    Plus,
+    Settings2,
+    Trash2,
+    UnfoldHorizontal,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { IssueTypeIcon } from '@/components/icons/JiraIcons';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import type { BoardCardLayout, BoardColumnDto, BoardIssueDto } from '@/types/board';
-import { IssueCard } from './IssueCard';
+import type { IssueTypeDto } from '@/types/issue';
+import { IssueCard, type IssueCardActions } from './IssueCard';
+
+export type ColumnMenuAction = 'setLimit' | 'moveLeft' | 'moveRight' | 'delete';
+
+function wipState(column: BoardColumnDto, count: number) {
+    const exceedsMax = column.max_wip !== null && count > column.max_wip;
+    const belowMin = column.min_wip !== null && count < column.min_wip;
+    return { exceedsMax, belowMin };
+}
+
+const iconButton =
+    'flex h-6 w-6 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] cursor-pointer';
+
+export function BoardColumnHeader({
+    column,
+    count,
+    collapsed,
+    index,
+    columnCount,
+    canAdminister,
+    settingsHref,
+    detached,
+    onToggleCollapse,
+    onMenuAction,
+    onRename,
+}: {
+    column: BoardColumnDto;
+    count: number;
+    collapsed: boolean;
+    index: number;
+    columnCount: number;
+    canAdminister: boolean;
+    settingsHref: string;
+    detached: boolean;
+    onToggleCollapse: () => void;
+    onMenuAction: (action: ColumnMenuAction) => void;
+    onRename: (name: string) => void;
+}) {
+    const { t } = useTranslation();
+    const [menuOpen, setMenuOpen] = useState(false);
+    const [renaming, setRenaming] = useState(false);
+    const [draftName, setDraftName] = useState(column.name);
+    const renameRef = useRef<HTMLInputElement>(null);
+
+    useEffect(() => {
+        if (renaming) renameRef.current?.focus();
+    }, [renaming]);
+
+    const startRename = () => {
+        setDraftName(column.name);
+        setRenaming(true);
+    };
+    const commitRename = () => {
+        const next = draftName.trim();
+        setRenaming(false);
+        if (next && next !== column.name) onRename(next);
+    };
+    const { exceedsMax, belowMin } = wipState(column, count);
+    const wipMessage = exceedsMax
+        ? t('m2.board.wipMaxWarning', { max: column.max_wip ?? 0 })
+        : belowMin
+          ? t('m2.board.wipMinWarning', { min: column.min_wip ?? 0 })
+          : null;
+
+    const tone = exceedsMax
+        ? 'bg-[var(--danger-bg)] text-[var(--danger-fg)]'
+        : belowMin
+          ? 'bg-[var(--warning-bg)] text-[var(--warning-fg)]'
+          : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]';
+    const radius = detached ? 'rounded-md' : 'rounded-t-md';
+
+    if (collapsed) {
+        return (
+            <button
+                type="button"
+                onClick={onToggleCollapse}
+                title={`${t('m2.board.expandColumn')}: ${column.name}`}
+                data-testid={`board-column-header-${column.id}`}
+                className={`flex h-10 w-full items-center justify-center gap-1 text-xs font-semibold hover:brightness-95 cursor-pointer ${radius} ${tone}`}
+            >
+                <UnfoldHorizontal className="h-3.5 w-3.5 shrink-0" />
+                <span className="sr-only">{column.name}</span>
+                <span data-testid={`column-count-${column.id}`}>{count}</span>
+            </button>
+        );
+    }
+
+    return (
+        <div
+            data-testid={`board-column-header-${column.id}`}
+            className={`group/colhead flex h-10 items-center justify-between gap-2 px-3 ${radius} ${tone}`}
+        >
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs font-semibold">
+                {renaming ? (
+                    <input
+                        ref={renameRef}
+                        value={draftName}
+                        maxLength={80}
+                        aria-label={t('m2.board.renameColumn')}
+                        data-testid={`column-rename-input-${column.id}`}
+                        onChange={(e) => setDraftName(e.target.value)}
+                        onFocus={(e) => e.currentTarget.select()}
+                        onBlur={commitRename}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitRename();
+                            } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                setRenaming(false);
+                            }
+                        }}
+                        className="h-7 min-w-0 flex-1 rounded border-2 border-[var(--accent-primary)] bg-[var(--bg-canvas)] px-1.5 text-xs font-semibold text-[var(--text-primary)] outline-none"
+                    />
+                ) : canAdminister ? (
+                    <button
+                        type="button"
+                        onClick={startRename}
+                        title={t('m2.board.renameColumn')}
+                        className="truncate rounded px-0.5 text-left hover:bg-[var(--bg-hover)] cursor-text"
+                    >
+                        <h3 className="truncate">{column.name}</h3>
+                    </button>
+                ) : (
+                    <h3 className="truncate" title={column.name}>
+                        {column.name}
+                    </h3>
+                )}
+                <span
+                    className="shrink-0 font-normal opacity-80"
+                    data-testid={`column-count-${column.id}`}
+                    title={wipMessage ?? undefined}
+                >
+                    {count}
+                    {column.max_wip !== null && <> / {column.max_wip}</>}
+                </span>
+                {wipMessage && (
+                    <span data-testid={`column-wip-warning-${column.id}`} title={wipMessage}>
+                        <AlertCircle className="h-3.5 w-3.5" />
+                    </span>
+                )}
+            </div>
+
+            <div
+                className={`flex items-center gap-0.5 transition-opacity ${
+                    menuOpen
+                        ? 'opacity-100'
+                        : 'opacity-0 group-hover/colhead:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100'
+                }`}
+            >
+                <button
+                    type="button"
+                    aria-label={t('m2.board.collapseColumn')}
+                    title={t('m2.board.collapseColumn')}
+                    onClick={onToggleCollapse}
+                    className={iconButton}
+                >
+                    <ChevronsRightLeft className="h-3.5 w-3.5" />
+                </button>
+                {canAdminister && (
+                    <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+                        <DropdownMenuTrigger asChild>
+                            <button
+                                type="button"
+                                aria-label={t('m2.board.columnActions')}
+                                className={`${iconButton} data-[state=open]:bg-[var(--accent-subtle)] data-[state=open]:text-[var(--accent-fg)]`}
+                            >
+                                <Ellipsis className="h-4 w-4" />
+                            </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                            align="end"
+                            className="w-48"
+                            onCloseAutoFocus={(e) => {
+                                if (renaming) e.preventDefault();
+                            }}
+                        >
+                            <DropdownMenuItem onSelect={startRename}>
+                                <Pencil className="h-4 w-4 text-[var(--text-muted)]" />
+                                {t('m2.board.renameColumn')}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => onMenuAction('setLimit')}>
+                                <Gauge className="h-4 w-4 text-[var(--text-muted)]" />
+                                {t('m2.board.setLimit')}
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem disabled={index === 0} onSelect={() => onMenuAction('moveLeft')}>
+                                <ArrowLeft className="h-4 w-4 text-[var(--text-muted)]" />
+                                {t('m2.board.moveLeft')}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                disabled={index === columnCount - 1}
+                                onSelect={() => onMenuAction('moveRight')}
+                            >
+                                <ArrowRight className="h-4 w-4 text-[var(--text-muted)]" />
+                                {t('m2.board.moveRight')}
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem asChild>
+                                <Link href={settingsHref}>
+                                    <Settings2 className="h-4 w-4 text-[var(--text-muted)]" />
+                                    {t('m2.board.configureColumns')}
+                                </Link>
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                                disabled={columnCount <= 1}
+                                onSelect={() => onMenuAction('delete')}
+                                className="text-[var(--danger-fg)] focus:text-[var(--danger-fg)]"
+                                data-testid={`column-delete-${column.id}`}
+                            >
+                                <Trash2 className="h-4 w-4" />
+                                {t('m2.board.deleteColumn')}
+                            </DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                )}
+            </div>
+        </div>
+    );
+}
+
+export interface ColumnCreateConfig {
+    issueTypes: IssueTypeDto[];
+    defaultTypeId: number | null;
+    onCreate: (column: BoardColumnDto, summary: string, issueTypeId: number) => Promise<boolean>;
+}
 
 export function BoardColumn({
     column,
@@ -13,7 +262,11 @@ export function BoardColumn({
     totalColumnCount,
     cardLayout,
     canDrag,
+    collapsed,
+    detached,
     onSelectIssue,
+    cardActions,
+    create,
 }: {
     column: BoardColumnDto;
     droppableId: string;
@@ -21,9 +274,12 @@ export function BoardColumn({
     totalColumnCount: number;
     cardLayout: BoardCardLayout;
     canDrag: boolean;
+    collapsed: boolean;
+    detached: boolean;
     onSelectIssue: (issue: BoardIssueDto) => void;
+    cardActions?: IssueCardActions;
+    create?: ColumnCreateConfig;
 }) {
-    const { t } = useTranslation();
     const { setNodeRef, isOver } = useDroppable({
         id: droppableId,
         data: {
@@ -32,77 +288,161 @@ export function BoardColumn({
         },
     });
 
-    const exceedsMax = column.max_wip !== null && totalColumnCount > column.max_wip;
-    const belowMin = column.min_wip !== null && totalColumnCount < column.min_wip;
-    const wipViolated = exceedsMax || belowMin;
+    const { exceedsMax } = wipState(column, totalColumnCount);
+    const tone = isOver
+        ? 'bg-[var(--accent-subtle)] ring-2 ring-inset ring-[var(--accent-primary)]/40'
+        : exceedsMax
+          ? 'bg-[var(--danger-bg)]/60'
+          : 'bg-[var(--bg-surface)]';
 
     return (
         <div
             data-testid={`board-column-${column.id}`}
-            className={`flex min-w-[272px] flex-1 flex-col rounded-xl border p-2.5 transition-colors ${
-                exceedsMax
-                    ? 'border-[var(--danger-fg)] bg-[var(--danger-fg)]/5'
-                    : belowMin
-                      ? 'border-amber-500/70 bg-amber-500/5'
-                      : isOver
-                        ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]/30'
-                        : 'border-[var(--border-default)] bg-[var(--bg-surface)]'
-            }`}
+            className={`group/col flex min-w-0 flex-col p-1.5 transition-colors ${detached ? 'rounded-md' : 'rounded-b-md'} ${tone}`}
         >
-            <div className="mb-2.5 flex items-center justify-between gap-2 px-1">
-                <div className="flex items-center gap-2 min-w-0">
-                    <h3 className="truncate text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                        {column.name}
-                    </h3>
-                    <Badge
-                        variant={exceedsMax ? 'danger' : belowMin ? 'warning' : 'outline'}
-                        className="text-[10px] px-1.5 py-0"
-                        data-testid={`column-count-${column.id}`}
-                    >
-                        {totalColumnCount}
-                        {column.max_wip !== null ? ` / ${column.max_wip}` : ''}
-                    </Badge>
-                </div>
-
-                {wipViolated && (
-                    <span
-                        data-testid={`column-wip-warning-${column.id}`}
-                        className={`inline-flex items-center gap-1 text-[10px] font-semibold ${
-                            exceedsMax ? 'text-[var(--danger-fg)]' : 'text-amber-600 dark:text-amber-400'
-                        }`}
-                        title={
-                            exceedsMax
-                                ? t('m2.board.wipMaxWarning', { max: column.max_wip ?? 0 })
-                                : t('m2.board.wipMinWarning', { min: column.min_wip ?? 0 })
-                        }
-                    >
-                        <AlertCircle className="h-3.5 w-3.5" />
-                        <span>
-                            {exceedsMax
-                                ? t('m2.board.wipMaxWarning', { max: column.max_wip ?? 0 })
-                                : t('m2.board.wipMinWarning', { min: column.min_wip ?? 0 })}
-                        </span>
-                    </span>
-                )}
-            </div>
-
             <SortableContext items={issues.map((i) => `issue-${i.id}`)} strategy={verticalListSortingStrategy}>
                 <div
                     ref={setNodeRef}
-                    className="flex flex-1 flex-col min-h-[96px]"
+                    className={`flex flex-1 flex-col ${collapsed ? 'min-h-24 items-center' : 'min-h-16'}`}
                     style={{ gap: 'var(--density-gap)' }}
                 >
-                    {issues.map((issue) => (
-                        <IssueCard
-                            key={issue.id}
-                            issue={issue}
-                            layout={cardLayout}
-                            disabled={!canDrag}
-                            onSelect={onSelectIssue}
-                        />
-                    ))}
+                    {collapsed && !detached && (
+                        <span className="pt-1 text-xs font-semibold whitespace-nowrap text-[var(--text-secondary)] [writing-mode:vertical-rl]">
+                            {column.name}
+                        </span>
+                    )}
+                    {!collapsed &&
+                        issues.map((issue) => (
+                            <IssueCard
+                                key={issue.id}
+                                issue={issue}
+                                layout={cardLayout}
+                                disabled={!canDrag}
+                                onSelect={onSelectIssue}
+                                actions={cardActions}
+                            />
+                        ))}
+                    {!collapsed && create && column.status_ids.length > 0 && (
+                        <ColumnQuickCreate column={column} config={create} alwaysVisible={!detached} />
+                    )}
                 </div>
             </SortableContext>
+        </div>
+    );
+}
+
+function ColumnQuickCreate({
+    column,
+    config,
+    alwaysVisible,
+}: {
+    column: BoardColumnDto;
+    config: ColumnCreateConfig;
+    alwaysVisible: boolean;
+}) {
+    const { t } = useTranslation();
+    const [open, setOpen] = useState(false);
+    const [summary, setSummary] = useState('');
+    const [typeId, setTypeId] = useState<number | null>(config.defaultTypeId);
+    const [submitting, setSubmitting] = useState(false);
+    const inputRef = useRef<HTMLTextAreaElement>(null);
+    const selectedType = config.issueTypes.find((it) => it.id === typeId) ?? config.issueTypes[0];
+
+    // The textarea is disabled while submitting, so focus can only be restored after re-render.
+    useEffect(() => {
+        if (open && !submitting) inputRef.current?.focus();
+    }, [open, submitting]);
+
+    const close = () => {
+        setOpen(false);
+        setSummary('');
+    };
+
+    const submit = async () => {
+        const text = summary.trim();
+        if (!text || !selectedType || submitting) return;
+        setSubmitting(true);
+        const ok = await config.onCreate(column, text, selectedType.id);
+        setSubmitting(false);
+        if (ok) setSummary('');
+    };
+
+    if (!open) {
+        return (
+            <button
+                type="button"
+                onClick={() => setOpen(true)}
+                data-testid={`column-create-${column.id}`}
+                className={`flex h-8 w-full items-center gap-1.5 rounded-md px-2 text-sm font-medium text-[var(--text-secondary)] transition-opacity hover:bg-[var(--bg-hover)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] cursor-pointer ${
+                    alwaysVisible ? 'opacity-100' : 'opacity-0 group-hover/col:opacity-100 pointer-coarse:opacity-100'
+                }`}
+            >
+                <Plus className="h-4 w-4" />
+                {t('m2.board.createInColumn')}
+            </button>
+        );
+    }
+
+    return (
+        <div className="rounded-md border-2 border-[var(--accent-primary)] bg-[var(--bg-elevated)] p-2 shadow-[var(--shadow-card)]">
+            <textarea
+                ref={inputRef}
+                value={summary}
+                rows={2}
+                maxLength={500}
+                disabled={submitting}
+                placeholder={t('m2.backlog.quickCreatePlaceholder')}
+                onChange={(e) => setSummary(e.target.value)}
+                onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void submit();
+                    } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        close();
+                    }
+                }}
+                onBlur={(e) => {
+                    const next = e.relatedTarget as HTMLElement | null;
+                    const staysInside =
+                        next !== null &&
+                        (e.currentTarget.parentElement?.contains(next) || next.closest('[role="listbox"]') !== null);
+                    if (!summary.trim() && !staysInside) close();
+                }}
+                data-testid={`column-create-input-${column.id}`}
+                className="w-full resize-none bg-transparent text-sm text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
+            />
+            <div className="mt-1 flex items-center justify-between gap-2">
+                <Select value={selectedType ? String(selectedType.id) : ''} onValueChange={(v) => setTypeId(Number(v))}>
+                    <SelectTrigger className="h-7 w-auto gap-1.5 border-none px-1.5 text-xs shadow-none hover:bg-[var(--bg-hover)]">
+                        {selectedType && (
+                            <span className="flex items-center gap-1.5">
+                                <IssueTypeIcon
+                                    slug={selectedType.slug}
+                                    icon={selectedType.icon}
+                                    color={selectedType.color}
+                                    size={14}
+                                />
+                                {selectedType.name}
+                            </span>
+                        )}
+                    </SelectTrigger>
+                    <SelectContent>
+                        {config.issueTypes.map((it) => (
+                            <SelectItem key={it.id} value={String(it.id)}>
+                                <span className="flex items-center gap-1.5">
+                                    <IssueTypeIcon slug={it.slug} icon={it.icon} color={it.color} size={14} />
+                                    {it.name}
+                                </span>
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+                <span className="truncate text-[10px] text-[var(--text-muted)]">
+                    {t('m2.board.createInColumnHint')}
+                </span>
+            </div>
         </div>
     );
 }

@@ -47,7 +47,7 @@ export default function ProjectDeployments({
     );
 
     return (
-        <ProjectLayout project={project}>
+        <ProjectLayout project={project} tabs>
             <Head title={`${project.key} · ${t('m7.sidebar.deployments')}`} />
             <div className="space-y-6" data-testid="project-deployments-page">
                 <div>

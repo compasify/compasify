@@ -47,6 +47,9 @@ async fn move_issue_inner(
     } else {
         issue.issue_type_id
     };
+    if !target_project.allows_issue_type(next_type_id) {
+        invalid!(issue_type_id => "Choose an issue type that is available in the target project.");
+    }
 
     let old_key = issue.key.clone();
     let old_project_id = issue.project_id;

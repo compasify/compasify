@@ -45,6 +45,8 @@ pub struct Issue {
     #[default]
     pub custom_fields: Value,
     pub security_level_id: Option<u64>,
+    #[default]
+    pub is_flagged: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

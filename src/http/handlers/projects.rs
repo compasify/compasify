@@ -63,6 +63,8 @@ pub struct CreateProjectInput {
     #[serde(default = "default_template")]
     pub template: ProjectTemplate,
     pub blueprint_key: Option<String>,
+    /// Scrum or Kanban board for a template project; defaults to the template's own model.
+    pub board_type: Option<ProjectTemplate>,
     pub access_level: Option<ProjectAccessLevel>,
     pub seed_sample_data: Option<bool>,
     pub lead_id: Option<u64>,
@@ -100,6 +102,7 @@ pub struct UpdateProjectSettingsInput {
     pub workflow_scheme_id: Sometimes<Option<u64>>,
     pub field_screen_scheme_id: Sometimes<Option<u64>>,
     pub issue_security_scheme_id: Sometimes<Option<u64>>,
+    pub issue_type_ids: Sometimes<Option<Vec<u64>>>,
 }
 
 pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Page> {
@@ -213,7 +216,7 @@ pub async fn store(
             name: &input.name,
             description: input.description.as_deref(),
             blueprint_key: bp_key,
-            template_override: Some(input.template),
+            template_override: input.board_type.or((bp_key == "blank").then_some(input.template)),
             access_level: input.access_level.unwrap_or(ProjectAccessLevel::Open),
             lead_id: input.lead_id,
             default_assignee: input.default_assignee,
@@ -590,6 +593,30 @@ pub async fn update(
             issue_security_scheme_id
         })
         .await?;
+    }
+    if let Sometimes::Present(issue_type_ids) = input.issue_type_ids {
+        let issue_type_ids = match issue_type_ids {
+            Some(mut ids) => {
+                ids.sort_unstable();
+                ids.dedup();
+                if ids.is_empty() {
+                    invalid!(issue_type_ids => "Choose at least one valid issue type for this project.");
+                }
+                let org_types = IssueType::query()
+                    .filter(IssueType::organization_id.eq(project.organization_id) & IssueType::id.is_in(&ids))
+                    .get()
+                    .await?;
+                if org_types.len() != ids.len() {
+                    invalid!(issue_type_ids => "Choose at least one valid issue type for this project.");
+                }
+                if !org_types.iter().any(|t| !t.is_subtask && t.hierarchy_level == 1) {
+                    invalid!(issue_type_ids => "Keep at least one standard issue type in this project.");
+                }
+                Some(serde_json::json!(ids))
+            }
+            None => None,
+        };
+        update!(project { issue_type_ids }).await?;
     }
 
     let _ = AuditLogger::record(

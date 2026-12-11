@@ -1,6 +1,6 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { FolderPlus, Layers } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { TipTapEditor } from '@/components/editor/TipTapEditor';
 import { CustomFieldInput } from '@/components/issues/CustomFieldRenderer';
 import { Button } from '@/components/ui/button';
@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
+import { defaultIssueType, issueTypesForProject } from '@/lib/project-issue-types';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
 import type { IssueTypeDto, PriorityDto } from '@/types/issue';
 import type { CustomFieldDto, IssueSecurityLevelDto } from '@/types/m3';
@@ -78,10 +79,6 @@ export function GlobalCreateModal({ open, onOpenChange }: { open: boolean; onOpe
                 if (canCreateProject && data.projects.length === 0) {
                     setTab('project');
                 }
-                if (data.issueTypes.length > 0) {
-                    const story = data.issueTypes.find((it) => it.slug === 'task') ?? data.issueTypes[0];
-                    setIssueTypeId((prev) => prev || String(story.id));
-                }
                 if (data.priorities.length > 0) {
                     const defPrio = data.priorities.find((p) => p.is_default) ?? data.priorities[0];
                     setPriorityId((prev) => prev || String(defPrio.id));
@@ -95,7 +92,19 @@ export function GlobalCreateModal({ open, onOpenChange }: { open: boolean; onOpe
         };
     }, [open, issueProjectId, canCreateProject]);
 
-    const selectedType = meta?.issueTypes.find((it) => String(it.id) === issueTypeId);
+    const projectIssueTypes = useMemo(
+        () => (meta ? issueTypesForProject(meta.projects, meta.issueTypes, issueProjectId) : []),
+        [meta, issueProjectId],
+    );
+
+    useEffect(() => {
+        if (projectIssueTypes.length === 0) return;
+        if (projectIssueTypes.some((it) => String(it.id) === issueTypeId)) return;
+        const preferred = defaultIssueType(projectIssueTypes) ?? projectIssueTypes[0];
+        setIssueTypeId(String(preferred.id));
+    }, [projectIssueTypes, issueTypeId]);
+
+    const selectedType = projectIssueTypes.find((it) => String(it.id) === issueTypeId);
     const selectedProject = meta?.projects.find((p) => String(p.id) === issueProjectId);
     const isSubtask = Boolean(selectedType?.is_subtask || selectedType?.hierarchy_level === 0);
     const isEpic = Boolean(selectedType && selectedType.hierarchy_level >= 2);
@@ -268,7 +277,7 @@ export function GlobalCreateModal({ open, onOpenChange }: { open: boolean; onOpe
                                                 <SelectValue />
                                             </SelectTrigger>
                                             <SelectContent>
-                                                {meta.issueTypes.map((it) => (
+                                                {projectIssueTypes.map((it) => (
                                                     <SelectItem key={it.id} value={String(it.id)}>
                                                         {it.name}
                                                     </SelectItem>

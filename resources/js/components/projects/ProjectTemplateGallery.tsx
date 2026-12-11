@@ -1,25 +1,10 @@
 import { Link, router } from '@inertiajs/react';
-import {
-    Briefcase,
-    Check,
-    Columns3,
-    Cpu,
-    FolderKanban,
-    Globe,
-    Layers,
-    Lock,
-    Megaphone,
-    Palette,
-    Search,
-    Shield,
-    Sparkles,
-    Trash2,
-    Users,
-    Workflow,
-    Zap,
-} from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { IssueTypeIcon, StatusBadge } from '@/components/icons/JiraIcons';
+import { ArrowLeft, Check, ChevronDown, Globe, Lock, Users } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ProjectBoardPreview } from '@/components/projects/create/ProjectBoardPreview';
+import { TemplateCatalog } from '@/components/projects/create/TemplateCatalog';
+import { TemplateIllustration } from '@/components/projects/create/TemplateIllustration';
+import { useBlueprintText } from '@/components/projects/create/useBlueprintText';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -30,17 +15,16 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { type TranslationKey, useTranslation } from '@/i18n';
+import { useTranslation } from '@/i18n';
+import { cn } from '@/lib/utils';
 import type { ProjectTemplate, UserSummary } from '@/types/auth';
 import type {
-    BlueprintCategory,
     NotificationSchemeDto,
     PermissionSchemeDto,
     ProjectAccessLevel,
@@ -49,18 +33,84 @@ import type {
 } from '@/types/org';
 
 const PROJECT_COLORS = ['#0C66E4', '#1F845A', '#6554C0', '#E56910', '#C9372C', '#008DA6'];
+const KEY_PATTERN = /^[A-Z0-9]{2,10}$/;
+const SELECT_TRIGGER = '[&>span]:truncate [&>span]:text-left';
 
-type FilterCategory = 'all' | BlueprintCategory | 'blank';
+function suggestKey(name: string): string {
+    const words = name
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[đĐ]/g, 'D')
+        .toUpperCase()
+        .split(/[^A-Z0-9]+/)
+        .filter(Boolean);
+    if (words.length === 0) return '';
+    if (words.length === 1) return words[0].slice(0, 4);
+    const initials = words
+        .map((w) => w[0])
+        .join('')
+        .slice(0, 4);
+    return initials.length >= 2 ? initials : words.join('').slice(0, 4);
+}
 
-function CategoryGlyph({ category, icon }: { category: BlueprintCategory; icon?: string }) {
-    if (icon === 'bug' || icon === 'cpu' || category === 'it_ops') {
-        return <Cpu className="h-4 w-4" />;
-    }
-    if (category === 'product_design') return <Palette className="h-4 w-4" />;
-    if (category === 'marketing_hr') return <Megaphone className="h-4 w-4" />;
-    if (category === 'work_management') return <Briefcase className="h-4 w-4" />;
-    if (category === 'custom') return <Layers className="h-4 w-4" />;
-    return <FolderKanban className="h-4 w-4" />;
+function FieldError({ message }: { message?: string }) {
+    if (!message) return null;
+    return (
+        <p role="alert" className="text-xs text-[var(--danger-fg)]">
+            {message}
+        </p>
+    );
+}
+
+function Stepper({ step, onChoose }: { step: 1 | 2; onChoose: () => void }) {
+    const { t } = useTranslation();
+    const items = [t('templates.stepChoose'), t('templates.stepDetails')];
+    return (
+        <ol className="flex items-center gap-2 text-sm" aria-label={t('projects.createProject')}>
+            {items.map((label, idx) => {
+                const index = (idx + 1) as 1 | 2;
+                const done = index < step;
+                const current = index === step;
+                const content = (
+                    <>
+                        <span
+                            className={cn(
+                                'flex h-5 w-5 items-center justify-center rounded-full text-xs font-semibold',
+                                done || current
+                                    ? 'bg-[var(--accent-primary)] text-white'
+                                    : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]',
+                            )}
+                        >
+                            {done ? <Check className="h-3 w-3" /> : index}
+                        </span>
+                        <span
+                            className={cn(
+                                current ? 'font-medium text-[var(--text-primary)]' : 'text-[var(--text-muted)]',
+                            )}
+                        >
+                            {label}
+                        </span>
+                    </>
+                );
+                return (
+                    <li key={label} className="flex items-center gap-2" aria-current={current ? 'step' : undefined}>
+                        {idx > 0 && <span className="h-px w-6 bg-[var(--border-default)]" aria-hidden="true" />}
+                        {done ? (
+                            <button
+                                type="button"
+                                onClick={onChoose}
+                                className="flex cursor-pointer items-center gap-2 rounded hover:underline"
+                            >
+                                {content}
+                            </button>
+                        ) : (
+                            <span className="flex items-center gap-2">{content}</span>
+                        )}
+                    </li>
+                );
+            })}
+        </ol>
+    );
 }
 
 export function ProjectTemplateGallery({
@@ -89,119 +139,97 @@ export function ProjectTemplateGallery({
     errors?: Record<string, string>;
 }) {
     const { t } = useTranslation();
-
-    const [activeCategory, setActiveCategory] = useState<FilterCategory>('all');
-    const [searchQuery, setSearchQuery] = useState('');
-    const [selectedKey, setSelectedKey] = useState<string>(() => blueprints[0]?.key ?? 'software_scrum');
-
-    const selected = useMemo(
-        () => blueprints.find((b) => b.key === selectedKey) ?? blueprints[0] ?? null,
-        [blueprints, selectedKey],
-    );
+    const { nameOf, descriptionOf } = useBlueprintText();
+    const topRef = useRef<HTMLDivElement>(null);
 
     const defaultScheme = schemes.find((s) => s.is_default) ?? schemes[0];
     const defaultNotifScheme = notificationSchemes.find((s) => s.is_default) ?? notificationSchemes[0];
 
+    const [selected, setSelected] = useState<ProjectTemplateBlueprintDto | null>(null);
     const [name, setName] = useState('');
     const [key, setKey] = useState('');
     const [keyTouched, setKeyTouched] = useState(false);
     const [description, setDescription] = useState('');
-    const [avatarColor, setAvatarColor] = useState(selected?.color || PROJECT_COLORS[0]);
+    const [avatarColor, setAvatarColor] = useState(PROJECT_COLORS[0]);
     const [accessLevel, setAccessLevel] = useState<ProjectAccessLevel>('open');
     const [seedSampleData, setSeedSampleData] = useState<boolean>(mode === 'wizard');
-    const [blankBaseTemplate, setBlankBaseTemplate] = useState<ProjectTemplate>('kanban');
+    const [boardModel, setBoardModel] = useState<ProjectTemplate>('kanban');
     const [leadId, setLeadId] = useState<string>(users[0]?.id ? String(users[0].id) : '');
     const [permissionSchemeId, setPermissionSchemeId] = useState<string>(defaultScheme ? String(defaultScheme.id) : '');
     const [categoryId, setCategoryId] = useState<string>('none');
     const [notificationSchemeId, setNotificationSchemeId] = useState<string>(
         defaultNotifScheme ? String(defaultNotifScheme.id) : 'none',
     );
+    const [showAdvanced, setShowAdvanced] = useState(false);
+    const [clientErrors, setClientErrors] = useState<Record<string, string>>({});
     const [submitting, setSubmitting] = useState(false);
     const [deleteTarget, setDeleteTarget] = useState<ProjectTemplateBlueprintDto | null>(null);
 
-    const resolveName = (bp: ProjectTemplateBlueprintDto) => {
-        if (!bp.is_custom && bp.name_key) {
-            const candidate = bp.name_key.includes('.') ? bp.name_key : `templates.builtInNames.${bp.name_key}`;
-            const translated = t(candidate as TranslationKey);
-            if (translated !== candidate) return translated;
-        }
-        const byKey = `templates.builtInNames.${bp.key}`;
-        const byKeyTranslated = t(byKey as TranslationKey);
-        if (!bp.is_custom && byKeyTranslated !== byKey) return byKeyTranslated;
-        return bp.display_name;
+    const step = selected ? 2 : 1;
+    const effectiveTemplate: ProjectTemplate = selected ? boardModel : 'kanban';
+    const showAdvancedSection = mode === 'standalone' && users.length > 0 && schemes.length > 0;
+    const fieldError = (field: string) => clientErrors[field] ?? errors[field];
+
+    useEffect(() => {
+        const advancedFields = ['lead_id', 'permission_scheme_id', 'category_id', 'notification_scheme_id'];
+        if (advancedFields.some((f) => errors[f])) setShowAdvanced(true);
+    }, [errors]);
+
+    const scrollToTop = () => topRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+
+    const chooseBlueprint = (bp: ProjectTemplateBlueprintDto) => {
+        setSelected(bp);
+        setBoardModel(bp.base_template);
+        setAvatarColor(PROJECT_COLORS.includes(bp.color) ? bp.color : PROJECT_COLORS[0]);
+        if (bp.sample_issue_count === 0) setSeedSampleData(false);
+        scrollToTop();
     };
 
-    const resolveDesc = (bp: ProjectTemplateBlueprintDto) => {
-        if (!bp.is_custom && bp.description_key) {
-            const candidate = bp.description_key.includes('.')
-                ? bp.description_key
-                : `templates.builtInDescriptions.${bp.description_key}`;
-            const translated = t(candidate as TranslationKey);
-            if (translated !== candidate) return translated;
-        }
-        const byKey = `templates.builtInDescriptions.${bp.key}`;
-        const byKeyTranslated = t(byKey as TranslationKey);
-        if (!bp.is_custom && byKeyTranslated !== byKey) return byKeyTranslated;
-        return bp.display_description;
-    };
-
-    const filteredBlueprints = useMemo(() => {
-        const q = searchQuery.trim().toLowerCase();
-        return blueprints.filter((bp) => {
-            if (activeCategory === 'blank' && bp.key !== 'blank') return false;
-            if (activeCategory === 'custom' && !bp.is_custom) return false;
-            if (
-                activeCategory !== 'all' &&
-                activeCategory !== 'blank' &&
-                activeCategory !== 'custom' &&
-                (bp.category !== activeCategory || bp.key === 'blank')
-            ) {
-                return false;
-            }
-            if (!q) return true;
-            const bpName = resolveName(bp).toLowerCase();
-            const bpDesc = resolveDesc(bp).toLowerCase();
-            return bpName.includes(q) || bpDesc.includes(q) || bp.key.toLowerCase().includes(q);
-        });
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [blueprints, activeCategory, searchQuery]);
-
-    const handleSelectBlueprint = (bp: ProjectTemplateBlueprintDto) => {
-        setSelectedKey(bp.key);
-        setAvatarColor(bp.color || PROJECT_COLORS[0]);
-        if (bp.sample_issue_count === 0) {
-            setSeedSampleData(false);
-        }
+    const backToCatalog = () => {
+        setSelected(null);
+        scrollToTop();
     };
 
     const handleNameChange = (nextName: string) => {
         setName(nextName);
-        if (!keyTouched) {
-            setKey(
-                nextName
-                    .replace(/[^A-Za-z0-9]/g, '')
-                    .slice(0, 4)
-                    .toUpperCase(),
-            );
-        }
+        setClientErrors(({ name: _name, ...rest }) => rest);
+        if (!keyTouched) setKey(suggestKey(nextName));
+    };
+
+    const handleKeyChange = (value: string) => {
+        setKeyTouched(value !== '');
+        setKey(
+            value
+                .toUpperCase()
+                .replace(/[^A-Z0-9]/g, '')
+                .slice(0, 10),
+        );
+        setClientErrors(({ key: _key, ...rest }) => rest);
     };
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        if (!selected || !name.trim() || !key.trim()) return;
-        setSubmitting(true);
+        if (!selected) return;
 
-        const effectiveTemplate: ProjectTemplate =
-            selected.key === 'blank' ? blankBaseTemplate : selected.base_template;
+        const nextErrors: Record<string, string> = {};
+        if (!name.trim()) nextErrors.name = t('templates.nameRequired');
+        if (!KEY_PATTERN.test(key)) nextErrors.key = t('templates.keyInvalid');
+        setClientErrors(nextErrors);
+        const firstInvalid = Object.keys(nextErrors)[0];
+        if (firstInvalid) {
+            document.getElementById(firstInvalid === 'name' ? 'tpl-proj-name' : 'tpl-proj-key')?.focus();
+            return;
+        }
 
         const payload: Record<string, unknown> = {
             skip: false,
             name: name.trim(),
-            key: key.trim().toUpperCase(),
+            key,
             description: description.trim() || null,
             blueprint_key: selected.key,
             template: effectiveTemplate,
             base_template: effectiveTemplate,
+            board_type: effectiveTemplate,
             access_level: accessLevel,
             seed_sample_data: selected.sample_issue_count > 0 ? seedSampleData : false,
             avatar_color: avatarColor,
@@ -214,6 +242,7 @@ export function ProjectTemplateGallery({
             payload.notification_scheme_id = notificationSchemeId !== 'none' ? Number(notificationSchemeId) : null;
         }
 
+        setSubmitting(true);
         router.post(submitUrl, payload as never, {
             onFinish: () => setSubmitting(false),
         });
@@ -223,387 +252,157 @@ export function ProjectTemplateGallery({
         if (!deleteTarget?.custom_template_id) return;
         router.delete(`/organizations/project-templates/${deleteTarget.custom_template_id}`, {
             preserveScroll: true,
-            onSuccess: () => {
-                if (selectedKey === deleteTarget.key) {
-                    const fallback = blueprints.find((b) => b.key !== deleteTarget.key);
-                    if (fallback) setSelectedKey(fallback.key);
-                }
-                setDeleteTarget(null);
-            },
+            onSuccess: () => setDeleteTarget(null),
         });
     };
 
-    const categoryTabs: { id: FilterCategory; label: string }[] = [
-        { id: 'all', label: t('templates.categories.all') },
-        { id: 'software', label: t('templates.categories.software') },
-        { id: 'work_management', label: t('templates.categories.work_management') },
-        { id: 'product_design', label: t('templates.categories.product_design') },
-        { id: 'it_ops', label: t('templates.categories.it_ops') },
-        { id: 'marketing_hr', label: t('templates.categories.marketing_hr') },
-        { id: 'custom', label: t('templates.categories.custom') },
-        { id: 'blank', label: t('templates.categories.blank') },
-    ];
-
-    const accessOptions: {
-        value: ProjectAccessLevel;
-        label: string;
-        desc: string;
-        icon: typeof Globe;
-    }[] = [
-        { value: 'open', label: t('templates.accessOpen'), desc: t('templates.accessOpenDesc'), icon: Globe },
-        { value: 'limited', label: t('templates.accessLimited'), desc: t('templates.accessLimitedDesc'), icon: Users },
-        { value: 'private', label: t('templates.accessPrivate'), desc: t('templates.accessPrivateDesc'), icon: Lock },
+    const accessOptions = [
+        { value: 'open' as const, label: t('templates.accessOpen'), desc: t('templates.accessOpenDesc'), icon: Globe },
+        {
+            value: 'limited' as const,
+            label: t('templates.accessLimited'),
+            desc: t('templates.accessLimitedDesc'),
+            icon: Users,
+        },
+        {
+            value: 'private' as const,
+            label: t('templates.accessPrivate'),
+            desc: t('templates.accessPrivateDesc'),
+            icon: Lock,
+        },
     ];
 
     return (
-        <div className="grid gap-6 lg:grid-cols-12" data-testid="project-template-gallery">
-            {/* Left column: Search, Category Pills & Template Cards */}
-            <div className="space-y-4 lg:col-span-7">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                        <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                            {t('templates.galleryTitle')}
-                        </h2>
-                        <p className="text-xs text-[var(--text-muted)]">{t('templates.gallerySubtitle')}</p>
-                    </div>
-                    <div className="relative w-full sm:w-56">
-                        <Search className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
-                        <Input
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            placeholder={t('templates.searchPlaceholder')}
-                            data-testid="template-search-input"
-                            className="h-8 pl-8 text-xs"
-                        />
-                    </div>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={t('templates.galleryTitle')}>
-                    {categoryTabs.map((cat) => {
-                        const active = activeCategory === cat.id;
-                        return (
-                            <button
-                                key={cat.id}
-                                type="button"
-                                role="tab"
-                                aria-selected={active}
-                                data-testid={`template-category-${cat.id}`}
-                                onClick={() => setActiveCategory(cat.id)}
-                                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                                    active
-                                        ? 'bg-[var(--accent-primary)] text-white shadow-2xs'
-                                        : 'border border-[var(--border-default)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                                }`}
-                            >
-                                {cat.label}
-                            </button>
-                        );
-                    })}
-                </div>
-
-                {filteredBlueprints.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-6 py-12 text-center text-sm text-[var(--text-muted)]">
-                        {activeCategory === 'custom'
-                            ? t('templates.noCustomTemplates')
-                            : t('templates.noTemplatesMatch')}
-                    </div>
-                ) : (
-                    <div className="grid gap-3 sm:grid-cols-2">
-                        {filteredBlueprints.map((bp) => {
-                            const isSelected = selected?.key === bp.key;
-                            const bpName = resolveName(bp);
-                            const bpDesc = resolveDesc(bp);
-
-                            return (
-                                <div
-                                    key={bp.key}
-                                    data-testid={`template-card-${bp.key}`}
-                                    onClick={() => handleSelectBlueprint(bp)}
-                                    onKeyDown={(e) => {
-                                        if (e.key === 'Enter' || e.key === ' ') {
-                                            e.preventDefault();
-                                            handleSelectBlueprint(bp);
-                                        }
-                                    }}
-                                    role="button"
-                                    tabIndex={0}
-                                    className={`group relative flex flex-col justify-between rounded-xl border p-4 text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
-                                        isSelected
-                                            ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]/40 shadow-[var(--shadow-sm)]'
-                                            : 'border-[var(--border-default)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface)]'
-                                    }`}
-                                >
-                                    <div>
-                                        <div className="flex items-start justify-between gap-2">
-                                            <div className="flex items-center gap-2.5">
-                                                <span
-                                                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white shadow-2xs"
-                                                    style={{ backgroundColor: bp.color || '#0C66E4' }}
-                                                >
-                                                    <CategoryGlyph category={bp.category} icon={bp.icon} />
-                                                </span>
-                                                <div className="min-w-0">
-                                                    <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
-                                                        {bpName}
-                                                    </p>
-                                                    <div className="mt-0.5 flex items-center gap-1.5">
-                                                        <Badge
-                                                            variant="outline"
-                                                            className="px-1.5 py-0 text-[10px] uppercase"
-                                                        >
-                                                            {bp.base_template}
-                                                        </Badge>
-                                                        {bp.is_custom && (
-                                                            <Badge
-                                                                variant="primary"
-                                                                className="px-1.5 py-0 text-[10px]"
-                                                            >
-                                                                {t('common.custom')}
-                                                            </Badge>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                            </div>
-
-                                            <div className="flex items-center gap-1">
-                                                {bp.is_custom && bp.custom_template_id && canDeleteCustomTemplate && (
-                                                    <button
-                                                        type="button"
-                                                        aria-label={t('templates.deleteTemplate')}
-                                                        data-testid={`delete-custom-template-${bp.custom_template_id}`}
-                                                        onClick={(e) => {
-                                                            e.stopPropagation();
-                                                            setDeleteTarget(bp);
-                                                        }}
-                                                        className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger-fg)] cursor-pointer"
-                                                    >
-                                                        <Trash2 className="h-3.5 w-3.5" />
-                                                    </button>
-                                                )}
-                                                {isSelected && (
-                                                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent-primary)] text-white">
-                                                        <Check className="h-3 w-3" />
-                                                    </span>
-                                                )}
-                                            </div>
-                                        </div>
-
-                                        <p className="mt-2.5 line-clamp-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-                                            {bpDesc}
-                                        </p>
-                                    </div>
-
-                                    <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[var(--border-subtle)] pt-2.5 text-[11px] text-[var(--text-muted)]">
-                                        <span>{t('templates.colsCount', { count: bp.board.columns.length })}</span>
-                                        <span>·</span>
-                                        <span>{t('templates.typesCount', { count: bp.issue_types.length })}</span>
-                                        {bp.automation_presets.length > 0 && (
-                                            <>
-                                                <span>·</span>
-                                                <span className="inline-flex items-center gap-0.5 text-[var(--accent-fg)]">
-                                                    <Zap className="h-3 w-3" />
-                                                    {bp.automation_presets.length}
-                                                </span>
-                                            </>
-                                        )}
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </div>
+        <div ref={topRef} className="scroll-mt-20 space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <Stepper step={step} onChoose={backToCatalog} />
+                {mode === 'wizard' && onSkip && step === 1 && (
+                    <Button type="button" variant="ghost" onClick={onSkip} data-testid="wizard-skip-project-btn">
+                        {t('setup.skipProject')}
+                    </Button>
                 )}
             </div>
 
-            {/* Right column: Blueprint Preview + Configuration Form */}
-            <div className="lg:col-span-5">
-                {selected && (
-                    <form
-                        onSubmit={handleSubmit}
-                        className="sticky top-20 space-y-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] p-5 shadow-[var(--shadow-sm)]"
-                        data-testid="template-preview-panel"
-                    >
-                        {/* Blueprint Preview Header */}
-                        <div className="flex items-start gap-3 border-b border-[var(--border-subtle)] pb-4">
-                            <span
-                                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-white shadow-xs"
-                                style={{ backgroundColor: avatarColor }}
+            {!selected ? (
+                <TemplateCatalog
+                    blueprints={blueprints}
+                    onUse={chooseBlueprint}
+                    onDelete={canDeleteCustomTemplate ? setDeleteTarget : undefined}
+                />
+            ) : (
+                <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-8 lg:grid-cols-[minmax(0,28rem)_minmax(0,1fr)] xl:gap-12">
+                    <form onSubmit={handleSubmit} noValidate className="space-y-6" data-testid="project-details-form">
+                        <div className="flex items-center gap-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-2.5 pr-3">
+                            <div
+                                className="h-12 w-20 shrink-0 rounded-md p-1"
+                                style={{
+                                    background: `color-mix(in srgb, ${selected.color || '#0C66E4'} 8%, var(--bg-surface))`,
+                                }}
                             >
-                                <CategoryGlyph category={selected.category} icon={selected.icon} />
-                            </span>
+                                <TemplateIllustration blueprint={selected} />
+                            </div>
                             <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-2">
-                                    <h3 className="truncate text-base font-bold text-[var(--text-primary)]">
-                                        {resolveName(selected)}
-                                    </h3>
-                                </div>
-                                <p className="mt-0.5 text-xs text-[var(--text-muted)]">{resolveDesc(selected)}</p>
+                                <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                                    {nameOf(selected)}
+                                </p>
+                                <p
+                                    className="truncate text-xs text-[var(--text-muted)]"
+                                    title={descriptionOf(selected)}
+                                >
+                                    {descriptionOf(selected)}
+                                </p>
                             </div>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={backToCatalog}
+                                data-testid="change-template-btn"
+                            >
+                                {t('templates.changeTemplate')}
+                            </Button>
                         </div>
 
-                        {/* Blueprint Architecture Preview */}
-                        <div className="space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 text-xs">
-                            <div>
-                                <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                    <Workflow className="h-3.5 w-3.5" />
-                                    {t('templates.workflowLabel')}
+                        <div className="space-y-1.5">
+                            <Label htmlFor="tpl-proj-name">{t('projects.nameLabel')}</Label>
+                            <Input
+                                id="tpl-proj-name"
+                                data-testid="project-name-input"
+                                value={name}
+                                onChange={(e) => handleNameChange(e.target.value)}
+                                placeholder={t('templates.namePlaceholder')}
+                                aria-invalid={Boolean(fieldError('name'))}
+                                autoFocus
+                                className="h-10 aria-invalid:border-[var(--danger-fg)]"
+                            />
+                            <FieldError message={fieldError('name')} />
+                        </div>
+
+                        <div className="space-y-1.5">
+                            <Label htmlFor="tpl-proj-key">{t('projects.keyLabel')}</Label>
+                            <Input
+                                id="tpl-proj-key"
+                                data-testid="project-key-input"
+                                value={key}
+                                onChange={(e) => handleKeyChange(e.target.value)}
+                                placeholder="WEB"
+                                maxLength={10}
+                                aria-invalid={Boolean(fieldError('key'))}
+                                aria-describedby="tpl-proj-key-help"
+                                className="h-10 w-40 font-mono uppercase aria-invalid:border-[var(--danger-fg)]"
+                            />
+                            {fieldError('key') ? (
+                                <FieldError message={fieldError('key')} />
+                            ) : (
+                                <p id="tpl-proj-key-help" className="text-xs text-[var(--text-muted)]">
+                                    {t('templates.keyHelp', { key: key || 'WEB' })}
                                 </p>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                    {selected.workflow.statuses.map((st, idx) => (
-                                        <span key={st.slug} className="inline-flex items-center gap-1">
-                                            <StatusBadge
-                                                name={st.name}
-                                                category={st.category}
-                                                className="text-[10px]"
-                                            />
-                                            {idx < selected.workflow.statuses.length - 1 && (
-                                                <span className="text-[var(--text-muted)]">→</span>
-                                            )}
-                                        </span>
-                                    ))}
-                                </div>
-                            </div>
-
-                            <div>
-                                <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                    <Columns3 className="h-3.5 w-3.5" />
-                                    {t('templates.columnsLabel')}
-                                </p>
-                                <div className="flex flex-wrap gap-1.5">
-                                    {selected.board.columns.map((col) => (
-                                        <span
-                                            key={col.name}
-                                            className="inline-flex items-center gap-1 rounded border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]"
-                                        >
-                                            <span>{col.name}</span>
-                                            {col.max_wip !== null && (
-                                                <span className="font-mono text-[10px] text-[var(--accent-fg)]">
-                                                    ({t('templates.wipMaxOnly', { max: col.max_wip })})
-                                                </span>
-                                            )}
-                                        </span>
-                                    ))}
-                                </div>
-                            </div>
-
-                            {selected.issue_types.length > 0 && (
-                                <div>
-                                    <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                        {t('templates.issueTypesLabel')}
-                                    </p>
-                                    <div className="flex flex-wrap gap-2">
-                                        {selected.issue_types.map((it) => (
-                                            <span
-                                                key={it.slug}
-                                                className="inline-flex items-center gap-1 text-[11px] text-[var(--text-secondary)]"
-                                            >
-                                                <IssueTypeIcon
-                                                    slug={it.slug}
-                                                    icon={it.icon}
-                                                    color={it.color}
-                                                    size={14}
-                                                />
-                                                <span>{it.name}</span>
-                                            </span>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
-
-                            {(selected.custom_fields.length > 0 || selected.automation_presets.length > 0) && (
-                                <div className="grid gap-2 border-t border-[var(--border-subtle)] pt-2 sm:grid-cols-2">
-                                    {selected.custom_fields.length > 0 && (
-                                        <div>
-                                            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                                {t('templates.customFieldsLabel')}
-                                            </p>
-                                            <ul className="mt-1 space-y-0.5 text-[11px] text-[var(--text-secondary)]">
-                                                {selected.custom_fields.map((cf) => (
-                                                    <li key={cf.field_key} className="truncate">
-                                                        • {cf.name}
-                                                    </li>
-                                                ))}
-                                            </ul>
-                                        </div>
-                                    )}
-                                    {selected.automation_presets.length > 0 && (
-                                        <div>
-                                            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                                {t('templates.automationLabel')}
-                                            </p>
-                                            <ul className="mt-1 space-y-0.5 text-[11px] text-[var(--text-secondary)]">
-                                                {selected.automation_presets.map((rule) => (
-                                                    <li key={rule.name} className="truncate">
-                                                        • {rule.name}
-                                                    </li>
-                                                ))}
-                                            </ul>
-                                        </div>
-                                    )}
-                                </div>
                             )}
                         </div>
 
-                        {/* Project Form Fields */}
-                        <div className="grid gap-3 sm:grid-cols-3">
-                            <div className="space-y-1 sm:col-span-2">
-                                <Label htmlFor="tpl-proj-name">{t('projects.nameLabel')}</Label>
-                                <Input
-                                    id="tpl-proj-name"
-                                    data-testid="project-name-input"
-                                    value={name}
-                                    onChange={(e) => handleNameChange(e.target.value)}
-                                    placeholder="Apollo Platform"
-                                    required
-                                />
-                                {errors.name && <p className="text-xs text-[var(--danger-fg)]">{errors.name}</p>}
-                            </div>
-                            <div className="space-y-1">
-                                <Label htmlFor="tpl-proj-key">{t('projects.keyLabel')}</Label>
-                                <Input
-                                    id="tpl-proj-key"
-                                    data-testid="project-key-input"
-                                    value={key}
-                                    onChange={(e) => {
-                                        setKeyTouched(true);
-                                        setKey(e.target.value.toUpperCase());
-                                    }}
-                                    placeholder="APL"
-                                    maxLength={10}
-                                    className="font-mono uppercase"
-                                    required
-                                />
-                                {errors.key && <p className="text-xs text-[var(--danger-fg)]">{errors.key}</p>}
-                            </div>
-                        </div>
-
-                        {selected.key === 'blank' && (
-                            <div className="space-y-1">
-                                <Label>{t('templates.baseTemplate')}</Label>
-                                <div className="grid grid-cols-2 gap-2">
-                                    {(['scrum', 'kanban'] as const).map((tpl) => (
+                        <fieldset className="space-y-1.5">
+                            <legend className="mb-1.5 text-sm font-medium text-[var(--text-primary)]">
+                                {t('templates.baseTemplate')}
+                            </legend>
+                            <div className="grid grid-cols-2 gap-2">
+                                {(['kanban', 'scrum'] as const).map((tpl) => {
+                                    const active = boardModel === tpl;
+                                    return (
                                         <button
                                             key={tpl}
                                             type="button"
-                                            onClick={() => setBlankBaseTemplate(tpl)}
-                                            className={`rounded-md border px-3 py-2 text-left text-xs font-medium cursor-pointer ${
-                                                blankBaseTemplate === tpl
-                                                    ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
-                                                    : 'border-[var(--border-default)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface)]'
-                                            }`}
+                                            aria-pressed={active}
+                                            data-testid={`board-model-${tpl}`}
+                                            onClick={() => setBoardModel(tpl)}
+                                            className={cn(
+                                                'cursor-pointer rounded-md border px-3 py-2.5 text-left transition-colors',
+                                                active
+                                                    ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]'
+                                                    : 'border-[var(--border-default)] hover:bg-[var(--bg-hover)]',
+                                            )}
                                         >
-                                            {tpl === 'scrum' ? t('projects.scrum') : t('projects.kanban')}
+                                            <span className="block text-sm font-medium text-[var(--text-primary)]">
+                                                {tpl === 'scrum' ? t('projects.scrum') : t('projects.kanban')}
+                                            </span>
+                                            <span className="block text-xs text-[var(--text-muted)]">
+                                                {tpl === 'scrum'
+                                                    ? t('templates.scrumModelHint')
+                                                    : t('templates.kanbanModelHint')}
+                                            </span>
                                         </button>
-                                    ))}
-                                </div>
+                                    );
+                                })}
                             </div>
-                        )}
+                        </fieldset>
 
-                        <div className="space-y-1.5">
-                            <Label className="flex items-center gap-1.5">
-                                <Shield className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                                <span>{t('templates.accessLevelLabel')}</span>
-                            </Label>
-                            <div className="grid grid-cols-3 gap-2">
+                        <fieldset>
+                            <legend className="mb-2 text-sm font-medium text-[var(--text-primary)]">
+                                {t('templates.accessLevelLabel')}
+                            </legend>
+                            <div
+                                role="radiogroup"
+                                className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-lg border border-[var(--border-default)]"
+                            >
                                 {accessOptions.map((opt) => {
                                     const Icon = opt.icon;
                                     const active = accessLevel === opt.value;
@@ -611,173 +410,253 @@ export function ProjectTemplateGallery({
                                         <button
                                             key={opt.value}
                                             type="button"
+                                            role="radio"
+                                            aria-checked={active}
                                             data-testid={`access-level-${opt.value}`}
                                             onClick={() => setAccessLevel(opt.value)}
-                                            title={opt.desc}
-                                            className={`flex flex-col items-start gap-1 rounded-md border p-2 text-left transition-colors cursor-pointer ${
-                                                active
-                                                    ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
-                                                    : 'border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface)]'
-                                            }`}
+                                            className={cn(
+                                                'flex w-full cursor-pointer items-start gap-3 px-3.5 py-3 text-left transition-colors',
+                                                active ? 'bg-[var(--accent-subtle)]' : 'hover:bg-[var(--bg-hover)]',
+                                            )}
                                         >
-                                            <span className="flex items-center gap-1 text-xs font-semibold">
-                                                <Icon className="h-3.5 w-3.5" />
-                                                <span>{opt.label}</span>
+                                            <Icon
+                                                className={cn(
+                                                    'mt-0.5 h-4 w-4 shrink-0',
+                                                    active ? 'text-[var(--accent-fg)]' : 'text-[var(--text-muted)]',
+                                                )}
+                                            />
+                                            <span className="min-w-0 flex-1">
+                                                <span className="block text-sm font-medium text-[var(--text-primary)]">
+                                                    {opt.label}
+                                                </span>
+                                                <span className="block text-xs leading-5 text-[var(--text-muted)]">
+                                                    {opt.desc}
+                                                </span>
                                             </span>
-                                            <span className="line-clamp-2 text-[10px] leading-tight text-[var(--text-muted)]">
-                                                {opt.desc}
+                                            <span
+                                                className={cn(
+                                                    'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border',
+                                                    active
+                                                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)]'
+                                                        : 'border-[var(--border-strong)]',
+                                                )}
+                                            >
+                                                {active && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
                                             </span>
                                         </button>
                                     );
                                 })}
                             </div>
-                        </div>
+                        </fieldset>
 
-                        {mode === 'standalone' && users.length > 0 && schemes.length > 0 && (
-                            <div className="grid gap-3 sm:grid-cols-2">
-                                <div className="space-y-1">
-                                    <Label>{t('projects.leadLabel')}</Label>
-                                    <Select value={leadId} onValueChange={setLeadId}>
-                                        <SelectTrigger>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {users.map((u) => (
-                                                <SelectItem key={u.id} value={String(u.id)}>
-                                                    {u.name}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                </div>
-                                <div className="space-y-1">
-                                    <Label>{t('projects.permissionSchemeLabel')}</Label>
-                                    <Select value={permissionSchemeId} onValueChange={setPermissionSchemeId}>
-                                        <SelectTrigger>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {schemes.map((s) => (
-                                                <SelectItem key={s.id} value={String(s.id)}>
-                                                    {s.name}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                </div>
-                                <div className="space-y-1">
-                                    <Label>{t('projects.categoryLabel')}</Label>
-                                    <Select value={categoryId} onValueChange={setCategoryId}>
-                                        <SelectTrigger>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="none">{t('projects.noCategory')}</SelectItem>
-                                            {categories.map((c) => (
-                                                <SelectItem key={c.id} value={String(c.id)}>
-                                                    {c.name}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                </div>
-                                <div className="space-y-1">
-                                    <Label>{t('projects.notificationSchemeLabel')}</Label>
-                                    <Select value={notificationSchemeId} onValueChange={setNotificationSchemeId}>
-                                        <SelectTrigger>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="none">{t('common.none')}</SelectItem>
-                                            {notificationSchemes.map((ns) => (
-                                                <SelectItem key={ns.id} value={String(ns.id)}>
-                                                    {ns.name}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                </div>
-                            </div>
-                        )}
-
-                        <div className="space-y-1">
-                            <Label htmlFor="tpl-proj-desc">{t('projects.descriptionLabel')}</Label>
-                            <Textarea
-                                id="tpl-proj-desc"
-                                value={description}
-                                onChange={(e) => setDescription(e.target.value)}
-                                rows={2}
-                            />
-                        </div>
-
-                        <div className="flex items-center justify-between gap-3">
-                            <div className="space-y-1">
-                                <Label className="text-xs">{t('projects.avatarColorLabel')}</Label>
-                                <div className="flex gap-1.5">
-                                    {PROJECT_COLORS.map((color) => (
+                        <fieldset>
+                            <legend className="mb-2 text-sm font-medium text-[var(--text-primary)]">
+                                {t('projects.avatarColorLabel')}
+                            </legend>
+                            <div className="flex gap-2">
+                                {PROJECT_COLORS.map((color) => {
+                                    const active = avatarColor === color;
+                                    return (
                                         <button
                                             key={color}
                                             type="button"
                                             aria-label={color}
+                                            aria-pressed={active}
                                             onClick={() => setAvatarColor(color)}
-                                            className={`h-6 w-6 rounded cursor-pointer ${
-                                                avatarColor === color
-                                                    ? 'ring-2 ring-offset-2 ring-offset-[var(--bg-elevated)] ring-[var(--accent-primary)]'
-                                                    : ''
-                                            }`}
+                                            className={cn(
+                                                'flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-transform hover:scale-110',
+                                                active &&
+                                                    'ring-2 ring-[var(--focus-ring)] ring-offset-2 ring-offset-[var(--bg-canvas)]',
+                                            )}
                                             style={{ backgroundColor: color }}
-                                        />
-                                    ))}
-                                </div>
+                                        >
+                                            {active && <Check className="h-3.5 w-3.5 text-white" />}
+                                        </button>
+                                    );
+                                })}
                             </div>
+                        </fieldset>
+
+                        <div className="space-y-1.5">
+                            <Label htmlFor="tpl-proj-desc">
+                                {t('projects.descriptionLabel')}{' '}
+                                <span className="font-normal text-[var(--text-muted)]">({t('common.optional')})</span>
+                            </Label>
+                            <Textarea
+                                id="tpl-proj-desc"
+                                value={description}
+                                onChange={(e) => setDescription(e.target.value)}
+                                placeholder={t('templates.descriptionPlaceholder')}
+                                rows={3}
+                            />
                         </div>
 
                         {selected.sample_issue_count > 0 && (
-                            <label
-                                htmlFor="seed-sample-data"
-                                className="flex items-start gap-2.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 cursor-pointer"
-                            >
-                                <Checkbox
+                            <div className="flex items-start justify-between gap-4 rounded-lg border border-[var(--border-default)] px-3.5 py-3">
+                                <label htmlFor="seed-sample-data" className="cursor-pointer space-y-0.5">
+                                    <span className="block text-sm font-medium text-[var(--text-primary)]">
+                                        {t('templates.sampleDataLabel')}
+                                    </span>
+                                    <span className="block text-xs leading-5 text-[var(--text-muted)]">
+                                        {t('templates.sampleDataHint', { count: selected.sample_issue_count })}
+                                    </span>
+                                </label>
+                                <Switch
                                     id="seed-sample-data"
                                     checked={seedSampleData}
-                                    onCheckedChange={(checked) => setSeedSampleData(checked === true)}
+                                    onCheckedChange={setSeedSampleData}
                                     data-testid="seed-sample-data-checkbox"
                                     className="mt-0.5"
                                 />
-                                <div className="space-y-0.5 text-xs">
-                                    <p className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                                        <Sparkles className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
-                                        <span>{t('templates.sampleDataLabel')}</span>
-                                    </p>
-                                    <p className="text-[11px] text-[var(--text-muted)]">
-                                        {t('templates.sampleDataHint', { count: selected.sample_issue_count })}
-                                    </p>
-                                </div>
-                            </label>
+                            </div>
                         )}
 
-                        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-3">
-                            {mode === 'wizard' && onSkip ? (
-                                <Button
+                        {showAdvancedSection && (
+                            <div className="rounded-lg border border-[var(--border-default)]">
+                                <button
                                     type="button"
-                                    variant="ghost"
-                                    onClick={onSkip}
-                                    data-testid="wizard-skip-project-btn"
+                                    aria-expanded={showAdvanced}
+                                    aria-controls="project-advanced-settings"
+                                    onClick={() => setShowAdvanced((v) => !v)}
+                                    className="flex w-full cursor-pointer items-start justify-between gap-3 px-3.5 py-3 text-left"
+                                    data-testid="project-advanced-toggle"
                                 >
-                                    {t('setup.skipProject')}
-                                </Button>
-                            ) : (
-                                <Button asChild variant="ghost">
-                                    <Link href={cancelHref}>{t('common.cancel')}</Link>
-                                </Button>
-                            )}
-                            <Button type="submit" disabled={submitting} data-testid="create-project-submit">
-                                {submitting ? t('common.creating') : t('projects.createProject')}
+                                    <span>
+                                        <span className="block text-sm font-medium text-[var(--text-primary)]">
+                                            {t('templates.advancedTitle')}
+                                        </span>
+                                        <span className="block text-xs leading-5 text-[var(--text-muted)]">
+                                            {t('templates.advancedHint')}
+                                        </span>
+                                    </span>
+                                    <ChevronDown
+                                        className={cn(
+                                            'mt-0.5 h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform',
+                                            showAdvanced && 'rotate-180',
+                                        )}
+                                    />
+                                </button>
+                                {showAdvanced && (
+                                    <div
+                                        id="project-advanced-settings"
+                                        className="space-y-4 border-t border-[var(--border-subtle)] px-3.5 py-4"
+                                    >
+                                        <div className="space-y-1.5">
+                                            <Label>{t('projects.leadLabel')}</Label>
+                                            <Select value={leadId} onValueChange={setLeadId}>
+                                                <SelectTrigger className={SELECT_TRIGGER}>
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    {users.map((u) => (
+                                                        <SelectItem key={u.id} value={String(u.id)}>
+                                                            {u.name}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                            <FieldError message={errors.lead_id} />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <Label>{t('projects.permissionSchemeLabel')}</Label>
+                                            <Select value={permissionSchemeId} onValueChange={setPermissionSchemeId}>
+                                                <SelectTrigger className={SELECT_TRIGGER}>
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    {schemes.map((s) => (
+                                                        <SelectItem key={s.id} value={String(s.id)}>
+                                                            {s.name}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                            <FieldError message={errors.permission_scheme_id} />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <Label>{t('projects.notificationSchemeLabel')}</Label>
+                                            <Select
+                                                value={notificationSchemeId}
+                                                onValueChange={setNotificationSchemeId}
+                                            >
+                                                <SelectTrigger className={SELECT_TRIGGER}>
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="none">{t('common.none')}</SelectItem>
+                                                    {notificationSchemes.map((ns) => (
+                                                        <SelectItem key={ns.id} value={String(ns.id)}>
+                                                            {ns.name}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <Label>{t('projects.categoryLabel')}</Label>
+                                            <Select value={categoryId} onValueChange={setCategoryId}>
+                                                <SelectTrigger className={SELECT_TRIGGER}>
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="none">{t('projects.noCategory')}</SelectItem>
+                                                    {categories.map((c) => (
+                                                        <SelectItem key={c.id} value={String(c.id)}>
+                                                            {c.name}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-5">
+                            <Button type="button" variant="ghost" onClick={backToCatalog}>
+                                <ArrowLeft className="h-4 w-4" />
+                                {t('common.back')}
                             </Button>
+                            <div className="flex items-center gap-2">
+                                {mode === 'wizard' && onSkip ? (
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        onClick={onSkip}
+                                        data-testid="wizard-skip-project-btn"
+                                    >
+                                        {t('setup.skipProject')}
+                                    </Button>
+                                ) : (
+                                    <Button asChild variant="ghost">
+                                        <Link href={cancelHref}>{t('common.cancel')}</Link>
+                                    </Button>
+                                )}
+                                <Button type="submit" disabled={submitting} data-testid="create-project-submit">
+                                    {submitting ? t('common.creating') : t('projects.createProject')}
+                                </Button>
+                            </div>
                         </div>
                     </form>
-                )}
-            </div>
+
+                    <aside className="lg:sticky lg:top-20" aria-label={t('templates.previewTitle')}>
+                        <div className="mb-3 flex items-baseline justify-between gap-3">
+                            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                                {t('templates.previewTitle')}
+                            </h2>
+                            <p className="text-xs text-[var(--text-muted)]">{t('templates.previewHint')}</p>
+                        </div>
+                        <ProjectBoardPreview
+                            blueprint={selected}
+                            name={name.trim()}
+                            projectKey={key}
+                            color={avatarColor}
+                            template={effectiveTemplate}
+                        />
+                    </aside>
+                </div>
+            )}
 
             <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
                 <AlertDialogContent>

@@ -63,13 +63,6 @@ pub struct SetupOrgInput {
 
 #[laravel::input]
 #[validate(authenticated)]
-pub struct SetupDirectoryInput {
-    #[validate(required, one_of("local", "ldap_oidc_later"))]
-    pub user_source: String,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
 pub struct SetupProjectInput {
     #[serde(default)]
     pub skip: bool,
@@ -87,6 +80,7 @@ pub struct SetupProjectInput {
     pub avatar_color: Option<String>,
     pub base_template: Option<ProjectTemplate>,
     pub template: Option<ProjectTemplate>,
+    pub board_type: Option<ProjectTemplate>,
 }
 
 #[laravel::input]
@@ -111,7 +105,6 @@ pub async fn show(auth: Auth<User>, Query(query): Query<SetupShowQuery>) -> lara
                 "iconUrl" => Value::Null,
                 "blueprints" => project_blueprints::all_builtin_blueprint_dtos(),
                 "setupState" => json!({
-                    "user_source": "local",
                     "created_project_id": Value::Null,
                 }),
             },
@@ -149,8 +142,8 @@ pub async fn show(auth: Auth<User>, Query(query): Query<SetupShowQuery>) -> lara
         .get("setup_step")
         .and_then(Value::as_i64)
         .unwrap_or(2)
-        .clamp(2, 5);
-    let step = query.step.unwrap_or(max_step).clamp(2, 5).min(max_step);
+        .clamp(2, 4);
+    let step = query.step.unwrap_or(max_step).clamp(2, 4).min(max_step);
 
     let icon_url = org
         .icon_path
@@ -203,7 +196,6 @@ pub async fn store_admin(auth: Auth<User>, Valid(input): Valid<SetupAdminInput>)
         let initial_settings = json!({
             "setup_in_progress": true,
             "setup_step": 2,
-            "user_source": "local",
             "created_project_id": Value::Null,
         });
         update!(org {
@@ -275,25 +267,6 @@ pub async fn store_organization(
     Ok(Redirect::to("/setup?step=3"))
 }
 
-pub async fn store_directory(
-    Authenticated(mut user): Authenticated<User>,
-    Valid(input): Valid<SetupDirectoryInput>,
-) -> laravel::Result<Redirect> {
-    let mut org = require_setup_org(&mut user).await?;
-
-    let mut settings = org.settings.as_object().cloned().unwrap_or_default();
-    let next_step = settings.get("setup_step").and_then(Value::as_i64).unwrap_or(3).max(4);
-    settings.insert("user_source".to_owned(), json!(input.user_source));
-    settings.insert("setup_step".to_owned(), json!(next_step));
-
-    update!(org {
-        settings: Value::Object(settings),
-    })
-    .await?;
-
-    Ok(Redirect::to("/setup?step=4"))
-}
-
 pub async fn store_project(
     Authenticated(mut user): Authenticated<User>,
     Valid(input): Valid<SetupProjectInput>,
@@ -341,7 +314,11 @@ pub async fn store_project(
             name: &name,
             description: input.description.as_deref(),
             blueprint_key: bp_key,
-            template_override: input.base_template.or(input.template),
+            template_override: input.board_type.or_else(|| {
+                (bp_key == "blank")
+                    .then(|| input.base_template.or(input.template))
+                    .flatten()
+            }),
             access_level: input.access_level.unwrap_or(ProjectAccessLevel::Open),
             lead_id: Some(user.id),
             default_assignee: DefaultAssignee::Unassigned,
@@ -356,7 +333,7 @@ pub async fn store_project(
         settings.insert("created_project_id".to_owned(), json!(project.id));
     }
 
-    let next_step = settings.get("setup_step").and_then(Value::as_i64).unwrap_or(4).max(5);
+    let next_step = settings.get("setup_step").and_then(Value::as_i64).unwrap_or(3).max(4);
     settings.insert("setup_step".to_owned(), json!(next_step));
 
     update!(org {
@@ -364,7 +341,7 @@ pub async fn store_project(
     })
     .await?;
 
-    Ok(Redirect::to("/setup?step=5"))
+    Ok(Redirect::to("/setup?step=4"))
 }
 
 pub async fn store_invite(
@@ -427,7 +404,7 @@ pub async fn store_invite(
             inertia::flash("toast", "No invitations specified.")?;
         }
 
-        return Ok(Redirect::to("/setup?step=5"));
+        return Ok(Redirect::to("/setup?step=4"));
     }
 
     let mut settings = org.settings.as_object().cloned().unwrap_or_default();

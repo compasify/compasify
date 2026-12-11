@@ -135,6 +135,7 @@ export interface BoardIssueDto {
     fix_versions: VersionDto[];
     epic: EpicSummaryMini | null;
     is_blocked: boolean;
+    is_flagged: boolean;
     subtask_count: number;
     dev_links?: IssueDevLinkDto[];
     custom_fields?: Record<string, unknown>;
@@ -161,6 +162,7 @@ export interface BoardPermissions {
     canEdit: boolean;
     canTransition: boolean;
     canAssign: boolean;
+    canDelete?: boolean;
     canManageSprints: boolean;
     canAdminister: boolean;
 }

@@ -111,11 +111,8 @@ async fn create_project_from_template_inner(params: CreateProjectFromTemplatePar
         invalid!(lead_id => "Project lead must be a member of the organization.");
     }
 
-    let effective_base_template = if blueprint.key == "blank" {
-        params.template_override.unwrap_or(blueprint.base_template)
-    } else {
-        blueprint.base_template
-    };
+    let effective_base_template = params.template_override.unwrap_or(blueprint.base_template);
+    let blueprint = project_blueprints::with_board_model(blueprint, effective_base_template);
 
     let effective_board_type = match effective_base_template {
         ProjectTemplate::Scrum => BoardType::Scrum,
@@ -141,11 +138,6 @@ async fn create_project_from_template_inner(params: CreateProjectFromTemplatePar
                 "reports".into(),
             ],
         };
-    } else if blueprint.key == "blank"
-        && effective_base_template == ProjectTemplate::Scrum
-        && !effective_enabled_views.iter().any(|v| v == "backlog")
-    {
-        effective_enabled_views.insert(0, "backlog".to_owned());
     }
 
     let effective_avatar_color = params
@@ -158,6 +150,14 @@ async fn create_project_from_template_inner(params: CreateProjectFromTemplatePar
     let project = db::transaction(async |_| {
         let issue_type_by_slug = ensure_blueprint_issue_types(org.id, &blueprint).await?;
         let status_by_slug = ensure_blueprint_statuses(org.id, &blueprint).await?;
+        let mut issue_type_ids: Vec<u64> = blueprint
+            .issue_types
+            .iter()
+            .filter_map(|bit| issue_type_by_slug.get(&bit.slug).map(|it| it.id))
+            .collect();
+        issue_type_ids.sort_unstable();
+        issue_type_ids.dedup();
+        let issue_type_ids = (!issue_type_ids.is_empty()).then(|| json!(issue_type_ids));
 
         let workflow_scheme_id = if blueprint.key != "blank" {
             let wf_name = format!("{} — {}", key, blueprint.workflow.name);
@@ -278,6 +278,7 @@ async fn create_project_from_template_inner(params: CreateProjectFromTemplatePar
             category_id: params.category_id,
             notification_scheme_id,
             workflow_scheme_id,
+            issue_type_ids,
         })
         .await?;
 
@@ -698,6 +699,16 @@ fn resolve_automation_symbols(
                         *item = json!(format!("cf_{}", cf.id));
                     }
                 }
+            }
+
+            if let Some(Value::Object(values)) = out.get_mut("custom_fields") {
+                *values = std::mem::take(values)
+                    .into_iter()
+                    .map(|(k, v)| match cf_by_key.get(&k) {
+                        Some(cf) => (format!("cf_{}", cf.id), v),
+                        None => (k, v),
+                    })
+                    .collect();
             }
 
             Value::Object(out)

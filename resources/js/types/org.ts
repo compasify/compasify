@@ -145,13 +145,26 @@ export interface NotificationSchemeDto {
 
 export type ProjectAccessLevel = 'open' | 'limited' | 'private';
 
-export type BlueprintCategory =
-    | 'software'
-    | 'work_management'
-    | 'product_design'
-    | 'it_ops'
-    | 'marketing_hr'
-    | 'custom';
+export const BLUEPRINT_CATEGORIES = [
+    'software',
+    'service_management',
+    'work_management',
+    'product_management',
+    'marketing',
+    'human_resources',
+    'finance',
+    'design',
+    'operations',
+    'legal',
+    'sales',
+    'it',
+    'facilities',
+    'nonprofit',
+    'personal',
+    'custom',
+] as const;
+
+export type BlueprintCategory = (typeof BLUEPRINT_CATEGORIES)[number];
 
 export interface BlueprintIssueTypeDto {
     name: string;
@@ -204,6 +217,7 @@ export interface BlueprintAutomationPresetDto {
 export interface ProjectTemplateBlueprintDto {
     key: string;
     category: BlueprintCategory;
+    extra_categories: BlueprintCategory[];
     is_custom: boolean;
     custom_template_id: number | null;
     name_key: string;
@@ -241,6 +255,7 @@ export interface Project {
     workflow_scheme_id?: number | null;
     field_screen_scheme_id?: number | null;
     issue_security_scheme_id?: number | null;
+    issue_type_ids?: number[] | null;
     issue_counter: number;
     archived_at: string | null;
 }

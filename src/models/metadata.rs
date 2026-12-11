@@ -45,6 +45,41 @@ pub struct IssueType {
     pub organization: BelongsTo<Organization>,
 }
 
+impl IssueType {
+    /// Issue types offered by a project, plus any `keep_ids` still referenced by its existing issues.
+    pub async fn for_project(project: &Project, keep_ids: &[u64]) -> laravel::Result<Vec<IssueType>> {
+        let types = IssueType::query()
+            .filter(IssueType::organization_id.eq(project.organization_id))
+            .order_by(IssueType::hierarchy_level.desc())
+            .order_by(IssueType::id)
+            .get()
+            .await?;
+        Ok(types
+            .into_iter()
+            .filter(|t| project.allows_issue_type(t.id) || keep_ids.contains(&t.id))
+            .collect())
+    }
+
+    /// Picks `preferred_slug` when the project offers it, otherwise its first standard-level type.
+    pub async fn default_for_project(project: &Project, preferred_slug: &str) -> laravel::Result<Option<IssueType>> {
+        let types = Self::for_project(project, &[]).await?;
+        if let Some(found) = types.iter().find(|t| t.slug == preferred_slug) {
+            return Ok(Some(found.clone()));
+        }
+        Ok(types
+            .into_iter()
+            .filter(|t| t.hierarchy_level == 1 && !t.is_subtask)
+            .min_by_key(|t| t.id))
+    }
+
+    pub async fn subtask_for_project(project: &Project) -> laravel::Result<Option<IssueType>> {
+        Ok(Self::for_project(project, &[])
+            .await?
+            .into_iter()
+            .find(|t| t.is_subtask))
+    }
+}
+
 #[model]
 pub struct Status {
     pub id: u64,

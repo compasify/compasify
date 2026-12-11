@@ -99,7 +99,7 @@ pub async fn convert_to_issue(
     let issue_type_id = match form.issue_type_id {
         Some(id) => id,
         None => {
-            IssueType::first_where(IssueType::organization_id.eq(project.organization_id) & IssueType::slug.eq("task"))
+            IssueType::default_for_project(&project, "task")
                 .await?
                 .or_abort(422)?
                 .id

@@ -1028,10 +1028,7 @@ async fn execute_create_subtasks(
     next_depth: u8,
 ) -> laravel::Result<String> {
     let project = Project::find_or_fail(parent.project_id).await?;
-    let subtask_type =
-        IssueType::first_where(IssueType::organization_id.eq(parent.organization_id) & IssueType::is_subtask.eq(true))
-            .await?
-            .or_abort(422)?;
+    let subtask_type = IssueType::subtask_for_project(&project).await?.or_abort(422)?;
 
     let specs = action
         .get("subtasks")

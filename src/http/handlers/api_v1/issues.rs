@@ -147,15 +147,11 @@ pub async fn store(
     let issue_type_id = match form.issue_type_id {
         Some(id) => id,
         None => {
-            IssueType::query()
-                .filter(
-                    IssueType::organization_id.eq(project.organization_id)
-                        & IssueType::hierarchy_level.eq(1)
-                        & IssueType::is_subtask.eq(false),
-                )
-                .order_by(IssueType::id.asc())
-                .first()
+            IssueType::for_project(&project, &[])
                 .await?
+                .into_iter()
+                .filter(|t| t.hierarchy_level == 1 && !t.is_subtask)
+                .min_by_key(|t| t.id)
                 .or_abort(422)?
                 .id
         }

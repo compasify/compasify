@@ -60,7 +60,7 @@ export default function ProjectIssues({
     };
 
     return (
-        <ProjectLayout project={project}>
+        <ProjectLayout project={project} tabs>
             <Head title={`${project.key} · ${t('projects.issuesListTitle')}`} />
             <div className="space-y-5">
                 <div className="flex items-center justify-between gap-3">

@@ -71,7 +71,7 @@ export default function ProjectComponents({
     };
 
     return (
-        <ProjectLayout project={project}>
+        <ProjectLayout project={project} tabs>
             <Head title={`${project.key} · ${t('m2.components.title')}`} />
             <div className="space-y-5">
                 <div className="flex items-center justify-between gap-3">

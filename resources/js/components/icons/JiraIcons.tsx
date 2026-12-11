@@ -1,6 +1,89 @@
+import {
+    AppWindow,
+    Briefcase,
+    Building,
+    Calendar,
+    FilePen,
+    FileText,
+    Handshake,
+    HardHat,
+    HeartHandshake,
+    IdCard,
+    Image,
+    Layers,
+    LifeBuoy,
+    Lightbulb,
+    Lock,
+    type LucideIcon,
+    Mail,
+    Megaphone,
+    MessageCircleQuestionMark,
+    Monitor,
+    PiggyBank,
+    Receipt,
+    Rocket,
+    Scale,
+    ScrollText,
+    ServerCrash,
+    ShieldX,
+    ShoppingCart,
+    Sparkles,
+    Target,
+    TrendingUp,
+    Truck,
+    User,
+    UserMinus,
+    UserPlus,
+    UserRound,
+    Users,
+    Wallet,
+    Wrench,
+} from 'lucide-react';
 import { useId } from 'react';
 import type { StatusCategory } from '@/types/issue';
 import { cn } from '@/lib/utils';
+
+/** Glyphs for issue types provisioned by business and service templates, keyed by their stored icon name. */
+const TEMPLATE_TYPE_GLYPHS: Record<string, LucideIcon> = {
+    'app-window': AppWindow,
+    briefcase: Briefcase,
+    building: Building,
+    calendar: Calendar,
+    'file-pen': FilePen,
+    'file-text': FileText,
+    handshake: Handshake,
+    'hard-hat': HardHat,
+    'heart-handshake': HeartHandshake,
+    'id-card': IdCard,
+    image: Image,
+    layers: Layers,
+    'life-buoy': LifeBuoy,
+    lightbulb: Lightbulb,
+    lock: Lock,
+    mail: Mail,
+    megaphone: Megaphone,
+    'message-circle-question-mark': MessageCircleQuestionMark,
+    monitor: Monitor,
+    'piggy-bank': PiggyBank,
+    receipt: Receipt,
+    rocket: Rocket,
+    scale: Scale,
+    'scroll-text': ScrollText,
+    'server-crash': ServerCrash,
+    'shield-x': ShieldX,
+    'shopping-cart': ShoppingCart,
+    sparkles: Sparkles,
+    target: Target,
+    'trending-up': TrendingUp,
+    truck: Truck,
+    user: User,
+    'user-minus': UserMinus,
+    'user-plus': UserPlus,
+    'user-round': UserRound,
+    users: Users,
+    wallet: Wallet,
+    wrench: Wrench,
+};
 
 export function CompasifyLogo({
     size = 'md',
@@ -88,8 +171,17 @@ export function IssueTypeIcon({
     title?: string;
 }) {
     const key = (slug || icon || 'task').toLowerCase().replace(/[\s_]+/g, '-');
+    const TemplateGlyph = icon ? TEMPLATE_TYPE_GLYPHS[icon] : undefined;
 
     const renderGlyph = () => {
+        if (TemplateGlyph) {
+            return (
+                <svg viewBox="0 0 16 16" width={size} height={size} fill="none" aria-hidden="true">
+                    <rect width="16" height="16" rx="3.5" fill={color || '#0C66E4'} />
+                    <TemplateGlyph x={3} y={3} width={10} height={10} color="#FFFFFF" strokeWidth={2.5} />
+                </svg>
+            );
+        }
         if (key.includes('epic')) {
             return (
                 <svg viewBox="0 0 16 16" width={size} height={size} fill="none" aria-hidden="true">

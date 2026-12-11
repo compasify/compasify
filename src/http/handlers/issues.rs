@@ -185,15 +185,11 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
         .await?;
     let issues = IssueSecurityService::filter_visible_issues(&user, project.organization_id, raw_issues).await?;
 
+    let used_type_ids: Vec<u64> = issues.iter().map(|i| i.issue_type_id).collect();
     let issue_dtos: Vec<IssueSummaryDto> = issues.into_iter().map(to_summary_dto).collect();
     let can_create = user.can(ProjectPolicy::create_issues, &project).await?;
 
-    let issue_types = IssueType::query()
-        .filter(IssueType::organization_id.eq(project.organization_id))
-        .order_by(IssueType::hierarchy_level.desc())
-        .order_by(IssueType::id)
-        .get()
-        .await?;
+    let issue_types = IssueType::for_project(&project, &used_type_ids).await?;
     let statuses = Status::query()
         .filter(Status::organization_id.eq(project.organization_id))
         .order_by(Status::id)
@@ -705,12 +701,21 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
     };
 
     let org_id = issue.organization_id;
-    let issue_types = IssueType::query()
+    let org_issue_types = IssueType::query()
         .filter(IssueType::organization_id.eq(org_id))
         .order_by(IssueType::hierarchy_level.desc())
         .order_by(IssueType::id)
         .get()
         .await?;
+    let epic_type_ids: Vec<u64> = org_issue_types
+        .iter()
+        .filter(|t| t.hierarchy_level >= 2)
+        .map(|t| t.id)
+        .collect();
+    let issue_types: Vec<IssueType> = org_issue_types
+        .into_iter()
+        .filter(|t| issue.project.allows_issue_type(t.id) || t.id == issue.issue_type_id)
+        .collect();
     let statuses = Status::query()
         .filter(Status::organization_id.eq(org_id))
         .order_by(Status::id)
@@ -764,11 +769,6 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
 
     let movable_projects = PermissionService::browsable_projects(user, org_id).await?;
 
-    let epic_type_ids: Vec<u64> = issue_types
-        .iter()
-        .filter(|t| t.hierarchy_level >= 2)
-        .map(|t| t.id)
-        .collect();
     let project_epics = if epic_type_ids.is_empty() {
         Vec::new()
     } else {
@@ -1103,14 +1103,23 @@ pub async fn update(
     Ok(Redirect::back().into_response())
 }
 
-pub async fn destroy(Authenticated(user): Authenticated<User>, issue: Issue) -> laravel::Result<Redirect> {
+pub async fn destroy(
+    Authenticated(user): Authenticated<User>,
+    issue: Issue,
+    request: Request,
+) -> laravel::Result<Response> {
     user.authorize(IssuePolicy::delete, &issue).await?;
     let project_id = issue.project_id;
+    let issue_id = issue.id;
     let key = issue.key.clone();
     issue.delete().await?;
 
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(json!({ "deleted": true, "id": issue_id, "key": key })).into_response());
+    }
+
     inertia::flash("toast", format!("Issue {key} deleted."))?;
-    Ok(Redirect::to(format!("/projects/{project_id}/issues")))
+    Ok(Redirect::to(format!("/projects/{project_id}/issues")).into_response())
 }
 
 fn to_summary_dto(i: Issue) -> IssueSummaryDto {

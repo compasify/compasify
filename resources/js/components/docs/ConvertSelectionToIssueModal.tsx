@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton';
 import { useTranslation } from '@/i18n';
 import { docsRequest } from '@/lib/docsApi';
+import { defaultIssueType, issueTypesForProject } from '@/lib/project-issue-types';
 import type { UserSummary } from '@/types/auth';
 import type { DocIssuePreview } from '@/types/docs';
 import type { IssueTypeDto, PriorityDto } from '@/types/issue';
@@ -86,8 +87,9 @@ export function ConvertSelectionToIssueModal({
             setMeta(data);
             const project = data.projects.find((p) => p.id === defaultProjectId) ?? data.projects[0];
             if (project) setProjectId(String(project.id));
-            const types = data.issueTypes.filter((it) => !it.is_subtask);
-            const type = types.find((it) => it.slug === 'task') ?? types[0];
+            const type = project
+                ? defaultIssueType(issueTypesForProject(data.projects, data.issueTypes, project.id))
+                : undefined;
             if (type) setIssueTypeId(String(type.id));
             const priority = data.priorities.find((p) => p.is_default) ?? data.priorities[0];
             if (priority) setPriorityId(String(priority.id));
@@ -143,7 +145,14 @@ export function ConvertSelectionToIssueModal({
                                     keywords: p.key,
                                 }))}
                                 value={projectId}
-                                onValueChange={setProjectId}
+                                onValueChange={(next) => {
+                                    setProjectId(next);
+                                    const types = issueTypesForProject(meta.projects, meta.issueTypes, next);
+                                    if (!types.some((it) => String(it.id) === issueTypeId)) {
+                                        const type = defaultIssueType(types);
+                                        setIssueTypeId(type ? String(type.id) : '');
+                                    }
+                                }}
                                 placeholder={t('docs.convert.project')}
                                 searchPlaceholder={t('common.search')}
                                 emptyText={t('common.noResults')}
@@ -158,7 +167,7 @@ export function ConvertSelectionToIssueModal({
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        {meta.issueTypes
+                                        {issueTypesForProject(meta.projects, meta.issueTypes, projectId)
                                             .filter((it) => !it.is_subtask)
                                             .map((it) => (
                                                 <SelectItem key={it.id} value={String(it.id)}>

@@ -1,4 +1,4 @@
-import { Head, usePage } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import { ProjectTemplateGallery } from '@/components/projects/ProjectTemplateGallery';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
@@ -35,11 +35,18 @@ export default function ProjectsCreate({
         <AppShell>
             <Head title={t('projects.createProject')} />
             <div className="space-y-6">
-                <div>
-                    <h1 className="text-2xl font-bold tracking-tight">{t('projects.createProject')}</h1>
-                    <p className="text-sm text-[var(--text-muted)]">
-                        {organization.name} · {t('projects.keyHint')}
-                    </p>
+                <div className="space-y-1">
+                    <nav aria-label="Breadcrumb" className="text-sm text-[var(--text-muted)]">
+                        <Link href="/projects" className="hover:text-[var(--text-primary)] hover:underline">
+                            {t('nav.projects')}
+                        </Link>
+                        <span className="mx-1.5">/</span>
+                        <span>{organization.name}</span>
+                    </nav>
+                    <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+                        {t('projects.createProject')}
+                    </h1>
+                    <p className="text-sm text-[var(--text-secondary)]">{t('templates.createSubtitle')}</p>
                 </div>
 
                 <ProjectTemplateGallery

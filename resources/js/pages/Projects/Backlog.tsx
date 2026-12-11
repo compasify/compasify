@@ -778,7 +778,7 @@ export default function ProjectBacklog({
     const canDrag = permissions.canEdit || permissions.canManageSprints;
 
     return (
-        <ProjectLayout project={project} wide>
+        <ProjectLayout project={project} wide tabs>
             <Head title={`${project.key} · ${t('m2.backlog.title')}`} />
             <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -901,7 +901,7 @@ export default function ProjectBacklog({
                             </aside>
                         )}
 
-                        <div className="flex-1 w-full space-y-4">
+                        <div className="w-full min-w-0 flex-1 space-y-4 overflow-x-auto">
                             {sprints.map((sp) => (
                                 <SprintContainer
                                     key={sp.id}

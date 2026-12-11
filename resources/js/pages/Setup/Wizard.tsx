@@ -4,14 +4,12 @@ import {
     Check,
     Copy,
     FolderKanban,
-    KeyRound,
     Link2,
     Rocket,
     ShieldCheck,
     Sparkles,
     Upload,
     UserPlus,
-    Users,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { ProjectTemplateGallery } from '@/components/projects/ProjectTemplateGallery';
@@ -30,7 +28,6 @@ import type { Organization, ProjectTemplateBlueprintDto } from '@/types/org';
 interface SetupState {
     setup_in_progress?: boolean;
     setup_step?: number;
-    user_source?: 'local' | 'ldap_oidc_later';
     created_project_id?: number | null;
 }
 
@@ -146,28 +143,16 @@ export default function SetupWizard({
         });
     };
 
-    // Step 3 state
-    const [userSource, setUserSource] = useState<'local' | 'ldap_oidc_later'>(
-        setupState?.user_source === 'ldap_oidc_later' ? 'ldap_oidc_later' : 'local',
-    );
-    const [step3Submitting, setStep3Submitting] = useState(false);
-
-    const submitStep3 = (e: React.FormEvent) => {
-        e.preventDefault();
-        setStep3Submitting(true);
-        router.post('/setup/directory', { user_source: userSource }, { onFinish: () => setStep3Submitting(false) });
-    };
-
-    // Step 4 skip handler
+    // Step 3 skip handler
     const handleSkipProject = () => {
         router.post('/setup/project', { skip: true });
     };
 
-    // Step 5 state
+    // Step 4 state
     const [emailsRaw, setEmailsRaw] = useState('');
     const [inviteUrl, setInviteUrl] = useState<string | null>(flashInviteUrl);
     const [copiedLink, setCopiedLink] = useState(false);
-    const [step5Submitting, setStep5Submitting] = useState(false);
+    const [step4Submitting, setStep4Submitting] = useState(false);
 
     useEffect(() => {
         if (flashInviteUrl) {
@@ -184,8 +169,8 @@ export default function SetupWizard({
         [emailsRaw],
     );
 
-    const submitStep5 = (opts: { createInviteLink: boolean; finish: boolean }) => {
-        setStep5Submitting(true);
+    const submitStep4 = (opts: { createInviteLink: boolean; finish: boolean }) => {
+        setStep4Submitting(true);
         router.post(
             '/setup/invite',
             {
@@ -195,7 +180,7 @@ export default function SetupWizard({
             },
             {
                 preserveScroll: true,
-                onFinish: () => setStep5Submitting(false),
+                onFinish: () => setStep4Submitting(false),
             },
         );
     };
@@ -216,9 +201,8 @@ export default function SetupWizard({
     const steps = [
         { num: 1, label: t('setup.steps.admin'), icon: ShieldCheck },
         { num: 2, label: t('setup.steps.organization'), icon: Building2 },
-        { num: 3, label: t('setup.steps.directory'), icon: KeyRound },
-        { num: 4, label: t('setup.steps.project'), icon: FolderKanban },
-        { num: 5, label: t('setup.steps.invite'), icon: Rocket },
+        { num: 3, label: t('setup.steps.project'), icon: FolderKanban },
+        { num: 4, label: t('setup.steps.invite'), icon: Rocket },
     ];
 
     return (
@@ -236,7 +220,7 @@ export default function SetupWizard({
                                     <span>{t('setup.brandTagline')}</span>
                                 </Badge>
                                 <span className="text-xs font-medium text-[var(--text-muted)]">
-                                    {t('setup.stepOf', { step, total: 5 })}
+                                    {t('setup.stepOf', { step, total: 4 })}
                                 </span>
                             </div>
                             <h1 className="mt-2 text-2xl font-bold tracking-tight text-[var(--text-primary)]">
@@ -246,7 +230,7 @@ export default function SetupWizard({
                         </div>
                     </div>
 
-                    <nav aria-label={t('setup.title')} className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    <nav aria-label={t('setup.title')} className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                         {steps.map((s) => {
                             const Icon = s.icon;
                             const isCurrent = s.num === step;
@@ -508,93 +492,12 @@ export default function SetupWizard({
                     </form>
                 )}
 
-                {/* Step 3: User Source Choice */}
+                {/* Step 3: First Project via ProjectTemplateGallery */}
                 {step === 3 && (
-                    <form onSubmit={submitStep3} className="mx-auto max-w-xl space-y-5" data-testid="setup-step-3-form">
+                    <div className="space-y-4" data-testid="setup-step-3">
                         <div>
                             <h2 className="text-lg font-bold text-[var(--text-primary)]">{t('setup.step3Title')}</h2>
                             <p className="text-sm text-[var(--text-muted)]">{t('setup.step3Desc')}</p>
-                        </div>
-
-                        <div className="grid gap-3">
-                            <button
-                                type="button"
-                                data-testid="setup-source-local"
-                                onClick={() => setUserSource('local')}
-                                className={`flex items-start gap-3.5 rounded-xl border p-4 text-left transition-all cursor-pointer ${
-                                    userSource === 'local'
-                                        ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]/40 shadow-[var(--shadow-sm)]'
-                                        : 'border-[var(--border-default)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
-                                }`}
-                            >
-                                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-subtle)] text-[var(--accent-fg)]">
-                                    <Users className="h-5 w-5" />
-                                </span>
-                                <div className="flex-1">
-                                    <div className="flex items-center justify-between gap-2">
-                                        <p className="text-sm font-semibold text-[var(--text-primary)]">
-                                            {t('setup.sourceLocalTitle')}
-                                        </p>
-                                        {userSource === 'local' && (
-                                            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent-primary)] text-white">
-                                                <Check className="h-3 w-3" />
-                                            </span>
-                                        )}
-                                    </div>
-                                    <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
-                                        {t('setup.sourceLocalDesc')}
-                                    </p>
-                                </div>
-                            </button>
-
-                            <button
-                                type="button"
-                                data-testid="setup-source-ldap_oidc_later"
-                                onClick={() => setUserSource('ldap_oidc_later')}
-                                className={`flex items-start gap-3.5 rounded-xl border p-4 text-left transition-all cursor-pointer ${
-                                    userSource === 'ldap_oidc_later'
-                                        ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]/40 shadow-[var(--shadow-sm)]'
-                                        : 'border-[var(--border-default)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
-                                }`}
-                            >
-                                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-default)]">
-                                    <KeyRound className="h-5 w-5" />
-                                </span>
-                                <div className="flex-1">
-                                    <div className="flex items-center justify-between gap-2">
-                                        <p className="text-sm font-semibold text-[var(--text-primary)]">
-                                            {t('setup.sourceSsoLaterTitle')}
-                                        </p>
-                                        {userSource === 'ldap_oidc_later' && (
-                                            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent-primary)] text-white">
-                                                <Check className="h-3 w-3" />
-                                            </span>
-                                        )}
-                                    </div>
-                                    <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
-                                        {t('setup.sourceSsoLaterDesc')}
-                                    </p>
-                                </div>
-                            </button>
-                        </div>
-
-                        <div className="flex items-center justify-between pt-2">
-                            <Button type="button" variant="ghost" onClick={() => router.get('/setup?step=2')}>
-                                {t('common.back')}
-                            </Button>
-                            <Button type="submit" disabled={step3Submitting} data-testid="setup-step-3-submit">
-                                {step3Submitting ? t('common.saving') : t('common.next')}
-                            </Button>
-                        </div>
-                    </form>
-                )}
-
-                {/* Step 4: First Project via ProjectTemplateGallery */}
-                {step === 4 && (
-                    <div className="space-y-4" data-testid="setup-step-4">
-                        <div>
-                            <h2 className="text-lg font-bold text-[var(--text-primary)]">{t('setup.step4Title')}</h2>
-                            <p className="text-sm text-[var(--text-muted)]">{t('setup.step4Desc')}</p>
                         </div>
 
                         <ProjectTemplateGallery
@@ -607,12 +510,12 @@ export default function SetupWizard({
                     </div>
                 )}
 
-                {/* Step 5: Invite Teammates & Launch */}
-                {step === 5 && (
-                    <div className="mx-auto max-w-xl space-y-5" data-testid="setup-step-5">
+                {/* Step 4: Invite Teammates & Launch */}
+                {step === 4 && (
+                    <div className="mx-auto max-w-xl space-y-5" data-testid="setup-step-4">
                         <div>
-                            <h2 className="text-lg font-bold text-[var(--text-primary)]">{t('setup.step5Title')}</h2>
-                            <p className="text-sm text-[var(--text-muted)]">{t('setup.step5Desc')}</p>
+                            <h2 className="text-lg font-bold text-[var(--text-primary)]">{t('setup.step4Title')}</h2>
+                            <p className="text-sm text-[var(--text-muted)]">{t('setup.step4Desc')}</p>
                         </div>
 
                         <div className="space-y-2">
@@ -638,9 +541,9 @@ export default function SetupWizard({
                                     type="button"
                                     variant="outline"
                                     size="sm"
-                                    disabled={step5Submitting}
+                                    disabled={step4Submitting}
                                     data-testid="setup-generate-link-btn"
-                                    onClick={() => submitStep5({ createInviteLink: true, finish: false })}
+                                    onClick={() => submitStep4({ createInviteLink: true, finish: false })}
                                 >
                                     <UserPlus className="h-3.5 w-3.5" />
                                     <span>{t('setup.generateInviteLink')}</span>
@@ -677,16 +580,16 @@ export default function SetupWizard({
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4">
-                            <Button type="button" variant="ghost" onClick={() => router.get('/setup?step=4')}>
+                            <Button type="button" variant="ghost" onClick={() => router.get('/setup?step=3')}>
                                 {t('common.back')}
                             </Button>
 
                             <div className="flex items-center gap-2">
                                 <Button
                                     type="button"
-                                    disabled={step5Submitting}
+                                    disabled={step4Submitting}
                                     data-testid="setup-launch-btn"
-                                    onClick={() => submitStep5({ createInviteLink: false, finish: true })}
+                                    onClick={() => submitStep4({ createInviteLink: false, finish: true })}
                                 >
                                     <Rocket className="h-4 w-4" />
                                     <span>

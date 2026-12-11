@@ -82,6 +82,7 @@ pub struct Project {
     pub workflow_scheme_id: Option<u64>,
     pub field_screen_scheme_id: Option<u64>,
     pub issue_security_scheme_id: Option<u64>,
+    pub issue_type_ids: Option<Value>,
     #[default]
     pub issue_counter: i64,
     pub archived_at: Option<Timestamp>,
@@ -112,6 +113,20 @@ pub struct Project {
 impl Project {
     pub fn is_archived(&self) -> bool {
         self.archived_at.is_some()
+    }
+
+    /// `None` means the project accepts every issue type of its organization.
+    pub fn scoped_issue_type_ids(&self) -> Option<Vec<u64>> {
+        self.issue_type_ids
+            .as_ref()
+            .and_then(Value::as_array)
+            .map(|ids| ids.iter().filter_map(Value::as_u64).collect::<Vec<_>>())
+            .filter(|ids| !ids.is_empty())
+    }
+
+    pub fn allows_issue_type(&self, issue_type_id: u64) -> bool {
+        self.scoped_issue_type_ids()
+            .is_none_or(|ids| ids.contains(&issue_type_id))
     }
 }
 

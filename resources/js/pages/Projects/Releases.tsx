@@ -86,7 +86,7 @@ export default function ProjectReleases({
     };
 
     return (
-        <ProjectLayout project={project}>
+        <ProjectLayout project={project} tabs>
             <Head title={`${project.key} · ${t('m2.releases.title')}`} />
             <div className="space-y-5">
                 <div className="flex items-center justify-between gap-3">

@@ -5,9 +5,9 @@ use laravel::storage;
 use serde_json::{Value, json};
 
 use crate::actions::importer::{
-    ImportSummary, insert_issue_link_if_missing, parse_link_type, resolve_or_create_issue_type,
-    resolve_or_create_org_user, resolve_or_create_priority, resolve_or_create_project, resolve_or_create_status,
-    update_import_progress,
+    ImportSummary, ensure_project_allows_issue_type, insert_issue_link_if_missing, parse_link_type,
+    resolve_or_create_issue_type, resolve_or_create_org_user, resolve_or_create_priority, resolve_or_create_project,
+    resolve_or_create_status, update_import_progress,
 };
 use crate::actions::issues::create::{CreateIssueParams, create_issue_with_options};
 use crate::models::{
@@ -176,6 +176,7 @@ pub async fn run_jira_json_import(job: &mut ImportJob, raw_bytes: &[u8]) -> lara
             .or_else(|| fields.get("type").and_then(Value::as_str))
             .unwrap_or("Task");
         let issue_type = resolve_or_create_issue_type(org_id, issue_type_name).await?;
+        let project = ensure_project_allows_issue_type(project, issue_type.id, &mut projects_cache).await?;
 
         let status_name = fields
             .pointer("/status/name")

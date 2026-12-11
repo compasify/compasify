@@ -17,10 +17,10 @@ use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
 #[laravel::test]
-async fn setup_wizard_full_5_step_flow_and_concurrent_admin_guard(app: Application) -> laravel::Result<()> {
+async fn setup_wizard_full_4_step_flow_and_concurrent_admin_guard(app: Application) -> laravel::Result<()> {
     let mail = mail::fake();
 
-    // Step 1: Empty DB -> GET /setup renders step 1 with 13 blueprints
+    // Step 1: Empty DB -> GET /setup renders step 1 with every built-in blueprint
     let setup_res = app.get("/setup").await;
     setup_res.assert_ok();
     let setup_page = setup_res.assert_inertia();
@@ -28,7 +28,7 @@ async fn setup_wizard_full_5_step_flow_and_concurrent_admin_guard(app: Applicati
     setup_page
         .equals("step", 1)
         .equals("needsSetup", true)
-        .has_count("blueprints", 13);
+        .has_count("blueprints", 44);
 
     // Concurrent POST /setup/admin race guard: only one request can create the site admin
     let req_a = app.post("/setup/admin").json(json!({
@@ -112,17 +112,7 @@ async fn setup_wizard_full_5_step_flow_and_concurrent_admin_guard(app: Applicati
         .await
         .assert_redirect();
 
-    // Step 3: Directory preference
-    app.post("/setup/directory")
-        .acting_as(&admin)
-        .json(json!({ "user_source": "ldap_oidc_later" }))
-        .await
-        .assert_redirect_to("/setup?step=4");
-
-    let org = Organization::find_or_fail(org_id).await?;
-    assert_eq!(org.settings["user_source"], "ldap_oidc_later");
-
-    // Step 4: Create first project from blueprint with sample data
+    // Step 3: Create first project from blueprint with sample data
     app.post("/setup/project")
         .acting_as(&admin)
         .json(json!({
@@ -134,14 +124,14 @@ async fn setup_wizard_full_5_step_flow_and_concurrent_admin_guard(app: Applicati
             "seed_sample_data": true
         }))
         .await
-        .assert_redirect_to("/setup?step=5");
+        .assert_redirect_to("/setup?step=4");
 
     let project = Project::first_where(Project::organization_id.eq(org_id) & Project::key.eq("CORE"))
         .await?
         .expect("setup project created");
     assert_eq!(project.blueprint_key.as_deref(), Some("software_scrum"));
 
-    // Step 5a: Generate invite link & send email with finish: false -> stays on step 5
+    // Step 4a: Generate invite link & send email with finish: false -> stays on step 4
     let invite_step = app
         .post("/setup/invite")
         .acting_as(&admin)
@@ -151,7 +141,7 @@ async fn setup_wizard_full_5_step_flow_and_concurrent_admin_guard(app: Applicati
             "finish": false
         }))
         .await;
-    invite_step.assert_redirect_to("/setup?step=5");
+    invite_step.assert_redirect_to("/setup?step=4");
     assert_eq!(
         OrganizationInvitation::query()
             .filter(OrganizationInvitation::organization_id.eq(org_id))
@@ -164,7 +154,7 @@ async fn setup_wizard_full_5_step_flow_and_concurrent_admin_guard(app: Applicati
     let org_mid = Organization::find_or_fail(org_id).await?;
     assert_eq!(org_mid.settings["setup_in_progress"], true);
 
-    // Step 5b: Finish -> sets setup_in_progress = false and redirects to project board
+    // Step 4b: Finish -> sets setup_in_progress = false and redirects to project board
     app.post("/setup/invite")
         .acting_as(&admin)
         .json(json!({
@@ -184,9 +174,9 @@ async fn setup_wizard_full_5_step_flow_and_concurrent_admin_guard(app: Applicati
         .acting_as(&admin)
         .await
         .assert_redirect_to("/your-work");
-    app.post("/setup/directory")
+    app.post("/setup/project")
         .acting_as(&admin)
-        .json(json!({ "user_source": "local" }))
+        .json(json!({ "skip": true }))
         .await
         .assert_forbidden();
 
@@ -239,7 +229,7 @@ async fn all_13_blueprints_materialize_workflows_boards_fields_automation_and_sa
     let org = create_organization_with_defaults(&owner, "Blueprint Gallery Org", None).await?;
 
     let blueprints = project_blueprints::all_builtin_blueprints();
-    assert_eq!(blueprints.len(), 13);
+    assert_eq!(blueprints.len(), 44);
 
     for (idx, bp) in blueprints.iter().enumerate() {
         let key = format!("BP{}", idx + 1);

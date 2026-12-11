@@ -210,12 +210,7 @@ async fn extract_blueprint_from_project(
         .await?;
     let status_by_id: HashMap<u64, Status> = statuses.into_iter().map(|s| (s.id, s)).collect();
 
-    let issue_types = IssueType::query()
-        .filter(IssueType::organization_id.eq(org_id))
-        .order_by(IssueType::hierarchy_level.desc())
-        .order_by(IssueType::id)
-        .get()
-        .await?;
+    let issue_types = IssueType::for_project(project, &[]).await?;
     let bp_issue_types: Vec<BlueprintIssueType> = issue_types
         .into_iter()
         .map(|it| BlueprintIssueType {
@@ -420,6 +415,7 @@ async fn extract_blueprint_from_project(
     Ok(ProjectTemplateBlueprint {
         key: "custom:draft".to_owned(),
         category,
+        extra_categories: Vec::new(),
         name_key: String::new(),
         description_key: String::new(),
         display_name: name.to_owned(),
@@ -502,6 +498,20 @@ fn reverse_automation_symbols(
                         *item = json!(cf.field_key);
                     }
                 }
+            }
+
+            if let Some(Value::Object(values)) = out.get_mut("custom_fields") {
+                *values = std::mem::take(values)
+                    .into_iter()
+                    .map(|(k, v)| {
+                        let key = k
+                            .strip_prefix("cf_")
+                            .and_then(|id| id.parse::<u64>().ok())
+                            .and_then(|id| cf_by_id.get(&id))
+                            .map_or(k, |cf| cf.field_key.clone());
+                        (key, v)
+                    })
+                    .collect();
             }
 
             Value::Object(out)

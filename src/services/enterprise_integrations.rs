@@ -1961,21 +1961,10 @@ async fn handle_inbound_gitlab_issue_sync(
         let Some(actor) = resolve_project_sync_actor(org_id, mapping.project_id).await? else {
             return Ok(None);
         };
-        let issue_type = IssueType::first_where(IssueType::organization_id.eq(org_id) & IssueType::slug.eq("task"))
+        let type_id = IssueType::default_for_project(&project, "task")
             .await?
-            .or_else(|| None);
-        let type_id = match issue_type {
-            Some(t) => t.id,
-            None => {
-                IssueType::query()
-                    .filter(IssueType::organization_id.eq(org_id))
-                    .order_by(IssueType::id.asc())
-                    .first()
-                    .await?
-                    .or_abort(500)?
-                    .id
-            }
-        };
+            .or_abort(500)?
+            .id;
 
         let created = create_issue_with_options(
             CreateIssueParams {
@@ -2124,12 +2113,10 @@ async fn process_single_alert_atomic(
                 .or_abort(500)?;
             let issue_type_id = match default_issue_type_id {
                 Some(tid) => tid,
-                None => IssueType::first_where(
-                    IssueType::organization_id.eq(org_id as u64) & IssueType::slug.eq("bug"),
-                )
-                .await?
-                .map(|t| t.id)
-                .unwrap_or(1),
+                None => IssueType::default_for_project(&project, "bug")
+                    .await?
+                    .map(|t| t.id)
+                    .unwrap_or(1),
             };
             let priority_id = match default_priority_id {
                 Some(pid) => Some(pid),
@@ -2832,22 +2819,10 @@ impl ChatOpsService {
                         "You do not have permission to create issues in this project.",
                     ));
                 }
-                let issue_type = IssueType::first_where(
-                    IssueType::organization_id.eq(conn.organization_id) & IssueType::slug.eq("task"),
-                )
-                .await?;
-                let type_id = match issue_type {
-                    Some(t) => t.id,
-                    None => {
-                        IssueType::query()
-                            .filter(IssueType::organization_id.eq(conn.organization_id))
-                            .order_by(IssueType::id.asc())
-                            .first()
-                            .await?
-                            .or_abort(500)?
-                            .id
-                    }
-                };
+                let type_id = IssueType::default_for_project(&project, "task")
+                    .await?
+                    .or_abort(500)?
+                    .id;
                 let created = create_issue_with_options(
                     CreateIssueParams {
                         project,
@@ -3406,7 +3381,7 @@ impl MailIngestService {
             let project = Project::find_or_fail(project_id).await?;
             let issue_type_id = match default_issue_type_id {
                 Some(tid) => tid,
-                None => IssueType::first_where(IssueType::organization_id.eq(org_id) & IssueType::slug.eq("task"))
+                None => IssueType::default_for_project(&project, "task")
                     .await?
                     .map(|t| t.id)
                     .unwrap_or(1),

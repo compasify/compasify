@@ -128,6 +128,12 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
         }
     }
 
+    let used_type_ids: HashSet<u64> = all_issues.iter().map(|i| i.issue_type_id).collect();
+    let issue_types: Vec<IssueType> = issue_types
+        .into_iter()
+        .filter(|t| project.allows_issue_type(t.id) || used_type_ids.contains(&t.id))
+        .collect();
+
     let epics_progress: Vec<EpicBacklogProgressDto> = epics_map
         .values()
         .map(|ep| {

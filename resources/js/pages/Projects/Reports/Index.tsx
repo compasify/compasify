@@ -59,7 +59,7 @@ export default function ReportsIndex({
     ];
 
     return (
-        <ProjectLayout project={project}>
+        <ProjectLayout project={project} tabs>
             <Head title={`${project.key} · ${t('m2.reports.title')}`} />
             <div className="space-y-6">
                 <div>

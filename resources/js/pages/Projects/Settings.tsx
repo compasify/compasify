@@ -41,14 +41,15 @@ import type {
     GitLabInstanceDto,
     GitLabRepoMappingDto,
 } from '@/types/m7';
-import type {
-    GroupDto,
-    NotificationSchemeDto,
-    PermissionSchemeDto,
-    Project,
-    ProjectCategory,
-    ProjectRole,
-    RoleAssignmentDto,
+import {
+    BLUEPRINT_CATEGORIES,
+    type GroupDto,
+    type NotificationSchemeDto,
+    type PermissionSchemeDto,
+    type Project,
+    type ProjectCategory,
+    type ProjectRole,
+    type RoleAssignmentDto,
 } from '@/types/org';
 
 export default function ProjectSettings({
@@ -268,6 +269,24 @@ export default function ProjectSettings({
                 data.issue_security_scheme_id !== 'none' ? Number(data.issue_security_scheme_id) : null,
         }));
         settingsForm.patch(`/projects/${project.id}/settings`);
+    };
+
+    const scopedIssueTypeIds = project.issue_type_ids?.length ? project.issue_type_ids : null;
+    const projectUsesType = (id: number) => !scopedIssueTypeIds || scopedIssueTypeIds.includes(id);
+    const toggleProjectIssueType = (id: number) => {
+        const current = scopedIssueTypeIds ?? issueTypes.map((it) => it.id);
+        const next = current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
+        router.patch(
+            `/projects/${project.id}/settings`,
+            { issue_type_ids: next },
+            {
+                preserveScroll: true,
+                onError: (errors) => {
+                    const first = Object.values(errors)[0];
+                    if (typeof first === 'string') toast.error(first);
+                },
+            },
+        );
     };
 
     const submitRole = (e: React.FormEvent) => {
@@ -653,9 +672,24 @@ export default function ProjectSettings({
                                     </Button>
                                 </form>
                             )}
+                            <p className="text-xs text-[var(--text-muted)]">{t('projects.issueTypesScopeHint')}</p>
                             <div className="flex flex-wrap gap-1.5">
                                 {issueTypes.map((it) => (
-                                    <Badge key={it.id} variant="outline" className="gap-1.5 py-1">
+                                    <Badge
+                                        key={it.id}
+                                        variant="outline"
+                                        className={`gap-1.5 py-1 ${projectUsesType(it.id) ? '' : 'opacity-50'}`}
+                                    >
+                                        {canAdminister ? (
+                                            <input
+                                                type="checkbox"
+                                                className="h-3.5 w-3.5 cursor-pointer accent-[var(--accent-fg)]"
+                                                checked={projectUsesType(it.id)}
+                                                onChange={() => toggleProjectIssueType(it.id)}
+                                                aria-label={t('projects.useIssueTypeInProject', { name: it.name })}
+                                                data-testid={`project-issue-type-${it.slug}`}
+                                            />
+                                        ) : null}
                                         <IssueTypeIcon slug={it.slug} icon={it.icon} color={it.color} size={13} />
                                         <span>{it.name}</span>
                                         {canAdminister && !it.is_system && (
@@ -1269,18 +1303,11 @@ export default function ProjectSettings({
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="custom">{t('templates.categories.custom')}</SelectItem>
-                                    <SelectItem value="software">{t('templates.categories.software')}</SelectItem>
-                                    <SelectItem value="work_management">
-                                        {t('templates.categories.work_management')}
-                                    </SelectItem>
-                                    <SelectItem value="product_design">
-                                        {t('templates.categories.product_design')}
-                                    </SelectItem>
-                                    <SelectItem value="it_ops">{t('templates.categories.it_ops')}</SelectItem>
-                                    <SelectItem value="marketing_hr">
-                                        {t('templates.categories.marketing_hr')}
-                                    </SelectItem>
+                                    {BLUEPRINT_CATEGORIES.map((category) => (
+                                        <SelectItem key={category} value={category}>
+                                            {t(`templates.categories.${category}`)}
+                                        </SelectItem>
+                                    ))}
                                 </SelectContent>
                             </Select>
                         </div>

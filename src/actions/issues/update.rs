@@ -153,6 +153,9 @@ async fn update_issue_inner(
         let new_type = IssueType::first_where(IssueType::id.eq(new_type_id) & IssueType::organization_id.eq(org_id))
             .await?
             .or_abort(422)?;
+        if !project.allows_issue_type(new_type.id) {
+            invalid!(issue_type_id => "This issue type is not available in this project.");
+        }
         Some(new_type)
     } else {
         None

@@ -18,7 +18,7 @@ async fn all_13_blueprints_consistent_and_compatible_with_m2_m3_m4(app: Applicat
     let org = create_organization_with_defaults(&owner, "Challenger M5 Org", None).await?;
 
     let blueprints = project_blueprints::all_builtin_blueprints();
-    assert_eq!(blueprints.len(), 13);
+    assert_eq!(blueprints.len(), 44);
 
     let statuses = Status::query().filter(Status::organization_id.eq(org.id)).get().await?;
     let _ = statuses;

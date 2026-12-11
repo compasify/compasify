@@ -213,6 +213,25 @@ pub async fn resolve_or_create_project(
     Ok(created)
 }
 
+/// Imported issues keep their source type, so a type-scoped project is widened to accept it.
+pub async fn ensure_project_allows_issue_type(
+    mut project: Project,
+    issue_type_id: u64,
+    projects_cache: &mut HashMap<String, Project>,
+) -> laravel::Result<Project> {
+    if project.allows_issue_type(issue_type_id) {
+        return Ok(project);
+    }
+    let mut ids = project.scoped_issue_type_ids().unwrap_or_default();
+    ids.push(issue_type_id);
+    update!(project {
+        issue_type_ids: Some(json!(ids)),
+    })
+    .await?;
+    projects_cache.insert(project.key.clone(), project.clone());
+    Ok(project)
+}
+
 pub async fn resolve_or_create_issue_type(org_id: u64, raw_name: &str) -> laravel::Result<IssueType> {
     ensure_organization_metadata_defaults(org_id).await?;
     let name = raw_name.trim();
