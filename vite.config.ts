@@ -27,8 +27,13 @@ export default defineConfig({
         tailwindcss(),
     ]),
     server: {
-        host: 'localhost',
+        host: process.env.DOCKER_DEV === 'true' ? '0.0.0.0' : 'localhost',
+        ...(process.env.DOCKER_DEV === 'true' && {
+            origin: `http://localhost:${process.env.VITE_DEV_PORT || '5173'}`,
+            hmr: { host: 'localhost', clientPort: Number(process.env.VITE_DEV_PORT || '5173') },
+            strictPort: true,
+        }),
         // The app writes to storage/ and Cargo to target/: neither is a change to the frontend.
-        watch: { ignored: ['**/storage/**', '**/target/**'] },
+        watch: { ignored: ['**/storage/**', '**/target/**'], usePolling: process.env.DOCKER_DEV === 'true' },
     },
 });

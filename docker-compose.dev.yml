@@ -1,0 +1,86 @@
+name: compasify-dev
+
+services:
+    postgres:
+        image: postgres:16-alpine
+        environment:
+            POSTGRES_DB: ${POSTGRES_DB:-compasify}
+            POSTGRES_USER: ${POSTGRES_USER:-compasify}
+            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-compasify_secret}
+        volumes:
+            - pg_data:/var/lib/postgresql/data
+        healthcheck:
+            test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-compasify} -d ${POSTGRES_DB:-compasify}']
+            interval: 5s
+            timeout: 5s
+            retries: 10
+
+    redis:
+        image: redis:7-alpine
+        volumes:
+            - redis_data:/data
+        healthcheck:
+            test: ['CMD', 'redis-cli', 'ping']
+            interval: 5s
+            timeout: 5s
+            retries: 10
+
+    app:
+        build:
+            context: .
+            dockerfile: Dockerfile.dev
+        init: true
+        command: ['sh', '-c', 'npm ci && cargo run -- migrate --force && exec npm run dev:docker']
+        environment:
+            DOCKER_DEV: 'true'
+            APP_ENV: local
+            APP_DEBUG: 'true'
+            APP_KEY: ${APP_KEY:-base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=}
+            APP_URL: http://localhost:${APP_PORT:-8000}
+            SERVER_HOST: 0.0.0.0
+            SERVER_PORT: '8000'
+            DATABASE_URL: postgres://${POSTGRES_USER:-compasify}:${POSTGRES_PASSWORD:-compasify_secret}@postgres:5432/${POSTGRES_DB:-compasify}
+            REDIS_URL: redis://redis:6379
+            CACHE_STORE: redis
+            SESSION_DRIVER: redis
+            QUEUE_CONNECTION: redis
+            WORKFLOW_STORE: database
+            BROADCAST_CONNECTION: reverb
+            REVERB_APP_ID: ${REVERB_APP_ID:-compasify-app}
+            REVERB_APP_KEY: ${REVERB_APP_KEY:-compasify-key}
+            REVERB_APP_SECRET: ${REVERB_APP_SECRET:-compasify-secret}
+            REVERB_HOST: 127.0.0.1
+            REVERB_PORT: '8080'
+            REVERB_SCHEME: http
+            REVERB_SERVER_HOST: 0.0.0.0
+            REVERB_SERVER_PORT: '8080'
+            VITE_REVERB_APP_KEY: ${REVERB_APP_KEY:-compasify-key}
+            VITE_REVERB_HOST: localhost
+            VITE_REVERB_PORT: ${REVERB_EXTERNAL_PORT:-8080}
+            VITE_REVERB_SCHEME: http
+            VITE_DEV_PORT: ${VITE_DEV_PORT:-5173}
+        ports:
+            - '127.0.0.1:${APP_PORT:-8000}:8000'
+            - '127.0.0.1:${REVERB_EXTERNAL_PORT:-8080}:8080'
+            - '127.0.0.1:${VITE_DEV_PORT:-5173}:5173'
+        volumes:
+            - .:/app
+            - storage_data:/app/storage
+            - node_modules:/app/node_modules
+            - cargo_target:/app/target
+            - cargo_registry:/usr/local/cargo/registry
+            - cargo_git:/usr/local/cargo/git
+        depends_on:
+            postgres:
+                condition: service_healthy
+            redis:
+                condition: service_healthy
+
+volumes:
+    pg_data:
+    redis_data:
+    storage_data:
+    node_modules:
+    cargo_target:
+    cargo_registry:
+    cargo_git:

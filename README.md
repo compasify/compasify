@@ -17,6 +17,28 @@ Laravel for Rust is a full-stack web framework built for ambitious applications.
 
 Laravel is accessible, powerful, and provides tools required for large, robust applications.
 
+## Docker development
+
+With Docker Desktop running, start the development stack from the project root:
+
+```bash
+npm run docker:dev
+```
+
+Alternatively, run `docker compose -f docker-compose.dev.yml up --build` directly. The first run builds the development image, installs JavaScript dependencies, compiles Rust, and applies migrations; it can take a while. The app is available at <http://localhost:8000>. Stop it with Ctrl+C or `npm run docker:stop` from another terminal.
+
+Source files are mounted into the container. Frontend edits are served by the dev server; Rust edits trigger an incremental recompile and restart the server, queue worker, Reverb, and scheduler. There is no Docker image rebuild for ordinary source changes. Rust recompilation and restarts are still required. The dev stack uses polling to detect edits from Windows; this can use extra CPU.
+
+Development data and caches use separate Docker volumes from the production Compose stack. They persist across stops. The development stack binds its ports to localhost; stop any conflicting services or set `APP_PORT`, `REVERB_EXTERNAL_PORT`, and `VITE_DEV_PORT` in `.env` before starting. Database credentials can be set with `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` before the database volume is first created. The default application key and credentials are for local development only.
+
+The dev image is rebuilt when its Dockerfile changes. JavaScript dependencies are installed on each start; Rust dependencies and build artifacts are cached in Docker volumes. If a new migration is added while the stack is already running, apply it explicitly:
+
+```bash
+docker compose -f docker-compose.dev.yml exec app cargo run -- migrate --force
+```
+
+The development stack reads the project `.env` when present, but its Compose environment overrides connection settings needed inside Docker. The existing `Dockerfile` and `docker-compose.yml` remain the production configuration.
+
 ## Learning Laravel
 
 Laravel for Rust has extensive and thorough [documentation](https://laravel.com/rust/docs), making it a breeze to get started with the framework. If you're new to Laravel for Rust, start with the [installation guide](https://laravel.com/rust/docs/installation).
