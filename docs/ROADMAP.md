@@ -130,6 +130,48 @@ flowchart TD
   - **Kiểm toán 100% i18n (`en.ts` & `vi.ts`):** Loại bỏ hoàn toàn chữ tiếng Anh hardcode rải rác trong các trang Admin/M2/M3/M4 (ví dụ `"Name"`, `"Delete integration..."`), đảm bảo chuyển Anh ↔ Việt mượt 100% không sót key.
 - **Definition of Done:** Mở app từ DB trắng chạy mượt qua First-Run Setup Wizard không thấy bóng dáng boilerplate; 0 `window.confirm`/raw `<select>`; 100% EN/VI đồng nhất; Playwright visual & a11y audit pass ở cả Light/Dark trên các màn hình chính.
 
+#### M5.1 — Backlog chênh lệch Jira: Project header, Views & Board (đối chiếu 12/2026)
+
+> Nguồn: đối chiếu read-only Jira Cloud thật (đã đăng nhập trên trình duyệt) + screenshots, so với source hiện tại. Ký hiệu: **[Một phần]** = đã có ở nơi khác hoặc chưa đủ hành vi Jira; **[Chưa có]** = chưa thấy trong source. Đã có sẵn trong Board (không tính là thiếu): ô tìm kiếm, lọc theo avatar người thực hiện (đồng bộ hai chiều với mục *Assignee* trong nút Filter, có *Unassigned*), Filter cơ bản (Assignee/Work type/Priority/Labels/Epic), quick filters, Insights panel, View settings panel, menu *More*, tạo nhanh issue ở cuối cột.
+
+- [ ] **Project header (cạnh tên dự án):**
+  - **[Chưa có] Link contributing teams** — icon cạnh tên dự án trong Jira (khác với *Add people*). Có sẵn model Teams (`/teams`) và trường Team trên issue, nhưng chưa có liên kết Team ↔ Project.
+  - **[Một phần] Add people** — chưa có lối tắt ở header/menu; thêm người vào dự án hiện làm qua Project Roles trong `Projects/Settings` (`POST /projects/{id}/roles`) và lời mời ở cấp Organization.
+- [ ] **Menu `…` của dự án:**
+  - **[Chưa có] Star project** (favorite hiện chỉ có cho Saved Filters, Dashboards, Docs).
+  - **[Một phần] Add people** — xem ở trên.
+  - **[Một phần] Save as template** — đã có trong Project Settings (`POST /projects/{id}/templates`), chưa có trong menu `…`.
+  - **[Chưa có] Plan** (thêm vào kế hoạch cấp portfolio) — liên quan M10, chưa có model Plan.
+  - **[Chưa có] Set background** cho dự án.
+  - **[Một phần] Project settings** — trang Settings đã có, chưa có lối vào từ menu header.
+  - **[Một phần] Archive / Delete project** — Archive/Restore đã có trong Settings (`/projects/{id}/archive`; API v1 `DELETE` cũng chỉ archive). **Xóa hẳn dự án chưa có** (cần thiết kế thùng rác/xác nhận và phân quyền).
+- [ ] **Header actions (góc phải, trên tabs):**
+  - **[Chưa có] Share** — chia sẻ cho người/nhóm, chọn mức access, Copy link (Docs đã có page shares riêng, chưa áp dụng cho project/board).
+  - **[Một phần] Automation menu** (Create rule / Manage rules / Audit log) — các trang `/projects/{id}/automation`, builder và Audit log đã có; thiếu dropdown nhanh trên header.
+  - **[Chưa có] Give feedback**.
+  - **[Chưa có] Enter full screen** cho Board/View.
+- [ ] **Tabs dự án & nút `+` thêm view:**
+  - Đã có: **Backlog, Board, List** (`/issues`), **Releases, Components, Reports** — ẩn/hiện theo `enabled_views` của dự án; khi `enabled_views` trống thì Backlog chỉ bật mặc định cho dự án Scrum. **Docs** và **Deployments** luôn hiện (không theo `enabled_views`). **[Chưa có]** nút `+` để người dùng tự thêm/bớt view và **More actions** (đổi tên/ẩn/di chuyển) trên từng tab.
+  - **[Chưa có] Summary** (trang tổng quan dự án: trạng thái, hoạt động gần đây, phân bổ công việc).
+  - **[Chưa có] Forms** (intake form tạo issue — trùng phạm vi *Public Intake Forms* ở M9).
+  - **[Chưa có] Timeline** (Gantt/roadmap theo Epic — trùng phạm vi M10; hiện chỉ có minh họa trong Template Gallery).
+  - **[Chưa có] Calendar** (trùng M9 *Calendar View*).
+  - **[Chưa có] Archived work items** — issue chưa có trạng thái archive (chỉ có xóa).
+  - **[Một phần] Attachments** — attachment có ở từng issue, chưa có view tổng hợp theo dự án.
+  - **[Chưa có] Capacity** — sprint/story points có sẵn nhưng chưa có view năng lực theo người/team (liên quan M10 Resource Capacity).
+  - **[Một phần] Development** — đã có DevPanel trên issue và tab Deployments; chưa có view Development tổng hợp branch/commit/PR theo dự án.
+  - **[Chưa có] Goals** (trùng M9 Goals/OKRs).
+  - **[Chưa có] Inbox** (hộp thư công việc đến của dự án; Mail-to-issue thuộc M7 là phần backend liên quan).
+  - **[Một phần] Shortcuts** — đã có modal phím tắt toàn cục, chưa có view/tab Shortcuts (liên kết nhanh) của dự án.
+- [ ] **Board — Filter, Group, Insights, View settings, More:**
+  - **[Một phần] Filter Basic / Advanced / JQL** — có Basic (client-side). JQL có ở Issue Navigator và quick filter của board; chưa có chế độ Advanced/JQL ngay trong nút Filter của Board.
+  - **[Một phần] Group by** — đã có None, Assignee, Epic, Priority, Stories, Work type; *Queries* chỉ xuất hiện khi board được cấu hình swimlane theo query. **Thiếu** Labels, Subtask, Team, Atlassian Project.
+  - **[Một phần] Insights** — đã có All/Due/Stuck/Blocked và Work by column. **Thiếu** tab Flagged (dữ liệu `is_flagged` đã có trên issue của board, chỉ cần thêm bucket) và biểu đồ *Time spent in status*.
+  - **[Một phần] View settings** — đã có ẩn/hiện field trên thẻ (key, epic, labels, due date, priority, story points, assignee), compact density, reset. **Thiếu** *Hide done items after N days*, chế độ cột *Fixed/Flexible*, chọn cuộn *trong cột* hay *toàn board*. **Flagged:** thẻ đã hiển thị trạng thái gắn cờ, chỉ thiếu toggle ẩn/hiện trong View settings. **Development:** board đã trả `dev_links` cho từng issue nhưng thẻ chưa render, và chưa có toggle.
+  - **[Bug] Complete sprint đếm sai khi lọc trên server** — quick filter/`?q=` lọc `issues` ở server nên dialog Complete sprint chỉ đếm phần đang hiển thị. Đã giảm thiểu ở UI (ẩn số đếm và luôn cho chọn nơi chuyển việc chưa xong khi có lọc). Cần sửa triệt để: server trả số done/chưa done của toàn sprint (theo đúng logic `complete_sprint`) hoặc dialog gọi endpoint đếm riêng, kèm test.
+  - **[Một phần] Menu More của board** — đã có Configure columns, Manage workflows, Manage quick filters (Jira: *Manage custom filters*). **Thiếu** *Stand-up* mode.
+  - **Đã có:** tạo nhanh issue bằng `+ Create` ở cuối mỗi cột (chọn loại issue, Enter/Esc).
+
 ---
 
 ### M6 — Jira-Grade Integration Plugin SDK, LDAP & Enterprise SSO (`crates/integration-sdk` + `crates/integration-ldap`)
