@@ -10,9 +10,9 @@ use laravel::time::Timestamp;
 use crate::events::{IssueCommented, IssueCreated, IssueUpdated, UserNotificationCreated};
 use crate::mail::IssueNotificationMail;
 use crate::models::{
-    GroupMember, Issue, IssuePolicy, IssueWatcher, Notification, NotificationChannel, NotificationEventType,
-    NotificationRecipientType, NotificationScheme, NotificationSchemeRule, OrganizationMember, Project,
-    ProjectRoleAssignment, SubjectType, TeamMember, User,
+    GroupMember, Issue, IssuePolicy, IssueWatcher, Notification, NotificationChannel, NotificationEmailMode,
+    NotificationEventType, NotificationMute, NotificationPreference, NotificationRecipientType, NotificationScheme,
+    NotificationSchemeRule, OrganizationMember, Project, ProjectRoleAssignment, SubjectType, TeamMember, User,
 };
 use crate::services::dev_mailbox;
 
@@ -272,6 +272,21 @@ pub async fn dispatch_notifications(
         if !valid_members.contains(&uid) {
             continue;
         }
+        if NotificationMute::is_issue_muted(uid, issue.id).await? {
+            continue;
+        }
+        let pref = NotificationPreference::first_where(
+            NotificationPreference::user_id.eq(uid)
+                & NotificationPreference::organization_id.eq(issue.organization_id),
+        )
+        .await?;
+        let allow_in_app = in_app && pref.as_ref().is_none_or(|p| p.channel_in_app);
+        let allow_instant_email =
+            email && pref.as_ref().is_none_or(|p| p.email_mode == NotificationEmailMode::Instant);
+        if !allow_in_app && !allow_instant_email {
+            continue;
+        }
+
         let Some(recipient) = User::find(uid).await? else {
             continue;
         };
@@ -279,7 +294,7 @@ pub async fn dispatch_notifications(
             continue;
         }
 
-        if in_app {
+        if allow_in_app {
             let notif = create!(Notification {
                 organization_id: issue.organization_id,
                 user_id: uid,
@@ -312,7 +327,7 @@ pub async fn dispatch_notifications(
             .await;
         }
 
-        if email {
+        if allow_instant_email {
             let mail_item = IssueNotificationMail {
                 issue_key: issue.key.clone(),
                 title: title.clone(),

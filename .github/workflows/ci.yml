@@ -55,6 +55,9 @@ jobs:
             - name: Test
               run: cargo test
 
+            - name: Test scheduling, browser bindings and interchange
+              run: cargo test --locked -p pm-sched -p pm-wasm -p pm-format
+
     frontend:
         name: Frontend
         runs-on: ubuntu-latest
@@ -75,5 +78,12 @@ jobs:
             - name: Lint and format
               run: npm run check
 
-            - name: Build assets
-              run: npm run build
+            - uses: dtolnay/rust-toolchain@stable
+
+            - name: Build assets and browser scheduler
+              run: |
+                  rustup target add wasm32-unknown-unknown
+                  npm run build:with-wasm
+
+            - name: Calculate a schedule and scenario with published WASM
+              run: node scripts/smoke-wasm.mjs

@@ -6,7 +6,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::civil::Date;
-use laravel::validation::{Sometimes, ValidRequest};
+use laravel::validation::{Sometimes, ValidRequest, invalid};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -14,13 +14,14 @@ use crate::actions::issues::create::{CreateIssueParams, create_issue_with_option
 use crate::actions::issues::update::{UpdateIssueParams, update_description_optimistic, update_issue};
 use crate::actions::issues::worklog::parse_jira_duration;
 use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defaults, ensure_user_has_organization};
-use crate::http::handlers::table_views;
+use crate::http::handlers::{issue_checklists, issue_templates, table_views};
 use crate::models::{
     ActivityAction, Attachment, Comment, Component, ConfluenceInstance, CustomField, CustomFieldContext,
     CustomFieldType, DevDeployment, DevPipeline, GitLabInstance, GitLabRepoMapping, Issue, IssueActivity,
     IssueConfluenceLink, IssueDevLink, IssueKeyRedirect, IssueLink, IssueLinkType, IssuePolicy, IssueSecurityLevel,
-    IssueType, IssueVote, IssueWatcher, Label, OrganizationMember, Priority, Project, ProjectPermission, ProjectPolicy,
-    Resolution, Sprint, SprintState, Status, Team, User, UserSummary, Version, Worklog,
+    IssueType, IssueVote, IssueWatcher, Label, NotificationMute, OrganizationMember, Priority, Project,
+    ProjectPermission, ProjectPolicy, Resolution, Sprint, SprintState, Status, Team, User, UserSummary, Version,
+    Worklog,
 };
 use crate::services::custom_fields::{CustomFieldService, parse_string_options};
 use crate::services::enterprise_integrations::{confluence_instance_to_dto, gitlab_repo_mapping_to_dto};
@@ -211,6 +212,8 @@ pub struct UpdateIssueInput {
     pub remaining_estimate_minutes: Sometimes<Option<i32>>,
     pub start_date: Sometimes<Option<Date>>,
     pub due_date: Sometimes<Option<Date>>,
+    pub expected_start_date: Sometimes<Option<Date>>,
+    pub expected_due_date: Sometimes<Option<Date>>,
     pub labels: Sometimes<Vec<String>>,
     pub component_ids: Sometimes<Vec<u64>>,
     pub fix_version_ids: Sometimes<Vec<u64>>,
@@ -322,7 +325,8 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
             .filter(
                 Issue::project_id.eq(project.id)
                     & Issue::issue_type_id.is_in(epic_type_ids)
-                    & Issue::archived_at.is_null(),
+                    & Issue::archived_at.is_null()
+                    & Issue::deleted_at.is_null(),
             )
             .order_by(Issue::issue_number.desc())
             .get()
@@ -423,7 +427,7 @@ pub async fn create_meta(Authenticated(mut user): Authenticated<User>) -> larave
         Vec::new()
     } else {
         let raw = Issue::query()
-            .filter(Issue::project_id.is_in(&project_ids) & Issue::archived_at.is_null())
+            .filter(Issue::project_id.is_in(&project_ids) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
             .order_by(Issue::issue_number.desc())
             .limit(200)
             .get()
@@ -463,6 +467,8 @@ pub async fn create_meta(Authenticated(mut user): Authenticated<User>) -> larave
         .map(|i| json!({ "id": i.id, "project_id": i.project_id, "key": i.key, "summary": i.summary }))
         .collect();
 
+    let templates = issue_templates::templates_for_projects(org.id, &project_ids).await?;
+
     Ok(Json(json!({
         "projects": creatable_projects,
         "issueTypes": issue_types,
@@ -475,6 +481,7 @@ pub async fn create_meta(Authenticated(mut user): Authenticated<User>) -> larave
         "parentCandidates": parent_candidates,
         "customFields": custom_fields,
         "securityLevels": security_levels,
+        "issueTemplates": templates,
     })))
 }
 
@@ -594,7 +601,7 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
         user,
         issue.organization_id,
         Issue::query()
-            .filter(Issue::parent_id.eq(issue.id))
+            .filter(Issue::parent_id.eq(issue.id) & Issue::deleted_at.is_null())
             .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
             .order_by(Issue::issue_number)
             .get()
@@ -607,7 +614,7 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
         user,
         issue.organization_id,
         Issue::query()
-            .filter(Issue::epic_id.eq(issue.id) & Issue::id.ne(issue.id))
+            .filter(Issue::epic_id.eq(issue.id) & Issue::id.ne(issue.id) & Issue::deleted_at.is_null())
             .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
             .order_by(Issue::issue_number)
             .get()
@@ -712,7 +719,7 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
         .collect();
 
     let raw_attachments = Attachment::query()
-        .filter(Attachment::issue_id.eq(issue.id))
+        .filter(Attachment::issue_id.eq(issue.id) & Attachment::deleted_at.is_null())
         .with(Attachment::uploader)
         .order_by(Attachment::created_at.desc())
         .get()
@@ -922,7 +929,8 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
             .filter(
                 Issue::project_id.eq(issue.project_id)
                     & Issue::issue_type_id.is_in(epic_type_ids)
-                    & Issue::archived_at.is_null(),
+                    & Issue::archived_at.is_null()
+                    & Issue::deleted_at.is_null(),
             )
             .order_by(Issue::issue_number.desc())
             .get()
@@ -1080,12 +1088,16 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
         .get()
         .await?;
     let linked_docs = crate::services::docs::linked_docs_for_issue(user, &issue).await?;
+    let checklist_items = issue_checklists::items_for_issue(user, issue.organization_id, issue.id).await?;
+    let is_muted = NotificationMute::is_issue_muted(user.id, issue.id).await?;
 
     Ok(inertia::render(
         "Issues/Show",
         props! {
             "issue" => issue_dto,
             "linkedDocs" => linked_docs,
+            "checklistItems" => checklist_items,
+            "isMuted" => is_muted,
             "subtasks" => subtasks,
             "epicChildren" => epic_children,
             "comments" => comments,
@@ -1136,6 +1148,7 @@ pub async fn store(
 ) -> laravel::Result<Response> {
     user.authorize(ProjectPolicy::create_issues, &project).await?;
     let (form, request) = input.into_parts();
+    validate_date_order(form.start_date, form.due_date)?;
 
     let description_json = match (form.description_json, form.description_text) {
         (Some(doc), _) => Some(doc),
@@ -1192,13 +1205,41 @@ pub async fn store(
     Ok(Redirect::to(format!("/browse/{}", issue.key)).into_response())
 }
 
+fn validate_date_order(start: Option<Date>, due: Option<Date>) -> laravel::Result<()> {
+    if let (Some(start), Some(due)) = (start, due)
+        && start > due
+    {
+        invalid!(due_date => "The due date cannot be before the start date.");
+    }
+    Ok(())
+}
+
 pub async fn update(
     Authenticated(user): Authenticated<User>,
     issue: Issue,
     input: ValidRequest<UpdateIssueInput>,
 ) -> laravel::Result<Response> {
-    user.authorize(IssuePolicy::update, &issue).await?;
     let (form, request) = input.into_parts();
+    // Keep the full update future out of both the route and the date transaction's stack frames.
+    if form.start_date.is_missing() && form.due_date.is_missing() {
+        return Box::pin(apply_update(user, issue, form, request)).await;
+    }
+
+    // Hold the same row lock as update_issue through validation and its nested write.
+    Box::pin(db::transaction(async |_| {
+        let id = issue.id as i64;
+        db::query!("SELECT id FROM issues WHERE id = {id} FOR UPDATE")
+            .scalar::<i64>()
+            .await?
+            .or_abort(404)?;
+        let current = Issue::find_or_fail(issue.id).await?;
+        Box::pin(apply_update(user, current, form, request)).await
+    }))
+    .await
+}
+
+async fn apply_update(user: User, issue: Issue, form: UpdateIssueInput, request: Request) -> laravel::Result<Response> {
+    user.authorize(IssuePolicy::update, &issue).await?;
 
     if form.assignee_id.present().is_some() || form.team_id.present().is_some() {
         user.authorize(IssuePolicy::assign, &issue).await?;
@@ -1207,10 +1248,31 @@ pub async fn update(
         user.authorize(IssuePolicy::transition, &issue).await?;
     }
 
+    if !form.start_date.is_missing() || !form.due_date.is_missing() {
+        if form
+            .expected_start_date
+            .present()
+            .is_some_and(|&d| d != issue.start_date)
+            || form.expected_due_date.present().is_some_and(|&d| d != issue.due_date)
+        {
+            let conflict = json!({
+                "conflict": true,
+                "message": "Issue dates have changed. Refresh the issue and retry.",
+                "current_start_date": issue.start_date,
+                "current_due_date": issue.due_date,
+            });
+            return Ok((StatusCode::CONFLICT, Json(conflict)).into_response());
+        }
+        validate_date_order(
+            form.start_date.present().copied().unwrap_or(issue.start_date),
+            form.due_date.present().copied().unwrap_or(issue.due_date),
+        )?;
+    }
+
     let mut current_issue = issue;
 
     if let (Some(desc_json), Some(expected_ver)) = (form.description_json, form.expected_description_version) {
-        match update_description_optimistic(current_issue, &user, Some(desc_json), expected_ver).await? {
+        match Box::pin(update_description_optimistic(current_issue, &user, Some(desc_json), expected_ver)).await? {
             Ok(updated) => current_issue = updated,
             Err(conflict) => {
                 return Ok((StatusCode::CONFLICT, Json(conflict)).into_response());
@@ -1263,7 +1325,7 @@ pub struct DestroyIssueQuery {
 
 pub async fn destroy(
     Authenticated(user): Authenticated<User>,
-    issue: Issue,
+    mut issue: Issue,
     Query(query): Query<DestroyIssueQuery>,
     request: Request,
 ) -> laravel::Result<Response> {
@@ -1273,10 +1335,16 @@ pub async fn destroy(
     let epic_id = issue.epic_id;
     let parent_id = issue.parent_id;
     let key = issue.key.clone();
+    let uid = user.id;
 
     let affected_goal_ids = db::transaction(async |_| {
         let goal_ids = crate::actions::goals::rollup::cleanup_links_for_issues(&[issue_id]).await?;
-        issue.delete().await?;
+        let now = laravel::now();
+        laravel::model::update!(issue {
+            deleted_at: Some(now),
+            deleted_by: Some(uid),
+        })
+        .await?;
         Ok(goal_ids)
     })
     .await?;
@@ -1295,10 +1363,10 @@ pub async fn destroy(
     crate::actions::goals::rollup::recalculate_for_issue_ids_and_projects(&parent_targets, &[project_id]).await?;
 
     if request.wants_json() && request.header("x-inertia").is_none() {
-        return Ok(Json(json!({ "deleted": true, "id": issue_id, "key": key })).into_response());
+        return Ok(Json(json!({ "deleted": true, "trashed": true, "id": issue_id, "key": key })).into_response());
     }
 
-    inertia::flash("toast", format!("Issue {key} deleted."))?;
+    inertia::flash("toast", format!("Issue {key} moved to trash."))?;
     if let Some(ref target) = query.redirect_to {
         let trimmed = target.trim();
         if trimmed.starts_with('/') && !trimmed.starts_with("//") {
@@ -1394,7 +1462,9 @@ async fn query_project_table_rows(
     .await?;
     prefix_binds.extend(sec_binds);
 
-    let mut where_sql = format!("i.project_id = $1 AND i.organization_id = $2 AND i.archived_at IS NULL AND {sec_sql}");
+    let mut where_sql = format!(
+        "i.project_id = $1 AND i.organization_id = $2 AND i.archived_at IS NULL AND i.deleted_at IS NULL AND {sec_sql}"
+    );
     let search_pattern = q.map(str::trim).filter(|s| !s.is_empty()).map(|trimmed| {
         let escaped = trimmed.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
         let q_idx = next_idx;

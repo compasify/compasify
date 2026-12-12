@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{AuditLog, OrganizationPolicy, User, UserSummary};
+use crate::support::provenance::ActorType;
 
 #[laravel::query]
 pub struct AuditLogQuery {
@@ -24,6 +25,8 @@ pub struct AuditLogDto {
     pub id: u64,
     pub organization_id: u64,
     pub actor_id: Option<u64>,
+    pub actor_type: ActorType,
+    pub correlation_id: Option<String>,
     pub actor: Option<UserSummary>,
     pub category: String,
     pub action: String,
@@ -74,6 +77,8 @@ pub async fn index(
             id: row.id,
             organization_id: row.organization_id,
             actor_id: row.actor_id,
+            actor_type: row.actor_type,
+            correlation_id: row.correlation_id.clone(),
             actor: row.actor.as_ref().map(User::to_summary),
             category: row.category.clone(),
             action: row.action.clone(),

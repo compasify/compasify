@@ -723,6 +723,12 @@ export function ProjectTabs({ project, activeTab }: { project: Project; activeTa
                                 </DropdownMenuItem>
                             )}
 
+                            <DropdownMenuItem asChild data-testid="project-menu-plan">
+                                <Link href={`${base}/plans`}>
+                                    <BookmarkPlus className="h-3.5 w-3.5" />
+                                    <span>{t('projects.views.plan')}</span>
+                                </Link>
+                            </DropdownMenuItem>
                             <DropdownMenuItem asChild data-testid="project-menu-settings">
                                 <Link href={`${base}/settings`}>
                                     <Settings className="h-3.5 w-3.5" />

@@ -1,17 +1,18 @@
 use laravel::http::{Created, Response, UploadedFile};
 use laravel::model::create;
 use laravel::prelude::*;
-use laravel::storage::{self, FileResponse};
-use laravel::validation::ValidRequest;
+use laravel::storage::FileResponse;
+use laravel::validation::{ValidRequest, invalid};
 use serde_json::json;
 
 use crate::http::handlers::pages::{asset_dto, assets_for, wants_json};
 use crate::models::{Page, PageAsset, PageAssetKind, PagePolicy, User};
+use crate::services::file_storage::{self, UploadPolicy};
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct StorePageAssetInput {
-    #[validate(required, file, max_kilobytes(16384))]
+    #[validate(required, file)]
     pub file: UploadedFile,
 }
 
@@ -34,24 +35,32 @@ pub async fn store(
     let (form, request) = input.into_parts();
 
     let filename = form.file.client_name().to_owned();
-    let mime_type = form
-        .file
-        .content_type()
-        .map(str::to_owned)
-        .unwrap_or_else(|| "application/octet-stream".to_owned());
-    let size_bytes = form.file.size() as i64;
-    let storage_path = form.file.store(format!("pages/{}", page.id)).disk("local").await?;
+    let bytes = form.file.bytes().await?;
+    let dir = format!("pages/{}", page.id);
+    let stored = match file_storage::store_validated_bytes(
+        page.organization_id,
+        &dir,
+        None,
+        &filename,
+        &bytes,
+        UploadPolicy::PageAsset,
+    )
+    .await?
+    {
+        Ok(stored) => stored,
+        Err(rejection) => invalid!(file => rejection.message),
+    };
 
     let asset = create!(PageAsset {
         organization_id: page.organization_id,
         page_id: page.id,
         uploader_id: user.id,
         filename: &filename,
-        storage_disk: "local",
-        storage_path: &storage_path,
-        mime_type: &mime_type,
-        size_bytes,
-        kind: PageAssetKind::from_mime(&mime_type),
+        storage_disk: &stored.storage_disk,
+        storage_path: &stored.storage_path,
+        mime_type: &stored.mime_type,
+        size_bytes: stored.size_bytes,
+        kind: PageAssetKind::from_mime(&stored.mime_type),
         created_at: laravel::now(),
     })
     .await?;
@@ -73,14 +82,11 @@ pub async fn show(
     }
     user.authorize(PagePolicy::view, &page).await?;
 
-    let disk = storage::disk(&page_asset.storage_disk)?;
     let wants_download = matches!(query.download.as_deref(), Some("1" | "true"));
-    // Only images and videos render inline; anything else (HTML, SVG scripts, archives) is forced to download.
-    if wants_download || page_asset.kind == PageAssetKind::File || page_asset.mime_type.contains("svg") {
-        Ok(disk.download(&page_asset.storage_path)?.name(&page_asset.filename))
-    } else {
-        disk.response(&page_asset.storage_path)
-    }
+    let download_name =
+        (wants_download || page_asset.kind == PageAssetKind::File || page_asset.mime_type.contains("svg"))
+            .then_some(page_asset.filename.as_str());
+    file_storage::response_for_stored(&page_asset.storage_disk, &page_asset.storage_path, download_name).await
 }
 
 pub async fn destroy(
@@ -93,9 +99,7 @@ pub async fn destroy(
         return Err(laravel::abort(404));
     }
     user.authorize(PagePolicy::update, &page).await?;
-    let _ = storage::disk(&page_asset.storage_disk)?
-        .delete(&page_asset.storage_path)
-        .await;
+    let _ = file_storage::delete_stored(&page_asset.storage_disk, &page_asset.storage_path).await;
     page_asset.delete().await?;
 
     if wants_json(&request) {

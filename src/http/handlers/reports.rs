@@ -19,7 +19,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
     user.authorize(ProjectPolicy::browse, &project).await?;
 
     let raw_issues = Issue::query()
-        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null())
+        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
         .get()
         .await?;
     let visible_issues =

@@ -187,6 +187,8 @@ pub struct Attachment {
     pub storage_path: String,
     pub mime_type: String,
     pub size_bytes: i64,
+    pub deleted_at: Option<Timestamp>,
+    pub deleted_by: Option<u64>,
     #[default]
     pub created_at: Timestamp,
 
@@ -194,6 +196,12 @@ pub struct Attachment {
     pub issue: BelongsTo<Issue>,
     #[belongs_to(foreign_key = "uploader_id")]
     pub uploader: BelongsTo<User>,
+}
+
+impl Attachment {
+    pub fn is_deleted(&self) -> bool {
+        self.deleted_at.is_some()
+    }
 }
 
 #[model]

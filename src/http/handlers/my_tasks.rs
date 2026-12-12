@@ -220,7 +220,8 @@ pub async fn index(
                 Issue::organization_id.eq(org.id)
                     & Issue::project_id.is_in(&project_ids)
                     & Issue::assignee_id.eq(user.id)
-                    & Issue::archived_at.is_null(),
+                    & Issue::archived_at.is_null()
+                    & Issue::deleted_at.is_null(),
             )
             .with((
                 Issue::issue_type,

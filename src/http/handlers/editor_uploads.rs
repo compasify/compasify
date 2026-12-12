@@ -1,15 +1,17 @@
 use laravel::http::{Created, UploadedFile};
 use laravel::prelude::*;
-use laravel::storage::{self, FileResponse};
+use laravel::storage::FileResponse;
+use laravel::validation::invalid;
 use serde_json::{Value, json};
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{OrganizationMember, User};
+use crate::services::file_storage::{self, UploadPolicy};
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct StoreEditorImageInput {
-    #[validate(required, image, max_kilobytes(5120))]
+    #[validate(required, file)]
     pub image: UploadedFile,
 }
 
@@ -18,13 +20,35 @@ pub async fn store(
     Valid(input): Valid<StoreEditorImageInput>,
 ) -> laravel::Result<Created<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
-    let ext = input.image.extension().unwrap_or("png");
-    let filename = format!("{}_{}.{ext}", org.id, laravel::str::random(16));
-    let _path = input.image.store_as("editor-images", &filename).disk("local").await?;
+    let client_name = input.image.client_name().to_owned();
+    let bytes = input.image.bytes().await?;
+
+    let validated = match file_storage::inspect_magic_bytes(&bytes, &client_name, UploadPolicy::EditorImage) {
+        Ok(v) => v,
+        Err(msg) => invalid!(image => msg),
+    };
+
+    let filename = format!("{}_{}.{}", org.id, laravel::str::random(16), validated.extension);
+    let stored = match file_storage::store_validated_bytes(
+        org.id,
+        "editor-images",
+        Some(&filename),
+        &client_name,
+        &bytes,
+        UploadPolicy::EditorImage,
+    )
+    .await?
+    {
+        Ok(stored) => stored,
+        Err(rejection) => invalid!(image => rejection.message),
+    };
 
     Ok(Created(json!({
         "url": format!("/uploads/editor-images/{filename}"),
         "filename": filename,
+        "mime_type": stored.mime_type,
+        "size_bytes": stored.size_bytes,
+        "storage_disk": stored.storage_disk,
     })))
 }
 
@@ -54,9 +78,18 @@ pub async fn show(
     }
 
     let path = format!("editor-images/{file}");
-    if !storage::disk("local")?.exists(&path).await? {
-        return Err(laravel::abort(404));
+    let settings = file_storage::resolve_settings().await?;
+    let (active_name, active_disk) = file_storage::active_disk(&settings)?;
+    if active_disk.exists(&path).await? {
+        return active_disk.response(&path);
     }
 
-    storage::disk("local")?.response(&path)
+    if active_name != "local" {
+        let local = file_storage::disk_for_stored("local").await?;
+        if local.exists(&path).await? {
+            return local.response(&path);
+        }
+    }
+
+    Err(laravel::abort(404))
 }

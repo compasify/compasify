@@ -222,7 +222,7 @@ pub async fn show(
         .collect();
 
     let raw_all_project_issues = Issue::query()
-        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null())
+        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
         .with((Issue::issue_type, Issue::status, Issue::priority, Issue::labels))
         .order_by(Issue::rank.asc())
         .order_by(Issue::id.asc())

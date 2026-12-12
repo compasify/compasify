@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import type { SharedPageProps } from '@/types/auth';
@@ -44,6 +45,7 @@ function Settings({ organization, iconUrl, canManage, canCreateOrganization }: O
     const updateForm = useForm({
         name: organization?.name ?? '',
         slug: organization?.slug ?? '',
+        require_two_factor: Boolean(organization?.require_two_factor),
     });
 
     const createForm = useForm({
@@ -193,6 +195,25 @@ function Settings({ organization, iconUrl, canManage, canCreateOrganization }: O
                                         {updateForm.errors.slug && (
                                             <p className="text-xs text-[var(--danger-fg)]">{updateForm.errors.slug}</p>
                                         )}
+                                    </div>
+                                    <div className="flex items-start justify-between gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+                                        <div className="space-y-0.5">
+                                            <Label htmlFor="org-require-2fa" className="text-xs font-semibold">
+                                                {t('orgs.requireTwoFactorLabel')}
+                                            </Label>
+                                            <p className="text-[11px] text-[var(--text-muted)]">
+                                                {t('orgs.requireTwoFactorHelp')}
+                                            </p>
+                                        </div>
+                                        <Switch
+                                            id="org-require-2fa"
+                                            disabled={!canManage}
+                                            checked={updateForm.data.require_two_factor}
+                                            onCheckedChange={(checked) =>
+                                                updateForm.setData('require_two_factor', Boolean(checked))
+                                            }
+                                            data-testid="org-require-two-factor-switch"
+                                        />
                                     </div>
                                     {canManage && (
                                         <Button type="submit" disabled={updateForm.processing}>

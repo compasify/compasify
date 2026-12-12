@@ -1,13 +1,751 @@
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+
+fn insert_paths(paths: &mut Map<String, Value>, section: Value) {
+    if let Value::Object(map) = section {
+        for (k, v) in map {
+            paths.insert(k, v);
+        }
+    }
+}
+
+fn core_and_issue_paths() -> Value {
+    let idem = json!({ "$ref": "#/components/parameters/IdempotencyKey" });
+    let corr = json!({ "$ref": "#/components/parameters/CorrelationId" });
+    let actor = json!({ "$ref": "#/components/parameters/ActorType" });
+
+    json!({
+        "/me": {
+            "get": {
+                "summary": "Get authenticated user and organizations",
+                "tags": ["Identity"],
+                "responses": { "200": { "description": "Current user profile and workspace memberships" }, "429": { "description": "Rate limit exceeded" } }
+            }
+        },
+        "/projects": {
+            "get": {
+                "summary": "List browsable projects in active organization",
+                "tags": ["Projects"],
+                "responses": { "200": { "description": "Array of projects" }, "429": { "description": "Rate limit exceeded" } }
+            },
+            "post": {
+                "summary": "Create a new project",
+                "tags": ["Projects"],
+                "parameters": [idem.clone(), corr.clone(), actor.clone()],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["key", "name"],
+                                "properties": {
+                                    "key": { "type": "string" },
+                                    "name": { "type": "string" },
+                                    "template": { "type": "string", "enum": ["scrum", "kanban"] },
+                                    "description": { "type": "string" }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "201": { "description": "Project created" }, "409": { "description": "Idempotency conflict" }, "429": { "description": "Rate limit exceeded" } }
+            }
+        },
+        "/projects/{project}": {
+            "get": {
+                "summary": "Get a project by ID",
+                "tags": ["Projects"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Project details" }, "404": { "description": "Not found" } }
+            },
+            "patch": {
+                "summary": "Update project settings",
+                "tags": ["Projects"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "responses": { "200": { "description": "Project updated" } }
+            },
+            "delete": {
+                "summary": "Archive project",
+                "tags": ["Projects"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Project archived" } }
+            }
+        },
+        "/issues/search": {
+            "get": {
+                "summary": "Search issues with JQL",
+                "tags": ["Issues"],
+                "parameters": [
+                    { "name": "jql", "in": "query", "schema": { "type": "string" } },
+                    { "name": "page", "in": "query", "schema": { "type": "integer" } },
+                    { "name": "per_page", "in": "query", "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Paginated JQL search results" } }
+            }
+        },
+        "/issues": {
+            "post": {
+                "summary": "Create a new issue",
+                "tags": ["Issues"],
+                "parameters": [idem.clone(), corr, actor],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["project_id", "summary"],
+                                "properties": {
+                                    "project_id": { "type": "integer" },
+                                    "issue_type_id": { "type": "integer" },
+                                    "priority_id": { "type": "integer" },
+                                    "summary": { "type": "string" },
+                                    "description": { "type": "string" },
+                                    "assignee_id": { "type": ["integer", "null"] },
+                                    "story_points": { "type": ["number", "null"] }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "201": { "description": "Issue created" }, "409": { "description": "Idempotency conflict" } }
+            }
+        },
+        "/issues/{key}": {
+            "get": {
+                "summary": "Get issue by key or ID",
+                "tags": ["Issues"],
+                "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Issue details" }, "404": { "description": "Not found" } }
+            },
+            "patch": {
+                "summary": "Update issue fields",
+                "tags": ["Issues"],
+                "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }, idem.clone()],
+                "responses": { "200": { "description": "Issue updated" } }
+            },
+            "delete": {
+                "summary": "Delete issue",
+                "tags": ["Issues"],
+                "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Issue deleted" } }
+            }
+        },
+        "/issues/{key}/transitions": {
+            "get": {
+                "summary": "List available workflow transitions and required screen/field metadata",
+                "tags": ["Issues"],
+                "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Available transitions metadata" } }
+            },
+            "post": {
+                "summary": "Transition issue status",
+                "tags": ["Issues"],
+                "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }, idem.clone()],
+                "responses": { "200": { "description": "Issue transitioned" } }
+            }
+        },
+        "/issues/{key}/comments": {
+            "get": {
+                "summary": "List comments on an issue",
+                "tags": ["Issues"],
+                "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Comments list" } }
+            },
+            "post": {
+                "summary": "Add comment to an issue",
+                "tags": ["Issues"],
+                "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }, idem.clone()],
+                "responses": { "201": { "description": "Comment created" } }
+            }
+        },
+        "/issues/{key}/worklogs": {
+            "get": {
+                "summary": "List worklogs on an issue",
+                "tags": ["Issues"],
+                "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Worklogs list" } }
+            },
+            "post": {
+                "summary": "Log time on an issue",
+                "tags": ["Issues"],
+                "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }, idem],
+                "responses": { "201": { "description": "Worklog created" } }
+            }
+        }
+    })
+}
+
+fn issue_extras_paths() -> Value {
+    let idem = json!({ "$ref": "#/components/parameters/IdempotencyKey" });
+    json!({
+        "/issues/{key}/attachments": {
+            "get": {
+                "summary": "List attachments on an issue",
+                "tags": ["Issues"],
+                "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Attachments list" } }
+            },
+            "post": {
+                "summary": "Upload attachment to an issue (multipart/form-data)",
+                "tags": ["Issues"],
+                "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "201": { "description": "Attachment uploaded" } }
+            }
+        },
+        "/issues/{key}/attachments/{attachment}": {
+            "get": {
+                "summary": "Download or view an issue attachment",
+                "tags": ["Issues"],
+                "parameters": [
+                    { "name": "key", "in": "path", "required": true, "schema": { "type": "string" } },
+                    { "name": "attachment", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Attachment content" }, "404": { "description": "Not found" } }
+            },
+            "delete": {
+                "summary": "Delete an issue attachment",
+                "tags": ["Issues"],
+                "parameters": [
+                    { "name": "key", "in": "path", "required": true, "schema": { "type": "string" } },
+                    { "name": "attachment", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Attachment deleted" } }
+            }
+        },
+        "/issues/{key}/links": {
+            "get": {
+                "summary": "List visible outward and inward issue links",
+                "tags": ["Issues"],
+                "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Outward and inward links" } }
+            },
+            "post": {
+                "summary": "Create a dependency/relationship link between issues",
+                "tags": ["Issues"],
+                "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }, idem.clone()],
+                "responses": { "201": { "description": "Link created" }, "422": { "description": "Cycle or validation error" } }
+            }
+        },
+        "/issues/{key}/links/{issue_link}": {
+            "delete": {
+                "summary": "Delete an issue link",
+                "tags": ["Issues"],
+                "parameters": [
+                    { "name": "key", "in": "path", "required": true, "schema": { "type": "string" } },
+                    { "name": "issue_link", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Link deleted" } }
+            }
+        },
+        "/issues/{key}/watchers": {
+            "get": {
+                "summary": "List issue watchers",
+                "tags": ["Issues"],
+                "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Watchers list" } }
+            },
+            "post": {
+                "summary": "Watch an issue or add a watcher",
+                "tags": ["Issues"],
+                "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Watcher added" } }
+            },
+            "delete": {
+                "summary": "Unwatch an issue or remove a watcher",
+                "tags": ["Issues"],
+                "parameters": [
+                    { "name": "key", "in": "path", "required": true, "schema": { "type": "string" } },
+                    { "name": "user_id", "in": "query", "required": false, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Watcher removed" } }
+            }
+        },
+        "/issues/{key}/subtasks": {
+            "get": {
+                "summary": "List visible sub-tasks of an issue",
+                "tags": ["Issues"],
+                "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Sub-tasks array" } }
+            },
+            "post": {
+                "summary": "Create a sub-task under an issue",
+                "tags": ["Issues"],
+                "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }, idem],
+                "responses": { "201": { "description": "Sub-task created" } }
+            }
+        }
+    })
+}
+
+fn docs_paths() -> Value {
+    let idem = json!({ "$ref": "#/components/parameters/IdempotencyKey" });
+    json!({
+        "/pages": {
+            "get": {
+                "summary": "List visible workspace docs pages",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "archived", "in": "query", "schema": { "type": "boolean" } }],
+                "responses": { "200": { "description": "Workspace pages list" } }
+            },
+            "post": {
+                "summary": "Create a workspace docs page",
+                "tags": ["Docs"],
+                "parameters": [idem.clone()],
+                "responses": { "201": { "description": "Page created" } }
+            }
+        },
+        "/docs/pages": {
+            "get": { "summary": "List visible workspace docs pages", "tags": ["Docs"], "responses": { "200": { "description": "Workspace pages list" } } },
+            "post": { "summary": "Create a workspace docs page", "tags": ["Docs"], "parameters": [idem.clone()], "responses": { "201": { "description": "Page created" } } }
+        },
+        "/projects/{project}/docs": {
+            "get": {
+                "summary": "List visible docs pages in a project",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Project pages list" } }
+            },
+            "post": {
+                "summary": "Create a docs page in a project",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "responses": { "201": { "description": "Project page created" } }
+            }
+        },
+        "/docs/{page}": {
+            "get": {
+                "summary": "Get a docs page with issue previews and links",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Page details" }, "404": { "description": "Not found" } }
+            },
+            "patch": {
+                "summary": "Update docs page metadata and/or content (with optimistic version locking)",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "responses": { "200": { "description": "Page updated" }, "409": { "description": "Version conflict" } }
+            },
+            "delete": {
+                "summary": "Soft-delete a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Page deleted" } }
+            }
+        },
+        "/docs/{page}/versions": {
+            "get": {
+                "summary": "List version history snapshots for a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Page versions list" } }
+            },
+            "post": {
+                "summary": "Create a manual version snapshot",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "responses": { "201": { "description": "Snapshot created" } }
+            }
+        },
+        "/docs/{page}/versions/{page_version}": {
+            "get": {
+                "summary": "Get a specific version snapshot of a docs page",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "page_version", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Version content" } }
+            }
+        },
+        "/docs/{page}/versions/{page_version}/restore": {
+            "post": {
+                "summary": "Restore a docs page to a prior version snapshot",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "page_version", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    idem.clone()
+                ],
+                "responses": { "200": { "description": "Page restored" } }
+            }
+        },
+        "/docs/{page}/comments": {
+            "get": {
+                "summary": "List comments on a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Page comments list" } }
+            },
+            "post": {
+                "summary": "Add a comment to a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "responses": { "201": { "description": "Comment created" } }
+            }
+        },
+        "/docs/{page}/comments/{page_comment}": {
+            "patch": {
+                "summary": "Update a docs page comment",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "page_comment", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Comment updated" } }
+            },
+            "delete": {
+                "summary": "Delete a docs page comment",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "page_comment", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Comment deleted" } }
+            }
+        },
+        "/docs/{page}/links": {
+            "get": {
+                "summary": "List security-filtered issue links and page backlinks",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Issue links, backlinks, and forward links" } }
+            }
+        },
+        "/docs/{page}/convert-to-issue": {
+            "post": {
+                "summary": "Create an issue linked from a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem],
+                "responses": { "201": { "description": "Issue created and linked to page" } }
+            }
+        }
+    })
+}
+
+fn goals_forms_calendar_paths() -> Value {
+    let idem = json!({ "$ref": "#/components/parameters/IdempotencyKey" });
+    json!({
+        "/goals": {
+            "get": {
+                "summary": "List visible goals/OKRs in active organization",
+                "tags": ["Goals"],
+                "parameters": [
+                    { "name": "timeframe", "in": "query", "schema": { "type": "string" } },
+                    { "name": "level", "in": "query", "schema": { "type": "string" } },
+                    { "name": "status", "in": "query", "schema": { "type": "string" } },
+                    { "name": "project_id", "in": "query", "schema": { "type": "integer" } },
+                    { "name": "q", "in": "query", "schema": { "type": "string" } }
+                ],
+                "responses": { "200": { "description": "Goals array" } }
+            },
+            "post": {
+                "summary": "Create a goal/OKR",
+                "tags": ["Goals"],
+                "parameters": [idem.clone()],
+                "responses": { "201": { "description": "Goal created" } }
+            }
+        },
+        "/goals/{goal}": {
+            "get": {
+                "summary": "Get a goal with key results and linked entities",
+                "tags": ["Goals"],
+                "parameters": [{ "name": "goal", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Goal details" } }
+            },
+            "patch": {
+                "summary": "Update a goal",
+                "tags": ["Goals"],
+                "parameters": [{ "name": "goal", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "responses": { "200": { "description": "Goal updated" } }
+            },
+            "delete": {
+                "summary": "Delete a goal",
+                "tags": ["Goals"],
+                "parameters": [{ "name": "goal", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Goal deleted" } }
+            }
+        },
+        "/goals/{goal}/recalculate": {
+            "post": {
+                "summary": "Recalculate goal rollup progress",
+                "tags": ["Goals"],
+                "parameters": [{ "name": "goal", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Recalculated goal" } }
+            }
+        },
+        "/goals/{goal}/key-results": {
+            "get": {
+                "summary": "List key results for a goal",
+                "tags": ["Goals"],
+                "parameters": [{ "name": "goal", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Key results array" } }
+            },
+            "post": {
+                "summary": "Add a key result to a goal",
+                "tags": ["Goals"],
+                "parameters": [{ "name": "goal", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "responses": { "201": { "description": "Key result created" } }
+            }
+        },
+        "/goals/{goal}/key-results/{key_result}": {
+            "patch": {
+                "summary": "Update a key result",
+                "tags": ["Goals"],
+                "parameters": [
+                    { "name": "goal", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "key_result", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Key result updated" } }
+            },
+            "delete": {
+                "summary": "Delete a key result",
+                "tags": ["Goals"],
+                "parameters": [
+                    { "name": "goal", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "key_result", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Key result deleted" } }
+            }
+        },
+        "/projects/{project}/forms": {
+            "get": {
+                "summary": "List project intake forms and recent submissions",
+                "tags": ["Forms"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Project forms and submissions" } }
+            },
+            "post": {
+                "summary": "Create a project intake form",
+                "tags": ["Forms"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "responses": { "201": { "description": "Form created" } }
+            }
+        },
+        "/projects/{project}/forms/{project_form}": {
+            "patch": {
+                "summary": "Update a project intake form",
+                "tags": ["Forms"],
+                "parameters": [
+                    { "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "project_form", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Form updated" } }
+            },
+            "delete": {
+                "summary": "Delete a project intake form",
+                "tags": ["Forms"],
+                "parameters": [
+                    { "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "project_form", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Form deleted" } }
+            }
+        },
+        "/projects/{project}/forms/{project_form}/submit": {
+            "post": {
+                "summary": "Submit an internal project intake form to create an issue",
+                "tags": ["Forms"],
+                "parameters": [
+                    { "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "project_form", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    idem
+                ],
+                "responses": { "201": { "description": "Issue created from form submission" } }
+            }
+        },
+        "/projects/{project}/calendar": {
+            "get": {
+                "summary": "Get project calendar issues, sprints, and releases for a date window",
+                "tags": ["Calendar"],
+                "parameters": [
+                    { "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "view", "in": "query", "schema": { "type": "string", "enum": ["month", "week"] } },
+                    { "name": "date", "in": "query", "schema": { "type": "string", "format": "date" } }
+                ],
+                "responses": { "200": { "description": "Calendar payload" } }
+            }
+        }
+    })
+}
+
+fn planning_and_workspace_paths() -> Value {
+    let idem = json!({ "$ref": "#/components/parameters/IdempotencyKey" });
+    json!({
+        "/projects/{project}/timeline": {
+            "get": {
+                "summary": "Get project timeline tasks, blocking dependencies, releases, and baselines",
+                "tags": ["Planning"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Timeline schedule payload" } }
+            }
+        },
+        "/projects/{project}/plans": {
+            "get": {
+                "summary": "List visible portfolio plans for a project",
+                "tags": ["Planning"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Portfolio plans list" } }
+            },
+            "post": {
+                "summary": "Create a portfolio plan or attach this project to an existing plan",
+                "tags": ["Planning"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "responses": { "201": { "description": "Portfolio plan created or updated" } }
+            }
+        },
+        "/projects/{project}/plans/{portfolio_plan}": {
+            "get": {
+                "summary": "Get a cross-project portfolio plan timeline",
+                "tags": ["Planning"],
+                "parameters": [
+                    { "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "portfolio_plan", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Portfolio plan timeline payload" } }
+            },
+            "patch": {
+                "summary": "Update portfolio plan sharing and filters",
+                "tags": ["Planning"],
+                "parameters": [
+                    { "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "portfolio_plan", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Portfolio plan updated" } }
+            },
+            "delete": {
+                "summary": "Delete a portfolio plan",
+                "tags": ["Planning"],
+                "parameters": [
+                    { "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "portfolio_plan", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Portfolio plan deleted" } }
+            }
+        },
+        "/projects/{project}/baselines": {
+            "get": {
+                "summary": "List captured schedule baselines (filtered by issue security)",
+                "tags": ["Planning"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Schedule baselines array" } }
+            },
+            "post": {
+                "summary": "Capture or overwrite a schedule baseline slot (0-10)",
+                "tags": ["Planning"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "responses": { "201": { "description": "Baseline captured" } }
+            }
+        },
+        "/projects/{project}/capacity": {
+            "get": {
+                "summary": "Get project resource capacity roster, rates, tasks, and sprints",
+                "tags": ["Planning"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Capacity payload" } }
+            }
+        },
+        "/projects/{project}/capacity/rates": {
+            "post": {
+                "summary": "Upsert a member or team capacity rate",
+                "tags": ["Planning"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "responses": { "201": { "description": "Capacity rate saved" } }
+            }
+        },
+        "/projects/{project}/schedule/what-if": {
+            "post": {
+                "summary": "Compare a baseline schedule document against a candidate what-if scenario",
+                "tags": ["Planning"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "What-if schedule delta report" } }
+            }
+        },
+        "/projects/{project}/schedule/explain-date": {
+            "post": {
+                "summary": "Explain the scheduling constraints driving a task's dates",
+                "tags": ["Planning"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Date explanation details" } }
+            }
+        },
+        "/projects/{project}/schedule/preview": {
+            "post": {
+                "summary": "Run stateless scheduling operations (schedule, what_if, level_resources, explain_date)",
+                "tags": ["Planning"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Schedule calculation result" } }
+            }
+        },
+        "/projects/{project}/sprints": {
+            "get": {
+                "summary": "List sprints for a project",
+                "tags": ["Agile"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Sprints list" } }
+            },
+            "post": {
+                "summary": "Create a sprint",
+                "tags": ["Agile"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "responses": { "201": { "description": "Sprint created" } }
+            }
+        },
+        "/boards/{board}": {
+            "get": {
+                "summary": "Get board columns, swimlanes, and quick filters",
+                "tags": ["Agile"],
+                "parameters": [{ "name": "board", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Board payload" } }
+            }
+        },
+        "/filters": {
+            "get": { "summary": "List visible saved filters", "tags": ["Filters"], "responses": { "200": { "description": "Filters list" } } },
+            "post": { "summary": "Create a saved filter", "tags": ["Filters"], "parameters": [idem.clone()], "responses": { "201": { "description": "Filter created" } } }
+        },
+        "/dashboards": {
+            "get": { "summary": "List visible dashboards", "tags": ["Dashboards"], "responses": { "200": { "description": "Dashboards list" } } },
+            "post": { "summary": "Create a dashboard", "tags": ["Dashboards"], "parameters": [idem.clone()], "responses": { "201": { "description": "Dashboard created" } } }
+        },
+        "/webhooks": {
+            "get": { "summary": "List outbound webhooks", "tags": ["Webhooks"], "responses": { "200": { "description": "Webhooks list" } } },
+            "post": { "summary": "Create an outbound webhook", "tags": ["Webhooks"], "parameters": [idem], "responses": { "201": { "description": "Webhook created" } } }
+        },
+        "/webhooks/{webhook}": {
+            "delete": {
+                "summary": "Delete an outbound webhook",
+                "tags": ["Webhooks"],
+                "parameters": [{ "name": "webhook", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Webhook deleted" } }
+            }
+        },
+        "/automation/webhooks/{token}": {
+            "post": {
+                "summary": "Trigger incoming webhook automation rule",
+                "tags": ["Automation"],
+                "security": [],
+                "parameters": [{ "name": "token", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "202": { "description": "Automation run queued" }, "429": { "description": "Rate limit exceeded" } }
+            }
+        }
+    })
+}
 
 pub fn build_openapi_spec(server_url: &str) -> Value {
     let base = server_url.trim_end_matches('/');
+    let mut paths = Map::new();
+    insert_paths(&mut paths, core_and_issue_paths());
+    insert_paths(&mut paths, issue_extras_paths());
+    insert_paths(&mut paths, docs_paths());
+    insert_paths(&mut paths, goals_forms_calendar_paths());
+    insert_paths(&mut paths, planning_and_workspace_paths());
+
     json!({
         "openapi": "3.1.0",
         "info": {
             "title": "Compasify REST API v1",
-            "version": "1.0.0",
-            "description": "Multi-tenant project management, JQL search, agile boards, automation, and webhook REST API for Compasify."
+            "version": "1.1.0",
+            "description": "Multi-tenant project management, JQL search, agile boards, native docs, goals/OKRs, intake forms, calendar, portfolio planning & scheduling, automation, and webhook REST API for Compasify."
         },
         "servers": [
             { "url": format!("{base}/api/v1"), "description": "Compasify API v1" }
@@ -20,16 +758,41 @@ pub fn build_openapi_spec(server_url: &str) -> Value {
                 "bearerAuth": {
                     "type": "http",
                     "scheme": "bearer",
-                    "bearerFormat": "Personal API Token"
+                    "bearerFormat": "Personal API Token or OAuth 2.0 Access Token"
                 }
             },
-            "schemas": {
-                "Error": {
-                    "type": "object",
-                    "properties": {
-                        "message": { "type": "string" }
-                    }
+            "parameters": {
+                "IdempotencyKey": {
+                    "name": "Idempotency-Key",
+                    "in": "header",
+                    "required": false,
+                    "description": "Optional unique key (1-128 printable chars) enabling safe replay of mutating POST/PATCH requests. Reusing a key with a different payload returns 409 Conflict.",
+                    "schema": { "type": "string", "minLength": 1, "maxLength": 128 }
                 },
+                "CorrelationId": {
+                    "name": "X-Correlation-Id",
+                    "in": "header",
+                    "required": false,
+                    "description": "Optional correlation identifier propagated across audit logs, automation runs, and event provenance.",
+                    "schema": { "type": "string", "maxLength": 128 }
+                },
+                "ActorType": {
+                    "name": "X-Actor-Type",
+                    "in": "header",
+                    "required": false,
+                    "description": "Actor provenance category used for audit logs and automation anti-loop protection.",
+                    "schema": { "type": "string", "enum": ["human", "agent", "automation", "sync"] }
+                }
+            },
+            "headers": {
+                "X-RateLimit-Limit": { "description": "Maximum requests allowed in the current window", "schema": { "type": "integer" } },
+                "X-RateLimit-Remaining": { "description": "Remaining requests in the current window", "schema": { "type": "integer" } },
+                "Retry-After": { "description": "Seconds until the caller may retry after a 429 response", "schema": { "type": "integer" } },
+                "Idempotency-Replayed": { "description": "Set to 'true' when the response was replayed from an idempotency record", "schema": { "type": "string", "enum": ["true", "false"] } },
+                "X-Correlation-Id": { "description": "Correlation ID attached to this request", "schema": { "type": "string" } }
+            },
+            "schemas": {
+                "Error": { "type": "object", "properties": { "message": { "type": "string" } } },
                 "Project": {
                     "type": "object",
                     "properties": {
@@ -54,6 +817,62 @@ pub fn build_openapi_spec(server_url: &str) -> Value {
                         "story_points": { "type": ["number", "null"] }
                     }
                 },
+                "Page": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "integer" },
+                        "title": { "type": "string" },
+                        "scope": { "type": "string", "enum": ["workspace", "project"] },
+                        "access": { "type": "string", "enum": ["public", "private"] },
+                        "content_version": { "type": "integer" },
+                        "content_json": { "type": "object" }
+                    }
+                },
+                "Goal": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "integer" },
+                        "title": { "type": "string" },
+                        "timeframe": { "type": "string" },
+                        "level": { "type": "string", "enum": ["organization", "portfolio", "quarterly", "project"] },
+                        "status": { "type": "string", "enum": ["on_track", "at_risk", "behind", "completed", "paused"] },
+                        "progress_percent": { "type": "number" }
+                    }
+                },
+                "KeyResult": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "integer" },
+                        "goal_id": { "type": "integer" },
+                        "title": { "type": "string" },
+                        "metric_type": { "type": "string" },
+                        "start_value": { "type": "number" },
+                        "target_value": { "type": "number" },
+                        "current_value": { "type": "number" },
+                        "progress_percent": { "type": "number" }
+                    }
+                },
+                "ProjectForm": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "integer" },
+                        "project_id": { "type": "integer" },
+                        "title": { "type": "string" },
+                        "issue_type_id": { "type": "integer" },
+                        "internal_enabled": { "type": "boolean" },
+                        "public_enabled": { "type": "boolean" },
+                        "is_active": { "type": "boolean" }
+                    }
+                },
+                "PortfolioPlan": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "integer" },
+                        "name": { "type": "string" },
+                        "shared": { "type": "boolean" },
+                        "project_ids": { "type": "array", "items": { "type": "integer" } }
+                    }
+                },
                 "Webhook": {
                     "type": "object",
                     "properties": {
@@ -66,209 +885,6 @@ pub fn build_openapi_spec(server_url: &str) -> Value {
                 }
             }
         },
-        "paths": {
-            "/me": {
-                "get": {
-                    "summary": "Get authenticated user and organizations",
-                    "tags": ["Identity"],
-                    "responses": { "200": { "description": "Current user profile and workspace memberships" } }
-                }
-            },
-            "/projects": {
-                "get": {
-                    "summary": "List browsable projects in active organization",
-                    "tags": ["Projects"],
-                    "responses": { "200": { "description": "Array of projects" } }
-                },
-                "post": {
-                    "summary": "Create a new project",
-                    "tags": ["Projects"],
-                    "requestBody": {
-                        "required": true,
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "type": "object",
-                                    "required": ["key", "name"],
-                                    "properties": {
-                                        "key": { "type": "string" },
-                                        "name": { "type": "string" },
-                                        "template": { "type": "string", "enum": ["scrum", "kanban"] },
-                                        "description": { "type": "string" }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    "responses": { "201": { "description": "Project created" } }
-                }
-            },
-            "/projects/{project}": {
-                "get": {
-                    "summary": "Get a project by ID",
-                    "tags": ["Projects"],
-                    "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
-                    "responses": { "200": { "description": "Project details" }, "404": { "description": "Not found" } }
-                },
-                "patch": {
-                    "summary": "Update project settings",
-                    "tags": ["Projects"],
-                    "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
-                    "responses": { "200": { "description": "Project updated" } }
-                },
-                "delete": {
-                    "summary": "Archive or delete project",
-                    "tags": ["Projects"],
-                    "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
-                    "responses": { "200": { "description": "Project archived" } }
-                }
-            },
-            "/issues/search": {
-                "get": {
-                    "summary": "Search issues with JQL",
-                    "tags": ["Issues"],
-                    "parameters": [
-                        { "name": "jql", "in": "query", "schema": { "type": "string" } },
-                        { "name": "page", "in": "query", "schema": { "type": "integer" } },
-                        { "name": "per_page", "in": "query", "schema": { "type": "integer" } }
-                    ],
-                    "responses": { "200": { "description": "Paginated JQL search results" } }
-                }
-            },
-            "/issues": {
-                "post": {
-                    "summary": "Create a new issue",
-                    "tags": ["Issues"],
-                    "requestBody": {
-                        "required": true,
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "type": "object",
-                                    "required": ["project_id", "summary"],
-                                    "properties": {
-                                        "project_id": { "type": "integer" },
-                                        "issue_type_id": { "type": "integer" },
-                                        "priority_id": { "type": "integer" },
-                                        "summary": { "type": "string" },
-                                        "description": { "type": "string" },
-                                        "assignee_id": { "type": ["integer", "null"] },
-                                        "story_points": { "type": ["number", "null"] }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    "responses": { "201": { "description": "Issue created" } }
-                }
-            },
-            "/issues/{key}": {
-                "get": {
-                    "summary": "Get issue by key (e.g. KAN-1)",
-                    "tags": ["Issues"],
-                    "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
-                    "responses": { "200": { "description": "Issue details" }, "404": { "description": "Not found" } }
-                },
-                "patch": {
-                    "summary": "Update issue fields",
-                    "tags": ["Issues"],
-                    "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
-                    "responses": { "200": { "description": "Issue updated" } }
-                },
-                "delete": {
-                    "summary": "Delete issue",
-                    "tags": ["Issues"],
-                    "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
-                    "responses": { "200": { "description": "Issue deleted" } }
-                }
-            },
-            "/issues/{key}/transitions": {
-                "post": {
-                    "summary": "Transition issue status",
-                    "tags": ["Issues"],
-                    "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
-                    "responses": { "200": { "description": "Issue transitioned" } }
-                }
-            },
-            "/issues/{key}/comments": {
-                "get": {
-                    "summary": "List comments on an issue",
-                    "tags": ["Issues"],
-                    "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
-                    "responses": { "200": { "description": "Comments list" } }
-                },
-                "post": {
-                    "summary": "Add comment to an issue",
-                    "tags": ["Issues"],
-                    "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
-                    "responses": { "201": { "description": "Comment created" } }
-                }
-            },
-            "/issues/{key}/worklogs": {
-                "get": {
-                    "summary": "List worklogs on an issue",
-                    "tags": ["Issues"],
-                    "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
-                    "responses": { "200": { "description": "Worklogs list" } }
-                },
-                "post": {
-                    "summary": "Log time on an issue",
-                    "tags": ["Issues"],
-                    "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
-                    "responses": { "201": { "description": "Worklog created" } }
-                }
-            },
-            "/projects/{project}/sprints": {
-                "get": {
-                    "summary": "List sprints for a project",
-                    "tags": ["Agile"],
-                    "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
-                    "responses": { "200": { "description": "Sprints list" } }
-                },
-                "post": {
-                    "summary": "Create a sprint",
-                    "tags": ["Agile"],
-                    "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
-                    "responses": { "201": { "description": "Sprint created" } }
-                }
-            },
-            "/boards/{board}": {
-                "get": {
-                    "summary": "Get board columns, swimlanes, and quick filters",
-                    "tags": ["Agile"],
-                    "parameters": [{ "name": "board", "in": "path", "required": true, "schema": { "type": "integer" } }],
-                    "responses": { "200": { "description": "Board payload" } }
-                }
-            },
-            "/filters": {
-                "get": { "summary": "List visible saved filters", "tags": ["Filters"], "responses": { "200": { "description": "Filters list" } } },
-                "post": { "summary": "Create a saved filter", "tags": ["Filters"], "responses": { "201": { "description": "Filter created" } } }
-            },
-            "/dashboards": {
-                "get": { "summary": "List visible dashboards", "tags": ["Dashboards"], "responses": { "200": { "description": "Dashboards list" } } },
-                "post": { "summary": "Create a dashboard", "tags": ["Dashboards"], "responses": { "201": { "description": "Dashboard created" } } }
-            },
-            "/webhooks": {
-                "get": { "summary": "List outbound webhooks", "tags": ["Webhooks"], "responses": { "200": { "description": "Webhooks list" } } },
-                "post": { "summary": "Create an outbound webhook", "tags": ["Webhooks"], "responses": { "201": { "description": "Webhook created" } } }
-            },
-            "/webhooks/{webhook}": {
-                "delete": {
-                    "summary": "Delete an outbound webhook",
-                    "tags": ["Webhooks"],
-                    "parameters": [{ "name": "webhook", "in": "path", "required": true, "schema": { "type": "integer" } }],
-                    "responses": { "200": { "description": "Webhook deleted" } }
-                }
-            },
-            "/automation/webhooks/{token}": {
-                "post": {
-                    "summary": "Trigger incoming webhook automation rule",
-                    "tags": ["Automation"],
-                    "security": [],
-                    "parameters": [{ "name": "token", "in": "path", "required": true, "schema": { "type": "string" } }],
-                    "responses": { "202": { "description": "Automation run queued" } }
-                }
-            }
-        }
+        "paths": Value::Object(paths)
     })
 }

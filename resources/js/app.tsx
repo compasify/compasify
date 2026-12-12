@@ -21,9 +21,20 @@ if (typeof window !== 'undefined') {
 
 const appName = import.meta.env.VITE_APP_NAME || 'Compasify';
 
+type PageModule = { default?: React.ComponentType } & Record<string, unknown>;
+const pageModules = import.meta.glob<PageModule>('./pages/**/*.tsx', { eager: false });
+
 void createInertiaApp({
     serverHead: true,
     title: (title) => (title ? `${title} — ${appName}` : appName),
+    resolve: async (name) => {
+        const loader = pageModules[`./pages/${name}.tsx`];
+        if (!loader) {
+            throw new Error(`Page not found: ${name}`);
+        }
+        const mod = await loader();
+        return (mod.default ?? mod) as never;
+    },
     ...(typeof window !== 'undefined' ? { live: liveEcho() } : {}),
     progress: {
         color: '#0C66E4',

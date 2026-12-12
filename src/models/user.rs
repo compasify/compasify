@@ -1,5 +1,6 @@
 use laravel::auth::social::Provider;
 use laravel::auth::{Authenticatable, MustVerifyEmail, RememberToken};
+use laravel::db::Json;
 use laravel::hash::PasswordHash;
 use laravel::mail::Address;
 use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
@@ -42,6 +43,11 @@ pub struct User {
     pub is_super_admin: bool,
     pub suspended_at: Option<Timestamp>,
     pub active_organization_id: Option<u64>,
+    #[serde(skip)]
+    pub two_factor_secret: Option<String>,
+    pub two_factor_confirmed_at: Option<Timestamp>,
+    #[serde(skip)]
+    pub two_factor_recovery_codes: Option<Json<Vec<String>>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -75,9 +81,15 @@ pub struct UserSummary {
     pub provider: Option<Provider>,
     pub auth_source: String,
     pub is_super_admin: bool,
+    pub two_factor_enabled: bool,
+    pub two_factor_confirmed_at: Option<Timestamp>,
 }
 
 impl User {
+    pub fn has_two_factor_enabled(&self) -> bool {
+        self.two_factor_secret.is_some() && self.two_factor_confirmed_at.is_some()
+    }
+
     pub fn avatar_url(&self) -> Option<String> {
         self.avatar_path
             .as_ref()
@@ -102,8 +114,27 @@ impl User {
             provider: self.provider.clone(),
             auth_source: self.auth_source.clone(),
             is_super_admin: self.is_super_admin,
+            two_factor_enabled: self.has_two_factor_enabled(),
+            two_factor_confirmed_at: self.two_factor_confirmed_at,
         }
     }
+}
+
+#[model]
+pub struct UserSession {
+    pub id: u64,
+    pub session_id: String,
+    pub user_id: u64,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
+    #[default]
+    pub last_active_at: Timestamp,
+    pub revoked_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub user: BelongsTo<User>,
 }
 
 impl From<&User> for Address {

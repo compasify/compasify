@@ -25,7 +25,7 @@ pub async fn index(
     let search_lower = search_raw.trim().to_ascii_lowercase();
 
     let raw_issues = Issue::query()
-        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_not_null())
+        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_not_null() & Issue::deleted_at.is_null())
         .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
         .order_by(Issue::archived_at.desc())
         .order_by(Issue::id.desc())

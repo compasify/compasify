@@ -177,7 +177,7 @@ pub async fn show(
     let issue_types: Vec<IssueType> = all_project_issue_types.into_iter().filter(|t| !t.is_subtask).collect();
 
     let raw_issues = Issue::query()
-        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null())
+        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
         .with((
             Issue::issue_type,
             Issue::status,

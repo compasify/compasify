@@ -6,18 +6,17 @@ use crate::http::handlers::{
     admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_user_suspensions, api_tokens,
     audit_logs, auth, automation_rules, backlog, board_columns, board_settings, boards, bulk_issues, comment_reactions,
     components, custom_fields, dashboard_gadgets, dashboards, dev_integrations, editor_uploads,
-    enterprise_integrations, field_screens,
-    filter_subscriptions, goal_key_results, goal_links, goals, groups, importer, invitation_accepts, invitations,
-    issue_archives, issue_attachments, issue_comments, issue_descriptions, issue_flags, issue_links, issue_moves,
-    issue_navigator, issue_previews, issue_security_schemes, issue_transitions, issue_votes, issue_watchers,
-    issue_worklogs, issues, jql_autocomplete, mentions, my_tasks, notification_schemes, notifications,
-    oauth_server, onboarding_checklists, organization_logos, organization_switches, organizations, page_assets,
-    page_comments, page_exports, page_issue_links, page_versions, pages, permission_schemes, profile, profile_locales,
-    project_apps, project_archived_issues, project_archives, project_calendar, project_favorites, project_feedback,
-    project_forms, project_roles, project_settings, project_shares, project_shortcuts, project_teams,
-    project_templates, project_view_configs, project_views, projects, public_forms, quick_search, releases, reports,
-    saved_filters, setup, sprint_completions, sprint_starts, sprints, system_settings, table_views, teams, webhooks,
-    welcome, workflow_schemes, workflows, your_work,
+    enterprise_integrations, field_screens, filter_subscriptions, goal_key_results, goal_links, goals, groups,
+    importer, invitation_accepts, invitations, issue_archives, issue_attachments, issue_checklists, issue_comments,
+    issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_previews,
+    issue_security_schemes, issue_templates, issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues,
+    jql_autocomplete, mentions, my_tasks, notification_preferences, notification_schemes, notifications, oauth_server, onboarding_checklists, organization_logos, organization_switches, organizations,
+    page_assets, page_comments, page_exports, page_issue_links, page_versions, pages, permission_schemes, planning,
+    profile, profile_locales, project_apps, project_archived_issues, project_archives, project_calendar,
+    project_favorites, project_feedback, project_forms, project_roles, project_settings, project_shares,
+    project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects, public_forms,
+    quick_search, releases, reports, saved_filters, setup, sprint_completions, sprint_starts, sprints, system_settings,
+    table_views, teams, trash, webhooks, welcome, workflow_schemes, workflows, your_work,
 };
 
 pub fn routes(route: &mut Router) {
@@ -55,6 +54,9 @@ pub fn routes(route: &mut Router) {
         route.get("/auth/{provider}/stub", auth::social::stub_page);
         route.post("/auth/{provider}/stub", auth::social::stub_submit);
         route.get("/auth/{provider}/callback", auth::social::callback);
+
+        route.get("/two-factor-challenge", auth::two_factor::challenge_show);
+        route.post("/two-factor-challenge", auth::two_factor::challenge_store);
     });
 
     route.middleware(Authenticate).group(|route| {
@@ -83,8 +85,18 @@ pub fn routes(route: &mut Router) {
         route.put("/profile/password", profile::update_password);
         route.post("/profile/avatar", profile::upload_avatar);
         route.get("/profile/avatar/{user}", profile::avatar);
+        route.get("/profile/sessions", auth::sessions::index);
         route.delete("/profile/sessions/{session_id}", auth::sessions::destroy);
+        route.post("/profile/sessions/revoke-others", auth::sessions::revoke_others);
         route.post("/profile/logout-other-devices", auth::sessions::logout_other_devices);
+        route.get("/profile/two-factor/status", auth::two_factor::status);
+        route.post("/profile/two-factor/setup", auth::two_factor::setup);
+        route.post("/profile/two-factor/confirm", auth::two_factor::confirm);
+        route.delete("/profile/two-factor", auth::two_factor::destroy);
+        route.post(
+            "/profile/two-factor/recovery-codes",
+            auth::two_factor::regenerate_recovery_codes,
+        );
 
         route.get("/profile/api-tokens", api_tokens::index);
         route.post("/profile/api-tokens", api_tokens::store);
@@ -204,6 +216,25 @@ pub fn routes(route: &mut Router) {
             project_shortcuts::destroy,
         );
 
+        route.get("/projects/{project}/issue-templates", issue_templates::index);
+        route.post("/projects/{project}/issue-templates", issue_templates::store);
+        route.patch(
+            "/projects/{project}/issue-templates/{issue_template}",
+            issue_templates::update,
+        );
+        route.delete(
+            "/projects/{project}/issue-templates/{issue_template}",
+            issue_templates::destroy,
+        );
+        route.get(
+            "/projects/{project}/issue-templates/{issue_template}/apply",
+            issue_templates::apply,
+        );
+
+        route.get("/projects/{project}/trash", trash::index);
+        route.post("/projects/{project}/trash/restore", trash::restore);
+        route.delete("/projects/{project}/trash/purge", trash::purge);
+
         route.get("/projects/{project}/issues", issues::index);
         route.post("/projects/{project}/issues", issues::store);
 
@@ -244,9 +275,32 @@ pub fn routes(route: &mut Router) {
         route.post("/uploads/editor-images", editor_uploads::store);
         route.get("/uploads/editor-images/{file}", editor_uploads::show);
 
+        route.get("/issues/{issue}/checklists", issue_checklists::index);
+        route.post("/issues/{issue}/checklists", issue_checklists::store);
+        route.patch("/issues/{issue}/checklists/reorder", issue_checklists::reorder);
+        route.patch(
+            "/issues/{issue}/checklists/{checklist_item}",
+            issue_checklists::update,
+        );
+        route.delete(
+            "/issues/{issue}/checklists/{checklist_item}",
+            issue_checklists::destroy,
+        );
+        route.post(
+            "/issues/{issue}/checklists/{checklist_item}/convert",
+            issue_checklists::convert_to_subtask,
+        );
+
+        route.post("/issues/{issue}/mute", notification_preferences::mute_issue);
+        route.delete("/issues/{issue}/mute", notification_preferences::unmute_issue);
+
         route.get("/notifications", notifications::index);
+        route.get("/notifications/inbox", notifications::inbox);
+        route.get("/notifications/preferences", notification_preferences::show);
+        route.patch("/notifications/preferences", notification_preferences::update);
         route.post("/notifications/read-all", notifications::read_all);
         route.post("/notifications/{notification}/read", notifications::mark_read);
+        route.post("/notifications/{notification}/unread", notifications::mark_unread);
 
         // M2: Workflows, Backlog, Sprints, Boards, Releases, Components, Reports
         route.get("/organizations/workflows", workflows::index);
@@ -727,6 +781,25 @@ pub fn routes(route: &mut Router) {
         route.delete("/projects/{project}/table-views/{table_view}", table_views::destroy);
 
         route.get("/projects/{project}/calendar", project_calendar::show);
+        route.get("/projects/{project}/timeline", planning::show);
+        route
+            .post("/projects/{project}/schedule-preview", planning::preview::store)
+            .middleware(Throttle::per_minute(90).bucket("schedule-preview"));
+        route
+            .post("/projects/{project}/schedule-exchange", planning::exchange::store)
+            .middleware(Throttle::per_minute(15).bucket("schedule-exchange"));
+        route.post("/projects/{project}/baselines", planning::baselines::store);
+        route.get("/projects/{project}/capacity", planning::capacity::show);
+        route.post("/projects/{project}/capacity/rates", planning::capacity::store);
+        route.get("/projects/{project}/plans", planning::plans::index);
+        route.post("/projects/{project}/plans", planning::plans::store);
+        route.get("/projects/{project}/plans/{portfolio_plan}", planning::plans::show);
+        route.patch("/projects/{project}/plans/{portfolio_plan}", planning::plans::update);
+        route.delete("/projects/{project}/plans/{portfolio_plan}", planning::plans::destroy);
+        route.delete(
+            "/projects/{project}/plans/{portfolio_plan}/unavailable-sources",
+            planning::plans::unavailable_sources::destroy,
+        );
         route.get("/my-tasks", my_tasks::index);
 
         route.get("/goals", goals::workspace_index);

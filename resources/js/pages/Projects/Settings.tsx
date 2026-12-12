@@ -19,6 +19,7 @@ import {
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { IssueTypeIcon, ProjectAvatar } from '@/components/icons/JiraIcons';
+import { ProjectIssueTemplatesPanel } from '@/components/issues/IssueTemplateSelector';
 import { DeleteProjectDialog } from '@/components/shell/ProjectTabs';
 import { isValidHexColor, PROJECT_BACKGROUND_PRESETS } from '@/components/shell/projectViews';
 import { Badge } from '@/components/ui/badge';
@@ -34,7 +35,7 @@ import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { UserSummary } from '@/types/auth';
 import type { WorkflowSchemeDto } from '@/types/board';
-import type { IssueTypeDto } from '@/types/issue';
+import type { IssueTemplateDto, IssueTypeDto, PriorityDto } from '@/types/issue';
 import type { FieldScreenSchemeDto, IssueSecuritySchemeDto } from '@/types/search';
 import type {
     ChatConnectionDto,
@@ -78,6 +79,8 @@ export default function ProjectSettings({
     chatConnections = [],
     chatProjectChannels = [],
     ciAlertReceivers = [],
+    issueTemplates,
+    priorities = [],
 }: {
     project: Project;
     schemes: PermissionSchemeDto[];
@@ -100,6 +103,8 @@ export default function ProjectSettings({
     chatConnections?: ChatConnectionDto[];
     chatProjectChannels?: ChatProjectChannelDto[];
     ciAlertReceivers?: CiAlertReceiverDto[];
+    issueTemplates?: IssueTemplateDto[];
+    priorities?: PriorityDto[];
 }) {
     const { t } = useTranslation();
 
@@ -1410,6 +1415,15 @@ export default function ProjectSettings({
                         )}
                     </CardContent>
                 </Card>
+
+                {/* Issue Templates */}
+                <ProjectIssueTemplatesPanel
+                    project={project}
+                    initialTemplates={issueTemplates}
+                    issueTypes={issueTypes}
+                    priorities={priorities}
+                    canManage={canAdminister}
+                />
 
                 {/* Danger Zone: Permanent Deletion */}
                 {canAdminister && (

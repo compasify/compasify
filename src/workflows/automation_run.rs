@@ -34,6 +34,7 @@ use crate::services::url_safety::{
     validate_outbound_url_for_delivery, validate_outbound_url_for_delivery_with_allowlist,
 };
 use crate::services::workflow_engine::{TransitionInput, WorkflowEngine};
+use crate::support::provenance::{self, ActorType};
 
 pub const MAX_AUTOMATION_DEPTH: u8 = 3;
 
@@ -45,6 +46,8 @@ pub struct AutomationRunWorkflow {
     pub trigger_event: String,
     pub trigger_payload: Value,
     pub automation_depth: u8,
+    pub actor_type: String,
+    pub correlation_id: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -375,67 +378,73 @@ impl AutomationRunWorkflow {
             None => None,
         };
         let next_depth = self.automation_depth.saturating_add(1);
+        let correlation_id = (!self.correlation_id.trim().is_empty()).then(|| self.correlation_id.clone());
+        let origin_rule_id = Some(self.rule_id);
+        let action_type_for_step = action_type.clone();
 
-        let detail = match action_type.as_str() {
-            "edit_issue" => {
-                let issue = target_issue.ok_or_else(|| workflow::fatal(laravel::Error::msg("No target issue")))?;
-                Box::pin(execute_edit_issue(issue, &actor, &planned.action, next_depth)).await?
+        let detail = provenance::with_provenance(ActorType::Automation, correlation_id, origin_rule_id, async {
+            match action_type_for_step.as_str() {
+                "edit_issue" => {
+                    let issue = target_issue.ok_or_else(|| workflow::fatal(laravel::Error::msg("No target issue")))?;
+                    Box::pin(execute_edit_issue(issue, &actor, &planned.action, next_depth)).await
+                }
+                "transition_issue" => {
+                    let issue = target_issue.ok_or_else(|| workflow::fatal(laravel::Error::msg("No target issue")))?;
+                    Box::pin(execute_transition_issue(issue, &actor, &planned.action, next_depth)).await
+                }
+                "assign" => {
+                    let issue = target_issue.ok_or_else(|| workflow::fatal(laravel::Error::msg("No target issue")))?;
+                    Box::pin(execute_assign_issue(rule, issue, &actor, &planned.action, next_depth)).await
+                }
+                "create_subtasks" => {
+                    let issue = target_issue.ok_or_else(|| workflow::fatal(laravel::Error::msg("No target issue")))?;
+                    Box::pin(execute_create_subtasks(issue, &actor, &planned.action, next_depth)).await
+                }
+                "add_comment" => {
+                    let issue = target_issue.ok_or_else(|| workflow::fatal(laravel::Error::msg("No target issue")))?;
+                    Box::pin(execute_add_comment(
+                        issue,
+                        &actor,
+                        &planned.action,
+                        &self.trigger_payload,
+                        next_depth,
+                    ))
+                    .await
+                }
+                "send_email" => {
+                    Box::pin(execute_send_email(
+                        rule.organization_id,
+                        target_issue.as_ref(),
+                        &actor,
+                        &planned.action,
+                        &self.trigger_payload,
+                    ))
+                    .await
+                }
+                "send_webhook" => {
+                    Box::pin(execute_send_webhook(
+                        target_issue.as_ref(),
+                        &planned.action,
+                        &self.trigger_payload,
+                    ))
+                    .await
+                }
+                "send_chat_message" => {
+                    Box::pin(execute_send_chat_message(&rule, target_issue.as_ref(), &planned.action)).await
+                }
+                "create_confluence_page" => {
+                    Box::pin(execute_create_confluence_page(
+                        &rule,
+                        target_issue.as_ref(),
+                        &planned.action,
+                    ))
+                    .await
+                }
+                "plugin_action" => Box::pin(execute_plugin_action(&rule, target_issue.as_ref(), &planned.action)).await,
+                other => Ok(format!("Ignored unknown action '{other}'")),
             }
-            "transition_issue" => {
-                let issue = target_issue.ok_or_else(|| workflow::fatal(laravel::Error::msg("No target issue")))?;
-                Box::pin(execute_transition_issue(issue, &actor, &planned.action, next_depth)).await?
-            }
-            "assign" => {
-                let issue = target_issue.ok_or_else(|| workflow::fatal(laravel::Error::msg("No target issue")))?;
-                Box::pin(execute_assign_issue(rule, issue, &actor, &planned.action, next_depth)).await?
-            }
-            "create_subtasks" => {
-                let issue = target_issue.ok_or_else(|| workflow::fatal(laravel::Error::msg("No target issue")))?;
-                Box::pin(execute_create_subtasks(issue, &actor, &planned.action, next_depth)).await?
-            }
-            "add_comment" => {
-                let issue = target_issue.ok_or_else(|| workflow::fatal(laravel::Error::msg("No target issue")))?;
-                Box::pin(execute_add_comment(
-                    issue,
-                    &actor,
-                    &planned.action,
-                    &self.trigger_payload,
-                    next_depth,
-                ))
-                .await?
-            }
-            "send_email" => {
-                Box::pin(execute_send_email(
-                    rule.organization_id,
-                    target_issue.as_ref(),
-                    &actor,
-                    &planned.action,
-                    &self.trigger_payload,
-                ))
-                .await?
-            }
-            "send_webhook" => {
-                Box::pin(execute_send_webhook(
-                    target_issue.as_ref(),
-                    &planned.action,
-                    &self.trigger_payload,
-                ))
-                .await?
-            }
-            "send_chat_message" => {
-                Box::pin(execute_send_chat_message(&rule, target_issue.as_ref(), &planned.action)).await?
-            }
-            "create_confluence_page" => {
-                Box::pin(execute_create_confluence_page(
-                    &rule,
-                    target_issue.as_ref(),
-                    &planned.action,
-                ))
-                .await?
-            }
-            "plugin_action" => Box::pin(execute_plugin_action(&rule, target_issue.as_ref(), &planned.action)).await?,
-            other => format!("Ignored unknown action '{other}'"),
-        };
+        })
+        .await?;
 
         let elapsed = timer.elapsed().as_millis() as i64;
         Ok(StepResultLog {

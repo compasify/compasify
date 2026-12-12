@@ -6,19 +6,21 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::storage::{self, FileResponse};
-use laravel::time::Timestamp;
 use laravel::validation::{Sometimes, ValidatesRequest, invalid};
 use serde::Serialize;
 
-use crate::models::{PersonalApiToken, User};
+use crate::http::handlers::api_tokens::AVAILABLE_TOKEN_SCOPES;
+use crate::http::handlers::auth::{sessions, two_factor as two_factor_handler};
+use crate::models::{OrganizationMember, PersonalApiToken, User};
 use crate::services::dev_mailbox;
+use crate::services::permissions::PermissionService;
 
-#[derive(Debug, db::FromRow, Serialize)]
-pub struct ActiveSessionRow {
-    pub id: String,
-    pub ip_address: Option<String>,
-    pub user_agent: Option<String>,
-    pub last_activity: Timestamp,
+#[derive(Debug, Serialize)]
+pub struct TokenScopeProjectOption {
+    pub id: u64,
+    pub key: String,
+    pub name: String,
+    pub organization_id: u64,
 }
 
 #[laravel::input(fills = User)]
@@ -57,15 +59,9 @@ pub struct UploadAvatarInput {
     pub avatar: UploadedFile,
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
-    let uid = user.id as i64;
-    let sessions: Vec<ActiveSessionRow> = db::table("sessions")
-        .select(["id", "ip_address", "user_agent", "last_activity"])
-        .filter(col("user_id").eq(uid))
-        .order_by(col("last_activity").desc())
-        .get()
-        .await
-        .unwrap_or_default();
+pub async fn show(Authenticated(user): Authenticated<User>, session: Session) -> laravel::Result<Page> {
+    let current_session_id = session.id();
+    let active_sessions = sessions::list_active_sessions(user.id, Some(&current_session_id)).await?;
 
     let api_tokens = PersonalApiToken::query()
         .filter(PersonalApiToken::user_id.eq(user.id))
@@ -73,12 +69,36 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
         .get()
         .await?;
 
+    let two_factor_status = two_factor_handler::status_for_user(&user).await?;
+
+    let org_ids: Vec<u64> = OrganizationMember::query()
+        .filter(OrganizationMember::user_id.eq(user.id))
+        .pluck(OrganizationMember::organization_id)
+        .await?;
+
+    let mut available_projects = Vec::new();
+    for org_id in org_ids {
+        let projects = PermissionService::browsable_projects(&user, org_id).await?;
+        for project in projects {
+            available_projects.push(TokenScopeProjectOption {
+                id: project.id,
+                key: project.key,
+                name: project.name,
+                organization_id: project.organization_id,
+            });
+        }
+    }
+    available_projects.sort_by(|a, b| a.key.cmp(&b.key).then_with(|| a.id.cmp(&b.id)));
+
     Ok(inertia::render(
         "Profile/Settings",
         props! {
             "profile" => user.to_summary(),
-            "sessions" => sessions,
+            "sessions" => active_sessions,
             "apiTokens" => api_tokens,
+            "twoFactor" => two_factor_status,
+            "availableProjects" => available_projects,
+            "availableTokenScopes" => AVAILABLE_TOKEN_SCOPES,
         },
     ))
 }

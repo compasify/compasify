@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { CustomFieldInput } from '@/components/issues/CustomFieldRenderer';
 import { DevPanel } from '@/components/issues/DevPanel';
+import { IssueChecklistPanel } from '@/components/issues/IssueChecklistPanel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -416,6 +417,17 @@ export function IssueSlideOver({
                             </div>
                         </div>
                     )}
+
+                    <div className="border-t border-[var(--border-subtle)] pt-3">
+                        <IssueChecklistPanel
+                            issueId={issue.id}
+                            users={metadata.users}
+                            canEdit={permissions.canEdit}
+                            isSubtask={Boolean(issue.issue_type.is_subtask || issue.issue_type.hierarchy_level === 0)}
+                            compact
+                            onSubtaskCreated={onUpdated}
+                        />
+                    </div>
 
                     {issue.dev_links && issue.dev_links.length > 0 && (
                         <div className="border-t border-[var(--border-subtle)] pt-3">

@@ -1,0 +1,286 @@
+import { Head, router } from '@inertiajs/react';
+import { useMemo, useState } from 'react';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { useTranslation } from '@/i18n';
+import { ProjectLayout } from '@/layouts/ProjectLayout';
+import { effectiveRate, workload, type CapacityData, type Group, type Period, type Unit } from '@/lib/views/capacity';
+import { calculate } from '@/lib/views/planningEngine';
+import { day, iso, outline, previewLinks, projectDocument, type Preview } from '@/lib/views/scheduling';
+import type { Project } from '@/types/org';
+
+const field = 'max-w-56 rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] p-1.5';
+
+export default function Capacity({ project, capacity }: { project: Project; capacity: CapacityData }) {
+    const { t, locale } = useTranslation();
+    const [period, setPeriod] = useState<Period>({
+        start: capacity.today,
+        end: iso(day(capacity.today) + 13),
+        sprint: null,
+    });
+    const [group, setGroup] = useState<Group>('member');
+    const [unit, setUnit] = useState<Unit>('minutes');
+    const [busy, setBusy] = useState(false);
+    const [preview, setPreview] = useState<Preview>();
+    const [resource, setResource] = useState('');
+    const [date, setDate] = useState(capacity.today);
+    const load = useMemo(() => workload(capacity, group, period, unit), [capacity, group, period, unit]);
+    const selected = load?.rows.find((row) => row.id === resource) ?? load?.rows[0];
+    const rate = effectiveRate(capacity.rates, selected?.id ?? '', date);
+    const rows = outline((load?.tasks ?? []).map((task) => ({ ...task, parent: null })));
+    const dependencies = useMemo(() => {
+        const ids = new Set(load?.tasks.map((task) => task.id));
+        return previewLinks(capacity.links.filter((edge) => ids.has(edge.from) && ids.has(edge.to)));
+    }, [load, capacity.links]);
+    const display = (value: number | null) =>
+        value === null
+            ? '—'
+            : (value / (unit === 'minutes' ? 60 : 1)).toLocaleString(locale, { maximumFractionDigits: 2 });
+    const canLevel =
+        rows.length > 0 &&
+        rows.every((task) => effectiveRate(capacity.rates, `${group}:${task[group]}`, period.start)?.[unit]);
+    async function level() {
+        setBusy(true);
+        setPreview(undefined);
+        try {
+            const doc = projectDocument(
+                { ...capacity, name: project.name, links: dependencies.active },
+                rows,
+                (task, days) => {
+                    const resource = `${group}:${task[group]}`;
+                    const available = effectiveRate(capacity.rates, resource, period.start)![unit];
+                    return {
+                        resource,
+                        units: Math.round(((task[unit] ?? 0) * 10000) / (days * available)),
+                        maximum: 10000,
+                    };
+                },
+            );
+            setPreview(await calculate(project.id, 'level_resources', doc));
+        } catch (error) {
+            toast.error(String(error));
+        } finally {
+            setBusy(false);
+        }
+    }
+    return (
+        <ProjectLayout project={project} wide tabs activeTab="capacity">
+            <Head title={t('projects.views.capacity')} />
+            <section className="space-y-4 p-4 text-sm">
+                <h1 className="text-lg font-semibold">{t('projects.views.capacity')}</h1>
+                <fieldset
+                    disabled={busy}
+                    className="flex flex-wrap items-center gap-2"
+                    onChange={() => setPreview(undefined)}
+                >
+                    <select
+                        aria-label={t('planning.group')}
+                        className={field}
+                        value={group}
+                        onChange={(e) => setGroup(e.target.value as Group)}
+                    >
+                        <option value="member">{t('planning.members')}</option>
+                        <option value="team">{t('planning.teams')}</option>
+                    </select>
+                    <select
+                        aria-label={t('planning.unit')}
+                        className={field}
+                        value={unit}
+                        onChange={(e) => setUnit(e.target.value as Unit)}
+                    >
+                        <option value="minutes">{t('planning.hours')}</option>
+                        <option value="points">{t('planning.points')}</option>
+                    </select>
+                    <select
+                        aria-label={t('planning.period')}
+                        className={field}
+                        value={period.sprint ?? ''}
+                        onChange={(e) => {
+                            const sprint = capacity.sprints.find((s) => s.id === Number(e.target.value));
+                            setPeriod({
+                                start: sprint?.start ?? period.start,
+                                end: sprint?.end ?? period.end,
+                                sprint: sprint?.id ?? null,
+                            });
+                        }}
+                    >
+                        <option value="">{t('planning.range')}</option>
+                        {capacity.sprints.map((s) => (
+                            <option key={s.id} value={s.id}>
+                                {s.name}
+                            </option>
+                        ))}
+                    </select>
+                    {(['start', 'end'] as const).map((key) => (
+                        <label key={key}>
+                            {t(`planning.${key}`)}{' '}
+                            <input
+                                className={field}
+                                type="date"
+                                value={period[key]}
+                                onChange={(e) => setPeriod({ ...period, [key]: e.target.value })}
+                            />
+                        </label>
+                    ))}
+                </fieldset>
+                {!load?.days.length ? (
+                    <p role="alert">{t('planning.invalidRange')}</p>
+                ) : (
+                    <>
+                        <p>{t('planning.missing', { n: load.missing })}</p>
+                        <div className="max-h-[48vh] overflow-auto rounded border border-[var(--border-default)]">
+                            <table className="w-full text-right text-xs whitespace-nowrap tabular-nums">
+                                <thead className="sticky top-0 z-10 bg-[var(--bg-subtle)]">
+                                    <tr>
+                                        <th className="p-3 text-left">
+                                            {t(group === 'member' ? 'planning.members' : 'planning.teams')}
+                                        </th>
+                                        <th className="p-3">{t('planning.load')}</th>
+                                        {capacity.admin && unit === 'minutes' && (
+                                            <th className="p-3">{t('planning.cost')}</th>
+                                        )}
+                                        {load.days.map((d) => (
+                                            <th className="p-2" key={d}>
+                                                {iso(d).slice(5)}
+                                            </th>
+                                        ))}
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {load.rows.map((row) => (
+                                        <tr className="border-t border-[var(--border-default)]" key={row.id}>
+                                            <th className="sticky left-0 bg-[var(--bg-canvas)] p-3 text-left">
+                                                {row.name}
+                                            </th>
+                                            <td
+                                                className={`px-3 ${row.capacity !== null && row.load > row.capacity ? 'font-bold text-red-600' : ''}`}
+                                            >
+                                                {display(row.load)} / {display(row.capacity)}
+                                            </td>
+                                            {capacity.admin && unit === 'minutes' && (
+                                                <td className="px-3">
+                                                    {row.cost === null ? '—' : (row.cost / 100).toFixed(2)}
+                                                </td>
+                                            )}
+                                            {row.cells.map((c) => (
+                                                <td
+                                                    title={`${row.name} · ${c.date}: ${display(c.load)} / ${display(c.capacity)}`}
+                                                    key={c.date}
+                                                    className={`p-2 ${c.capacity === null ? 'bg-slate-400/15' : c.load > c.capacity ? 'bg-red-500/30 font-bold' : c.load ? 'bg-emerald-500/20' : ''}`}
+                                                >
+                                                    {display(c.load)} / {display(c.capacity)}
+                                                </td>
+                                            ))}
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                        <p className="text-xs">{t('planning.legend')}</p>
+                        {capacity.admin && selected && (
+                            <form
+                                className="flex flex-wrap items-end gap-3"
+                                onSubmit={(e) => {
+                                    e.preventDefault();
+                                    const values = new FormData(e.currentTarget);
+                                    router.post(
+                                        `/projects/${project.id}/capacity/rates`,
+                                        {
+                                            resource: selected.id,
+                                            effective_from: date,
+                                            minutes: Number(values.get('minutes')),
+                                            points: Number(values.get('points')),
+                                            hourly_cents: values.get('cents') ? Number(values.get('cents')) : null,
+                                        },
+                                        {
+                                            preserveScroll: true,
+                                            onSuccess: () => setPreview(undefined),
+                                            onError: (errors) => toast.error(Object.values(errors).join(' ')),
+                                        },
+                                    );
+                                }}
+                            >
+                                <label>
+                                    {t('planning.resource')}
+                                    <br />
+                                    <select
+                                        className={field}
+                                        value={selected.id}
+                                        onChange={(e) => setResource(e.target.value)}
+                                    >
+                                        {load.rows.map((r) => (
+                                            <option key={r.id} value={r.id}>
+                                                {r.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </label>
+                                <label>
+                                    {t('planning.from')}
+                                    <br />
+                                    <input
+                                        className={field}
+                                        required
+                                        type="date"
+                                        value={date}
+                                        onChange={(e) => setDate(e.target.value)}
+                                    />
+                                </label>
+                                {(['minutes', 'points', 'cents'] as const).map((k) => (
+                                    <label key={`${k}-${selected.id}-${date}-${rate?.[k]}`}>
+                                        {t(`planning.${k === 'points' ? 'dailyPoints' : k}`)}
+                                        <br />
+                                        <input
+                                            className={`${field} w-32`}
+                                            type="number"
+                                            name={k}
+                                            required={k !== 'cents'}
+                                            min={0}
+                                            defaultValue={rate?.[k] ?? ''}
+                                        />
+                                    </label>
+                                ))}
+                                <Button disabled={busy}>{t('common.save')}</Button>
+                            </form>
+                        )}
+                        <div className="flex flex-wrap items-center gap-3">
+                            <Button disabled={busy || !canLevel} onClick={() => void level()}>
+                                {busy ? t('common.loading') : t('planning.level')}
+                            </Button>
+                            <span className="text-xs">{t('planning.levelHint')}</span>
+                        </div>
+                        {dependencies.ignored.size > 0 && (
+                            <p role="alert">{t('planning.cycles', { n: dependencies.ignored.size })}</p>
+                        )}
+                        {preview && (
+                            <div className="space-y-2 rounded border p-3">
+                                {preview.changes.length === 0 && <p>{t('planning.noChange')}</p>}
+                                {preview.changes.map((c) => (
+                                    <p key={c.task}>
+                                        {rows[c.task - 1]?.key}: {c.before?.start} – {c.before?.finish} →{' '}
+                                        {c.after?.start} – {c.after?.finish}
+                                    </p>
+                                ))}
+                                {preview.reasons.map((r, i) => (
+                                    <p key={`${r.task}-${i}`}>
+                                        {t('planning.reason', {
+                                            key: rows[r.task - 1]?.key,
+                                            other: rows[r.blocked_by - 1]?.key,
+                                            priority: r.priority,
+                                            date: r.not_before,
+                                        })}
+                                    </p>
+                                ))}
+                                {preview.unresolved.length > 0 && (
+                                    <p className="text-red-600">
+                                        {t('planning.unresolved', { n: preview.unresolved.length })}
+                                    </p>
+                                )}
+                            </div>
+                        )}
+                    </>
+                )}
+            </section>
+        </ProjectLayout>
+    );
+}

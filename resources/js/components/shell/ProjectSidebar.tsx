@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { BookOpen, ChevronLeft, ChevronRight, GitFork, Settings, SlidersHorizontal, Zap } from 'lucide-react';
+import { BookOpen, ChevronLeft, ChevronRight, GitFork, Settings, SlidersHorizontal, Trash2, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { ProjectAvatar } from '@/components/icons/JiraIcons';
 import { PluginIcon } from '@/components/integrations/PluginUiSlotRenderer';
@@ -20,6 +20,7 @@ export function ProjectSidebar({ project }: { project: Project }) {
     const boardSettingsUrl = `/projects/${project.id}/board/settings`;
     const workflowsUrl = `/organizations/workflows?project_id=${project.id}`;
     const automationUrl = `/projects/${project.id}/automation`;
+    const trashUrl = `/projects/${project.id}/trash`;
 
     const resolvedTabs = resolveProjectTabs(project, t);
     const docsTab = resolvedTabs.find((tab) => tab.key === 'docs');
@@ -74,7 +75,20 @@ export function ProjectSidebar({ project }: { project: Project }) {
             href: automationUrl,
             matchPrefix: automationUrl,
         },
-        { label: t('projects.sidebar.settings'), icon: Settings, href: settingsUrl, matchPrefix: settingsUrl },
+        {
+            label: t('trash.sidebarLink'),
+            icon: Trash2,
+            href: trashUrl,
+            matchPrefix: trashUrl,
+            testId: 'sidebar-link-trash',
+        },
+        {
+            label: t('projects.sidebar.settings'),
+            icon: Settings,
+            href: settingsUrl,
+            matchPrefix: settingsUrl,
+            testId: 'sidebar-link-settings',
+        },
     ];
 
     return (
@@ -171,6 +185,7 @@ export function ProjectSidebar({ project }: { project: Project }) {
                                 href={item.href}
                                 title={item.label}
                                 aria-label={item.label}
+                                data-testid={'testId' in item ? item.testId : undefined}
                                 className={`flex items-center justify-center gap-2.5 rounded-md px-2 py-2 text-sm font-medium transition-colors md:justify-start md:px-2.5 ${
                                     active
                                         ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'

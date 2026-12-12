@@ -401,7 +401,7 @@ impl JqlExecutor {
                     IssueSecurityService::sql_filter_for_user(user.id, organization_id, &browsable, &mut idx).await?;
                 binds.extend(sec_binds);
                 let prefix_sql = format!(
-                    "(i.organization_id = $1) AND (i.project_id IN ({})) AND {sec_sql} AND (i.archived_at IS NULL)",
+                    "(i.organization_id = $1) AND (i.project_id IN ({})) AND {sec_sql} AND (i.archived_at IS NULL) AND (i.deleted_at IS NULL)",
                     proj_placeholders.join(", ")
                 );
                 Ok::<_, laravel::Error>((prefix_sql, binds, idx))
@@ -531,7 +531,7 @@ impl JqlExecutor {
         let parsed = parse_jql(trimmed)?;
         let compiled = compile_jql_with_offset(&parsed, &ctx, 3)?;
         let sql = format!(
-            "SELECT 1 FROM issues i WHERE i.id = $1 AND i.organization_id = $2 AND i.archived_at IS NULL AND ({}) LIMIT 1",
+            "SELECT 1 FROM issues i WHERE i.id = $1 AND i.organization_id = $2 AND i.archived_at IS NULL AND i.deleted_at IS NULL AND ({}) LIMIT 1",
             compiled.where_sql
         );
         let conn = db::default_connection()?;

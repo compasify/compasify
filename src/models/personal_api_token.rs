@@ -14,6 +14,7 @@ pub struct PersonalApiToken {
     pub token_hash: String,
     #[default]
     pub scopes: Json<Vec<String>>,
+    pub project_ids: Option<Json<Vec<u64>>>,
     pub last_used_at: Option<Timestamp>,
     pub expires_at: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -21,6 +22,65 @@ pub struct PersonalApiToken {
 
     #[belongs_to]
     pub user: BelongsTo<User>,
+}
+
+impl PersonalApiToken {
+    pub fn restricted_project_ids(&self) -> Option<&[u64]> {
+        self.project_ids
+            .as_ref()
+            .map(|ids| ids.0.as_slice())
+            .filter(|ids| !ids.is_empty())
+    }
+
+    pub fn allows_project(&self, project_id: u64) -> bool {
+        match self.restricted_project_ids() {
+            None => true,
+            Some(allowed) => allowed.contains(&project_id),
+        }
+    }
+
+    pub fn allows_scope(&self, required: &str) -> bool {
+        Self::scope_satisfied(&self.scopes.0, required)
+    }
+
+    pub fn scope_satisfied(granted: &[String], required: &str) -> bool {
+        scope_satisfied(granted, required)
+    }
+}
+
+pub fn scope_satisfied(granted: &[String], required: &str) -> bool {
+    if granted.is_empty() {
+        return false;
+    }
+
+    for scope in granted {
+        if scope == "*" || scope == required {
+            return true;
+        }
+        if scope == "read" && required.starts_with("read:") {
+            return true;
+        }
+        if scope == "write" && required.starts_with("write:") {
+            return true;
+        }
+        if scope == "read:issues" && required == "read:comments" {
+            return true;
+        }
+        if scope == "write:issues" && required == "write:comments" {
+            return true;
+        }
+        if scope == "read:projects" && matches!(required, "read:sprints" | "read:webhooks" | "read:docs" | "read:goals")
+        {
+            return true;
+        }
+        if scope == "write:projects"
+            && matches!(required, "write:sprints" | "write:webhooks" | "write:docs" | "write:goals")
+        {
+            return true;
+        }
+    }
+
+    false
 }
 
 #[factory(PersonalApiToken)]

@@ -8,6 +8,9 @@ members = [
     "crates/integration-gitlab",
     "crates/integration-chat",
     "crates/integration-mail-ingest",
+    "crates/pm-format",
+    "crates/pm-sched",
+    "crates/pm-wasm",
 ]
 
 [package]
@@ -39,6 +42,8 @@ jsonwebtoken = { version = "12", features = ["rust_crypto"] }
 krilla = "0.8.2"
 laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
 mimalloc = "0.1"
+pm-format = { path = "crates/pm-format" }
+pm-sched = { path = "crates/pm-sched" }
 rand = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

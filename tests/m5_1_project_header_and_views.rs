@@ -2,9 +2,9 @@ use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{
     Attachment, AuditLog, AutomationRule, AutomationRuleRun, AutomationRunStatus, Board, DevIntegration, DevLinkKind,
     DevProvider, Group, GroupMember, Issue, IssueDevLink, IssueSecurityLevel, IssueSecurityLevelMember,
-    IssueSecurityScheme, IssueType, OrgRole, OrganizationMember, Project, ProjectAccessLevel, ProjectFavorite,
-    ProjectFeedback, ProjectRole, ProjectRoleAssignment, ProjectShortcut, ProjectTeam, SecurityMemberType, Status,
-    SubjectType, Team, TeamMember, TeamRole, User,
+    IssueSecurityScheme, IssueType, OrgRole, OrganizationMember, PortfolioPlan, Project, ProjectAccessLevel,
+    ProjectFavorite, ProjectFeedback, ProjectRole, ProjectRoleAssignment, ProjectShortcut, ProjectTeam,
+    SecurityMemberType, Status, SubjectType, Team, TeamMember, TeamRole, User,
 };
 use app::services::jql_executor::JqlExecutor;
 use app::services::permissions::PermissionService;
@@ -473,14 +473,22 @@ async fn project_views_config_and_r2_guard_work(app: Application) -> laravel::Re
         .await
         .assert_forbidden();
 
-    // Reject deferred R2 keys
-    for deferred in ["plan", "forms", "timeline", "calendar", "goals", "capacity", "inbox"] {
+    // Plan belongs to the header menu, not the configurable tab list.
+    for deferred in ["plan", "unsupported-view"] {
         app.patch(format!("/projects/{}/views", f.project.id))
             .acting_as(&f.owner)
             .json(json!({ "enabled_views": ["board", deferred] }))
             .await
             .assert_unprocessable();
     }
+
+    let views = json!(["board", "forms", "calendar", "goals", "timeline", "capacity"]);
+    app.patch(format!("/projects/{}/views", f.project.id))
+        .acting_as(&f.owner)
+        .json(json!({"enabled_views": views}))
+        .await
+        .assert_ok();
+    assert_eq!(Project::find_or_fail(f.project.id).await?.enabled_views, views);
 
     // Reject empty enabled_views
     app.patch(format!("/projects/{}/views", f.project.id))
@@ -519,6 +527,258 @@ async fn project_views_config_and_r2_guard_work(app: Application) -> laravel::Re
     );
     assert_eq!(updated.view_config["labels"]["shortcuts"], "Quick Links");
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn planning_private_shared_and_cross_project_access(app: Application) -> laravel::Result<()> {
+    let f = setup_project_fixture(&app, "PLNA").await?;
+    let base = format!("/projects/{}/plans", f.project.id);
+    app.post(&base)
+        .acting_as(&f.owner)
+        .json(json!({"name":"Launch"}))
+        .await
+        .assert_redirect();
+    let plan = PortfolioPlan::first_where(PortfolioPlan::owner_id.eq(f.owner.id))
+        .await?
+        .unwrap();
+    let url = format!("{base}/{}", plan.id);
+    app.get(&url).acting_as(&f.member).await.assert_not_found();
+    app.patch(&url)
+        .acting_as(&f.owner)
+        .json(json!({"shared":true}))
+        .await
+        .assert_redirect();
+    let shared = app
+        .get(&url)
+        .acting_as(&f.member)
+        .header("Accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(shared["plan"]["owner"], false);
+    app.patch(&url)
+        .acting_as(&f.member)
+        .json(json!({"shared":false}))
+        .await
+        .assert_forbidden();
+    app.post(&base)
+        .acting_as(&f.member)
+        .json(json!({"plan_id":plan.id}))
+        .await
+        .assert_not_found();
+    app.post("/projects")
+        .acting_as(&f.owner)
+        .json(json!({"key":"PLNB","name":"Closed project","template":"scrum","access_level":"private"}))
+        .await
+        .assert_redirect();
+    let mut other = Project::first_where(Project::organization_id.eq(f.org_id) & Project::key.eq("PLNB"))
+        .await?
+        .unwrap();
+    app.post(format!("/projects/{}/plans", other.id))
+        .acting_as(&f.owner)
+        .json(json!({"plan_id":plan.id}))
+        .await
+        .assert_redirect();
+    let saved = PortfolioPlan::find_or_fail(plan.id).await?;
+    assert_eq!(saved.project_ids, json!([f.project.id, other.id]));
+    app.get(&url).acting_as(&f.member).await.assert_not_found();
+    let owner = app
+        .get(&url)
+        .acting_as(&f.owner)
+        .header("Accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(owner["plan"]["projects"].as_array().unwrap().len(), 2);
+    app.delete(&url).acting_as(&f.member).await.assert_not_found();
+    update!(other {
+        archived_at: Some(laravel::now())
+    })
+    .await?;
+    app.get(&url).acting_as(&f.owner).await.assert_not_found();
+    let blocked = app
+        .get(&base)
+        .acting_as(&f.owner)
+        .header("Accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(blocked["plans"], json!([]));
+    assert_eq!(blocked["recovery"], json!([{"id":plan.id,"canPrune":true}]));
+    let prune = format!("{url}/unavailable-sources");
+    app.delete(&prune).acting_as(&f.member).await.assert_not_found();
+    app.delete(&prune).acting_as(&f.owner).await.assert_redirect();
+    let repaired = PortfolioPlan::find_or_fail(plan.id).await?;
+    assert_eq!(repaired.project_ids, json!([f.project.id]));
+    assert!(!repaired.shared);
+    app.get(&url)
+        .acting_as(&f.owner)
+        .header("Accept", "application/json")
+        .await
+        .assert_ok();
+    app.delete(&url).acting_as(&f.owner).await.assert_redirect();
+    assert!(PortfolioPlan::find(plan.id).await?.is_none());
+    Ok(())
+}
+
+#[laravel::test]
+async fn planning_recovery_after_access_loss_is_scoped_to_owner_or_org_admin(app: Application) -> laravel::Result<()> {
+    let f = setup_project_fixture(&app, "RECOV").await?;
+    let base = format!("/projects/{}/plans", f.project.id);
+    app.post("/projects")
+        .acting_as(&f.owner)
+        .json(json!({"key":"HIDN","name":"Restricted source","template":"scrum","access_level":"private"}))
+        .await
+        .assert_redirect();
+    let hidden = Project::first_where(Project::organization_id.eq(f.org_id) & Project::key.eq("HIDN"))
+        .await?
+        .unwrap();
+    let plan = create!(PortfolioPlan {
+        organization_id: f.org_id,
+        owner_id: f.member.id,
+        name: "Sensitive portfolio",
+        project_ids: json!([f.project.id, hidden.id]),
+        shared: true
+    })
+    .await?;
+    let url = format!("{base}/{}", plan.id);
+    app.get(&url).acting_as(&f.member).await.assert_not_found();
+    let blocked = app
+        .get(&base)
+        .acting_as(&f.member)
+        .header("Accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(blocked["recovery"], json!([{"id":plan.id,"canPrune":true}]));
+    assert_eq!(blocked["plans"], json!([]));
+    app.post(&base)
+        .acting_as(&f.member)
+        .json(json!({"plan_id":plan.id}))
+        .await
+        .assert_not_found();
+    app.delete(format!("{url}/unavailable-sources"))
+        .acting_as(&f.owner)
+        .await
+        .assert_redirect();
+    assert_eq!(
+        PortfolioPlan::find_or_fail(plan.id).await?.project_ids,
+        json!([f.project.id])
+    );
+    app.delete(&url).acting_as(&f.owner).await.assert_not_found();
+    app.delete(&url).acting_as(&f.member).await.assert_redirect();
+    Ok(())
+}
+
+#[laravel::test]
+async fn planning_rate_history_and_preview_are_scoped(app: Application) -> laravel::Result<()> {
+    let f = setup_project_fixture(&app, "CAPA").await?;
+    let base = format!("/projects/{}", f.project.id);
+    let url = format!("{base}/capacity/rates");
+    let mut rate = json!({"resource":format!("member:{}",f.member.id),"effective_from":"2026-03-10","minutes":480,"points":3,"hourly_cents":1500});
+    app.post(&url)
+        .acting_as(&f.member)
+        .json(rate.clone())
+        .await
+        .assert_forbidden();
+    app.post(&url)
+        .acting_as(&f.owner)
+        .json(rate.clone())
+        .await
+        .assert_redirect();
+    rate["minutes"] = json!(420);
+    app.post(&url)
+        .acting_as(&f.owner)
+        .json(rate.clone())
+        .await
+        .assert_redirect();
+    rate["effective_from"] = json!("2026-03-11");
+    rate["minutes"] = json!(240);
+    app.post(&url)
+        .acting_as(&f.owner)
+        .json(rate.clone())
+        .await
+        .assert_redirect();
+    let outside = User::factory().create().await?;
+    create!(OrganizationMember {
+        organization_id: f.org_id,
+        user_id: outside.id,
+        role: OrgRole::Member,
+        joined_at: laravel::now()
+    })
+    .await?;
+    rate["resource"] = json!(format!("member:{}", outside.id));
+    app.post(&url)
+        .acting_as(&f.owner)
+        .json(rate.clone())
+        .await
+        .assert_unprocessable();
+    rate["resource"] = json!("team:99999999");
+    app.post(&url)
+        .acting_as(&f.owner)
+        .json(rate)
+        .await
+        .assert_unprocessable();
+    let member = app
+        .get(format!("{base}/capacity"))
+        .acting_as(&f.member)
+        .header("Accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert!(member["resources"].get(format!("member:{}", outside.id)).is_none());
+    assert_eq!(member["rates"].as_array().unwrap().len(), 2);
+    assert_eq!(member["rates"][0]["minutes"], 420);
+    assert_eq!(member["rates"][1]["minutes"], 240);
+    assert!(member["rates"][0]["cents"].is_null());
+    let mut document = member["engine"]["project"].clone();
+    document["tasks"] = json!([member["engine"]["task"]]);
+    let preview = format!("{base}/schedule-preview");
+    let result = app
+        .post(&preview)
+        .acting_as(&f.member)
+        .json(json!({"operation":"schedule","document":document.to_string()}))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(result["tasks"]["1"]["status"], "scheduled");
+    app.post(&preview)
+        .acting_as(&f.member)
+        .json(json!({"operation":"schedule","document":"{}"}))
+        .await
+        .assert_unprocessable();
+    app.post(format!("{base}/baselines"))
+        .acting_as(&f.owner)
+        .json(json!({"slot":11}))
+        .await
+        .assert_unprocessable();
+    for _ in 0..2 {
+        app.post(format!("{base}/baselines"))
+            .acting_as(&f.owner)
+            .json(json!({"slot":0}))
+            .await
+            .assert_redirect();
+    }
+    let mut project = f.project;
+    update!(project {
+        archived_at: Some(laravel::now())
+    })
+    .await?;
+    for (path, input) in [
+        ("baselines", json!({"slot":0})),
+        ("plans", json!({"name":"Invalid"})),
+        (
+            "capacity/rates",
+            json!({"resource":format!("member:{}",f.member.id),"effective_from":"2026-03-10","minutes":60,"points":1}),
+        ),
+    ] {
+        app.post(format!("{base}/{path}"))
+            .acting_as(&f.owner)
+            .json(input)
+            .await
+            .assert_forbidden();
+    }
     Ok(())
 }
 
@@ -682,6 +942,27 @@ async fn summary_attachments_development_and_shortcuts_views_work(app: Applicati
         occurred_at: laravel::now(),
     })
     .await?;
+
+    app.post(format!("/projects/{}/baselines", f.project.id))
+        .acting_as(&f.owner)
+        .json(json!({"slot":10}))
+        .await
+        .assert_redirect();
+    for view in ["timeline", "capacity"] {
+        let data = app
+            .get(format!("/projects/{}/{view}", f.project.id))
+            .acting_as(&f.member)
+            .header("Accept", "application/json")
+            .await
+            .assert_ok()
+            .json();
+        assert_eq!(data["tasks"].as_array().unwrap().len(), 1);
+        assert_eq!(data["tasks"][0]["id"], vis_issue.id);
+        if view == "timeline" {
+            assert_eq!(data["baselines"].as_array().unwrap().len(), 1);
+            assert_eq!(data["baselines"][0]["id"], vis_issue.id);
+        }
+    }
 
     // 1. Summary: owner sees 2 non-archived issues (1 done, 1 open), member sees 1 (1 done, 0 open)
     let owner_summary = app

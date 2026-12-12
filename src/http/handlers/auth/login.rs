@@ -1,15 +1,18 @@
 use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::inertia::{self, Inertia, Page, props};
+use laravel::model::update;
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel::validation::{ValidRequest, invalid};
 use serde::Serialize;
 
 use crate::actions::organizations::bootstrap::sync_active_organization;
+use crate::http::handlers::auth::{sessions, two_factor as two_factor_handler};
 use crate::http::handlers::your_work;
-use crate::models::{DirectoryConfig, ExternalIdentity, OidcProvider, OrgRole, OrganizationMember, User};
+use crate::models::{DirectoryConfig, ExternalIdentity, OidcProvider, OrgRole, OrganizationMember, User, UserSession};
 use crate::services::directory_auth::{DirectoryAuthOutcome, authenticate_via_directories};
+use crate::services::two_factor;
 
 #[derive(Serialize)]
 struct OidcLoginButtonDto {
@@ -58,11 +61,12 @@ pub async fn show() -> laravel::Result<Page> {
     ))
 }
 
-pub async fn store(auth: Auth<User>, login: ValidRequest<LoginInput>) -> laravel::Result<Redirect> {
-    let raw_identifier = login.email.trim().to_owned();
+pub async fn store(auth: Auth<User>, session: Session, login: ValidRequest<LoginInput>) -> laravel::Result<Redirect> {
+    let (form, request) = login.into_parts();
+    let raw_identifier = form.email.trim().to_owned();
     let email_lower = raw_identifier.to_ascii_lowercase();
     let limit = Limit::per_minute(10);
-    let key = format!("login:{}|{}", email_lower, login.request().ip());
+    let key = format!("login:{}|{}", email_lower, request.ip());
 
     rate_limit::check(&key, limit).await??;
 
@@ -96,7 +100,7 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<LoginInput>) -> laravel
 
         // Break-glass local super-admins (and all local password accounts) verify locally before LDAP.
         let _ = is_break_glass;
-        let Some(validated) = auth.validate(&candidate.email, &login.password).await? else {
+        let Some(validated) = auth.validate(&candidate.email, &form.password).await? else {
             rate_limit::hit(&key, limit).await?;
             invalid!(email => "These credentials do not match our records.");
         };
@@ -106,7 +110,7 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<LoginInput>) -> laravel
     let mut user = if let Some(u) = authenticated_user {
         u
     } else {
-        match authenticate_via_directories(&raw_identifier, login.password.as_str()).await? {
+        match authenticate_via_directories(&raw_identifier, form.password.as_str()).await? {
             DirectoryAuthOutcome::Authenticated(u) => *u,
             DirectoryAuthOutcome::Suspended(msg) => {
                 invalid!(email => msg);
@@ -124,13 +128,37 @@ pub async fn store(auth: Auth<User>, login: ValidRequest<LoginInput>) -> laravel
 
     rate_limit::clear(&key).await?;
 
+    if user.has_two_factor_enabled() {
+        two_factor_handler::start_login_challenge(&session, user.id, form.remember);
+        return Ok(Redirect::to("/two-factor-challenge"));
+    }
+
     sync_active_organization(&mut user).await?;
-    auth.login(&user).remember(login.remember).await?;
+    auth.login(&user).remember(form.remember).await?;
+
+    let ip = Some(request.ip().to_string());
+    let ua = request.header("user-agent").map(str::to_owned);
+    let _ = sessions::record_session(user.id, &session.id(), ip.as_deref(), ua.as_deref()).await;
+
+    if two_factor::user_requires_two_factor_setup(&user).await? {
+        return Ok(Redirect::to("/profile").with(
+            "status",
+            "Your organization requires two-factor authentication. Please enable 2FA to continue.",
+        ));
+    }
 
     Ok(Redirect::intended(your_work::index, ()))
 }
 
-pub async fn destroy(auth: Auth<User>, inertia: Inertia) -> laravel::Result<Redirect> {
+pub async fn destroy(auth: Auth<User>, session: Session, inertia: Inertia) -> laravel::Result<Redirect> {
+    let sid = session.id();
+    if let Some(mut tracked) = UserSession::first_where(UserSession::session_id.eq(&sid)).await? {
+        let _ = update!(tracked {
+            revoked_at: Some(laravel::now()),
+        })
+        .await;
+    }
+
     auth.logout().await?;
     inertia.clear_history();
 

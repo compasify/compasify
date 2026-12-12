@@ -1,6 +1,22 @@
-import * as echarts from 'echarts';
 import type { EChartsOption } from 'echarts';
+import { BarChart, LineChart, PieChart, ScatterChart } from 'echarts/charts';
+import { DatasetComponent, GridComponent, LegendComponent, TitleComponent, TooltipComponent } from 'echarts/components';
+import * as echarts from 'echarts/core';
+import { CanvasRenderer } from 'echarts/renderers';
 import { useEffect, useRef, useState } from 'react';
+
+echarts.use([
+    BarChart,
+    LineChart,
+    PieChart,
+    ScatterChart,
+    DatasetComponent,
+    GridComponent,
+    LegendComponent,
+    TitleComponent,
+    TooltipComponent,
+    CanvasRenderer,
+]);
 
 export function EChart({
     option,

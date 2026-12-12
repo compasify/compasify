@@ -163,7 +163,7 @@ async fn search_issues(
         "SELECT i.id, i.key, i.summary, s.name AS status_name
          FROM issues i JOIN statuses s ON s.id = i.status_id
          WHERE i.organization_id = $1 AND i.project_id IN ({project_params})
-           AND i.archived_at IS NULL AND {security_sql}
+           AND i.archived_at IS NULL AND i.deleted_at IS NULL AND {security_sql}
            AND (i.key ILIKE $2 OR i.summary ILIKE $2)
          ORDER BY (lower(i.key) = $3) DESC, i.updated_at DESC, i.id DESC LIMIT 8"
     );

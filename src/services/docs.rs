@@ -780,18 +780,48 @@ pub async fn set_archived(page: &Page, archived: bool) -> laravel::Result<()> {
 }
 
 pub async fn soft_delete(page: &Page) -> laravel::Result<()> {
+    soft_delete_by(page, None).await
+}
+
+pub async fn soft_delete_by(page: &Page, deleted_by: Option<u64>) -> laravel::Result<()> {
     let ids = subtree_ids(page.id).await?;
     let now: Timestamp = laravel::now().into();
+    let actor = deleted_by.map(|id| id as i64);
     db::transaction(async |_| {
-        db::query!("UPDATE pages SET deleted_at = {now}, updated_at = {now} WHERE id IN ({...ids})")
-            .update()
-            .await?;
+        db::query!(
+            "UPDATE pages
+             SET deleted_at = {now}, deleted_by = {actor}::bigint, updated_at = {now}
+             WHERE id IN ({...ids})"
+        )
+        .update()
+        .await?;
         db::query!("DELETE FROM page_favorites WHERE page_id IN ({...ids})")
             .delete()
             .await?;
         Ok(())
     })
     .await
+}
+
+pub async fn restore_from_trash(page: &Page) -> laravel::Result<()> {
+    let pid = page.id as i64;
+    let now: Timestamp = laravel::now().into();
+    let deleted_at = page.deleted_at;
+    db::query!(
+        "WITH RECURSIVE tree AS (
+             SELECT id FROM pages WHERE id = {pid}
+             UNION
+             SELECT p.id FROM pages p
+             INNER JOIN tree t ON p.parent_id = t.id
+             WHERE p.deleted_at IS NOT DISTINCT FROM {deleted_at}
+         )
+         UPDATE pages
+         SET deleted_at = NULL, deleted_by = NULL, updated_at = {now}
+         WHERE id IN (SELECT id FROM tree)"
+    )
+    .update()
+    .await?;
+    Ok(())
 }
 
 pub struct MoveTarget {

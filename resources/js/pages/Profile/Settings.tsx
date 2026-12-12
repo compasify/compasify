@@ -1,10 +1,13 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
-import { Copy, Key, Monitor, ShieldCheck, Trash2, Upload } from 'lucide-react';
-import { useState } from 'react';
+import { Copy, FolderLock, Key, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { SessionManager } from '@/components/profile/SessionManager';
+import { TwoFactorSettings } from '@/components/profile/TwoFactorSettings';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -13,22 +16,45 @@ import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import { getInitials } from '@/lib/utils';
 import type { Locale, SharedPageProps, ThemeMode, UserSummary } from '@/types/auth';
-import type { ActiveSessionRow, PersonalApiToken } from '@/types/org';
+import type { ActiveSessionRow, PersonalApiToken, TokenScopeProjectOption, TwoFactorStatusDto } from '@/types/org';
+
+const DEFAULT_TWO_FACTOR: TwoFactorStatusDto = {
+    enabled: false,
+    pending_confirmation: false,
+    confirmed_at: null,
+    recovery_codes_remaining: 0,
+    required_by_org: false,
+};
 
 export default function ProfileSettings({
     profile,
     sessions,
     apiTokens,
+    twoFactor = DEFAULT_TWO_FACTOR,
+    availableProjects = [],
+    availableTokenScopes = [],
 }: {
     profile: UserSummary;
     sessions: ActiveSessionRow[];
     apiTokens: PersonalApiToken[];
+    twoFactor?: TwoFactorStatusDto;
+    availableProjects?: TokenScopeProjectOption[];
+    availableTokenScopes?: string[];
 }) {
     const { t, locale } = useTranslation();
     const { theme, setTheme } = useTheme();
     const page = usePage<SharedPageProps>();
     const newApiToken = typeof page.flash?.new_api_token === 'string' ? page.flash.new_api_token : null;
     const [copied, setCopied] = useState(false);
+    const [projectScopeMode, setProjectScopeMode] = useState<'all' | 'specific'>('all');
+
+    const projectMap = useMemo(() => {
+        const map = new Map<number, TokenScopeProjectOption>();
+        for (const p of availableProjects) {
+            map.set(p.id, p);
+        }
+        return map;
+    }, [availableProjects]);
 
     const profileForm = useForm({
         name: profile.name,
@@ -48,12 +74,16 @@ export default function ProfileSettings({
         password_confirmation: '',
     });
 
-    const logoutDevicesForm = useForm({
-        password: '',
-    });
-
-    const tokenForm = useForm({
+    const tokenForm = useForm<{
+        name: string;
+        scopes: string[];
+        project_ids: number[];
+        expires_in_days: string;
+    }>({
         name: '',
+        scopes: [],
+        project_ids: [],
+        expires_in_days: '',
     });
 
     const submitProfile = (e: React.FormEvent) => {
@@ -74,10 +104,41 @@ export default function ProfileSettings({
         });
     };
 
+    const toggleTokenScope = (scope: string) => {
+        const exists = tokenForm.data.scopes.includes(scope);
+        tokenForm.setData(
+            'scopes',
+            exists ? tokenForm.data.scopes.filter((s) => s !== scope) : [...tokenForm.data.scopes, scope],
+        );
+    };
+
+    const toggleTokenProject = (projectId: number) => {
+        const exists = tokenForm.data.project_ids.includes(projectId);
+        tokenForm.setData(
+            'project_ids',
+            exists
+                ? tokenForm.data.project_ids.filter((id) => id !== projectId)
+                : [...tokenForm.data.project_ids, projectId],
+        );
+    };
+
     const submitToken = (e: React.FormEvent) => {
         e.preventDefault();
+        const parsedDays = tokenForm.data.expires_in_days.trim()
+            ? Number.parseInt(tokenForm.data.expires_in_days.trim(), 10)
+            : null;
+        tokenForm.transform((data) => ({
+            name: data.name,
+            scopes: data.scopes,
+            project_ids: projectScopeMode === 'specific' && data.project_ids.length > 0 ? data.project_ids : null,
+            expires_in_days: parsedDays && Number.isFinite(parsedDays) ? parsedDays : null,
+        }));
         tokenForm.post('/profile/api-tokens', {
-            onSuccess: () => tokenForm.reset(),
+            preserveScroll: true,
+            onSuccess: () => {
+                tokenForm.reset();
+                setProjectScopeMode('all');
+            },
         });
     };
 
@@ -306,74 +367,12 @@ export default function ProfileSettings({
                     </Card>
                 </div>
 
+                <TwoFactorSettings twoFactor={twoFactor} hasPassword={profile.has_password} />
+
                 <div className="grid gap-6 lg:grid-cols-2">
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2">
-                                <Monitor className="h-4 w-4 text-[var(--accent-fg)]" />
-                                <span>{t('profile.sessionsTitle')}</span>
-                            </CardTitle>
-                            <CardDescription>{t('profile.sessionsSubtitle')}</CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                            {sessions.length === 0 ? (
-                                <p className="text-xs text-[var(--text-muted)]">{t('common.noResults')}</p>
-                            ) : (
-                                <div className="divide-y divide-[var(--border-subtle)]">
-                                    {sessions.map((s) => (
-                                        <div key={s.id} className="flex items-center justify-between py-2.5 text-xs">
-                                            <div className="min-w-0 pr-3">
-                                                <p className="truncate font-mono font-medium">
-                                                    {s.ip_address || '127.0.0.1'}
-                                                </p>
-                                                <p className="truncate text-[var(--text-muted)]">
-                                                    {s.user_agent || t('ui.browserSession')}
-                                                </p>
-                                            </div>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="outline"
-                                                onClick={() => router.delete(`/profile/sessions/${s.id}`)}
-                                            >
-                                                {t('profile.revokeSession')}
-                                            </Button>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
+                    <SessionManager sessions={sessions} hasPassword={profile.has_password} />
 
-                            {profile.has_password && (
-                                <form
-                                    onSubmit={(e) => {
-                                        e.preventDefault();
-                                        logoutDevicesForm.post('/profile/logout-other-devices', {
-                                            onSuccess: () => logoutDevicesForm.reset(),
-                                        });
-                                    }}
-                                    className="flex items-center gap-2 border-t border-[var(--border-subtle)] pt-3"
-                                >
-                                    <Input
-                                        type="password"
-                                        placeholder={t('profile.currentPasswordLabel')}
-                                        value={logoutDevicesForm.data.password}
-                                        onChange={(e) => logoutDevicesForm.setData('password', e.target.value)}
-                                        required
-                                    />
-                                    <Button
-                                        type="submit"
-                                        size="sm"
-                                        variant="outline"
-                                        disabled={logoutDevicesForm.processing}
-                                    >
-                                        {t('profile.logoutOtherDevices')}
-                                    </Button>
-                                </form>
-                            )}
-                        </CardContent>
-                    </Card>
-
-                    <Card>
+                    <Card data-testid="api-tokens-card">
                         <CardHeader>
                             <CardTitle className="flex items-center gap-2">
                                 <Key className="h-4 w-4 text-[var(--accent-fg)]" />
@@ -402,41 +401,184 @@ export default function ProfileSettings({
                                 </div>
                             )}
 
-                            <form onSubmit={submitToken} className="flex items-center gap-2">
-                                <Input
-                                    value={tokenForm.data.name}
-                                    onChange={(e) => tokenForm.setData('name', e.target.value)}
-                                    placeholder={t('profile.tokenNamePlaceholder')}
-                                    required
-                                />
+                            <form
+                                onSubmit={submitToken}
+                                className="space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5"
+                            >
+                                <div className="grid gap-2.5 sm:grid-cols-3">
+                                    <div className="space-y-1 sm:col-span-2">
+                                        <Label htmlFor="token-name" className="text-xs">
+                                            {t('common.name')}
+                                        </Label>
+                                        <Input
+                                            id="token-name"
+                                            value={tokenForm.data.name}
+                                            onChange={(e) => tokenForm.setData('name', e.target.value)}
+                                            placeholder={t('profile.tokenNamePlaceholder')}
+                                            required
+                                        />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <Label htmlFor="token-expires" className="text-xs">
+                                            {t('profile.tokenExpiresLabel')}
+                                        </Label>
+                                        <Input
+                                            id="token-expires"
+                                            type="number"
+                                            min={1}
+                                            max={3650}
+                                            value={tokenForm.data.expires_in_days}
+                                            onChange={(e) => tokenForm.setData('expires_in_days', e.target.value)}
+                                            placeholder={t('profile.tokenExpiresPlaceholder')}
+                                        />
+                                    </div>
+                                </div>
+
+                                {availableProjects.length > 0 && (
+                                    <div className="space-y-2">
+                                        <Label className="text-xs">{t('profile.tokenProjectScopeLabel')}</Label>
+                                        <Select
+                                            value={projectScopeMode}
+                                            onValueChange={(next: 'all' | 'specific') => {
+                                                setProjectScopeMode(next);
+                                                if (next === 'all') {
+                                                    tokenForm.setData('project_ids', []);
+                                                }
+                                            }}
+                                        >
+                                            <SelectTrigger className="h-8 text-xs">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="all">{t('profile.tokenAllProjects')}</SelectItem>
+                                                <SelectItem value="specific">
+                                                    {t('profile.tokenSpecificProjects')}
+                                                </SelectItem>
+                                            </SelectContent>
+                                        </Select>
+
+                                        {projectScopeMode === 'specific' && (
+                                            <div className="grid max-h-32 grid-cols-1 gap-1.5 overflow-y-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2 sm:grid-cols-2">
+                                                {availableProjects.map((project) => (
+                                                    <label
+                                                        key={project.id}
+                                                        className="flex cursor-pointer items-center gap-2 text-xs"
+                                                    >
+                                                        <Checkbox
+                                                            checked={tokenForm.data.project_ids.includes(project.id)}
+                                                            onCheckedChange={() => toggleTokenProject(project.id)}
+                                                        />
+                                                        <span className="font-mono font-semibold text-[var(--accent-fg)]">
+                                                            {project.key}
+                                                        </span>
+                                                        <span className="truncate text-[var(--text-secondary)]">
+                                                            {project.name}
+                                                        </span>
+                                                    </label>
+                                                ))}
+                                            </div>
+                                        )}
+                                        {tokenForm.errors.project_ids && (
+                                            <p className="text-xs text-[var(--danger-fg)]">
+                                                {tokenForm.errors.project_ids}
+                                            </p>
+                                        )}
+                                    </div>
+                                )}
+
+                                {availableTokenScopes.length > 0 && (
+                                    <div className="space-y-1.5">
+                                        <Label className="text-xs">{t('profile.tokenScopesLabel')}</Label>
+                                        <p className="text-[11px] text-[var(--text-muted)]">
+                                            {t('profile.tokenScopesHint')}
+                                        </p>
+                                        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                                            {availableTokenScopes.map((scope) => (
+                                                <label
+                                                    key={scope}
+                                                    className="flex cursor-pointer items-center gap-1.5 text-[11px]"
+                                                >
+                                                    <Checkbox
+                                                        checked={tokenForm.data.scopes.includes(scope)}
+                                                        onCheckedChange={() => toggleTokenScope(scope)}
+                                                    />
+                                                    <span className="font-mono">{scope}</span>
+                                                </label>
+                                            ))}
+                                        </div>
+                                        {tokenForm.errors.scopes && (
+                                            <p className="text-xs text-[var(--danger-fg)]">{tokenForm.errors.scopes}</p>
+                                        )}
+                                    </div>
+                                )}
+
                                 <Button type="submit" size="sm" disabled={tokenForm.processing}>
                                     {t('profile.createToken')}
                                 </Button>
                             </form>
 
                             <div className="divide-y divide-[var(--border-subtle)]">
-                                {apiTokens.map((tok) => (
-                                    <div key={tok.id} className="flex items-center justify-between py-2 text-xs">
-                                        <div>
-                                            <p className="font-semibold">{tok.name}</p>
-                                            <p className="font-mono text-[var(--text-muted)]">
-                                                {tok.token_prefix}•••••••• ·{' '}
-                                                {tok.last_used_at
-                                                    ? `${t('profile.lastUsed')}: ${tok.last_used_at.slice(0, 10)}`
-                                                    : t('profile.neverUsed')}
-                                            </p>
-                                        </div>
-                                        <Button
-                                            type="button"
-                                            size="icon"
-                                            variant="ghost"
-                                            onClick={() => router.delete(`/profile/api-tokens/${tok.id}`)}
-                                            aria-label={t('common.delete')}
+                                {apiTokens.map((tok) => {
+                                    const scopedIds = tok.project_ids ?? [];
+                                    return (
+                                        <div
+                                            key={tok.id}
+                                            className="flex items-start justify-between gap-2 py-2.5 text-xs"
                                         >
-                                            <Trash2 className="h-4 w-4 text-[var(--danger-fg)]" />
-                                        </Button>
-                                    </div>
-                                ))}
+                                            <div className="min-w-0 space-y-1">
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    <p className="font-semibold">{tok.name}</p>
+                                                    {scopedIds.length > 0 ? (
+                                                        <Badge variant="outline" className="gap-1 text-[10px]">
+                                                            <FolderLock className="h-3 w-3" />
+                                                            <span>
+                                                                {scopedIds
+                                                                    .map((id) => projectMap.get(id)?.key ?? `#${id}`)
+                                                                    .join(', ')}
+                                                            </span>
+                                                        </Badge>
+                                                    ) : (
+                                                        <Badge variant="outline" className="text-[10px]">
+                                                            {t('profile.tokenAllProjects')}
+                                                        </Badge>
+                                                    )}
+                                                </div>
+                                                <p className="font-mono text-[var(--text-muted)]">
+                                                    {tok.token_prefix}•••••••• ·{' '}
+                                                    {tok.last_used_at
+                                                        ? `${t('profile.lastUsed')}: ${tok.last_used_at.slice(0, 10)}`
+                                                        : t('profile.neverUsed')}
+                                                </p>
+                                                {tok.scopes.length > 0 && (
+                                                    <div className="flex flex-wrap gap-1 pt-0.5">
+                                                        {tok.scopes.map((scope) => (
+                                                            <Badge
+                                                                key={scope}
+                                                                variant="outline"
+                                                                className="font-mono text-[10px]"
+                                                            >
+                                                                {scope}
+                                                            </Badge>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+                                            <Button
+                                                type="button"
+                                                size="icon"
+                                                variant="ghost"
+                                                onClick={() =>
+                                                    router.delete(`/profile/api-tokens/${tok.id}`, {
+                                                        preserveScroll: true,
+                                                    })
+                                                }
+                                                aria-label={t('common.delete')}
+                                            >
+                                                <Trash2 className="h-4 w-4 text-[var(--danger-fg)]" />
+                                            </Button>
+                                        </div>
+                                    );
+                                })}
                             </div>
                         </CardContent>
                     </Card>

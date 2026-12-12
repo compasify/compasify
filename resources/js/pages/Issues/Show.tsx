@@ -6,6 +6,7 @@ import type { AvailableTransitionDto } from '@/types/board';
 import type {
     ActivityDto,
     AttachmentDto,
+    ChecklistItemDto,
     CommentDto,
     IssueDetailDto,
     IssueLinkDto,
@@ -47,6 +48,7 @@ export default function IssuesShow({
     metadata,
     availableTransitions = [],
     linkedDocs = [],
+    checklistItems,
 }: {
     issue: IssueDetailDto;
     subtasks: IssueSummaryDto[];
@@ -70,6 +72,7 @@ export default function IssuesShow({
     metadata: IssueMetadata;
     availableTransitions?: AvailableTransitionDto[];
     linkedDocs?: LinkedDocDto[];
+    checklistItems?: ChecklistItemDto[];
 }) {
     return (
         <ProjectLayout project={issue.project}>
@@ -98,6 +101,7 @@ export default function IssuesShow({
                 metadata={metadata}
                 availableTransitions={availableTransitions}
                 linkedDocs={linkedDocs}
+                checklistItems={checklistItems}
             />
         </ProjectLayout>
     );

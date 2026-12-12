@@ -208,11 +208,19 @@ export function NotificationBell() {
                             ))
                         )}
                     </div>
-                    <div className="border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2 text-right">
+                    <div className="flex items-center justify-between border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2">
+                        <Link
+                            href="/notifications/inbox"
+                            onClick={() => setOpen(false)}
+                            data-testid="notification-open-inbox-link"
+                            className="text-[11px] font-medium text-[var(--accent-fg)] hover:underline"
+                        >
+                            {t('inbox.openInbox')}
+                        </Link>
                         <Link
                             href="/organizations/notification-schemes"
                             onClick={() => setOpen(false)}
-                            className="text-[11px] font-medium text-[var(--accent-fg)] hover:underline"
+                            className="text-[11px] font-medium text-[var(--text-secondary)] hover:underline"
                         >
                             {t('nav.notificationSchemes')}
                         </Link>

@@ -6,6 +6,7 @@ use serde_json::json;
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::actions::projects::create::{CreateProjectParams, create_project};
+use crate::http::guards;
 use crate::models::{
     DefaultAssignee, OrganizationMember, OrganizationPolicy, Project, ProjectPolicy, ProjectTemplate, User,
 };
@@ -37,9 +38,15 @@ pub struct ApiUpdateProjectInput {
     pub default_assignee: Sometimes<DefaultAssignee>,
 }
 
-pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Json<Vec<Project>>> {
+pub async fn index(
+    Authenticated(mut user): Authenticated<User>,
+    request: Request,
+) -> laravel::Result<Json<Vec<Project>>> {
     let org = ensure_user_has_organization(&mut user).await?;
-    let projects = PermissionService::browsable_projects(&user, org.id).await?;
+    let mut projects = PermissionService::browsable_projects(&user, org.id).await?;
+    if let Some(allowed) = guards::token_allowed_project_ids(&request) {
+        projects.retain(|p| allowed.contains(&p.id));
+    }
     Ok(Json(projects))
 }
 

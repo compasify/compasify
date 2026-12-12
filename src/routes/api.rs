@@ -5,54 +5,189 @@ use serde_json::json;
 use crate::actions::organizations::bootstrap::sync_active_organization;
 use crate::http::guards::{ApiTokens, require_oauth_scope};
 use crate::http::handlers::{api_v1, automation_webhooks, openapi};
+use crate::http::middleware::{attach_api_provenance, enforce_api_rate_limit, enforce_idempotency};
 use crate::models::{OrganizationMember, User};
 
 pub fn routes(route: &mut Router) {
     route.get("/version", async || Json(json!({ "laravel": laravel::VERSION })));
     route.get("/openapi.json", openapi::spec);
     route.get("/docs", openapi::docs);
-    route.post("/automation/webhooks/{token}", automation_webhooks::trigger);
+    route
+        .post("/automation/webhooks/{token}", automation_webhooks::trigger)
+        .middleware((attach_api_provenance, enforce_api_rate_limit));
 
-    route.middleware(Authenticate::via::<ApiTokens>()).group(|route| {
-        route.get("/me", api_v1_me).middleware(require_oauth_scope("read:user"));
+    route
+        .middleware((
+            attach_api_provenance,
+            Authenticate::via::<ApiTokens>(),
+            enforce_api_rate_limit,
+            enforce_idempotency,
+        ))
+        .group(|route| {
+            route.get("/me", api_v1_me).middleware(require_oauth_scope("read:user"));
 
-        route.middleware(require_oauth_scope("read:projects")).group(|route| {
-            route.get("/projects", api_v1::projects::index);
-            route.get("/projects/{project}", api_v1::projects::show);
-            route.get("/projects/{project}/sprints", api_v1::agile::sprints_index);
-            route.get("/boards/{board}", api_v1::agile::boards_show);
-            route.get("/webhooks", api_v1::workspace::webhooks_index);
+            route.middleware(require_oauth_scope("read:projects")).group(|route| {
+                route.get("/projects", api_v1::projects::index);
+                route.get("/projects/{project}", api_v1::projects::show);
+                route.get("/projects/{project}/sprints", api_v1::agile::sprints_index);
+                route.get("/boards/{board}", api_v1::agile::boards_show);
+                route.get("/webhooks", api_v1::workspace::webhooks_index);
+
+                route.get("/projects/{project}/docs", api_v1::docs::project_index);
+                route.get("/projects/{project}/forms", api_v1::forms::index);
+                route.get("/projects/{project}/calendar", api_v1::forms::calendar_show);
+
+                route.get("/projects/{project}/timeline", api_v1::planning::timeline_show);
+                route.get("/projects/{project}/plans", api_v1::planning::plans_index);
+                route.get(
+                    "/projects/{project}/plans/{portfolio_plan}",
+                    api_v1::planning::plans_show,
+                );
+                route.get("/projects/{project}/baselines", api_v1::planning::baselines_index);
+                route.get("/projects/{project}/capacity", api_v1::planning::capacity_show);
+                route.post(
+                    "/projects/{project}/schedule/what-if",
+                    api_v1::planning::schedule_what_if,
+                );
+                route.post(
+                    "/projects/{project}/schedule/explain-date",
+                    api_v1::planning::schedule_explain_date,
+                );
+                route.post(
+                    "/projects/{project}/schedule/preview",
+                    api_v1::planning::schedule_preview,
+                );
+            });
+
+            route.middleware(require_oauth_scope("write:projects")).group(|route| {
+                route.post("/projects", api_v1::projects::store);
+                route.patch("/projects/{project}", api_v1::projects::update);
+                route.delete("/projects/{project}", api_v1::projects::destroy);
+                route.post("/projects/{project}/sprints", api_v1::agile::sprints_store);
+                route.post("/webhooks", api_v1::workspace::webhooks_store);
+                route.delete("/webhooks/{webhook}", api_v1::workspace::webhooks_destroy);
+
+                route.post("/projects/{project}/docs", api_v1::docs::project_store);
+                route.post("/projects/{project}/forms", api_v1::forms::store);
+                route.patch(
+                    "/projects/{project}/forms/{project_form}",
+                    api_v1::forms::update_form,
+                );
+                route.delete("/projects/{project}/forms/{project_form}", api_v1::forms::destroy);
+
+                route.post("/projects/{project}/plans", api_v1::planning::plans_store);
+                route.patch(
+                    "/projects/{project}/plans/{portfolio_plan}",
+                    api_v1::planning::plans_update,
+                );
+                route.delete(
+                    "/projects/{project}/plans/{portfolio_plan}",
+                    api_v1::planning::plans_destroy,
+                );
+                route.post("/projects/{project}/baselines", api_v1::planning::baselines_store);
+                route.post(
+                    "/projects/{project}/capacity/rates",
+                    api_v1::planning::capacity_rates_store,
+                );
+            });
+
+            route.middleware(require_oauth_scope("read:issues")).group(|route| {
+                route.get("/issues/search", api_v1::issues::search);
+                route.get("/issues/{key}", api_v1::issues::show);
+                route.get("/issues/{key}/transitions", api_v1::issues::transitions_index);
+                route.get("/issues/{key}/comments", api_v1::issues::comments_index);
+                route.get("/issues/{key}/worklogs", api_v1::issues::worklogs_index);
+                route.get("/issues/{key}/attachments", api_v1::issues::attachments_index);
+                route.get(
+                    "/issues/{key}/attachments/{attachment}",
+                    api_v1::issues::attachments_show,
+                );
+                route.get("/issues/{key}/links", api_v1::issues::links_index);
+                route.get("/issues/{key}/watchers", api_v1::issues::watchers_index);
+                route.get("/issues/{key}/subtasks", api_v1::issues::subtasks_index);
+                route.get("/filters", api_v1::workspace::filters_index);
+                route.get("/dashboards", api_v1::workspace::dashboards_index);
+            });
+
+            route.middleware(require_oauth_scope("write:issues")).group(|route| {
+                route.post("/issues", api_v1::issues::store);
+                route.patch("/issues/{key}", api_v1::issues::update_handler);
+                route.delete("/issues/{key}", api_v1::issues::destroy);
+                route.post("/issues/{key}/transitions", api_v1::issues::transitions);
+                route.post("/issues/{key}/comments", api_v1::issues::comments_store);
+                route.post("/issues/{key}/worklogs", api_v1::issues::worklogs_store);
+                route.post("/issues/{key}/attachments", api_v1::issues::attachments_store);
+                route.delete(
+                    "/issues/{key}/attachments/{attachment}",
+                    api_v1::issues::attachments_destroy,
+                );
+                route.post("/issues/{key}/links", api_v1::issues::links_store);
+                route.delete("/issues/{key}/links/{issue_link}", api_v1::issues::links_destroy);
+                route.post("/issues/{key}/watchers", api_v1::issues::watchers_store);
+                route.delete("/issues/{key}/watchers", api_v1::issues::watchers_destroy);
+                route.post("/issues/{key}/subtasks", api_v1::issues::subtasks_store);
+                route.post(
+                    "/projects/{project}/forms/{project_form}/submit",
+                    api_v1::forms::submit,
+                );
+                route.post("/filters", api_v1::workspace::filters_store);
+                route.post("/dashboards", api_v1::workspace::dashboards_store);
+            });
+
+            route.middleware(require_oauth_scope("read:docs")).group(|route| {
+                route.get("/pages", api_v1::docs::workspace_index);
+                route.get("/docs/pages", api_v1::docs::workspace_index);
+                route.get("/docs/{page}", api_v1::docs::show);
+                route.get("/docs/{page}/versions", api_v1::docs::versions_index);
+                route.get("/docs/{page}/versions/{page_version}", api_v1::docs::versions_show);
+                route.get("/docs/{page}/comments", api_v1::docs::comments_index);
+                route.get("/docs/{page}/links", api_v1::docs::links_index);
+            });
+
+            route.middleware(require_oauth_scope("write:docs")).group(|route| {
+                route.post("/pages", api_v1::docs::workspace_store);
+                route.post("/docs/pages", api_v1::docs::workspace_store);
+                route.patch("/docs/{page}", api_v1::docs::update_page);
+                route.delete("/docs/{page}", api_v1::docs::destroy);
+                route.post("/docs/{page}/versions", api_v1::docs::versions_store);
+                route.post(
+                    "/docs/{page}/versions/{page_version}/restore",
+                    api_v1::docs::versions_restore,
+                );
+                route.post("/docs/{page}/comments", api_v1::docs::comments_store);
+                route.patch(
+                    "/docs/{page}/comments/{page_comment}",
+                    api_v1::docs::comments_update,
+                );
+                route.delete(
+                    "/docs/{page}/comments/{page_comment}",
+                    api_v1::docs::comments_destroy,
+                );
+                route.post("/docs/{page}/convert-to-issue", api_v1::docs::convert_to_issue);
+            });
+
+            route.middleware(require_oauth_scope("read:goals")).group(|route| {
+                route.get("/goals", api_v1::goals::index);
+                route.get("/goals/{goal}", api_v1::goals::show);
+                route.get("/goals/{goal}/key-results", api_v1::goals::key_results_index);
+            });
+
+            route.middleware(require_oauth_scope("write:goals")).group(|route| {
+                route.post("/goals", api_v1::goals::store);
+                route.patch("/goals/{goal}", api_v1::goals::update_goal);
+                route.delete("/goals/{goal}", api_v1::goals::destroy);
+                route.post("/goals/{goal}/recalculate", api_v1::goals::recalculate);
+                route.post("/goals/{goal}/key-results", api_v1::goals::key_results_store);
+                route.patch(
+                    "/goals/{goal}/key-results/{key_result}",
+                    api_v1::goals::key_results_update,
+                );
+                route.delete(
+                    "/goals/{goal}/key-results/{key_result}",
+                    api_v1::goals::key_results_destroy,
+                );
+            });
         });
-
-        route.middleware(require_oauth_scope("write:projects")).group(|route| {
-            route.post("/projects", api_v1::projects::store);
-            route.patch("/projects/{project}", api_v1::projects::update);
-            route.delete("/projects/{project}", api_v1::projects::destroy);
-            route.post("/projects/{project}/sprints", api_v1::agile::sprints_store);
-            route.post("/webhooks", api_v1::workspace::webhooks_store);
-            route.delete("/webhooks/{webhook}", api_v1::workspace::webhooks_destroy);
-        });
-
-        route.middleware(require_oauth_scope("read:issues")).group(|route| {
-            route.get("/issues/search", api_v1::issues::search);
-            route.get("/issues/{key}", api_v1::issues::show);
-            route.get("/issues/{key}/comments", api_v1::issues::comments_index);
-            route.get("/issues/{key}/worklogs", api_v1::issues::worklogs_index);
-            route.get("/filters", api_v1::workspace::filters_index);
-            route.get("/dashboards", api_v1::workspace::dashboards_index);
-        });
-
-        route.middleware(require_oauth_scope("write:issues")).group(|route| {
-            route.post("/issues", api_v1::issues::store);
-            route.patch("/issues/{key}", api_v1::issues::update_handler);
-            route.delete("/issues/{key}", api_v1::issues::destroy);
-            route.post("/issues/{key}/transitions", api_v1::issues::transitions);
-            route.post("/issues/{key}/comments", api_v1::issues::comments_store);
-            route.post("/issues/{key}/worklogs", api_v1::issues::worklogs_store);
-            route.post("/filters", api_v1::workspace::filters_store);
-            route.post("/dashboards", api_v1::workspace::dashboards_store);
-        });
-    });
 }
 
 async fn api_v1_me(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Json<serde_json::Value>> {

@@ -16,6 +16,7 @@ import {
     Rocket,
     Tag,
     Target,
+    UsersRound,
 } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import type { TranslationKey } from '@/i18n';
@@ -27,6 +28,8 @@ export type ProjectViewKey =
     | 'board'
     | 'issues'
     | 'calendar'
+    | 'timeline'
+    | 'capacity'
     | 'goals'
     | 'forms'
     | 'releases'
@@ -74,6 +77,18 @@ export const ALL_PROJECT_VIEWS: readonly ProjectViewDefinition[] = [
         defaultLabelKey: 'projects.views.calendar',
         icon: CalendarDays,
         href: (id) => `/projects/${id}/calendar`,
+    },
+    {
+        key: 'timeline',
+        defaultLabelKey: 'projects.views.timeline',
+        icon: GitBranch,
+        href: (id) => `/projects/${id}/timeline`,
+    },
+    {
+        key: 'capacity',
+        defaultLabelKey: 'projects.views.capacity',
+        icon: UsersRound,
+        href: (id) => `/projects/${id}/capacity`,
     },
     { key: 'goals', defaultLabelKey: 'projects.views.goals', icon: Target, href: (id) => `/projects/${id}/goals` },
     {

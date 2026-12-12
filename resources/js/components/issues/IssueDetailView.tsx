@@ -44,6 +44,7 @@ import type { AvailableTransitionDto } from '@/types/board';
 import type {
     ActivityDto,
     AttachmentDto,
+    ChecklistItemDto,
     CommentDto,
     DescriptionConflictPayload,
     IssueDetailDto,
@@ -68,6 +69,7 @@ import { AttachmentLightbox } from './AttachmentLightbox';
 import { ConcurrencyBanner } from './ConcurrencyBanner';
 import { ConfluencePagesPanel } from './ConfluencePagesPanel';
 import { DevPanel } from './DevPanel';
+import { IssueChecklistPanel } from './IssueChecklistPanel';
 import { IssueLinksPanel } from './IssueLinksPanel';
 import { PresenceBar } from './PresenceBar';
 import { WatchersVotersBar } from './WatchersVotersBar';
@@ -110,6 +112,7 @@ export function IssueDetailView({
     metadata,
     availableTransitions = [],
     linkedDocs = [],
+    checklistItems,
 }: {
     issue: IssueDetailDto;
     subtasks: IssueSummaryDto[];
@@ -134,6 +137,7 @@ export function IssueDetailView({
     metadata: IssueMetadata;
     availableTransitions?: AvailableTransitionDto[];
     linkedDocs?: LinkedDocDto[];
+    checklistItems?: ChecklistItemDto[];
 }) {
     const { t } = useTranslation();
     const pageProps = usePage<SharedPageProps>().props;
@@ -704,6 +708,16 @@ export function IssueDetailView({
                             </div>
                         )}
                     </div>
+
+                    {/* Checklist */}
+                    <IssueChecklistPanel
+                        issueId={issue.id}
+                        initialItems={checklistItems}
+                        users={metadata.users}
+                        canEdit={permissions.canEdit}
+                        isSubtask={isSubtask}
+                        onSubtaskCreated={() => router.reload({ only: ['subtasks', 'checklistItems'] })}
+                    />
 
                     {/* Hierarchy: Sub-tasks or Epic Child Issues */}
                     {!isSubtask && (

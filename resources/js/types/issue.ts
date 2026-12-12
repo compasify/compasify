@@ -300,3 +300,93 @@ export interface MentionSearchResponse {
     users: MentionUserItem[];
     teams: MentionTeamItem[];
 }
+
+export interface ConvertedSubtaskDto {
+    id: number;
+    key: string;
+    summary: string;
+    url: string;
+}
+
+export interface ChecklistItemDto {
+    id: number;
+    issue_id: number;
+    title: string;
+    is_completed: boolean;
+    position: number;
+    assignee_id: number | null;
+    assignee: UserSummary | null;
+    converted_issue_id: number | null;
+    converted_issue: ConvertedSubtaskDto | null;
+    created_at: string;
+    updated_at: string;
+}
+
+export interface IssueTemplateDto {
+    id: number;
+    organization_id: number;
+    project_id: number | null;
+    issue_type_id: number | null;
+    name: string;
+    description: string | null;
+    summary_prefix: string | null;
+    description_json: Record<string, unknown> | null;
+    description_html: string | null;
+    default_priority_id: number | null;
+    default_labels: string[];
+    is_default: boolean;
+    created_by: number | null;
+    created_at: string;
+    updated_at: string;
+}
+
+export type NotificationEmailMode = 'instant' | 'digest' | 'off';
+
+export interface NotificationPreferencesDto {
+    channel_in_app: boolean;
+    email_mode: NotificationEmailMode;
+    digest_hour_utc: number;
+}
+
+export interface InboxNotificationDto extends NotificationDto {
+    is_muted?: boolean;
+}
+
+export interface TrashIssueDto {
+    id: number;
+    key: string;
+    summary: string;
+    issue_type: IssueTypeDto;
+    status: StatusDto;
+    priority: PriorityDto;
+    deleted_at: string | null;
+    deleted_by: number | null;
+    deleted_by_user: UserSummary | null;
+    can_restore: boolean;
+    can_purge: boolean;
+}
+
+export interface TrashDocDto {
+    id: number;
+    title: string;
+    icon_emoji: string | null;
+    deleted_at: string | null;
+    deleted_by: number | null;
+    deleted_by_user: UserSummary | null;
+    can_restore: boolean;
+    can_purge: boolean;
+}
+
+export interface TrashAttachmentDto {
+    id: number;
+    issue_id: number;
+    issue_key: string;
+    filename: string;
+    mime_type: string;
+    size_bytes: number;
+    deleted_at: string | null;
+    deleted_by: number | null;
+    deleted_by_user: UserSummary | null;
+    can_restore: boolean;
+    can_purge: boolean;
+}

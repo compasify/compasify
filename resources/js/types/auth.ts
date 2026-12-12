@@ -24,6 +24,8 @@ export interface UserSummary {
     provider: string | null;
     auth_source?: string;
     is_super_admin?: boolean;
+    two_factor_enabled?: boolean;
+    two_factor_confirmed_at?: string | null;
 }
 
 export interface OrgSummary {

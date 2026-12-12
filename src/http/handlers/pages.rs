@@ -727,7 +727,7 @@ pub async fn destroy(
 ) -> laravel::Result<Response> {
     user.authorize(PagePolicy::delete, &page).await?;
     let project_id = page.project_id().await?;
-    docs::soft_delete(&page).await?;
+    docs::soft_delete_by(&page, Some(user.id)).await?;
     broadcast_metadata(&page, &user, "deleted").await;
 
     if wants_json(&request) {

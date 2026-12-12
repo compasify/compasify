@@ -1,10 +1,25 @@
-# Compasify — Architecture & Product Roadmap (v2)
+# Compasify — Architecture & Product Roadmap (v3)
 
-> **Tôn chỉ phát triển:** Hoàn thiện **Jira Software Parity** với trải nghiệm **Multi-Account Team Collaboration chuẩn Production**, nâng cấp **UI/UX chỉnh chu ngay từ bước khởi tạo đầu tiên**, tích hợp hệ sinh thái **Self-Hosted Enterprise (LDAP, Confluence, GitLab)** theo **kiến trúc plugin / crate rời**, xây dựng **Native Docs** (tham khảo **Plane**), sau đó mới mở rộng sang **monday.com / ClickUp / Asana / MS Project & Agent-Native MCP** trên cùng một lõi dữ liệu.
+> **Tôn chỉ phát triển:** Xây dựng **Compasify** trở thành nền tảng **Dual-Native (Human + Autonomous Agent) Enterprise Work OS** chạy chung một codebase cho cả **SaaS & Self-Hosted**: tốc độ phản hồi tức thì của **Rust + PostgreSQL**, trải nghiệm gọn sắc kiểu **Linear**, độ sâu quy trình ngang **Jira Software / MS Project / Pipedrive**, **chuyển đổi không đau đớn từ Redmine & các đối thủ**, kiến trúc **User-Uploadable Apps & Custom Tools** an toàn bằng sandbox, và **cơ chế nền tảng tổng quát để các AI Agent vận hành, đọc Docs, lưu Project Memory, phân rã công việc và phối hợp tự chủ bên cạnh con người**.
 
 ---
 
-## 1. Cấu trúc Workspace & Reference Repositories (``)
+## 1. Chiến lược Khác biệt hóa — Biến Pain Points của đối thủ thành Điểm mạnh
+
+Thay vì chạy đua nhồi nhét tính năng gây phình giao diện (*feature bloat*), mọi thiết kế và quyết định kiến trúc của Compasify tập trung giải quyết tận gốc các nỗi đau lớn nhất của người dùng trên các nền tảng hiện có:
+
+| Đối thủ | Pain Points lớn nhất của người dùng | Điểm mạnh kiến trúc của Compasify |
+| :--- | :--- | :--- |
+| **Jira (Cloud & DC)** | Board lớn load chậm (3–6s), UI thay đổi đột ngột gây rối, phải nuôi "Jira Admin" full-time để cấu hình, Cloud và Data Center đứt gãy tính năng/plugin. | Lõi **Rust + PostgreSQL `<50ms`**, **Progressive Disclosure** (mặc định gọn nhẹ, chỉ bật độ sâu khi cần), **Project Blueprints & Shared Bundles**, **100% SaaS & Self-Hosted parity** từ một codebase không dùng `DEPLOY_MODE`. |
+| **ClickUp & monday.com** | "Feature bloat" gây choáng cho người mới, thiếu kỷ luật chuẩn hóa giữa các phòng ban ("Wild West"), nặng/giật với nhiều công thức, AI & automation bị khóa sau add-on đắt đỏ. | **Opt-in Modules & `enabled_views`** theo từng Project, **Governance Bundles**, tính toán bảng/Gantt bằng **Rust/WASM `0ms`**, **BYOK / Local LLM** không ép mua gói AI add-on. |
+| **Linear & Asana** | Linear quá tối giản với nhóm non-dev (thiếu Docs sâu, Gantt, PMO/CRM); Asana gò bó theo mô hình task cứng nhắc, yếu Docs/Dev/CRM và giá scale cao. | Giữ tốc độ & trải nghiệm bàn phím kiểu Linear (`Cmd+K`, shortcuts) trên một lõi dữ liệu thống nhất cho cả **Dev (Agile/GitLab/MCP)**, **Native Docs**, **Scheduling (CPM)**, **CRM** lẫn **ITSM/PMO**. |
+| **Redmine** | Giao diện cũ, không có real-time collaboration, hệ plugin cộng đồng dễ gãy khi nâng cấp lõi, chuyển dữ liệu lịch sử ra hệ thống mới cực kỳ khó khăn. | Giao diện real-time hiện đại (Reverb), **Sandboxed User-Uploadable Apps (WASM/Iframe)** nâng cấp lõi không làm gãy app, và **Redmine Deep Sync & Migration Engine (M12)** hỗ trợ chạy song song trước khi cắt chuyển. |
+| **Pipedrive CRM** | Đứt gãy **"Blind Handoff"** từ lúc chốt Deal Won sang triển khai dự án (phải copy tay hoặc nối Zapier dễ lỗi), giới hạn rate-limit API và phải mua nhiều add-on. | **Sales-to-Delivery liền mạch trên cùng lõi dữ liệu (M14)**: Deal Won tự khởi tạo Project từ Blueprint, chuyển tài liệu/ngữ cảnh vào Docs & Project Memory, tự thiết lập Budget & gắn ARR vào Product Discovery. |
+| **Mọi công cụ PM hiện đại** | AI chỉ là nút chatbot gắn bên lề, mất ngữ cảnh giữa các phiên, không nhận việc/phối hợp được như thành viên nhóm và thiếu hàng rào kiểm soát an toàn. | **Dual-Native Human + Agent Operating Platform (M11)**: AI Agent là **First-Class Actor** có quyền hạn, nhận Issue, đọc Docs, duy trì **Project Memory**, bàn giao theo hợp đồng có cấu trúc và đi qua **Human-in-the-Loop Approval Gates**. |
+
+---
+
+## 2. Cấu trúc Workspace & Reference Repositories (``)
 
 Các dự án tham khảo đã được checkout ngang cấp với `compasify` để tra cứu trực tiếp trong quá trình thiết kế và triển khai:
 
@@ -17,74 +32,89 @@ Các dự án tham khảo đã được checkout ngang cấp với `compasify` �
 
 ---
 
-## 2. Kiến trúc tổng thể (Modular Core + Integration Plugin Crates)
+## 3. Kiến trúc tổng thể (Dual-Native Core + Extensible User Apps + Sync Engine)
 
-Để giữ lõi `compasify` gọn sạch và dễ mở rộng cho hạ tầng doanh nghiệp **self-hosted**, các tích hợp ngoài (LDAP, Self-Hosted Confluence, Self-Hosted GitLab, ...) được tách thành **các crate plugin độc lập** xoay quanh `crates/integration-sdk`:
+Lõi `compasify` được thiết kế theo **3 nguyên tắc kiến trúc xuyên suốt**:
+1. **Dual-Native Parity (Con người ↔ AI Agent):** Mọi thao tác con người làm trên UI (quản lý Issue, chuyển Workflow, viết Docs, duyệt Approval, chạy What-If, quản lý Deal) đều đi qua cùng một tầng Domain Actions, Authorization Policies và Audit Log, đồng thời phơi bày chuẩn hóa cho AI Agents qua **Event/Lease Work Queue, Project Memory, REST API, MCP và CLI**.
+2. **Kiến trúc mở rộng 2 tầng (Built-in Crates + User-Uploadable Sandboxed Apps):** Các tích hợp hạ tầng cốt lõi là crate Rust biên dịch cùng server (`crates/integration-*`), còn các **App/Tool nghiệp vụ do người dùng tự viết** được đóng gói upload động (**WASM Component Sandbox + Sandboxed Iframe UI Slots + Custom MCP Tools**) mà không cần biên dịch lại Compasify và không thể làm sập lõi.
+3. **Progressive Disclosure & Opt-in Modules:** Mọi tính năng nâng cao (Gantt, CRM, ITSM/SLA, Budgets, Discovery, AI) đều bật/tắt độc lập bằng System/Org/Project settings — không dùng `DEPLOY_MODE`, giữ UX gọn sạch ngay cả khi hệ thống cực mạnh.
 
 ```mermaid
 flowchart TD
-    subgraph Browser["Browser Client — Production JiraCloud / Linear-Grade UI"]
-        ONB["First-Run Setup Wizard + Guided Onboarding"]
-        JIRA_UI["Board / Backlog / Issue Detail / JQL Navigator / Dashboards"]
-        DOCS_UI["M8 Native Docs (Plane-Style Page Tree + TipTap + Backlinks + Versions)"]
-        EXTRA_UI["M9–M10 Lenses: Dynamic Table / Interactive Gantt Canvas + pm-wasm"]
+    subgraph HumanUI["Human Surface — Fast Linear/Jira-Grade Web Client"]
+        ONB["Setup Wizard + Templates + Progressive Modules"]
+        CORE_UI["Board / Backlog / Issues / JQL / Dashboards / CRM Pipeline"]
+        DOCS_UI["M8 Native Docs + Project Memory Viewer + Proofing"]
+        LENS_UI["M9–M10 Lenses: Dynamic Table / Interactive Gantt + pm-wasm"]
+        APP_UI["M13 Sandboxed Iframe UI Slots (User-Uploaded App Views + MCP UI)"]
         WS_C["Reverb WebSocket Client (Live Sync + Presence)"]
     end
 
-    subgraph Server["compasify — Laravel for Rust Host (crate: app)"]
-        AUTH["Multi-Account Auth + Local/OAuth/LDAP Bridge"]
-        POL["Jira Permission Schemes & Issue Security (#[policy])"]
-        HTTP["Inertia v3 Handlers + REST API v1 (OpenAPI 3.1)"]
-        RT["Reverb Broadcasting (Private & Presence Channels)"]
-        AUTO["Queues & Durable Workflows (Automation, Sync Jobs, Webhooks)"]
-        DB["PostgreSQL 16 (Migrations, FTS, pg_trgm, Audit Log, LexoRank)"]
+    subgraph AgentSurface["M11 Autonomous Agent Operating Surface (General-Purpose)"]
+        AGENT_ID["First-Class Agent Accounts (Roles, Scopes, Quotas, Sponsors)"]
+        QUEUE["Event Bus + Agent Work Queue (Claim/Lease, Heartbeat, Loop Guard)"]
+        MEM["Persistent Project & Workspace Memory (Structured + pgvector + Docs Link)"]
+        HITL["Structured Handoff Contracts + Human-in-the-Loop Approval Gates"]
+        MCP["crates/pm-mcp (Streamable HTTP / stdio) + apps/pm-cli"]
     end
 
-    subgraph Plugins["Jira-Grade Integration Platform & Plugin Crates (crates/)"]
-        SDK["crates/integration-sdk (Plugin Traits, UI Extension Slots, Custom CA TLS, Secrets, Registry)"]
-        LDAP["crates/integration-ldap (M6: Active Directory / OpenLDAP / StartTLS + OIDC SSO)"]
-        CONF["crates/integration-confluence (M7: Self-Hosted Confluence DC/Server)"]
-        GLAB["crates/integration-gitlab (M7: Self-Hosted GitLab CE/EE + CI/CD)"]
-        CHAT["crates/integration-chat (M7: Slack / MS Teams / Self-Hosted Mattermost / Discord)"]
-        MAIL["crates/integration-mail-ingest (M7: Email-to-Issue & Reply-by-Email)"]
+    subgraph Server["compasify — Laravel for Rust Host (crate: app)"]
+        AUTH["Multi-Account Auth + Local/OAuth/LDAP/OIDC/SCIM"]
+        POL["Unified Permission Schemes & Issue Security (#[policy])"]
+        DOMAIN["Unified Domain Actions (Issues, Workflows, Docs, CRM, ITSM, PMO)"]
+        RT["Reverb Broadcasting (Private & Presence Channels)"]
+        AUTO["Queues & Durable Workflows (Automation, Sync, Webhooks, Audit Replay)"]
+        DB["PostgreSQL 16 (FTS, pg_trgm, pgvector, Audit Log, LexoRank)"]
+    end
+
+    subgraph ExtPlatform["2-Tier Extensibility Platform"]
+        SDK["crates/integration-sdk (Core Traits, Custom CA TLS, Secrets, Registry)"]
+        BUILT["Built-in Crates: LDAP (M6) / Confluence, GitLab, ChatOps, Mail (M7)"]
+        SYNC["M12 Universal Sync Engine: crates/integration-sync + sync-redmine + Competitors"]
+        WASM_APP["M13 User-Uploadable App Runtime (WASM Component / WIT + Remote Apps + Custom MCP Tools)"]
     end
 
     subgraph Engines["Pure Rust Domain Crates (crates/)"]
-        JQL["crates/jql (Done: JQL Parser -> Parameterized SQL <50ms)"]
-        SCHED["crates/pm-sched + pm-wasm (M10: Calendar CPM, Levelling, EVM, Monte Carlo)"]
-        FMT["crates/pm-format (M10: quick-xml MSPDI, P6 XER, Jira JSON)"]
-        MCP["crates/pm-mcp (M11: Permission-Aware AI Agent MCP)"]
+        JQL["crates/jql (Done: JQL -> SQL <50ms)"]
+        SCHED["crates/pm-sched + pm-wasm (M10: CPM, Levelling, EVM, Monte Carlo)"]
+        FMT["crates/pm-format (M10: .mpp, MSPDI, P6 XER, PDF Gantt)"]
     end
 
-    ONB --> HTTP
-    JIRA_UI <--> HTTP
-    DOCS_UI <--> HTTP
-    EXTRA_UI --> SCHED
+    ONB --> DOMAIN
+    CORE_UI <--> DOMAIN
+    DOCS_UI <--> DOMAIN
+    LENS_UI --> SCHED
+    APP_UI <--> WASM_APP
     WS_C <--> RT
 
-    HTTP --> AUTH
-    HTTP --> POL
-    HTTP --> DB
-    HTTP --> RT
-    HTTP --> AUTO
-    HTTP --> JQL
-    AUTH --> LDAP
-    HTTP --> SDK
-    AUTO --> SDK
-    SDK --> LDAP
-    SDK --> CONF
-    SDK --> GLAB
-    SDK --> CHAT
-    SDK --> MAIL
-    HTTP --> SCHED
-    HTTP --> FMT
+    AGENT_ID --> POL
+    QUEUE <--> AUTO
     MCP --> POL
-    MCP --> HTTP
+    MCP --> DOMAIN
+    MCP --> MEM
+    MCP --> WASM_APP
+    HITL <--> DOMAIN
+    MEM <--> DB
+
+    DOMAIN --> AUTH
+    DOMAIN --> POL
+    DOMAIN --> DB
+    DOMAIN --> RT
+    DOMAIN --> AUTO
+    DOMAIN --> JQL
+    DOMAIN --> SCHED
+    DOMAIN --> FMT
+    AUTH --> BUILT
+    DOMAIN --> SDK
+    AUTO --> SDK
+    SDK --> BUILT
+    SDK --> SYNC
+    SDK --> WASM_APP
 ```
 
 ---
 
-## 3. PHẦN I — 100% JIRA SOFTWARE PARITY (`M0–M4`) — ✅ HOÀN THÀNH
+## 4. PHẦN I — 100% JIRA SOFTWARE PARITY (`M0–M4`) — ✅ HOÀN THÀNH
 
 > Đã hoàn thiện, kiểm duyệt **Gate 1 & Gate 2 PASS**, **99/99** workspace tests, JQL **21.68–35.22 ms** trên 10.001 issues, Playwright E2E dual-session 0 lỗi, `docker-compose.yml` 6 services `/up` smoke check PASS, và đã commit lên nhánh `main` (`9ff424c`, `fb44b31`, `bc4a3c7`).
 
@@ -96,7 +126,7 @@ flowchart TD
 
 ---
 
-## 4. PHẦN II — PRODUCTION UI/UX, ENTERPRISE SELF-HOSTED PLUGINS & NATIVE DOCS (`M5–M8`)
+## 5. PHẦN II — PRODUCTION UI/UX, ENTERPRISE SELF-HOSTED PLUGINS & NATIVE DOCS (`M5–M8`)
 
 > Trọng tâm giai đoạn tiếp theo: nâng cấp Compasify từ mức "chạy đủ tính năng" lên **chỉnh chu cấp Production ngay từ giây đầu tiên**, kết nối mượt với **hạ tầng nội bộ Self-Hosted (LDAP, Confluence, GitLab)** bằng **crate plugin rời**, và bổ sung **Native Docs** (học trực tiếp từ **Plane**).
 
@@ -236,9 +266,9 @@ flowchart TD
 
 ### Backlog hoãn — chưa gán milestone
 
-- [ ] **Project Tab `Inbox` (Triage Queue — chuyển từ M7):** Thêm tab vào thanh điều hướng dự án & nút `+` thêm view (`enabled_views`) để duyệt yêu cầu từ Email-to-Issue, ChatOps và nguồn ingest ngoài trước khi đưa vào Backlog/Board. Hỗ trợ **Accept**, **Link / Merge Duplicate**, **Snooze**, **Decline** kèm lý do, lọc theo nguồn/trạng thái và phân quyền theo Project Role.
+- [ ] **Project Tab `Inbox` (Triage Queue — chuyển từ M7, quy hoạch vào M15.2):** Thêm tab vào thanh điều hướng dự án & nút `+` thêm view (`enabled_views`) để duyệt yêu cầu từ Email-to-Issue, ChatOps và nguồn ingest ngoài trước khi đưa vào Backlog/Board. Hỗ trợ **Accept**, **Link / Merge Duplicate**, **Snooze**, **Decline** kèm lý do, lọc theo nguồn/trạng thái và phân quyền theo Project Role. *(Xem phạm vi đầy đủ cùng Customer Portal, SLA & Approvals tại **M15.2**).*
 
-## 5. PHẦN III — MỞ RỘNG NÂNG CAO VƯỢT JIRA (`M9–M11`)
+## 6. PHẦN III — MULTI-LENS, MS PROJECT ENGINE & DUAL-NATIVE HUMAN + AGENT PLATFORM (`M9–M11`)
 
 > Triển khai sau khi Phần II (`M5–M8`) đạt chuẩn Production Enterprise hoàn chỉnh.
 
@@ -274,5 +304,172 @@ flowchart TD
   - **PDF Gantt Importer (`plannercraft-pdfimport`):** Import ngược bảng tiến độ nhận dưới dạng PDF (đọc bảng + mũi tên dependency vẽ trên hình Gantt) thành lịch trình động chạy được CPM!
   - Xuất **Vector PDF Gantt (`krilla`)**, SVG Gantt & HTML Executive Report; tích hợp ANSI/EIA-748 EVM S-Curve thật & Monte Carlo PERT (`P10/P50/P80/P90`, Histogram, Tornado).
 
-### M11 — ArtCraft-Style Agent-Native Layer (`crates/pm-mcp` & `apps/pm-cli`)
-- [ ] **Permission-Aware MCP Server (Streamable HTTP & stdio) & CLI:** Xác thực bằng Personal API Token và tôn trọng 100% **Jira Permission Schemes, Issue Security & Docs Access** của chủ token; cho phép AI Agents tìm kiếm JQL, quản lý Sprint/Issues, đọc/viết Native Docs, truy vấn Confluence/GitLab plugin, và chạy CPM/EVM/Monte Carlo.
+### M10.5 — Core Hardening & Pre-M11 Readiness *(Gate bắt buộc trước khi triển khai M11)*
+*Chốt chặt các lỗ hổng nền tảng của lõi (API/Domain parity, an toàn sự kiện, bảo mật xác thực, trải nghiệm PM hằng ngày và nợ nghiệm thu M5–M10) để M11 (Autonomous Agent Platform) và M12 (Sync Engine) chạy trên một lõi sạch, không trùng logic và an toàn cấp Production.*
+
+**Kết quả triển khai & nghiệm thu tự động (12/12/2026):** 4/4 hạng mục lõi M10.5 + Frontend Bundle Splitting (`0` chunk `>500 kB`) + kiểm thử Rust/PostgreSQL/OpenLDAP/Vitest đều **PASS** (`cargo check --all-targets` 0 lỗi/0 cảnh báo; `m10_5_api_parity_and_safety` 4/4; `m10_5_auth_mfa_and_scoped_tokens` 4/4 + `two_factor` 3/3; `m10_5_daily_core_polish` 5/5; `pm-sched` 14/14; `pm-format` 20/20; `planning_issue_guards` 2/2; `schedule_exchange` 2/2; `m6_openldap_docker` 1/1; `vp test` 23/23; `en.ts`/`vi.ts` 3,035/3,035 keys). Chỉ còn hoãn **Playwright visual/a11y audit** do thư viện `playwright` chưa được cài trong `package.json`/Python env (và ghi nhận 8 raw `<select>` cũ ở M9/M10, 0 ở M10.5).
+
+- [x] **Domain Actions & REST API v1 Parity (phủ đủ M0–M10):**
+  - Tách và chuẩn hóa các **Domain Actions (`src/actions/`)** dùng chung cho cả Inertia UI, REST API v1 và MCP/Agent tương lai — tránh lặp business logic, lệch phân quyền hoặc bỏ sót Audit Log.
+  - Mở rộng **REST API v1 & OpenAPI 3.1** từ phạm vi hiện tại (`M0–M4`) để bao phủ trọn bộ bề mặt cốt lõi: **M8 Native Docs** (`pages`, `versions`, `comments`, `issue_links`), **Issue Attachments / Links / Watchers / Sub-tasks / Transition metadata**, **M9 (Goals, Key Results, Forms, Calendar)** và **M10 (Plans, Baselines, Capacity, `what_if`, `explain_date`)**.
+- [x] **Event Spine Safety, Idempotency & API Rate Limiting:**
+  - Gắn **`actor_type`** (`human`, `agent`, `automation`, `sync`) và `correlation_id` nhất quán cho mọi Domain Event & Audit Log để **chặn vòng lặp tự kích hoạt vô hạn** giữa Automation Rules, AI Agents và Sync Engine.
+  - Bổ sung middleware **`Idempotency-Key`** cho toàn bộ endpoint ghi (`POST/PATCH`) để Agent & Sync retry an toàn không tạo dữ liệu trùng.
+  - Bổ sung **API Rate Limiting** cấu hình được theo Token / Actor / IP để bảo vệ hệ thống khi Agent gọi lưu lượng cao.
+- [x] **Core Auth Security (2FA/MFA & Project-Scoped Tokens):**
+  - Bổ sung **2FA / TOTP (MFA)** kèm mã dự phòng (recovery codes), tùy chọn bắt buộc 2FA ở cấp Organization và quản lý/thu hồi phiên đăng nhập đang hoạt động.
+  - Nâng cấp `PersonalApiToken` hỗ trợ **Project-Scoped & Fine-Grained Capabilities** (giới hạn token chỉ đọc/ghi trong danh sách Project chỉ định thay vì toàn bộ tài khoản) — làm tiền đề an toàn cho Agent Token ở M11.
+- [x] **Daily PM Core Polish (cho cả Con người & AI Agent):**
+  - **Issue Templates:** Mẫu cấu trúc mô tả & trường mặc định theo từng Issue Type (`Bug`, `Story`, `Task`, `RFC`...) tương tự Page Templates (M8).
+  - **Lightweight Issue Checklists / DoD:** Danh sách kiểm tra gọn nhẹ ngay trong Issue (tiến độ `x/y`, kéo-thả sắp xếp, chuyển item thành Sub-task khi cần) phục vụ Acceptance Criteria của người dùng và bước kiểm duyệt của QA/Review Agent.
+  - **Personal Notification Inbox & Digest Preferences:** Trang thông báo cá nhân có lọc *Unread / Mentions / Assigned to me*, *Mark all as read*, *Mute thread*, cùng tùy chọn kênh nhận (*In-app / Instant Email / Daily Digest*).
+  - **Soft-Delete / Trash Recovery & Pluggable Storage:** Đảm bảo cơ chế **Trash / Khôi phục an toàn** chống mất dữ liệu do xóa nhầm (Issues, Docs, Attachments), cùng tầng lưu trữ tệp hỗ trợ **Local Disk & S3-compatible (MinIO/R2/S3)** có kiểm tra quota và MIME/magic-bytes.
+- [ ] **Đóng dứt điểm nợ nghiệm thu M5–M10 & Frontend Bundle Optimization:** *(Đã xong code-splitting `0` chunk `>500 kB`, OpenLDAP Docker M6 PASS, toàn bộ M10 crate/integration tests PASS; còn nợ duy nhất Playwright visual/a11y browser pass.)*
+  - Hoàn tất các hạng mục nghiệm thu còn mở của **M5–M9** (Light/Dark + EN/VI visual/a11y audit, OpenLDAP/OIDC container test, kiểm chứng bộ plugin M7, Playwright E2E đa tài khoản M8, xác minh ghi thật & đo hiệu năng server M9) và **đóng hoàn chỉnh M10**.
+  - Tách **Frontend Code-Splitting / Lazy Routes** để xử lý cảnh báo chunk vượt `500 kB` trước khi thêm giao diện của M11–M16.
+- **Definition of Done:** REST API v1 phủ 100% thực thể core M0–M10 kèm integration tests; kiểm chứng `Idempotency-Key`, rate limiting, `actor_type` anti-loop, 2FA/TOTP và Project-scoped token hoạt động đúng; Issue Templates, Checklists, Notification Inbox và Trash Recovery pass feature tests; M5–M10 đạt trạng thái nghiệm thu hoàn tất và build frontend sạch cảnh báo chunk lớn.
+
+### M11 — Dual-Native Human + Agent Operating Platform (`crates/pm-mcp`, `apps/pm-cli` & Core Agent Primitives) — *(Trọng tâm chiến lược)*
+*Thiết kế Compasify từ lõi thành **nền tảng vận hành song hành cho cả Con người và AI Agent**. Không hardcode một kịch bản đơn lẻ (như chỉ viết code), mà xây dựng **bộ cơ chế nền tảng tổng quát** để mọi đội ngũ Agent (PM Agent, Coding Agent, QA/Testing Agent, Review Agent, DevOps/Deploy Agent, Sales/Support Agent…) có thể tự đọc tài liệu từ Docs, lưu Project Memory, nhận việc, phân rã task, bàn giao cho nhau và phối hợp có kiểm soát với con người trên chính các Workflows & Issues chuẩn của Compasify.*
+
+- [ ] **First-Class Agent Identities (`agent_accounts`):**
+  - Agent là một thực thể actor chính thức trong Organization/Project ngang hàng với User thật: có hồ sơ định danh, nhãn `Agent`, danh sách khả năng (**Capabilities / Skills Tags**), **Human Sponsor/Owner** chịu trách nhiệm, thuộc Team/Project Role và chịu ràng buộc 100% bởi **Jira Permission Schemes & Issue Security**.
+  - Con người hoặc Agent khác có thể **Assign Issue**, **`@mention` trong Comment/Doc**, thêm làm **Watcher** hoặc cấu hình làm **Auto-Assignee** trong Workflow/Automation Rules giống hệt đồng nghiệp thật.
+- [ ] **General-Purpose Work Protocol (Event Bus, Claim/Lease & Structured Handoffs):**
+  - **Agent Event Subscriptions & Work Queue:** Mọi sự kiện vận hành (`issue.assigned`, `issue.transitioned`, `comment.mentioned`, `doc.updated`, `approval.resolved`, `deal.won`, `schedule.triggered`) được định tuyến vào **Agent Work Queue** (hỗ trợ cả **Push Webhook / SSE** lẫn **Pull qua MCP / REST API**).
+  - **Claim, Lease, Heartbeat & Loop Guard:** Cơ chế `claim_work(lease_ttl)` + `heartbeat` đảm bảo nhiều Agent chạy song song không dẫm chân lên cùng một Issue; hỗ trợ `idempotency_key`, tự nhả việc khi hết lease, giới hạn độ sâu chuỗi bàn giao (**`max_handoff_hops` / Loop Guard**) chống hai Agent ping-pong vô tận và **Circuit Breaker** theo hạn mức token/lỗi.
+  - **Structured Handoff Contracts & Evidence Artifacts:** Thay vì gắn cứng quy trình, mỗi Workflow Transition có thể khai báo **Handoff Schema** (đầu vào cần đọc + đầu ra bắt buộc như Spec Doc, PR/MR link, Test Report, Diff summary, Checklist) để một Agent (ví dụ PM Agent) tự đọc yêu cầu → phân rã Epic/Sub-tasks → gán cho Agent thực thi (Coding) → chuyển trạng thái bàn giao tiếp cho Agent kiểm thử/review/deploy hoàn toàn theo cấu hình Workflow của từng dự án.
+- [ ] **Persistent Project & Workspace Memory Layer (`project_memories`):**
+  - Xây dựng kho **Memory có cấu trúc & bền vững** ở 3 tầng (*Workspace / Project / Issue*), phân loại rõ (`Architecture & ADR`, `Conventions & Rules`, `Runbook`, `Domain Facts`, `Lessons Learned`, `Active Context`), có mức độ tin cậy, versioning, `source_ref` (trỏ về Issue/Doc/PR phát sinh) và chính sách tự hết hạn/lưu trữ.
+  - **Liên thông chặt với M8 Native Docs:** Cung cấp API/MCP truy xuất **Context Pack** (kết hợp cây Docs liên quan + Project Memory được ghim + lịch sử Issue/Sub-tasks + tìm kiếm FTS/semantic) giúp Agent mới vào phiên không bị mất ngữ cảnh, và cho phép Agent ghi đề xuất cập nhật Memory/Docs sau khi hoàn thành việc.
+  - **Minh bạch hoàn toàn cho con người:** Tab **Project Memory** trên UI cho phép thành viên xem, tìm kiếm, duyệt, ghim (`pin`), chỉnh sửa hoặc thu hồi từng mục Memory mà Agent đã lưu.
+- [ ] **Human-in-the-Loop (HITL) Guardrails, Approval Gates & Full Audit Replay:**
+  - **Autonomy Policy Matrix:** Cấu hình chi tiết mức tự chủ theo từng Agent, Project và loại hành động: `Auto-Execute`, `Propose / Dry-Run Only` hoặc `Require Human Approval`.
+  - **Unified Approval Gates:** Khi Agent chạm bước rủi ro cao (ví dụ Deploy Production, sửa Workflow/Permission, duyệt chi ngân sách, gửi phản hồi ra khách hàng), hệ thống tự tạm dừng run, đẩy bản xem trước (diff + lý do + evidence) vào **Approval Queue** để con người 1-click *Approve / Request Changes / Reject*, rồi tự nối lại trạng thái.
+  - **Agent Run Ledger & Live Control:** Theo dõi mọi phiên làm việc của Agent ngay trên Activity Stream & Agent Console (trigger, Docs/Memories đã đọc, tool calls, artifacts, thời lượng, ước tính chi phí) kèm nút **Pause / Cancel / Rollback** tức thì.
+- [ ] **Permission-Aware MCP Server (`crates/pm-mcp`), CLI (`apps/pm-cli`) & Dual-Surface Parity:**
+  - Giao thức **MCP (Streamable HTTP & stdio)** và **CLI** xác thực bằng Scoped API/Agent Token, hỗ trợ batch & `dry_run`, phơi bày trọn vẹn năng lực của Compasify (JQL, Issues/Sub-tasks, Workflows/Transitions, Native Docs, Project Memory, DevPanel/Confluence/GitLab, CPM/What-If/EVM, và các **User-Uploaded Tools ở M13**).
+  - **Runtime-Agnostic:** Kết nối trực tiếp mọi Agent harness bên ngoài (Claude Code, Codex, Antigravity, OpenHands, LangGraph, CrewAI, n8n, custom workers nội bộ) song song với tùy chọn **Built-in Triggered Agent Runners** (BYOK Cloud LLM hoặc **Local Ollama/vLLM** cho môi trường Self-Hosted air-gapped).
+
+---
+
+## 7. PHẦN IV — MIGRATION TỪ ĐỐI THỦ, NỀN TẢNG USER APPS, CRM & ENTERPRISE WORK OS (`M12–M16`)
+
+> Giai đoạn mở khóa tăng trưởng thực chiến: **kéo dữ liệu & dự án mượt từ Redmine và các đối thủ (M12)**, **cho phép người dùng tự upload App/Tool mở rộng hệ thống cho cả Người lẫn Agent (M13)**, **nối liền Sales Pipeline kiểu Pipedrive sang Delivery (M14)**, và **hoàn thiện các module Enterprise Opt-in không gây phình giao diện (M15–M16)**.
+
+### Tổng quan lộ trình Phần IV
+
+| Milestone | Trọng tâm chiến lược | Nguồn tham khảo & Chuẩn kỹ thuật |
+| :--- | :--- | :--- |
+| **M12** | **Redmine Project Sync & Universal Competitor Migration Hub** | Redmine REST API + DB Importer, Jira API, Linear, GitHub/GitLab, Trello, Asana, ClickUp, monday.com, YouTrack, OpenProject, Plane |
+| **M13** | **User-Uploadable App & Custom Tool Platform** | WASM Component Model (WIT / Wasmtime), Sandboxed Iframe + CSP JSON-RPC, Jira Forge, Linear Apps, MCP Apps UI |
+| **M14** | **Pipedrive-Inspired CRM & Zero-Friction Sales-to-Delivery** | Pipedrive (Visual Pipelines, Activity-Based Selling, Deal Rotting, Smart Docs) nối thẳng vào M5 Blueprints, M8 Docs & M11 Memory |
+| **M15** | **Opt-in Enterprise Modules: Discovery, ITSM/SLA, Financials & PMO** | Jira Product Discovery, Linear, Plane (`DeployBoard`), Basecamp Shape Up, Jira Service Management, OpenProject, ClickUp, Asana, Wrike |
+| **M16** | **Enterprise Scale Governance, SCIM 2.0, Sandboxed Guests & Semantic Fleet** | RFC 7643/7644 SCIM 2.0, `pgvector`, Multi-Agent Org Governance, Self-Hosted Local Ollama/vLLM |
+
+---
+
+### M12 — Redmine Project Sync & Universal Competitor Migration/Sync Hub (`crates/integration-sync` + `crates/sync-redmine`)
+*Giải quyết rào cản chuyển đổi lớn nhất của doanh nghiệp: đưa dự án từ **Redmine** (ưu tiên #1) và các nền tảng PM đối thủ sang Compasify an toàn, giữ trọn lịch sử, hỗ trợ chạy song song trước khi cắt chuyển hoàn toàn.*
+
+- [ ] **Unified Migration & Bi-Directional Sync Engine (`crates/integration-sync`):**
+  - **Canonical Sync Graph & ID Translation Ledger (`external_entity_mappings`):** Lưu ánh xạ bền vững `(connection_id, source_entity_type, source_id) ↔ compasify_entity_id` kèm `source_updated_at` và checksum nội dung để chạy **Idempotent Incremental Sync** (đồng bộ tăng trưởng định kỳ, tuyệt đối không tạo bản ghi trùng).
+  - **3 Chế độ vận hành linh hoạt:**
+    1. *One-Time Cutover Migration* (chuyển hẳn một lần có kiểm tra đối soát).
+    2. *Continuous One-Way Mirror* (đồng bộ tăng trưởng một chiều trong giai đoạn đội ngũ chuyển giao dần).
+    3. *Bi-Directional Sync* (đồng bộ 2 chiều với chiến lược xử lý xung đột cấu hình được: `Source-Wins`, `Compasify-Wins`, `Last-Write-Wins` hoặc đẩy vào **Conflict Resolution Queue**).
+  - **Mapping Wizard, Dry-Run Preflight & Checkpoint Resume:** Trình hướng dẫn cấu hình ánh xạ User/Role/Status/Tracker/Priority/Custom Fields; chạy **Dry-Run Preview** thống kê trước số lượng thực thể tạo/cập nhật/cảnh báo; **Checkpoint & Rate-Limit Backoff** cho phép tiếp tục từ điểm dừng khi mạng lỗi; xuất **Reconciliation Report** đối chiếu 100% số lượng bản ghi sau khi đồng bộ.
+- [ ] **M12.1 — Redmine Deep Sync Connector (`crates/sync-redmine` — Ưu tiên #1):**
+  - Kết nối mượt **Self-Hosted Redmine** (HTTP/HTTPS + Custom CA TLS, API Key / Basic Auth), chọn đồng bộ từng Project, nhóm Project hoặc toàn bộ cây **Project + Sub-projects**.
+  - Đồng bộ theo đúng đồ thị phụ thuộc của Redmine:
+    1. *Metadata:* **Trackers** → Issue Types, **Issue Statuses** → Workflow Statuses, **Priorities**, **Activities/Enumerations**, **Custom Fields** (đủ kiểu dữ liệu), **Roles**.
+    2. *Cấu trúc dự án:* **Projects & Sub-projects**, **Memberships** (Users/Groups → Project Roles), **Versions / Roadmaps** → Releases/Sprints, **Issue Categories** → Components.
+    3. *Nội dung lõi:* **Issues** (kèm Parent-Child hierarchy, `% Done`, Start/Due Date, Estimated Hours, Watchers, Custom Field Values) và **Redmine Wiki Pages** (chuyển đổi cú pháp Textile/Markdown + cấu trúc cha-con sang **M8 Native Docs**).
+    4. *Dữ liệu lịch sử & giao dịch:* **Journals / Notes** (lịch sử bình luận & thay đổi trường), **Attachments** (tải file nhị phân gắn đúng Issue/Wiki), **Time Entries** → Worklogs, **Issue Relations** (`blocks`, `precedes` kèm `delay`, `duplicates`, `relates`, `copied_to` liên thông thẳng vào M10 Gantt).
+  - **Dual Ingestion Mode (Khắc phục giới hạn REST API của Redmine):**
+    - *API Incremental Sync:* Dùng Redmine REST API (`updated_on` + pagination) cho đồng bộ liên tục & song song.
+    - *Direct Read-Only DB / Archive Importer (tùy chọn cho Cutover):* Đọc trực tiếp snapshot PostgreSQL/MySQL + thư mục `files/` của Redmine để bảo toàn **100% tác giả gốc, timestamp lịch sử và toàn bộ Journals** vốn bị REST API của Redmine giới hạn.
+  - **Legacy Link Preservation:** Lưu `external_key` (`#1234`) và bảng chuyển hướng link cũ sang Issue key mới của Compasify để không gãy tham chiếu trong Git commit, tài liệu và email cũ.
+- [ ] **M12.2 — Multi-Competitor Import & Sync Connectors (mở rộng trên cùng `crates/integration-sync`):**
+  - **Jira Cloud / Data Center / Server Live Sync:** Nâng cấp từ JSON/CSV Importer (M4) lên đồng bộ API trực tiếp (Projects, Epics, Sprints, Issues, Attachments, Comments, Worklogs, Links, Custom Fields).
+  - **Linear, GitHub Issues/Projects & GitLab Issues/Epics:** Import đầy đủ kèm tùy chọn đồng bộ 2 chiều trạng thái/nhãn/comment.
+  - **Trello, Asana, ClickUp, monday.com, YouTrack, OpenProject & Plane:** Các connector chuẩn hóa dùng chung Mapping Wizard, Dry-Run, Incremental Checkpoint & Reconciliation Report (ưu tiên theo nhu cầu thực tế của khách hàng).
+- **Definition of Done:** Đồng bộ thành công một Redmine instance thật (chứa sub-projects, custom fields, relations có delay, attachments, time entries, journals và wiki pages) bằng cả Incremental API Sync và Cutover; chạy sync lặp lại 0 bản ghi trùng; đối soát Reconciliation Report 100% khớp và có test tự động cho `crates/integration-sync` + `crates/sync-redmine`.
+
+---
+
+### M13 — User-Uploadable App & Custom Tool Platform (Extensible Ecosystem)
+*Mở rộng từ hệ plugin crate tĩnh (M6–M7) sang **nền tảng cho phép người dùng & doanh nghiệp tự viết, đóng gói và upload App / Tool của riêng họ vào Compasify** (chạy an toàn trên cả Self-Hosted lẫn SaaS) — phục vụ đồng thời giao diện con người, Automation Rules và kho Tool của AI Agents (M11).*
+
+- [ ] **Declarative App Package & Manifest (`.cpk` / `compasify-app.json`):**
+  - Khai báo chuẩn hóa: `id`, `version`, `capabilities/scopes` (ví dụ `issues:read`, `docs:write`, `network:allow[api.internal.corp]`, `kv:app_private`), **UI Extension Slots**, **Webhook/Event Listeners**, **Automation Actions**, **Custom Field Types**, và **Agent Tools (MCP Tool Schema)**.
+  - Kiểm tra tĩnh & quét bảo mật tự động ngay khi upload (kiểm chứng chữ ký/manifest, chặn khai báo quyền ngoài chính sách của Organization).
+- [ ] **Dual Execution Runtime an toàn (Zero-Recompile):**
+  1. **In-Platform WASM Component Sandbox (`crates/app-runtime-wasm` — Wasmtime + WIT):** Người dùng viết backend App/Tool bằng bất kỳ ngôn ngữ nào biên dịch sang WebAssembly Component (**Rust, TypeScript, Go, Python**), upload file `.cpk` trực tiếp trên giao diện. Chạy trong sandbox cô lập tuyệt đối: **Capability-based Security** (mặc định không có quyền mạng/file/env; chỉ được gọi HTTP qua proxy whitelist đã duyệt và dùng Namespaced KV Store riêng), có giới hạn **CPU fuel, memory và timeout** chống treo server.
+  2. **Remote Companion Apps (OAuth 2.0 3LO + Signed Webhooks + Remote MCP):** Cho phép đăng ký App chạy trên hạ tầng riêng của doanh nghiệp (ví dụ công cụ nội bộ kết nối ERP, Kubernetes, hệ thống CI/CD nặng) nhưng tích hợp giao diện, quyền hạn và MCP Tools liền mạch vào Compasify.
+- [ ] **Sandboxed Frontend UI Extensions & Interactive MCP Apps:**
+  - Tải giao diện bên thứ 3 trong **Sandboxed Iframe cô lập origin** với **Strict CSP** sinh tự động từ Manifest, giao tiếp với Compasify qua cầu nối **JSON-RPC `postMessage` SDK** (kế thừa theme Light/Dark, ngôn ngữ EN/VI và ngữ cảnh Project/Issue hiện tại).
+  - Mở đầy đủ **UI Slots:** Issue Detail Panel, Project Sidebar Tab, Board/Issue Action Menu, Dashboard Gadget, Custom Field Renderer, Global Workspace App Page, và **Interactive Tool UI (`ui://` kiểu MCP Apps)** hiển thị ngay trong luồng làm việc của AI Agent.
+- [ ] **Unified Tool Registry (Upload 1 lần — Dùng cho cả Người, Automation & AI Agent):**
+  - Mọi Tool do người dùng upload tự động khả dụng ở 3 nơi: (1) Bấm chạy trực tiếp từ UI / Command Palette (`Cmd+K`), (2) Chọn làm Action trong **Automation Rules**, và (3) Tự động đăng ký vào **MCP Server (M11)** để AI Agents gọi theo đúng phân quyền & Approval Policy của người kích hoạt!
+- [ ] **Org Private App Catalog, Lifecycle & Observability:**
+  - Quy trình quản trị chuẩn doanh nghiệp: *Upload Draft → Security Review → Admin Approve → Install per Org/Project → Scoped Config & Secrets → Version Upgrade / Instant Disable / Rollback*, kèm Logs, Latency/Error Metrics và Execution Quota cho từng App.
+- **Definition of Done:** Developer bên ngoài có thể build 1 sample App (WASM backend + Iframe UI + 1 MCP Tool) đóng gói `.cpk`, upload trực tiếp qua UI Compasify không cần restart server; App hiện đúng trong Issue Panel, chạy được trong Automation Rule, AI Agent gọi được Tool qua MCP, và bị chặn tuyệt đối nếu thử truy cập domain hoặc dữ liệu ngoài scope đã cấp.
+
+---
+
+### M14 — Pipedrive-Inspired CRM & Zero-Friction Sales-to-Delivery Pipeline
+*Mang trải nghiệm bán hàng trực quan, kỷ luật của **Pipedrive CRM** vào chung lõi dữ liệu Compasify — xóa bỏ hoàn toàn đứt gãy "blind handoff" giữa đội Sales và đội triển khai dự án.*
+
+- [ ] **CRM Core Entities (Opt-in Module):**
+  - Quản lý đầy đủ **Leads Inbox**, **Deals**, **Contacts (People)**, **Customer Accounts (Organizations)**, **Products / Service Catalog** và **Multi-Currency Pipelines**, dùng chung hệ thống Custom Fields, Labels, Search (`Cmd+K`), Permissions và Audit Log của lõi Compasify.
+- [ ] **Visual Sales Pipeline, Activity-Based Selling & Deal Rotting (Pipedrive DNA):**
+  - **Multi-Pipeline Kanban:** Bảng kéo-thả trực quan theo từng giai đoạn bán hàng (ví dụ *Lead → Qualified → Demo → Proposal → Negotiation → Won/Lost*), hiển thị tổng giá trị cột, xác suất chốt và **Weighted Revenue Forecast**.
+  - **Activity-Based Selling Enforcement:** Mọi Deal đang mở đều hiển thị chỉ báo **Next Scheduled Activity** (Call, Meeting, Demo, Email, Follow-up) với màu cảnh báo ngay trên thẻ nếu bị bỏ trống hoặc quá hạn; đồng bộ hai chiều lịch hoạt động với Calendar (M9) và Email (M7).
+  - **Deal Rotting:** Tự động tô cảnh báo trực quan các Deal nằm im quá ngưỡng ngày cấu hình ở từng Stage, kết hợp Automation nhắc chủ sở hữu hoặc quản lý sales.
+- [ ] **Smart Docs (Proposals, Quotes & Contracts trên nền M8 Native Docs):**
+  - Tạo báo giá, đề xuất giải pháp, hợp đồng từ mẫu **M8 Native Docs** tự động trộn biến động (`{{account.name}}`, `{{deal.value}}`, bảng sản phẩm/dịch vụ); hỗ trợ chia sẻ link theo dõi trạng thái xem/phê duyệt và xuất PDF chuẩn thương hiệu.
+- [ ] **Zero-Friction Sales-to-Delivery Handoff (Lợi thế cốt lõi vượt Pipedrive):**
+  - Khi Deal chuyển trạng thái **Won** (hoặc mốc Pre-sales cấu hình):
+    - Tự động khởi tạo **Delivery Project** từ **Project Template Blueprint (M5)** phù hợp với gói sản phẩm/dịch vụ đã bán.
+    - Chuyển trọn vẹn Proposal, Scope, Attachments sang **M8 Native Docs** của dự án mới và tự nạp bản tóm tắt cam kết/ràng buộc khách hàng vào **Project Memory (M11)**.
+    - Tự khởi tạo **Project Budget & Rate Card (M15.3)** từ giá trị Deal, đồng thời liên kết **Customer Account & ARR** sang **Product Discovery & Customer Requests (M15.1)** để đội sản phẩm luôn biết giá trị kinh doanh phía sau từng yêu cầu!
+  - **Agent-Ready CRM (kết nối M11):** Sales/Ops Agent có thể tóm tắt lịch sử chăm sóc Deal, cảnh báo Deal sắp Rotting, soạn nháp Proposal Smart Doc, và tự bàn giao hồ sơ sang PM Agent để lập kế hoạch triển khai khi chốt đơn.
+
+---
+
+### M15 — Opt-in Enterprise Modules: Product Discovery, ITSM/SLA, Financials & PMO Governance
+*Triển khai các khối năng lực doanh nghiệp chuyên sâu theo kiến trúc **Opt-in theo từng Project/Org** (nguyên tắc Progressive Disclosure — chỉ hiển thị khi bật để tránh tuyệt đối "ClickUp bloat").*
+
+#### M15.1 — Product Discovery, Health Pulse & Public Roadmaps *(Jira Product Discovery, Linear, Plane `DeployBoard`, Basecamp Shape Up)*
+- [ ] **Idea Prioritization & Scoring Matrix:** Kho **Ideas** tách biệt với Backlog kỹ thuật, hỗ trợ chấm điểm **RICE / WSJF / ICE** hoặc công thức tùy chỉnh, chế độ xem **2×2 Impact vs. Effort Matrix** và **1-click Promote / Link Idea → Epic/Issues** tự đồng bộ tiến độ thực thi ngược về Idea.
+- [ ] **Customer Requests & Insights Hub:** Gom nhiều yêu cầu khách hàng (từ Forms, Email, ChatOps, Ticket, CRM Deal) vào cùng 1 Idea/Issue để khử trùng lặp, hiển thị số lượng tài khoản & **tổng ARR liên kết từ CRM (M14)**, tự gửi thông báo **Close-the-Loop** khi Release phát hành.
+- [ ] **Project Health Pulse, Hill Charts & Async Check-ins:** Báo cáo nhịp định kỳ (**On Track / At Risk / Off Track / Paused**) có lịch sử biến động Health; **Shape Up Hill Charts** (*Uphill* tháo gỡ ẩn số → *Downhill* thực thi) tùy chọn cho Epic/Scope; và **Automatic Async Check-ins** (Daily Standup / Weekly Wrap-up) qua app & ChatOps.
+- [ ] **Public Roadmaps, Deploy Boards & Changelogs (tham khảo `plane/.../deploy_board.py`):** Xuất bản View, Board, Roadmap hoặc Release Changelog ra URL công khai có `anchor` bảo mật (lọc chặt trường nội bộ & Issue Security), tùy chọn bật **Public Voting, Comments, Reactions** và gắn form góp ý.
+
+#### M15.2 — Service Management (ITSM), Intake Triage, SLAs & Approvals *(Jira Service Management, Linear Triage/Asks, YouTrack)*
+- [ ] **Project Tab `Inbox` & Triage Queue (hợp nhất từ Backlog hoãn):** Gom toàn bộ yêu cầu từ Email-to-Issue, ChatOps (`Asks`), Public Forms và Customer Portal vào hàng đợi duyệt (**Accept**, **Link / Merge Duplicate**, **Snooze**, **Decline** kèm lý do) cùng **Triage Routing Rules** (có thể giao cho Triage Agent M11 hỗ trợ phân loại).
+- [ ] **Branded Customer / Help Center Portal & KB Deflection:** Cổng hỗ trợ riêng tùy biến thương hiệu cho **Portal Requester** (tách biệt Agent seat), phân loại theo **Request Types** & **Service Queues**, tự động gợi ý bài viết công khai từ **M8 Native Docs** để giảm ticket trùng và tách bạch **Public Reply** vs **Internal Note**.
+- [ ] **Calendar-Aware SLA Engine:** Thiết lập mục tiêu SLA (*Time to First Response*, *Time to Resolution*, *Time to Triage*) theo JQL/Priority/Request Type, tính giờ chính xác theo **Business Hours Calendar & Ngày lễ** (dùng chung M10), hỗ trợ **Start / Pause / Stop** và **Automation Escalation** khi sắp quá hạn hoặc vi phạm.
+- [ ] **ITSM Links, Multi-Step Approvals & Lightweight Assets/CMDB:** Tái sử dụng **Unified Approval Gates (M11)** cho phê duyệt thay đổi/CAB/Line Manager qua Web, Portal, Email hoặc ChatOps; hỗ trợ chuỗi **Incident ↔ Problem ↔ Change Request** và danh mục **Lightweight Assets / Services (CMDB)** gắn trực tiếp vào ticket.
+
+#### M15.3 — Financial Tracking, Timesheets, Visual Proofing & PMO Governance *(OpenProject, ClickUp, Asana, Wrike)*
+- [ ] **Timesheets Hub, Live Timer & Approval Locking:** Nâng cấp Worklogs (M1) thành lưới **Timesheets tuần/tháng**, bấm giờ thực (**Live Timer**), phân loại **Billable vs. Non-billable**, quy trình **Submit → Approve/Reject** và **Lock Timesheet** theo kỳ thanh toán.
+- [ ] **Project Budgets, Effective-Dated Rate Cards & Cost Controlling:** Đơn giá theo vai trò/thành viên (liên thông Capacity M10 & Deal Value M14), lập ngân sách **Planned Labor + Unit/Fixed Costs** vs **Actual Spend & Burn Rate**, cảnh báo ngưỡng `75% / 90% / 100%` và xuất **Time & Cost Report** (CSV/XLSX).
+- [ ] **Visual File Proofing & Design Annotations:** Nâng cấp Attachment Lightbox thành **Proofing Workspace** cho ảnh (`PNG/JPEG/WebP/SVG`) và **PDF**: ghim comment theo tọa độ `(x, y)` hoặc số trang, so sánh **Side-by-Side Version**, chuyển annotation thành Sub-task và chốt trạng thái **Approved / Changes Requested**.
+- [ ] **PMO Governance (RAID Log, Stage-Gates & Structured Meetings):** **RAID Log & Risk Register** (ma trận Probability × Impact, Mitigation Plan); **Stage-Gate Checkpoints & Formal Change Requests** gắn với mô phỏng `what_if` (M10); và **Structured Meetings** (Agenda, Minutes, Decisions → 1-click biến Action Item thành Issue có backlink).
+- [ ] **Advanced Recurring Tasks & Cross-Project Bundles:** Lịch lặp công việc linh hoạt (Daily/Weekly/Monthly/Cron hoặc tạo mới sau khi hoàn thành, reset subtasks/checklists); và **Project Bundles** đóng gói tập trung Custom Fields, Workflows, Automation Rules & Sections để đồng bộ chuẩn hóa cho nhiều dự án cùng lúc (chống "Wild West" & "Jira Admin hell").
+
+---
+
+### M16 — Enterprise Scale Governance, SCIM 2.0, Sandboxed Guests & Semantic Agent Fleet
+*Hoàn thiện năng lực quản trị tổ chức quy mô lớn, cô lập cộng tác bên ngoài và tối ưu hóa trí tuệ ngữ nghĩa cho cả đội ngũ Con người lẫn đội quân AI Agent.*
+
+- [ ] **SCIM 2.0 Provisioning & Enterprise Compliance:**
+  - Triển khai **SCIM 2.0 Server** (RFC 7643/7644) bổ sung cho LDAP/OIDC (M6) để Okta / Microsoft Entra ID / Keycloak tự động tạo, cập nhật và **thu hồi quyền tức thì** khi nhân sự đổi phòng ban hoặc nghỉ việc.
+  - Bổ sung **Data Retention & Legal Hold Policies**, xuất lịch sử thay đổi chi tiết cấp trường (**Field-Level Audit Export**), **Granular Scoped API/Agent Tokens** và **Organization Full Backup / Snapshot Restore**.
+- [ ] **Sandboxed External Guests & Client Collaboration:**
+  - Nhóm tài khoản **External Guest** (khách hàng, đối tác, nhà thầu) bị cô lập chặt theo Project hoặc danh sách Issue/Doc được cấp: không xem được danh bạ nội bộ toàn Organization, tự động ẩn Internal Notes/Fields nhạy cảm và hỗ trợ **Expiring Access**.
+- [ ] **Semantic Workspace (`pgvector`) & Multi-Agent Fleet Governance:**
+  - **Semantic Search & Cross-Entity Duplicate Detection:** Lập chỉ mục vector trên PostgreSQL (`pgvector`) xuyên suốt Issues, Native Docs, Project Memory, Deals và Triage Inbox để tìm kiếm theo ngữ nghĩa và cảnh báo trùng lặp tức thời.
+  - **Org-Wide Agent Fleet Console:** Quản trị tập trung toàn bộ AI Agents trong tổ chức — Agent Directory, hạn mức chi phí/token theo Project/Org, tỷ lệ hoàn thành & tỷ lệ bị con người từ chối tại Approval Gate, đánh giá chất lượng Memory, và hỗ trợ trọn vẹn **Local OpenAI-compatible LLM (Ollama / vLLM)** cho triển khai **Self-Hosted air-gapped** không rò rỉ dữ liệu ra ngoài.

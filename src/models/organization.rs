@@ -37,6 +37,8 @@ pub struct Organization {
     pub icon_path: Option<String>,
     #[default]
     pub settings: Value,
+    #[default]
+    pub require_two_factor: bool,
     pub created_by: u64,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

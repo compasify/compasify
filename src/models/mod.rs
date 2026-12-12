@@ -1,3 +1,4 @@
+mod api_idempotency_key;
 mod automation;
 mod board;
 mod collaboration;
@@ -12,13 +13,17 @@ mod goal;
 mod group;
 mod importer;
 mod issue;
+mod issue_checklist;
+mod issue_template;
 mod metadata;
 mod notification;
+mod notification_preference;
 mod oauth_app;
 mod organization;
 mod page;
 mod permission_scheme;
 mod personal_api_token;
+mod planning;
 mod plugin;
 mod project;
 mod project_form;
@@ -32,6 +37,7 @@ mod team;
 mod user;
 mod workflow;
 
+pub use api_idempotency_key::ApiIdempotencyKey;
 pub use automation::{
     AutomationRule, AutomationRuleFactory, AutomationRulePolicy, AutomationRuleRun, AutomationRunStatus,
 };
@@ -67,6 +73,8 @@ pub use goal::{
 pub use group::{Group, GroupFactory, GroupMember, GroupMemberFactory};
 pub use importer::{ImportJob, ImportJobPolicy, ImportJobStatus, ImportSourceType};
 pub use issue::{Issue, IssueFactory, IssueKeyRedirect, IssuePolicy};
+pub use issue_checklist::{IssueChecklistItem, IssueChecklistItemFactory, IssueChecklistItemPolicy};
+pub use issue_template::{IssueTemplate, IssueTemplateFactory, IssueTemplatePolicy};
 pub use metadata::{
     Component, ComponentFactory, IssueType, IssueTypeFactory, Label, LabelFactory, Priority, PriorityFactory,
     Resolution, ResolutionFactory, Status, StatusCategory, StatusFactory, Version, VersionFactory, VersionStatus,
@@ -75,6 +83,7 @@ pub use notification::{
     Notification, NotificationChannel, NotificationEventType, NotificationFactory, NotificationRecipientType,
     NotificationScheme, NotificationSchemeFactory, NotificationSchemeRule, NotificationSchemeRuleFactory,
 };
+pub use notification_preference::{NotificationEmailMode, NotificationMute, NotificationPreference};
 pub use oauth_app::{
     OauthAccessToken, OauthAccessTokenFactory, OauthApp, OauthAppFactory, OauthAppPolicy, OauthAuthorizationCode,
     OauthAuthorizationCodeFactory,
@@ -93,6 +102,7 @@ pub use permission_scheme::{
     ProjectPermission, ProjectRole, ProjectRoleFactory,
 };
 pub use personal_api_token::{PersonalApiToken, PersonalApiTokenFactory};
+pub use planning::{CapacityRate, PortfolioPlan, PortfolioPlanPolicy, ScheduleBaseline};
 pub use plugin::{
     IntegrationDeliveryLog, IntegrationDeliveryLogFactory, PluginInstallation, PluginInstallationFactory,
     PluginInstallationPolicy, PluginSyncLog, PluginSyncLogFactory,
@@ -119,7 +129,7 @@ pub use sprint::{Sprint, SprintEvent, SprintEventType, SprintFactory, SprintPoli
 pub use system_setting::SystemSetting;
 pub use table_view::{TableView, TableViewFactory, TableViewPolicy};
 pub use team::{Team, TeamFactory, TeamMember, TeamMemberFactory, TeamPolicy, TeamRole};
-pub use user::{User, UserFactory, UserSummary};
+pub use user::{User, UserFactory, UserSession, UserSummary};
 pub use workflow::{
     Workflow, WorkflowFactory, WorkflowScheme, WorkflowSchemeEntry, WorkflowSchemeFactory, WorkflowStatus,
     WorkflowTransition, WorkflowTransitionFactory,

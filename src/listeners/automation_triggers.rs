@@ -5,11 +5,20 @@ use serde_json::{Value, json};
 use crate::events::{IssueCommented, IssueCreated, IssueUpdated, SprintUpdated};
 use crate::jobs::deliver_webhook::dispatch_webhooks_for_event;
 use crate::models::{AutomationRule, AutomationRuleRun, AutomationRunStatus, Issue, Project};
+use crate::support::provenance::{self, ActorType};
 use crate::workflows::AutomationRunWorkflow;
 use crate::workflows::automation_run::MAX_AUTOMATION_DEPTH;
 
+const MAX_AGENT_AUTOMATION_DEPTH: u8 = 1;
+
+fn should_dispatch_outbound_webhook(automation_depth: u8, actor_type: ActorType) -> bool {
+    automation_depth == 0 && !matches!(actor_type, ActorType::Automation | ActorType::Sync)
+}
+
 #[listener(queued)]
 pub async fn handle_automation_issue_created(event: Event<IssueCreated>) -> laravel::Result<()> {
+    let actor_type = provenance::current_actor_type();
+    let correlation_id = provenance::current_correlation_id().unwrap_or_else(provenance::generate_correlation_id);
     let payload = json!({
         "event": "issue_created",
         "issue_id": event.issue_id,
@@ -17,6 +26,8 @@ pub async fn handle_automation_issue_created(event: Event<IssueCreated>) -> lara
         "summary": event.summary,
         "project_id": event.project_id,
         "actor_id": event.actor_id,
+        "actor_type": actor_type.as_str(),
+        "correlation_id": &correlation_id,
     });
 
     trigger_matching_rules(
@@ -30,7 +41,7 @@ pub async fn handle_automation_issue_created(event: Event<IssueCreated>) -> lara
     )
     .await?;
 
-    if event.automation_depth == 0 {
+    if should_dispatch_outbound_webhook(event.automation_depth, actor_type) {
         let _ =
             dispatch_webhooks_for_event(event.organization_id, Some(event.project_id), "issue.created", payload).await;
     }
@@ -40,12 +51,16 @@ pub async fn handle_automation_issue_created(event: Event<IssueCreated>) -> lara
 
 #[listener(queued)]
 pub async fn handle_automation_issue_updated(event: Event<IssueUpdated>) -> laravel::Result<()> {
+    let actor_type = provenance::current_actor_type();
+    let correlation_id = provenance::current_correlation_id().unwrap_or_else(provenance::generate_correlation_id);
     let payload = json!({
         "event": "issue_updated",
         "issue_id": event.issue_id,
         "issue_key": event.issue_key,
         "project_id": event.project_id,
         "actor_id": event.actor_id,
+        "actor_type": actor_type.as_str(),
+        "correlation_id": &correlation_id,
         "updated_fields": event.updated_fields,
     });
 
@@ -62,6 +77,8 @@ pub async fn handle_automation_issue_updated(event: Event<IssueUpdated>) -> lara
                 "issue_key": event.issue_key,
                 "project_id": event.project_id,
                 "actor_id": event.actor_id,
+                "actor_type": actor_type.as_str(),
+                "correlation_id": &correlation_id,
                 "to_status_id": current_status_id,
                 "updated_fields": event.updated_fields,
             }),
@@ -84,7 +101,7 @@ pub async fn handle_automation_issue_updated(event: Event<IssueUpdated>) -> lara
         .await?;
     }
 
-    if event.automation_depth == 0 {
+    if should_dispatch_outbound_webhook(event.automation_depth, actor_type) {
         let _ =
             dispatch_webhooks_for_event(event.organization_id, Some(event.project_id), "issue.updated", payload).await;
     }
@@ -94,6 +111,8 @@ pub async fn handle_automation_issue_updated(event: Event<IssueUpdated>) -> lara
 
 #[listener(queued)]
 pub async fn handle_automation_issue_commented(event: Event<IssueCommented>) -> laravel::Result<()> {
+    let actor_type = provenance::current_actor_type();
+    let correlation_id = provenance::current_correlation_id().unwrap_or_else(provenance::generate_correlation_id);
     let payload = json!({
         "event": "comment_added",
         "issue_id": event.issue_id,
@@ -101,6 +120,8 @@ pub async fn handle_automation_issue_commented(event: Event<IssueCommented>) -> 
         "issue_key": event.issue_key,
         "project_id": event.project_id,
         "actor_id": event.actor_id,
+        "actor_type": actor_type.as_str(),
+        "correlation_id": &correlation_id,
         "excerpt": event.excerpt,
     });
 
@@ -115,7 +136,7 @@ pub async fn handle_automation_issue_commented(event: Event<IssueCommented>) -> 
     )
     .await?;
 
-    if event.automation_depth == 0 {
+    if should_dispatch_outbound_webhook(event.automation_depth, actor_type) {
         let _ = dispatch_webhooks_for_event(
             event.organization_id,
             Some(event.project_id),
@@ -133,6 +154,8 @@ pub async fn handle_automation_sprint_updated(event: Event<SprintUpdated>) -> la
     let Some(project) = Project::find(event.project_id).await? else {
         return Ok(());
     };
+    let actor_type = provenance::current_actor_type();
+    let correlation_id = provenance::current_correlation_id().unwrap_or_else(provenance::generate_correlation_id);
     let trigger_type = match event.action.as_str() {
         "started" => Some("sprint_started"),
         "completed" => Some("sprint_completed"),
@@ -145,6 +168,8 @@ pub async fn handle_automation_sprint_updated(event: Event<SprintUpdated>) -> la
         "state": event.state,
         "action": event.action,
         "actor_id": event.actor_id,
+        "actor_type": actor_type.as_str(),
+        "correlation_id": &correlation_id,
     });
 
     if let Some(tt) = trigger_type {
@@ -167,13 +192,15 @@ pub async fn handle_automation_sprint_updated(event: Event<SprintUpdated>) -> la
         .await?;
     }
 
-    let _ = dispatch_webhooks_for_event(
-        project.organization_id,
-        Some(project.id),
-        &format!("sprint.{}", event.action),
-        payload,
-    )
-    .await;
+    if should_dispatch_outbound_webhook(0, actor_type) {
+        let _ = dispatch_webhooks_for_event(
+            project.organization_id,
+            Some(project.id),
+            &format!("sprint.{}", event.action),
+            payload,
+        )
+        .await;
+    }
 
     Ok(())
 }
@@ -244,6 +271,70 @@ pub async fn trigger_matching_rules(
     Ok(started)
 }
 
+async fn anti_loop_reason(
+    rule: &AutomationRule,
+    actor_type: ActorType,
+    correlation_id: &str,
+    origin_rule_id: Option<u64>,
+    automation_depth: u8,
+) -> laravel::Result<Option<String>> {
+    if automation_depth >= MAX_AUTOMATION_DEPTH {
+        return Ok(Some(format!(
+            "Stopped at automation_depth {} (max {})",
+            automation_depth, MAX_AUTOMATION_DEPTH
+        )));
+    }
+
+    if actor_type == ActorType::Sync
+        && rule.trigger_config.get("allow_sync_actor").and_then(Value::as_bool) != Some(true)
+    {
+        return Ok(Some(
+            "Anti-loop guard: sync actor events do not trigger automation rules unless allow_sync_actor is enabled"
+                .to_owned(),
+        ));
+    }
+
+    if actor_type == ActorType::Agent {
+        if rule.trigger_config.get("allow_agent_actor").and_then(Value::as_bool) == Some(false) {
+            return Ok(Some(
+                "Anti-loop guard: agent actor is excluded by rule configuration".to_owned(),
+            ));
+        }
+        if automation_depth >= MAX_AGENT_AUTOMATION_DEPTH {
+            return Ok(Some(format!(
+                "Anti-loop guard: agent actor chain stopped at automation_depth {} (max {})",
+                automation_depth, MAX_AGENT_AUTOMATION_DEPTH
+            )));
+        }
+    }
+
+    if actor_type == ActorType::Automation && origin_rule_id == Some(rule.id) {
+        return Ok(Some(format!(
+            "Anti-loop guard: rule #{} cannot re-trigger itself via automation actor",
+            rule.id
+        )));
+    }
+
+    if actor_type != ActorType::Human || automation_depth > 0 {
+        let already_ran = AutomationRuleRun::query()
+            .filter(
+                AutomationRuleRun::automation_rule_id.eq(rule.id)
+                    & AutomationRuleRun::correlation_id.eq(correlation_id)
+                    & AutomationRuleRun::status.ne(AutomationRunStatus::SkippedCycleGuard),
+            )
+            .exists()
+            .await?;
+        if already_ran {
+            return Ok(Some(format!(
+                "Anti-loop guard: rule #{} already executed for correlation_id '{}'",
+                rule.id, correlation_id
+            )));
+        }
+    }
+
+    Ok(None)
+}
+
 pub async fn dispatch_single_automation_rule(
     rule: &AutomationRule,
     trigger_issue_id: Option<u64>,
@@ -252,18 +343,35 @@ pub async fn dispatch_single_automation_rule(
     automation_depth: u8,
 ) -> laravel::Result<AutomationRuleRun> {
     let now = laravel::now();
-    if automation_depth >= MAX_AUTOMATION_DEPTH {
+    let actor_type = trigger_payload
+        .get("actor_type")
+        .and_then(Value::as_str)
+        .and_then(ActorType::parse)
+        .unwrap_or_else(provenance::current_actor_type);
+    let correlation_id = trigger_payload
+        .get("correlation_id")
+        .and_then(Value::as_str)
+        .and_then(provenance::sanitize_correlation_id)
+        .or_else(provenance::current_correlation_id)
+        .unwrap_or_else(provenance::generate_correlation_id);
+    let origin_rule_id = provenance::current_origin_rule_id();
+
+    if let Some(detail) = anti_loop_reason(rule, actor_type, &correlation_id, origin_rule_id, automation_depth).await? {
         return create!(AutomationRuleRun {
             automation_rule_id: rule.id,
             trigger_issue_id,
             workflow_run_id: None,
             status: AutomationRunStatus::SkippedCycleGuard,
+            actor_type,
+            correlation_id: Some(correlation_id.as_str()),
             duration_ms: Some(0),
             attempts: 1,
             steps_log: json!([{
                 "step": "cycle_guard",
                 "status": "skipped_cycle_guard",
-                "detail": format!("Stopped at automation_depth {} (max {})", automation_depth, MAX_AUTOMATION_DEPTH),
+                "actor_type": actor_type.as_str(),
+                "correlation_id": &correlation_id,
+                "detail": detail,
             }]),
             error_message: None,
             started_at: &now,
@@ -277,6 +385,8 @@ pub async fn dispatch_single_automation_rule(
         trigger_issue_id,
         workflow_run_id: None,
         status: AutomationRunStatus::Queued,
+        actor_type,
+        correlation_id: Some(correlation_id.as_str()),
         steps_log: json!([]),
         started_at: &now,
     })
@@ -287,6 +397,8 @@ pub async fn dispatch_single_automation_rule(
     let org_id_str = rule.organization_id.to_string();
     let rule_id_str = rule.id.to_string();
     let event_owned = trigger_event.to_owned();
+    let actor_type_str = actor_type.as_str().to_owned();
+    let corr_owned = correlation_id.clone();
     Box::pin(async move {
         AutomationRunWorkflow {
             rule_id,
@@ -295,6 +407,8 @@ pub async fn dispatch_single_automation_rule(
             trigger_event: event_owned,
             trigger_payload,
             automation_depth,
+            actor_type: actor_type_str,
+            correlation_id: corr_owned,
         }
         .start()
         .attribute("organization_id", org_id_str)

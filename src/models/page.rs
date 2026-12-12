@@ -144,6 +144,7 @@ pub struct Page {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub deleted_at: Option<Timestamp>,
+    pub deleted_by: Option<u64>,
 
     #[belongs_to]
     pub organization: BelongsTo<Organization>,

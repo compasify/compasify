@@ -49,6 +49,8 @@ pub struct Issue {
     pub is_flagged: bool,
     pub archived_at: Option<Timestamp>,
     pub archived_by: Option<u64>,
+    pub deleted_at: Option<Timestamp>,
+    pub deleted_by: Option<u64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -131,11 +133,20 @@ pub struct IssueKeyRedirect {
     pub issue: BelongsTo<Issue>,
 }
 
+impl Issue {
+    pub fn is_deleted(&self) -> bool {
+        self.deleted_at.is_some()
+    }
+}
+
 pub struct IssuePolicy;
 
 #[policy]
 impl IssuePolicy {
     pub async fn view(user: &User, issue: &Issue) -> laravel::Result<Access> {
+        if issue.is_deleted() {
+            return Ok(Access::deny_as_not_found());
+        }
         let Some(project) = Project::find(issue.project_id).await? else {
             return Ok(Access::deny_as_not_found());
         };
@@ -188,6 +199,9 @@ impl IssuePolicy {
         issue: &Issue,
         permission: ProjectPermission,
     ) -> laravel::Result<Access> {
+        if issue.is_deleted() {
+            return Ok(Access::deny_as_not_found());
+        }
         let Some(project) = Project::find(issue.project_id).await? else {
             return Ok(Access::deny_as_not_found());
         };

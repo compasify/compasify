@@ -5,6 +5,7 @@ export interface Organization {
     name: string;
     slug: string;
     icon_path: string | null;
+    require_two_factor?: boolean;
     created_by: number;
     created_at: string;
     updated_at: string;
@@ -366,6 +367,7 @@ export interface ActiveSessionRow {
     ip_address: string | null;
     user_agent: string | null;
     last_activity: string;
+    is_current?: boolean;
 }
 
 export interface PersonalApiToken {
@@ -373,7 +375,23 @@ export interface PersonalApiToken {
     name: string;
     token_prefix: string;
     scopes: string[];
+    project_ids?: number[] | null;
     last_used_at: string | null;
     expires_at: string | null;
     created_at: string;
+}
+
+export interface TwoFactorStatusDto {
+    enabled: boolean;
+    pending_confirmation: boolean;
+    confirmed_at: string | null;
+    recovery_codes_remaining: number;
+    required_by_org: boolean;
+}
+
+export interface TokenScopeProjectOption {
+    id: number;
+    key: string;
+    name: string;
+    organization_id: number;
 }

@@ -1,5 +1,5 @@
 # Stage 1: Build Vite/React frontend bundle
-FROM node:24-alpine AS frontend
+FROM node:24-bookworm-slim AS frontend
 WORKDIR /app
 
 ARG VITE_APP_NAME=Compasify
@@ -26,7 +26,8 @@ RUN npm run build
 FROM rust:bookworm AS builder
 WORKDIR /app
 
-RUN rustup update stable && rustup default stable
+RUN rustup update stable && rustup default stable && rustup target add wasm32-unknown-unknown
+COPY --from=frontend /usr/local/bin/node /usr/local/bin/node
 
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY crates ./crates
@@ -34,6 +35,12 @@ COPY src ./src
 COPY database ./database
 COPY resources ./resources
 COPY --from=frontend /app/public ./public
+COPY scripts/build-wasm.mjs ./scripts/
+
+RUN --mount=type=cache,id=compasify-cargo-home,target=/var/cache/cargo \
+    --mount=type=cache,id=compasify-wasm-target,target=/app/target-tests,sharing=locked \
+    find crates -type f -exec touch {} + && \
+    CARGO_HOME=/var/cache/cargo node scripts/build-wasm.mjs
 
 # Refresh local source timestamps so Cargo detects older files restored by Docker's layer cache.
 RUN --mount=type=cache,id=compasify-cargo-home,target=/var/cache/cargo \
@@ -52,7 +59,7 @@ RUN apt-get update && \
 WORKDIR /app
 
 COPY --from=builder /out/compasify /usr/local/bin/compasify
-COPY --from=frontend /app/public /app/public
+COPY --from=builder /app/public /app/public
 COPY resources/views /app/resources/views
 
 RUN mkdir -p /app/storage/app /app/storage/logs

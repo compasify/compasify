@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::models::{Issue, Organization, OrganizationMember, Project, ProjectPermission, User};
 use crate::services::permissions::PermissionService;
+use crate::support::provenance::ActorType;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -58,6 +59,9 @@ pub struct AutomationRuleRun {
     pub workflow_run_id: Option<String>,
     #[default]
     pub status: AutomationRunStatus,
+    #[default]
+    pub actor_type: ActorType,
+    pub correlation_id: Option<String>,
     pub duration_ms: Option<i32>,
     #[default]
     pub attempts: i32,

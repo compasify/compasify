@@ -493,10 +493,13 @@ pub async fn settings(Authenticated(user): Authenticated<User>, project: Project
         })
         .collect();
 
+    let issue_templates = crate::http::handlers::issue_templates::templates_for_project(&project, None).await?;
+
     Ok(inertia::render(
         "Projects/Settings",
         props! {
             "project" => project,
+            "issueTemplates" => issue_templates,
             "schemes" => schemes,
             "categories" => categories,
             "notificationSchemes" => notification_schemes,

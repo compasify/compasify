@@ -35,6 +35,7 @@ pub struct UpdateOrganizationInput {
     pub name: Sometimes<String>,
     #[validate(required, max_length(80), alpha_dash)]
     pub slug: Sometimes<String>,
+    pub require_two_factor: Sometimes<bool>,
 }
 
 pub async fn index(Authenticated(mut user): Authenticated<User>, request: Request) -> laravel::Result<Response> {

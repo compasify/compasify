@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 
+use laravel::auth::Access;
 use laravel::broadcast;
 use laravel::db;
-use laravel::http::Created;
+use laravel::http::{Created, UploadedFile};
 use laravel::model::{create, update};
 use laravel::pagination::Paginator;
 use laravel::prelude::*;
+use laravel::storage::FileResponse;
 use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use laravel::validation::{Sometimes, Valid, invalid};
@@ -15,11 +17,14 @@ use crate::actions::issues::create::{CreateIssueParams, create_issue_with_option
 use crate::actions::issues::update::{UpdateIssueParams, record_activity, update_issue};
 use crate::actions::issues::worklog::parse_jira_duration;
 use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defaults, ensure_user_has_organization};
-use crate::events::IssueCommented;
+use crate::events::{IssueCommented, IssueUpdated};
+use crate::http::guards;
 use crate::models::{
-    ActivityAction, Comment, Issue, IssueActivity, IssueKeyRedirect, IssuePolicy, IssueType, IssueWatcher,
-    OrganizationMember, Project, ProjectPolicy, Sprint, SprintState, Status, User, Worklog,
+    ActivityAction, Attachment, Comment, Issue, IssueActivity, IssueKeyRedirect, IssueLink, IssueLinkType, IssuePolicy,
+    IssueType, IssueWatcher, OrganizationMember, Project, ProjectPolicy, Sprint, SprintState, Status, User, Worklog,
 };
+use crate::services::file_storage::{self, UploadPolicy};
+use crate::services::issue_security::IssueSecurityService;
 use crate::services::jql_executor::{JqlExecError, JqlExecutor, NavigatorIssueDto};
 use crate::services::tiptap;
 use crate::services::workflow_engine::{TransitionError, TransitionInput, WorkflowEngine};
@@ -120,13 +125,76 @@ pub struct ApiWorklogInput {
     pub description: Option<String>,
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ApiStoreAttachmentInput {
+    #[validate(required, file, max_kilobytes(16384))]
+    pub file: UploadedFile,
+}
+
+#[laravel::query]
+pub struct ApiAttachmentQuery {
+    pub download: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ApiStoreIssueLinkInput {
+    pub target_issue_id: Option<u64>,
+    pub target_key: Option<String>,
+    pub link_type: IssueLinkType,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ApiWatcherInput {
+    pub user_id: Option<u64>,
+}
+
+#[laravel::query]
+pub struct ApiWatcherDeleteQuery {
+    pub user_id: Option<u64>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ApiStoreSubtaskInput {
+    #[validate(required, max_length(500))]
+    pub summary: String,
+    pub description: Option<String>,
+    pub description_json: Option<Value>,
+    pub issue_type_id: Option<u64>,
+    pub priority_id: Option<u64>,
+    pub assignee_id: Option<u64>,
+    pub story_points: Option<f64>,
+    pub start_date: Option<Date>,
+    pub due_date: Option<Date>,
+    #[serde(default)]
+    pub labels: Vec<String>,
+}
+
 pub async fn search(
     Authenticated(mut user): Authenticated<User>,
     Query(q): Query<ApiIssueSearchQuery>,
+    request: Request,
 ) -> laravel::Result<Response> {
     let org = ensure_user_has_organization(&mut user).await?;
     match JqlExecutor::search_paginated(&user, org.id, &q.jql, q.page, q.per_page).await {
-        Ok(page) => Ok(Json::<Paginator<NavigatorIssueDto>>(page).into_response()),
+        Ok(page) => {
+            let page = if let Some(allowed) = guards::token_allowed_project_ids(&request) {
+                let filtered: Vec<NavigatorIssueDto> = page
+                    .items()
+                    .iter()
+                    .filter(|item| allowed.contains(&item.project_id))
+                    .cloned()
+                    .collect();
+                let total = filtered.len() as u64;
+                Paginator::new(filtered, total, page.per_page(), page.current_page())
+            } else {
+                page
+            };
+            Ok(Json::<Paginator<NavigatorIssueDto>>(page).into_response())
+        }
         Err(JqlExecError::Jql(err)) => Ok((
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({ "message": err.to_string() })),
@@ -322,12 +390,32 @@ pub async fn destroy(
     Authenticated(mut user): Authenticated<User>,
     Params(key): Params<String>,
 ) -> laravel::Result<Json<Value>> {
-    let issue = resolve_issue_param(&mut user, &key).await?;
+    let mut issue = resolve_issue_param(&mut user, &key).await?;
     user.authorize(IssuePolicy::delete, &issue).await?;
     let id = issue.id;
     let ikey = issue.key.clone();
-    issue.delete().await?;
-    Ok(Json(json!({ "deleted": true, "id": id, "key": ikey })))
+    update!(issue {
+        deleted_at: Some(laravel::now()),
+        deleted_by: Some(user.id),
+    })
+    .await?;
+    Ok(Json(json!({ "deleted": true, "trashed": true, "id": id, "key": ikey })))
+}
+
+pub async fn transitions_index(
+    Authenticated(mut user): Authenticated<User>,
+    Params(key): Params<String>,
+) -> laravel::Result<Json<Value>> {
+    let issue = resolve_issue_param(&mut user, &key).await?;
+    user.authorize(IssuePolicy::view, &issue).await?;
+    let project = Project::find_or_fail(issue.project_id).await?;
+    let transitions = WorkflowEngine::available_transitions(&user, &project, &issue).await?;
+    Ok(Json(json!({
+        "issue_id": issue.id,
+        "issue_key": issue.key,
+        "current_status_id": issue.status_id,
+        "transitions": transitions,
+    })))
 }
 
 pub async fn transitions(
@@ -543,16 +631,524 @@ pub async fn worklogs_store(
     Ok(Created(worklog))
 }
 
+pub async fn attachments_index(
+    Authenticated(mut user): Authenticated<User>,
+    Params(key): Params<String>,
+) -> laravel::Result<Json<Vec<Value>>> {
+    let issue = resolve_issue_param(&mut user, &key).await?;
+    user.authorize(IssuePolicy::view, &issue).await?;
+    let items = Attachment::query()
+        .filter(Attachment::issue_id.eq(issue.id) & Attachment::deleted_at.is_null())
+        .order_by(Attachment::id.asc())
+        .get()
+        .await?;
+    let issue_key = issue.key.clone();
+    let payload = items
+        .into_iter()
+        .map(|a| {
+            json!({
+                "id": a.id,
+                "issue_id": a.issue_id,
+                "uploader_id": a.uploader_id,
+                "filename": a.filename,
+                "mime_type": a.mime_type,
+                "size_bytes": a.size_bytes,
+                "created_at": a.created_at,
+                "url": format!("/api/v1/issues/{issue_key}/attachments/{}", a.id),
+                "download_url": format!("/api/v1/issues/{issue_key}/attachments/{}?download=1", a.id),
+            })
+        })
+        .collect();
+    Ok(Json(payload))
+}
+
+pub async fn attachments_store(
+    Authenticated(mut user): Authenticated<User>,
+    Params(key): Params<String>,
+    Valid(form): Valid<ApiStoreAttachmentInput>,
+) -> laravel::Result<Created<Value>> {
+    let issue = resolve_issue_param(&mut user, &key).await?;
+    user.authorize(IssuePolicy::update, &issue).await?;
+
+    let filename = form.file.client_name().to_owned();
+    let bytes = form.file.bytes().await?;
+    let dir = format!("attachments/{}", issue.id);
+    let stored = match file_storage::store_validated_bytes(
+        issue.organization_id,
+        &dir,
+        None,
+        &filename,
+        &bytes,
+        UploadPolicy::Attachment,
+    )
+    .await?
+    {
+        Ok(stored) => stored,
+        Err(rejection) => invalid!(file => rejection.message),
+    };
+
+    let attachment = db::transaction(async |_| {
+        let attachment = create!(Attachment {
+            issue_id: issue.id,
+            uploader_id: user.id,
+            filename: &filename,
+            storage_disk: &stored.storage_disk,
+            storage_path: &stored.storage_path,
+            mime_type: &stored.mime_type,
+            size_bytes: stored.size_bytes,
+            created_at: laravel::now(),
+        })
+        .await?;
+
+        create!(IssueActivity {
+            issue_id: issue.id,
+            actor_id: Some(user.id),
+            action: ActivityAction::Attached,
+            field_name: Some("attachment"),
+            new_value: Some(json!(attachment.id)),
+            new_display: Some(filename.clone()),
+            created_at: laravel::now(),
+        })
+        .await?;
+
+        Ok(attachment)
+    })
+    .await?;
+
+    let _ = broadcast::event(IssueUpdated {
+        issue_id: issue.id,
+        organization_id: issue.organization_id,
+        project_id: issue.project_id,
+        issue_key: issue.key.clone(),
+        actor_id: user.id,
+        updated_fields: vec!["attachments".into()],
+        description_version: issue.description_version,
+        assignee_changed: false,
+        mentioned_user_ids: Vec::new(),
+        mentioned_team_ids: Vec::new(),
+        automation_depth: 0,
+    })
+    .to_others()
+    .await;
+
+    Ok(Created(json!({
+        "id": attachment.id,
+        "issue_id": attachment.issue_id,
+        "filename": attachment.filename,
+        "mime_type": attachment.mime_type,
+        "size_bytes": attachment.size_bytes,
+        "url": format!("/api/v1/issues/{}/attachments/{}", issue.key, attachment.id),
+        "download_url": format!("/api/v1/issues/{}/attachments/{}?download=1", issue.key, attachment.id),
+    })))
+}
+
+pub async fn attachments_show(
+    Authenticated(mut user): Authenticated<User>,
+    Params((key, attachment_id)): Params<(String, u64)>,
+    Query(q): Query<ApiAttachmentQuery>,
+) -> laravel::Result<FileResponse> {
+    let issue = resolve_issue_param(&mut user, &key).await?;
+    user.authorize(IssuePolicy::view, &issue).await?;
+    let attachment = Attachment::find_or_fail(attachment_id).await?;
+    if attachment.issue_id != issue.id || attachment.is_deleted() {
+        return Err(laravel::abort(404));
+    }
+
+    let download_name = (q.download.as_deref() == Some("1")).then_some(attachment.filename.as_str());
+    file_storage::response_for_stored(&attachment.storage_disk, &attachment.storage_path, download_name).await
+}
+
+pub async fn attachments_destroy(
+    Authenticated(mut user): Authenticated<User>,
+    Params((key, attachment_id)): Params<(String, u64)>,
+) -> laravel::Result<Json<Value>> {
+    let issue = resolve_issue_param(&mut user, &key).await?;
+    user.authorize(IssuePolicy::update, &issue).await?;
+    let mut attachment = Attachment::find_or_fail(attachment_id).await?;
+    if attachment.issue_id != issue.id || attachment.is_deleted() {
+        return Err(laravel::abort(404));
+    }
+
+    let id = attachment.id;
+    let filename = attachment.filename.clone();
+    update!(attachment {
+        deleted_at: Some(laravel::now()),
+        deleted_by: Some(user.id),
+    })
+    .await?;
+
+    let _ = create!(IssueActivity {
+        issue_id: issue.id,
+        actor_id: Some(user.id),
+        action: ActivityAction::Attached,
+        field_name: Some("attachment"),
+        old_display: Some(filename),
+        created_at: laravel::now(),
+    })
+    .await;
+
+    Ok(Json(json!({ "deleted": true, "trashed": true, "id": id })))
+}
+
+pub async fn links_index(
+    Authenticated(mut user): Authenticated<User>,
+    Params(key): Params<String>,
+) -> laravel::Result<Json<Value>> {
+    let issue = resolve_issue_param(&mut user, &key).await?;
+    user.authorize(IssuePolicy::view, &issue).await?;
+
+    let outward_raw = IssueLink::query()
+        .filter(IssueLink::source_issue_id.eq(issue.id))
+        .order_by(IssueLink::id.asc())
+        .get()
+        .await?;
+    let inward_raw = IssueLink::query()
+        .filter(IssueLink::target_issue_id.eq(issue.id))
+        .order_by(IssueLink::id.asc())
+        .get()
+        .await?;
+
+    let mut outward = Vec::new();
+    for link in outward_raw {
+        if let Some(target) = Issue::find(link.target_issue_id).await?
+            && target.deleted_at.is_none()
+            && IssuePolicy::view(&user, &target).await? == Access::allow()
+        {
+            outward.push(json!({
+                "id": link.id,
+                "direction": "outward",
+                "link_type": link.link_type,
+                "target_issue_id": target.id,
+                "target_key": target.key,
+                "target_summary": target.summary,
+                "created_at": link.created_at,
+            }));
+        }
+    }
+
+    let mut inward = Vec::new();
+    for link in inward_raw {
+        if let Some(source) = Issue::find(link.source_issue_id).await?
+            && source.deleted_at.is_none()
+            && IssuePolicy::view(&user, &source).await? == Access::allow()
+        {
+            inward.push(json!({
+                "id": link.id,
+                "direction": "inward",
+                "link_type": link.link_type,
+                "source_issue_id": source.id,
+                "source_key": source.key,
+                "source_summary": source.summary,
+                "created_at": link.created_at,
+            }));
+        }
+    }
+
+    Ok(Json(json!({ "outward": outward, "inward": inward })))
+}
+
+pub async fn links_store(
+    Authenticated(mut user): Authenticated<User>,
+    Params(key): Params<String>,
+    Valid(form): Valid<ApiStoreIssueLinkInput>,
+) -> laravel::Result<Created<IssueLink>> {
+    let issue = resolve_issue_param(&mut user, &key).await?;
+    user.authorize(IssuePolicy::link, &issue).await?;
+
+    let link = db::transaction(async |_| {
+        let org_id = issue.organization_id as i64;
+        db::query!("SELECT id FROM organizations WHERE id = {org_id} FOR NO KEY UPDATE")
+            .scalar::<i64>()
+            .await?
+            .or_abort(404)?;
+
+        let target = if let Some(tid) = form.target_issue_id {
+            Issue::first_where(
+                Issue::id.eq(tid)
+                    & Issue::organization_id.eq(issue.organization_id)
+                    & Issue::deleted_at.is_null(),
+            )
+            .await?
+        } else if let Some(ref target_key) = form.target_key {
+            let upper = target_key.trim().to_uppercase();
+            Issue::first_where(
+                Issue::key.eq(&upper)
+                    & Issue::organization_id.eq(issue.organization_id)
+                    & Issue::deleted_at.is_null(),
+            )
+            .await?
+        } else {
+            None
+        };
+        let target = match target {
+            Some(target) if user.can(IssuePolicy::view, &target).await? => target,
+            _ => invalid!(target_key => "Target issue not found in this organization."),
+        };
+
+        if target.id == issue.id {
+            invalid!(target_key => "An issue cannot be linked to itself.");
+        }
+
+        let exists = IssueLink::query()
+            .filter(
+                IssueLink::source_issue_id.eq(issue.id)
+                    & IssueLink::target_issue_id.eq(target.id)
+                    & IssueLink::link_type.eq(form.link_type),
+            )
+            .exists()
+            .await?;
+        if exists {
+            invalid!(target_key => "This issue link already exists.");
+        }
+
+        if form.link_type == IssueLinkType::Blocks && blocks_closes_cycle(&issue, &target).await? {
+            invalid!(target_key => "This dependency would create a cycle.");
+        }
+
+        let link = create!(IssueLink {
+            source_issue_id: issue.id,
+            target_issue_id: target.id,
+            link_type: form.link_type,
+            created_by: user.id,
+            created_at: laravel::now(),
+        })
+        .await?;
+
+        create!(IssueActivity {
+            issue_id: issue.id,
+            actor_id: Some(user.id),
+            action: ActivityAction::Linked,
+            field_name: Some("link"),
+            new_value: Some(json!(target.key)),
+            new_display: Some(format!("{:?} {}", form.link_type, target.key)),
+            created_at: laravel::now(),
+        })
+        .await?;
+
+        Ok(link)
+    })
+    .await?;
+
+    let _ = broadcast::event(IssueUpdated {
+        issue_id: issue.id,
+        organization_id: issue.organization_id,
+        project_id: issue.project_id,
+        issue_key: issue.key,
+        actor_id: user.id,
+        updated_fields: vec!["links".into()],
+        description_version: issue.description_version,
+        assignee_changed: false,
+        mentioned_user_ids: Vec::new(),
+        mentioned_team_ids: Vec::new(),
+        automation_depth: 0,
+    })
+    .to_others()
+    .await;
+
+    Ok(Created(link))
+}
+
+async fn blocks_closes_cycle(source: &Issue, target: &Issue) -> laravel::Result<bool> {
+    let org_id = source.organization_id as i64;
+    let source_id = source.id as i64;
+    let target_id = target.id as i64;
+    let reachable = db::query!(
+        "WITH RECURSIVE reachable(id) AS (
+             SELECT id FROM issues WHERE id = {target_id} AND organization_id = {org_id}
+             UNION
+             SELECT i.id FROM reachable r
+             JOIN issue_links l ON l.source_issue_id = r.id AND l.link_type = 'blocks'
+             JOIN issues i ON i.id = l.target_issue_id AND i.organization_id = {org_id}
+         ) SELECT id FROM reachable WHERE id = {source_id} LIMIT 1"
+    )
+    .scalar::<i64>()
+    .await?;
+    Ok(reachable.is_some())
+}
+
+pub async fn links_destroy(
+    Authenticated(mut user): Authenticated<User>,
+    Params((key, link_id)): Params<(String, u64)>,
+) -> laravel::Result<Json<Value>> {
+    let issue = resolve_issue_param(&mut user, &key).await?;
+    user.authorize(IssuePolicy::link, &issue).await?;
+    let link = IssueLink::find_or_fail(link_id).await?;
+    if link.source_issue_id != issue.id && link.target_issue_id != issue.id {
+        return Err(laravel::abort(404));
+    }
+    let id = link.id;
+    link.delete().await?;
+    Ok(Json(json!({ "deleted": true, "id": id })))
+}
+
+pub async fn watchers_index(
+    Authenticated(mut user): Authenticated<User>,
+    Params(key): Params<String>,
+) -> laravel::Result<Json<Value>> {
+    let issue = resolve_issue_param(&mut user, &key).await?;
+    user.authorize(IssuePolicy::view, &issue).await?;
+
+    let watcher_ids = IssueWatcher::watcher_ids(issue.id).await?;
+    let watchers = if watcher_ids.is_empty() {
+        Vec::new()
+    } else {
+        User::find_many(watcher_ids)
+            .await?
+            .into_iter()
+            .map(|u| u.to_summary())
+            .collect()
+    };
+
+    Ok(Json(json!({
+        "issue_id": issue.id,
+        "count": watchers.len(),
+        "watchers": watchers,
+    })))
+}
+
+pub async fn watchers_store(
+    Authenticated(mut user): Authenticated<User>,
+    Params(key): Params<String>,
+    Valid(form): Valid<ApiWatcherInput>,
+) -> laravel::Result<Json<Value>> {
+    let issue = resolve_issue_param(&mut user, &key).await?;
+    let target_id = form.user_id.unwrap_or(user.id);
+
+    if target_id == user.id {
+        user.authorize(IssuePolicy::view, &issue).await?;
+    } else {
+        user.authorize(IssuePolicy::manage_watchers, &issue).await?;
+        let in_org = OrganizationMember::query()
+            .filter(
+                OrganizationMember::organization_id.eq(issue.organization_id)
+                    & OrganizationMember::user_id.eq(target_id),
+            )
+            .exists()
+            .await?;
+        if !in_org {
+            invalid!(user_id => "Watcher must be a member of this organization.");
+        }
+    }
+
+    IssueWatcher::watch(issue.id, target_id).await?;
+    Ok(Json(json!({ "watching": true, "user_id": target_id })))
+}
+
+pub async fn watchers_destroy(
+    Authenticated(mut user): Authenticated<User>,
+    Params(key): Params<String>,
+    Query(q): Query<ApiWatcherDeleteQuery>,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    let issue = resolve_issue_param(&mut user, &key).await?;
+    let body_uid = request.json::<ApiWatcherInput>().ok().and_then(|v| v.user_id);
+    let target_id = body_uid.or(q.user_id).unwrap_or(user.id);
+
+    if target_id == user.id {
+        user.authorize(IssuePolicy::view, &issue).await?;
+    } else {
+        user.authorize(IssuePolicy::manage_watchers, &issue).await?;
+    }
+
+    IssueWatcher::unwatch(issue.id, target_id).await?;
+    Ok(Json(json!({ "watching": false, "user_id": target_id })))
+}
+
+pub async fn subtasks_index(
+    Authenticated(mut user): Authenticated<User>,
+    Params(key): Params<String>,
+) -> laravel::Result<Json<Vec<Issue>>> {
+    let parent = resolve_issue_param(&mut user, &key).await?;
+    user.authorize(IssuePolicy::view, &parent).await?;
+
+    let raw = Issue::query()
+        .filter(Issue::parent_id.eq(parent.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
+        .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
+        .order_by(Issue::id.asc())
+        .get()
+        .await?;
+    let visible = IssueSecurityService::filter_visible_issues(&user, parent.organization_id, raw).await?;
+    Ok(Json(visible))
+}
+
+pub async fn subtasks_store(
+    Authenticated(mut user): Authenticated<User>,
+    Params(key): Params<String>,
+    Valid(form): Valid<ApiStoreSubtaskInput>,
+) -> laravel::Result<Created<Issue>> {
+    let parent = resolve_issue_param(&mut user, &key).await?;
+    user.authorize(IssuePolicy::view, &parent).await?;
+    let project = Project::find_or_fail(parent.project_id).await?;
+    user.authorize(ProjectPolicy::create_issues, &project).await?;
+    ensure_organization_metadata_defaults(project.organization_id).await?;
+
+    let issue_type_id = match form.issue_type_id {
+        Some(id) => id,
+        None => {
+            IssueType::for_project(&project, &[])
+                .await?
+                .into_iter()
+                .find(|t| t.is_subtask || t.hierarchy_level == 0)
+                .or_abort(422)?
+                .id
+        }
+    };
+
+    let description_json = match (form.description_json, form.description) {
+        (Some(doc), _) => Some(doc),
+        (None, Some(text)) if !text.trim().is_empty() => Some(tiptap::plain_text_to_doc(&text)),
+        _ => None,
+    };
+
+    let subtask = create_issue_with_options(
+        CreateIssueParams {
+            project,
+            reporter: user,
+            issue_type_id,
+            status_id: None,
+            priority_id: form.priority_id,
+            summary: form.summary,
+            description_json,
+            assignee_id: form.assignee_id,
+            team_id: None,
+            parent_id: Some(parent.id),
+            epic_id: parent.epic_id,
+            story_points: form.story_points,
+            original_estimate_minutes: None,
+            start_date: form.start_date,
+            due_date: form.due_date,
+            labels: form.labels,
+            component_ids: Vec::new(),
+            fix_version_ids: Vec::new(),
+            affects_version_ids: Vec::new(),
+            automation_depth: 0,
+        },
+        parent.sprint_id,
+        serde_json::Map::new(),
+        parent.security_level_id,
+    )
+    .await?;
+
+    Ok(Created(subtask))
+}
+
 async fn resolve_issue_param(user: &mut User, raw_key: &str) -> laravel::Result<Issue> {
     let trimmed = raw_key.trim();
     if let Ok(id) = trimmed.parse::<u64>() {
-        return Issue::find_or_fail(id).await;
+        let issue = Issue::find_or_fail(id).await?;
+        if issue.deleted_at.is_some() {
+            return Err(laravel::abort(404));
+        }
+        return Ok(issue);
     }
 
     let upper = trimmed.to_ascii_uppercase();
     let org = ensure_user_has_organization(user).await?;
 
-    if let Some(issue) = Issue::first_where(Issue::organization_id.eq(org.id) & Issue::key.eq(&upper)).await? {
+    if let Some(issue) =
+        Issue::first_where(Issue::organization_id.eq(org.id) & Issue::key.eq(&upper) & Issue::deleted_at.is_null())
+            .await?
+    {
         return Ok(issue);
     }
 
@@ -561,7 +1157,11 @@ async fn resolve_issue_param(user: &mut User, raw_key: &str) -> laravel::Result<
     )
     .await?
     {
-        return Issue::find_or_fail(redir.issue_id).await;
+        let issue = Issue::find_or_fail(redir.issue_id).await?;
+        if issue.deleted_at.is_some() {
+            return Err(laravel::abort(404));
+        }
+        return Ok(issue);
     }
 
     // Fallback: check any org the user belongs to
@@ -570,7 +1170,10 @@ async fn resolve_issue_param(user: &mut User, raw_key: &str) -> laravel::Result<
         .pluck(OrganizationMember::organization_id)
         .await?;
     if !org_ids.is_empty()
-        && let Some(issue) = Issue::first_where(Issue::organization_id.is_in(org_ids) & Issue::key.eq(&upper)).await?
+        && let Some(issue) = Issue::first_where(
+            Issue::organization_id.is_in(org_ids) & Issue::key.eq(&upper) & Issue::deleted_at.is_null(),
+        )
+        .await?
     {
         return Ok(issue);
     }

@@ -6,12 +6,16 @@ use serde_json::Value;
 
 use crate::models::{Organization, OrganizationMember, Project, ProjectPermission, User};
 use crate::services::permissions::PermissionService;
+use crate::support::provenance::ActorType;
 
 #[model]
 pub struct AuditLog {
     pub id: u64,
     pub organization_id: u64,
     pub actor_id: Option<u64>,
+    #[default]
+    pub actor_type: ActorType,
+    pub correlation_id: Option<String>,
     pub category: String,
     pub action: String,
     pub target_type: Option<String>,

@@ -355,8 +355,8 @@ async fn input_validation_and_security_boundaries_enforced(app: Application) -> 
     let org = create_organization_with_defaults(&owner, "Sec Org", Some("sec-org")).await?;
     let project = create_org_project(&org, &owner, "SEC", "Security Probe", ProjectTemplate::Scrum).await?;
 
-    // 1. PATCH /projects/{id}/views: reject R2 deferred keys across enabled_views, labels, hidden_views, tab_order
-    let deferred_keys = ["plan", "forms", "timeline", "calendar", "goals", "capacity", "inbox"];
+    // Reject non-tab actions and unknown keys across all configuration fields.
+    let deferred_keys = ["plan", "unsupported-view"];
     for key in deferred_keys {
         app.patch(format!("/projects/{}/views", project.id))
             .acting_as(&owner)

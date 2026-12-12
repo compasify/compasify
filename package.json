@@ -20,6 +20,8 @@
         "dev:docker:reverb": "nodemon --legacy-watch --ignore 'crates/*/target' --ignore '**/target/**' --watch src --watch crates --watch database --watch build.rs --watch Cargo.toml --watch Cargo.lock --ext rs,sql,toml,lock --delay 500ms --signal SIGTERM --exec \"cargo run --quiet -- reverb:start\"",
         "dev:docker:scheduler": "nodemon --legacy-watch --ignore 'crates/*/target' --ignore '**/target/**' --watch src --watch crates --watch database --watch build.rs --watch Cargo.toml --watch Cargo.lock --ext rs,sql,toml,lock --delay 500ms --signal SIGTERM --exec \"cargo run --quiet -- schedule:work\"",
         "build": "vp build",
+        "build:wasm": "node scripts/build-wasm.mjs",
+        "build:with-wasm": "npm run build && npm run build:wasm",
         "build:ssr": "vp build && vp build --ssr",
         "ssr": "node bootstrap/ssr/app.js",
         "types:check": "tsc --noEmit",

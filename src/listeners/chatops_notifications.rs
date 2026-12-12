@@ -4,6 +4,11 @@ use laravel::event::{Event, listener};
 use crate::events::{IssueCommented, IssueCreated, IssueUpdated, SprintUpdated};
 use crate::models::{Issue, Project, Sprint, Team, User};
 use crate::services::enterprise_integrations::{ChatOpsService, GitLabService};
+use crate::support::provenance::{self, ActorType};
+
+fn should_sync_gitlab(automation_depth: u8) -> bool {
+    automation_depth == 0 && !matches!(provenance::current_actor_type(), ActorType::Automation | ActorType::Sync)
+}
 
 async fn dispatch_mention_notifications(
     issue: &Issue,
@@ -104,7 +109,7 @@ pub async fn handle_chatops_issue_created(event: Event<IssueCreated>) -> laravel
     )
     .await;
 
-    if event.automation_depth == 0 {
+    if should_sync_gitlab(event.automation_depth) {
         let _ = GitLabService::sync_issue_to_gitlab(&issue, None).await;
     }
 
@@ -155,7 +160,7 @@ pub async fn handle_chatops_issue_updated(event: Event<IssueUpdated>) -> laravel
     )
     .await;
 
-    if event.automation_depth == 0 {
+    if should_sync_gitlab(event.automation_depth) {
         let _ = GitLabService::sync_issue_to_gitlab(&issue, None).await;
     }
 
@@ -204,7 +209,7 @@ pub async fn handle_chatops_issue_commented(event: Event<IssueCommented>) -> lar
     )
     .await;
 
-    if event.automation_depth == 0 {
+    if should_sync_gitlab(event.automation_depth) {
         let _ = GitLabService::sync_issue_to_gitlab(&issue, Some(&event.excerpt)).await;
     }
 

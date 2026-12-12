@@ -1,0 +1,13 @@
+[package]
+name = "pm-wasm"
+version = "0.1.0"
+edition = "2024"
+description = "Browser bindings for pm-sched"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pm-sched = { path = "../pm-sched" }
+wasm-bindgen = "0.2"
+serde_json = "1"

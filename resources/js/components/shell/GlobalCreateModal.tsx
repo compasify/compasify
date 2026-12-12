@@ -3,6 +3,7 @@ import { FolderPlus, Layers } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { TipTapEditor } from '@/components/editor/TipTapEditor';
 import { CustomFieldInput } from '@/components/issues/CustomFieldRenderer';
+import { type AppliedIssueTemplate, IssueTemplateSelector } from '@/components/issues/IssueTemplateSelector';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -13,7 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { defaultIssueType, issueTypesForProject } from '@/lib/project-issue-types';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
-import type { IssueTypeDto, PriorityDto } from '@/types/issue';
+import type { IssueTemplateDto, IssueTypeDto, PriorityDto } from '@/types/issue';
 import type { CustomFieldDto, IssueSecurityLevelDto } from '@/types/search';
 import type { Project, TeamDto } from '@/types/org';
 
@@ -27,6 +28,7 @@ interface CreateMetaResponse {
     parentCandidates: { id: number; project_id: number; key: string; summary: string }[];
     customFields?: CustomFieldDto[];
     securityLevels?: IssueSecurityLevelDto[];
+    issueTemplates?: IssueTemplateDto[];
 }
 
 export function GlobalCreateModal({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -62,6 +64,47 @@ export function GlobalCreateModal({ open, onOpenChange }: { open: boolean; onOpe
     const [customFieldValues, setCustomFieldValues] = useState<Record<string, unknown>>({});
     const [submittingIssue, setSubmittingIssue] = useState(false);
     const [issueError, setIssueError] = useState<string | null>(null);
+    const [templateRevision, setTemplateRevision] = useState(0);
+
+    const handleApplyTemplate = (applied: AppliedIssueTemplate) => {
+        if (applied.issue_type_id && projectIssueTypes.some((it) => it.id === applied.issue_type_id)) {
+            setIssueTypeId(String(applied.issue_type_id));
+        }
+        if (applied.summary_prefix) {
+            setSummary((prev) => {
+                const trimmed = prev.trim();
+                if (!trimmed) return applied.summary_prefix ?? '';
+                if (trimmed.startsWith(applied.summary_prefix!.trim())) return prev;
+                return `${applied.summary_prefix}${prev}`;
+            });
+        }
+        if (applied.description_json) {
+            setDescriptionJson(applied.description_json);
+            setTemplateRevision((r) => r + 1);
+        } else if (applied.description_html) {
+            const plain = applied.description_html.replace(/<[^>]+>/g, '').trim();
+            if (plain) {
+                setDescriptionJson({
+                    type: 'doc',
+                    content: [{ type: 'paragraph', content: [{ type: 'text', text: plain }] }],
+                });
+                setTemplateRevision((r) => r + 1);
+            }
+        }
+        if (applied.default_priority_id && meta?.priorities.some((p) => p.id === applied.default_priority_id)) {
+            setPriorityId(String(applied.default_priority_id));
+        }
+        if (applied.default_labels && applied.default_labels.length > 0) {
+            setLabelsText((prev) => {
+                const existing = prev
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                const merged = Array.from(new Set([...existing, ...applied.default_labels]));
+                return merged.join(', ');
+            });
+        }
+    };
 
     useEffect(() => {
         if (!open) return;
@@ -289,6 +332,13 @@ export function GlobalCreateModal({ open, onOpenChange }: { open: boolean; onOpe
                                     </div>
                                 </div>
 
+                                <IssueTemplateSelector
+                                    projectId={issueProjectId ? Number(issueProjectId) : null}
+                                    issueTypeId={issueTypeId ? Number(issueTypeId) : null}
+                                    templates={meta.issueTemplates}
+                                    onApply={handleApplyTemplate}
+                                />
+
                                 <div className="space-y-1">
                                     <Label htmlFor="gi-summary">{t('globalCreate.summaryLabel')}</Label>
                                     <Input
@@ -304,6 +354,7 @@ export function GlobalCreateModal({ open, onOpenChange }: { open: boolean; onOpe
                                 <div className="space-y-1">
                                     <Label>{t('globalCreate.descriptionLabel')}</Label>
                                     <TipTapEditor
+                                        key={`gi-desc-${templateRevision}`}
                                         value={descriptionJson}
                                         onChange={setDescriptionJson}
                                         placeholder={t('issues.descriptionPlaceholder')}

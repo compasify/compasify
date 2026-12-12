@@ -1,19 +1,20 @@
 use laravel::broadcast;
 use laravel::db;
 use laravel::http::{Created, Response, UploadedFile};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::storage::{self, FileResponse};
-use laravel::validation::ValidRequest;
+use laravel::storage::FileResponse;
+use laravel::validation::{ValidRequest, invalid};
 use serde_json::json;
 
 use crate::events::IssueUpdated;
 use crate::models::{ActivityAction, Attachment, Issue, IssueActivity, IssuePolicy, User};
+use crate::services::file_storage::{self, UploadPolicy};
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct StoreAttachmentInput {
-    #[validate(required, file, max_kilobytes(16384))]
+    #[validate(required, file)]
     pub file: UploadedFile,
 }
 
@@ -26,24 +27,31 @@ pub async fn store(
     let (form, request) = input.into_parts();
 
     let filename = form.file.client_name().to_owned();
-    let mime_type = form
-        .file
-        .content_type()
-        .map(str::to_owned)
-        .unwrap_or_else(|| "application/octet-stream".to_owned());
-    let size_bytes = form.file.size() as i64;
+    let bytes = form.file.bytes().await?;
     let dir = format!("attachments/{}", issue.id);
-    let storage_path = form.file.store(&dir).disk("local").await?;
+    let stored = match file_storage::store_validated_bytes(
+        issue.organization_id,
+        &dir,
+        None,
+        &filename,
+        &bytes,
+        UploadPolicy::Attachment,
+    )
+    .await?
+    {
+        Ok(stored) => stored,
+        Err(rejection) => invalid!(file => rejection.message),
+    };
 
     let attachment = db::transaction(async |_| {
         let attachment = create!(Attachment {
             issue_id: issue.id,
             uploader_id: user.id,
             filename: &filename,
-            storage_disk: "local",
-            storage_path: &storage_path,
-            mime_type: &mime_type,
-            size_bytes,
+            storage_disk: &stored.storage_disk,
+            storage_path: &stored.storage_path,
+            mime_type: &stored.mime_type,
+            size_bytes: stored.size_bytes,
             created_at: laravel::now(),
         })
         .await?;
@@ -85,6 +93,7 @@ pub async fn store(
             "filename": attachment.filename,
             "mime_type": attachment.mime_type,
             "size_bytes": attachment.size_bytes,
+            "storage_disk": attachment.storage_disk,
             "url": format!("/attachments/{}", attachment.id),
             "download_url": format!("/attachments/{}?download=1", attachment.id),
         }))
@@ -104,30 +113,34 @@ pub async fn show(
     attachment: Attachment,
     Query(q): Query<AttachmentQuery>,
 ) -> laravel::Result<FileResponse> {
+    if attachment.is_deleted() {
+        return Err(laravel::abort(404));
+    }
     let issue = Issue::find_or_fail(attachment.issue_id).await?;
     user.authorize(IssuePolicy::view, &issue).await?;
 
-    let disk = storage::disk(&attachment.storage_disk)?;
-    if q.download.as_deref() == Some("1") {
-        Ok(disk.download(&attachment.storage_path)?.name(&attachment.filename))
-    } else {
-        disk.response(&attachment.storage_path)
-    }
+    let download_name = (q.download.as_deref() == Some("1")).then_some(attachment.filename.as_str());
+    file_storage::response_for_stored(&attachment.storage_disk, &attachment.storage_path, download_name).await
 }
 
 pub async fn destroy(
     Authenticated(user): Authenticated<User>,
-    attachment: Attachment,
+    mut attachment: Attachment,
     request: Request,
 ) -> laravel::Result<Response> {
+    if attachment.is_deleted() {
+        return Err(laravel::abort(404));
+    }
     let issue = Issue::find_or_fail(attachment.issue_id).await?;
     user.authorize(IssuePolicy::update, &issue).await?;
 
-    let _ = storage::disk(&attachment.storage_disk)?
-        .delete(&attachment.storage_path)
-        .await;
     let filename = attachment.filename.clone();
-    attachment.delete().await?;
+    let now = laravel::now();
+    update!(attachment {
+        deleted_at: Some(now),
+        deleted_by: Some(user.id),
+    })
+    .await?;
 
     let _ = create!(IssueActivity {
         issue_id: issue.id,
@@ -156,7 +169,7 @@ pub async fn destroy(
     .await;
 
     if request.wants_json() && request.header("x-inertia").is_none() {
-        return Ok(Json(json!({ "deleted": true })).into_response());
+        return Ok(Json(json!({ "deleted": true, "trashed": true })).into_response());
     }
 
     Ok(Redirect::back().into_response())

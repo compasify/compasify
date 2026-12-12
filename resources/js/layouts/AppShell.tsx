@@ -1,10 +1,7 @@
 import { usePage } from '@inertiajs/react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { GlobalCreateModal } from '@/components/shell/GlobalCreateModal';
-import { KeyboardShortcutsModal } from '@/components/shell/KeyboardShortcutsModal';
 import { PageSkeleton } from '@/components/shell/PageSkeleton';
-import { QuickSearchModal } from '@/components/shell/QuickSearchModal';
 import { TopNav } from '@/components/shell/TopNav';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -12,6 +9,16 @@ import { useDensity } from '@/hooks/useDensity';
 import { useJiraShortcuts } from '@/hooks/useJiraShortcuts';
 import { useTheme } from '@/hooks/useTheme';
 import type { SharedPageProps } from '@/types/auth';
+
+const GlobalCreateModal = lazy(() =>
+    import('@/components/shell/GlobalCreateModal').then((m) => ({ default: m.GlobalCreateModal })),
+);
+const QuickSearchModal = lazy(() =>
+    import('@/components/shell/QuickSearchModal').then((m) => ({ default: m.QuickSearchModal })),
+);
+const KeyboardShortcutsModal = lazy(() =>
+    import('@/components/shell/KeyboardShortcutsModal').then((m) => ({ default: m.KeyboardShortcutsModal })),
+);
 
 export function AppShell({ children, fullBleed = false }: { children: ReactNode; fullBleed?: boolean }) {
     useTheme();
@@ -58,14 +65,26 @@ export function AppShell({ children, fullBleed = false }: { children: ReactNode;
                     <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">{children}</main>
                 )}
 
-                <QuickSearchModal
-                    open={searchOpen}
-                    onOpenChange={setSearchOpen}
-                    onOpenCreate={() => setCreateOpen(true)}
-                    onOpenShortcuts={() => setShortcutsOpen(true)}
-                />
-                <GlobalCreateModal open={createOpen} onOpenChange={setCreateOpen} />
-                <KeyboardShortcutsModal open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+                {searchOpen && (
+                    <Suspense fallback={null}>
+                        <QuickSearchModal
+                            open={searchOpen}
+                            onOpenChange={setSearchOpen}
+                            onOpenCreate={() => setCreateOpen(true)}
+                            onOpenShortcuts={() => setShortcutsOpen(true)}
+                        />
+                    </Suspense>
+                )}
+                {createOpen && (
+                    <Suspense fallback={null}>
+                        <GlobalCreateModal open={createOpen} onOpenChange={setCreateOpen} />
+                    </Suspense>
+                )}
+                {shortcutsOpen && (
+                    <Suspense fallback={null}>
+                        <KeyboardShortcutsModal open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+                    </Suspense>
+                )}
                 <Toaster position="bottom-right" richColors closeButton />
             </div>
         </TooltipProvider>

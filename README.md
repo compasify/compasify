@@ -93,6 +93,8 @@ docker compose up -d --build
 
 Configure `APP_KEY`, `APP_URL`, `POSTGRES_*`, and `REVERB_*` in `.env` before deploying.
 
+For strict MSPDI XML validation in Project → Timeline → Schedule exchange, set `PLANNING_MSPDI_XSD` in the app process environment to the absolute path of a trusted, standalone Microsoft Project SDK XSD. In Docker, mount the schema read-only and use its path inside the container. Restart the app after changing the schema. Standard XML exchange is available without this setting.
+
 ## Local Development Commands
 
 ```bash
@@ -106,6 +108,8 @@ npm run types:check
 npm run check
 npm run build
 ```
+
+To include browser scheduling in a non-Docker build, install the `wasm32-unknown-unknown` Rust target and run `npm run build:with-wasm`. Without the WASM assets, Timeline uses the server scheduler.
 
 ## License
 

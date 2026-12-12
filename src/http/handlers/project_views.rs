@@ -96,7 +96,7 @@ pub async fn summary(
     ensure_organization_metadata_defaults(project.organization_id).await?;
 
     let raw_issues = Issue::query()
-        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null())
+        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
         .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
         .order_by(Issue::updated_at.desc())
         .get()
@@ -334,7 +334,7 @@ pub async fn attachments(
     };
 
     let raw_issues = Issue::query()
-        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null())
+        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
         .get()
         .await?;
     let visible_issues =
@@ -347,7 +347,7 @@ pub async fn attachments(
         Vec::new()
     } else {
         Attachment::query()
-            .filter(Attachment::issue_id.is_in(&visible_ids))
+            .filter(Attachment::issue_id.is_in(&visible_ids) & Attachment::deleted_at.is_null())
             .with(Attachment::uploader)
             .order_by(Attachment::created_at.desc())
             .order_by(Attachment::id.desc())
@@ -442,7 +442,7 @@ pub async fn development(
     };
 
     let raw_issues = Issue::query()
-        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null())
+        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
         .get()
         .await?;
     let visible_issues =

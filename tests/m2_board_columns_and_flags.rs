@@ -340,7 +340,11 @@ async fn issues_can_be_flagged_and_deleted_over_json(app: Application) -> larave
         .assert_json_path("deleted", true)
         .assert_json_path("id", f.issue_id)
         .assert_json_path("key", key.as_str());
-    assert!(Issue::find(f.issue_id).await?.is_none());
+    assert!(
+        Issue::find(f.issue_id)
+            .await?
+            .is_some_and(|iss| iss.deleted_at.is_some())
+    );
 
     Ok(())
 }
