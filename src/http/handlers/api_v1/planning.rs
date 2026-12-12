@@ -11,6 +11,7 @@ use pm_sched::core::{
 };
 use serde_json::{Value, json};
 
+use crate::http::guards::token_allowed_project_ids;
 use crate::models::{
     CapacityRate, Issue, IssueLink, IssueLinkType, OrganizationMember, PortfolioPlan, PortfolioPlanPolicy, Project,
     ProjectPolicy, ProjectTeam, ScheduleBaseline, Sprint, StatusCategory, User, Version, VersionStatus,
@@ -272,6 +273,10 @@ fn plan_project_ids(plan: &PortfolioPlan) -> Vec<u64> {
         .collect()
 }
 
+fn token_covers_sources(scope: Option<&[u64]>, ids: &[u64]) -> bool {
+    scope.is_none_or(|allowed| !ids.is_empty() && ids.iter().all(|id| allowed.contains(id)))
+}
+
 async fn authorize_planning_project(user: &User, project: &Project) -> laravel::Result<bool> {
     user.authorize(ProjectPolicy::browse, project).await?;
     if project.is_archived() {
@@ -323,20 +328,23 @@ async fn lock_plan(project: &Project, id: u64) -> laravel::Result<PortfolioPlan>
 }
 
 async fn plan_access(
+    scope: Option<&[u64]>,
     user: &User,
     project: &Project,
     plan: &PortfolioPlan,
     lock: bool,
 ) -> laravel::Result<Vec<Project>> {
     authorize_planning_project(user, project).await?;
+    let ids = plan_project_ids(plan);
     if plan.organization_id != project.organization_id
         || (!plan.shared && plan.owner_id != user.id)
-        || !plan_project_ids(plan).contains(&project.id)
+        || !ids.contains(&project.id)
+        || !token_covers_sources(scope, &ids)
     {
         return Err(laravel::abort(404));
     }
     let projects = available_plan_sources(user, plan, lock).await?;
-    if projects.is_empty() || projects.len() != plan_project_ids(plan).len() {
+    if projects.is_empty() || projects.len() != ids.len() {
         return Err(laravel::abort(404));
     }
     Ok(projects)
@@ -345,6 +353,7 @@ async fn plan_access(
 pub async fn plans_index(
     Authenticated(user): Authenticated<User>,
     project: Project,
+    request: Request,
 ) -> laravel::Result<Json<Value>> {
     let admin = authorize_planning_project(&user, &project).await?;
     let can_edit = user.can(ProjectPolicy::edit_issues, &project).await?;
@@ -353,12 +362,13 @@ pub async fn plans_index(
         query = query.filter(PortfolioPlan::owner_id.eq(user.id) | PortfolioPlan::shared.eq(true));
     }
     let candidates = query.order_by(PortfolioPlan::name.asc()).get().await?;
+    let scope = token_allowed_project_ids(&request);
     let mut plans = Vec::new();
     for plan in candidates {
         let ids = plan_project_ids(&plan);
         let included = ids.contains(&project.id);
         let owner = plan.owner_id == user.id;
-        if !owner && (!included || !plan.shared) {
+        if (!owner && (!included || !plan.shared)) || !token_covers_sources(scope, &ids) {
             continue;
         }
         let sources = available_plan_sources(&user, &plan, false).await?;
@@ -380,26 +390,31 @@ pub async fn plans_index(
 pub async fn plans_store(
     Authenticated(user): Authenticated<User>,
     project: Project,
-    Valid(form): Valid<ApiStorePlanInput>,
+    request: Request,
 ) -> laravel::Result<Created<PortfolioPlan>> {
+    let form: ApiStorePlanInput = request.validate().await?;
+    let scope = token_allowed_project_ids(&request);
     user.authorize(ProjectPolicy::browse, &project).await?;
+    if !token_covers_sources(scope, &[project.id]) {
+        return Err(laravel::abort(404));
+    }
     let plan = db::transaction(async |_| {
         let project = project.lock_for_planning().await?;
         authorize_planning_project(&user, &project).await?;
         user.authorize(ProjectPolicy::edit_issues, &project).await?;
         if let Some(id) = form.plan_id {
             let mut plan = lock_plan(&project, id).await?;
-            if plan.owner_id != user.id {
+            let mut ids = plan_project_ids(&plan);
+            if plan.owner_id != user.id || !token_covers_sources(scope, &ids) {
                 return Err(laravel::abort(404));
             }
             let existing = available_plan_sources(&user, &plan, true).await?;
-            if existing.is_empty() || existing.len() != plan_project_ids(&plan).len() {
+            if existing.is_empty() || existing.len() != ids.len() {
                 return Err(laravel::abort(404));
             }
             for source in &existing {
                 user.authorize(ProjectPolicy::edit_issues, source).await?;
             }
-            let mut ids = plan_project_ids(&plan);
             if !ids.contains(&project.id) {
                 if ids.len() >= 50 {
                     invalid!(plan_id => "A portfolio can contain up to 50 projects.");
@@ -432,8 +447,9 @@ pub async fn plans_show(
     Authenticated(user): Authenticated<User>,
     project: Project,
     plan: PortfolioPlan,
+    request: Request,
 ) -> laravel::Result<Json<Value>> {
-    let projects = plan_access(&user, &project, &plan, false).await?;
+    let projects = plan_access(token_allowed_project_ids(&request), &user, &project, &plan, false).await?;
     let payload = build_timeline_payload(&user, &project, &projects, Some(&plan)).await?;
     Ok(Json(payload))
 }
@@ -442,13 +458,15 @@ pub async fn plans_update(
     Authenticated(user): Authenticated<User>,
     project: Project,
     plan: PortfolioPlan,
-    Valid(form): Valid<ApiUpdatePlanInput>,
+    request: Request,
 ) -> laravel::Result<Json<PortfolioPlan>> {
+    let form: ApiUpdatePlanInput = request.validate().await?;
+    let scope = token_allowed_project_ids(&request);
     user.authorize(ProjectPolicy::browse, &project).await?;
     let updated = db::transaction(async |_| {
         let project = project.lock_for_planning().await?;
         let mut plan = lock_plan(&project, plan.id).await?;
-        let projects = plan_access(&user, &project, &plan, true).await?;
+        let projects = plan_access(scope, &user, &project, &plan, true).await?;
         user.authorize(PortfolioPlanPolicy::update, &plan).await?;
         for source in &projects {
             user.authorize(ProjectPolicy::edit_issues, source).await?;
@@ -493,19 +511,25 @@ pub async fn plans_destroy(
     Authenticated(user): Authenticated<User>,
     project: Project,
     plan: PortfolioPlan,
+    request: Request,
 ) -> laravel::Result<Json<Value>> {
     user.authorize(ProjectPolicy::browse, &project).await?;
     let plan_id = plan.id;
+    let scope = token_allowed_project_ids(&request);
     db::transaction(async |_| {
         let project = project.lock_for_planning().await?;
         let admin = authorize_planning_project(&user, &project).await?;
         let plan = lock_plan(&project, plan_id).await?;
-        if plan.owner_id != user.id && !admin {
+        let ids = plan_project_ids(&plan);
+        if (plan.owner_id != user.id && !admin)
+            || !token_covers_sources(scope, &ids)
+            || (scope.is_some() && !ids.contains(&project.id))
+        {
             return Err(laravel::abort(404));
         }
         let owner = User::find_or_fail(plan.owner_id).await?;
         let retained = available_plan_sources(&owner, &plan, true).await?;
-        let blocked = retained.len() != plan_project_ids(&plan).len();
+        let blocked = retained.len() != ids.len();
         if !blocked && plan.owner_id != user.id {
             return Err(laravel::abort(404));
         }

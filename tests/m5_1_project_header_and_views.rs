@@ -4,7 +4,7 @@ use app::models::{
     DevProvider, Group, GroupMember, Issue, IssueDevLink, IssueSecurityLevel, IssueSecurityLevelMember,
     IssueSecurityScheme, IssueType, OrgRole, OrganizationMember, PortfolioPlan, Project, ProjectAccessLevel,
     ProjectFavorite, ProjectFeedback, ProjectRole, ProjectRoleAssignment, ProjectShortcut, ProjectTeam,
-    SecurityMemberType, Status, SubjectType, Team, TeamMember, TeamRole, User,
+    ScheduleBaseline, SecurityMemberType, Status, SubjectType, Team, TeamMember, TeamRole, User,
 };
 use app::services::jql_executor::JqlExecutor;
 use app::services::permissions::PermissionService;
@@ -1083,6 +1083,30 @@ async fn summary_attachments_development_and_shortcuts_views_work(app: Applicati
         .assert_ok()
         .assert_json_path("deleted", true);
     assert!(ProjectShortcut::find(sc_id).await?.is_none());
+
+    update!(vis_issue {
+        deleted_at: Some(laravel::now())
+    })
+    .await?;
+    for view in ["timeline", "capacity"] {
+        app.get(format!("/projects/{}/{view}", f.project.id))
+            .acting_as(&f.member)
+            .header("Accept", "application/json")
+            .await
+            .assert_ok()
+            .assert_json_path("tasks", json!([]));
+    }
+    app.post(format!("/projects/{}/baselines", f.project.id))
+        .acting_as(&f.owner)
+        .json(json!({"slot":10}))
+        .await
+        .assert_redirect();
+    let snapshot = ScheduleBaseline::first_where(ScheduleBaseline::project_id.eq(f.project.id))
+        .await?
+        .unwrap();
+    let dates = snapshot.dates.as_array().unwrap();
+    assert_eq!(dates.len(), 1);
+    assert_eq!(dates[0]["id"], sec_issue.id);
 
     Ok(())
 }

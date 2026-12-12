@@ -122,7 +122,8 @@ async fn visible(user: &User, project: &Project) -> laravel::Result<Vec<Issue>> 
         .filter(
             Issue::project_id.eq(project.id)
                 & Issue::organization_id.eq(project.organization_id)
-                & Issue::archived_at.is_null(),
+                & Issue::archived_at.is_null()
+                & Issue::deleted_at.is_null(),
         )
         .with((
             Issue::issue_type,

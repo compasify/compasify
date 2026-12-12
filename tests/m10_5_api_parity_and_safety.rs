@@ -713,6 +713,146 @@ async fn rest_api_v1_parity_covers_issue_extras_docs_goals_forms_calendar_planni
 }
 
 #[laravel::test(app = app::testing::create)]
+async fn project_tokens_must_cover_every_plan_source_and_link_endpoint(app: Application) -> laravel::Result<()> {
+    let (owner, _, _, org, project, raw, _, _) = setup_workspace(&app).await?;
+    app.post("/projects")
+        .acting_as(&owner)
+        .json(json!({"key":"SECOND", "name":"Second source", "template":"scrum"}))
+        .await
+        .assert_redirect();
+    let mut other = Project::first_where(Project::organization_id.eq(org.id) & Project::key.eq("SECOND"))
+        .await?
+        .unwrap();
+    let mut token = PersonalApiToken::first_where(PersonalApiToken::user_id.eq(owner.id))
+        .await?
+        .unwrap();
+    update!(token {
+        project_ids: Some(DbJson(vec![project.id]))
+    })
+    .await?;
+    let scoped = format!("Bearer {raw}");
+    let full = format!("Bearer {}", create_api_token(&owner, "All projects").await?);
+
+    let task = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::name.eq("Task"))
+        .await?
+        .unwrap();
+    let mut issues = Vec::new();
+    for project_id in [project.id, other.id, project.id] {
+        let issue = app
+            .post("/api/v1/issues")
+            .header("authorization", &full)
+            .json(json!({"project_id": project_id, "issue_type_id": task.id, "summary": "Dependency"}))
+            .await
+            .assert_created()
+            .json();
+        issues.push(issue);
+    }
+    let local = issues[0]["key"].as_str().unwrap();
+    let remote = issues[1]["key"].as_str().unwrap();
+    let links = format!("/api/v1/issues/{local}/links");
+    let link = app
+        .post(&links)
+        .header("authorization", &scoped)
+        .json(json!({"target_key": issues[2]["key"], "link_type": "blocks"}))
+        .await
+        .assert_created()
+        .json();
+    let listed = app.get(&links).header("authorization", &scoped).await.assert_ok().json();
+    assert_eq!(listed["outward"][0]["id"], link["id"]);
+    assert_eq!(listed["outward"][0]["target_key"], issues[2]["key"]);
+    app.delete(format!("{links}/{}", link["id"]))
+        .header("authorization", &scoped)
+        .await
+        .assert_ok();
+
+    for body in [
+        json!({"target_key": remote, "link_type": "blocks"}),
+        json!({"target_issue_id": issues[1]["id"], "link_type": "blocks"}),
+    ] {
+        app.post(&links)
+            .header("authorization", &scoped)
+            .json(body)
+            .await
+            .assert_unprocessable();
+    }
+    for (source, target, direction) in [(local, remote, "outward"), (remote, local, "inward")] {
+        let link = app
+            .post(format!("/api/v1/issues/{source}/links"))
+            .header("authorization", &full)
+            .json(json!({"target_key": target, "link_type": "blocks"}))
+            .await
+            .assert_created()
+            .json();
+        app.get(&links)
+            .header("authorization", &scoped)
+            .await
+            .assert_ok()
+            .assert_json_path(direction, json!([]));
+        let edge = format!("{links}/{}", link["id"]);
+        app.delete(&edge)
+            .header("authorization", &scoped)
+            .await
+            .assert_not_found();
+        app.delete(&edge).header("authorization", &full).await.assert_ok();
+    }
+
+    let base = format!("/api/v1/projects/{}/plans", project.id);
+    let plan = app
+        .post(format!("/api/v1/projects/{}/plans", other.id))
+        .header("authorization", &full)
+        .json(json!({"name":"Cross-project"}))
+        .await
+        .assert_created()
+        .json();
+    let id = plan["id"].as_u64().unwrap();
+    let url = format!("{base}/{id}");
+    app.post(&base)
+        .header("authorization", &scoped)
+        .json(json!({"plan_id":id}))
+        .await
+        .assert_not_found();
+    app.post(&base)
+        .header("authorization", &full)
+        .json(json!({"plan_id":id}))
+        .await
+        .assert_created();
+    app.get(&base)
+        .header("authorization", &scoped)
+        .await
+        .assert_ok()
+        .assert_json_path("plans", json!([]));
+    app.get(&url).header("authorization", &scoped).await.assert_not_found();
+    app.patch(&url)
+        .header("authorization", &scoped)
+        .json(json!({"shared":true}))
+        .await
+        .assert_not_found();
+    app.get(&url).header("authorization", &full).await.assert_ok();
+    update!(other {
+        archived_at: Some(laravel::now())
+    })
+    .await?;
+    app.delete(&url)
+        .header("authorization", &scoped)
+        .await
+        .assert_not_found();
+    app.delete(&url).header("authorization", &full).await.assert_ok();
+    let local_plan = app
+        .post(&base)
+        .header("authorization", &scoped)
+        .json(json!({"name":"Local plan"}))
+        .await
+        .assert_created()
+        .json();
+    app.get(format!("{base}/{}", local_plan["id"]))
+        .header("authorization", &scoped)
+        .await
+        .assert_ok()
+        .assert_json_path("plan.name", "Local plan");
+    Ok(())
+}
+
+#[laravel::test(app = app::testing::create)]
 async fn idempotency_key_replays_mutations_and_rejects_payload_conflicts(app: Application) -> laravel::Result<()> {
     let (_owner, _member, _outsider, _org, project, owner_tok, member_tok, _outsider_tok) =
         setup_workspace(&app).await?;

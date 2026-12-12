@@ -790,11 +790,21 @@ pub async fn attachments_destroy(
     Ok(Json(json!({ "deleted": true, "trashed": true, "id": id })))
 }
 
+async fn resolve_link_issue(user: &mut User, key: &str, scope: Option<&[u64]>) -> laravel::Result<Issue> {
+    let issue = resolve_issue_param(user, key).await?;
+    if scope.is_some_and(|allowed| !allowed.contains(&issue.project_id)) {
+        return Err(laravel::abort(404));
+    }
+    Ok(issue)
+}
+
 pub async fn links_index(
     Authenticated(mut user): Authenticated<User>,
     Params(key): Params<String>,
+    request: Request,
 ) -> laravel::Result<Json<Value>> {
-    let issue = resolve_issue_param(&mut user, &key).await?;
+    let scope = guards::token_allowed_project_ids(&request);
+    let issue = resolve_link_issue(&mut user, &key, scope).await?;
     user.authorize(IssuePolicy::view, &issue).await?;
 
     let outward_raw = IssueLink::query()
@@ -811,6 +821,7 @@ pub async fn links_index(
     let mut outward = Vec::new();
     for link in outward_raw {
         if let Some(target) = Issue::find(link.target_issue_id).await?
+            && scope.is_none_or(|allowed| allowed.contains(&target.project_id))
             && target.deleted_at.is_none()
             && IssuePolicy::view(&user, &target).await? == Access::allow()
         {
@@ -829,6 +840,7 @@ pub async fn links_index(
     let mut inward = Vec::new();
     for link in inward_raw {
         if let Some(source) = Issue::find(link.source_issue_id).await?
+            && scope.is_none_or(|allowed| allowed.contains(&source.project_id))
             && source.deleted_at.is_none()
             && IssuePolicy::view(&user, &source).await? == Access::allow()
         {
@@ -850,9 +862,11 @@ pub async fn links_index(
 pub async fn links_store(
     Authenticated(mut user): Authenticated<User>,
     Params(key): Params<String>,
-    Valid(form): Valid<ApiStoreIssueLinkInput>,
+    request: Request,
 ) -> laravel::Result<Created<IssueLink>> {
-    let issue = resolve_issue_param(&mut user, &key).await?;
+    let form: ApiStoreIssueLinkInput = request.validate().await?;
+    let scope = guards::token_allowed_project_ids(&request);
+    let issue = resolve_link_issue(&mut user, &key, scope).await?;
     user.authorize(IssuePolicy::link, &issue).await?;
 
     let link = db::transaction(async |_| {
@@ -880,7 +894,7 @@ pub async fn links_store(
         } else {
             None
         };
-        let target = match target {
+        let target = match target.filter(|issue| scope.is_none_or(|allowed| allowed.contains(&issue.project_id))) {
             Some(target) if user.can(IssuePolicy::view, &target).await? => target,
             _ => invalid!(target_key => "Target issue not found in this organization."),
         };
@@ -969,11 +983,22 @@ async fn blocks_closes_cycle(source: &Issue, target: &Issue) -> laravel::Result<
 pub async fn links_destroy(
     Authenticated(mut user): Authenticated<User>,
     Params((key, link_id)): Params<(String, u64)>,
+    request: Request,
 ) -> laravel::Result<Json<Value>> {
-    let issue = resolve_issue_param(&mut user, &key).await?;
+    let scope = guards::token_allowed_project_ids(&request);
+    let issue = resolve_link_issue(&mut user, &key, scope).await?;
     user.authorize(IssuePolicy::link, &issue).await?;
     let link = IssueLink::find_or_fail(link_id).await?;
-    if link.source_issue_id != issue.id && link.target_issue_id != issue.id {
+    let other_id = if link.source_issue_id == issue.id {
+        link.target_issue_id
+    } else if link.target_issue_id == issue.id {
+        link.source_issue_id
+    } else {
+        return Err(laravel::abort(404));
+    };
+    if let Some(allowed) = scope
+        && !allowed.contains(&Issue::find_or_fail(other_id).await?.project_id)
+    {
         return Err(laravel::abort(404));
     }
     let id = link.id;
