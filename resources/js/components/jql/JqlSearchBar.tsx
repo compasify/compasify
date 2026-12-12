@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
-import type { AutocompleteSchemaDto, JqlSuggestion, NavigatorMetadataDto } from '@/types/m3';
+import type { AutocompleteSchemaDto, JqlSuggestion, NavigatorMetadataDto } from '@/types/search';
 
 interface JqlSearchBarProps {
     value: string;
@@ -254,7 +254,7 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                         }`}
                     >
                         <ListFilter className="h-3.5 w-3.5" />
-                        {t('m3.navigator.modeBasic')}
+                        {t('search.navigator.modeBasic')}
                     </button>
                     <button
                         type="button"
@@ -266,7 +266,7 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                         }`}
                     >
                         <Code2 className="h-3.5 w-3.5" />
-                        {t('m3.navigator.modeJql')}
+                        {t('search.navigator.modeJql')}
                     </button>
                 </div>
 
@@ -284,7 +284,7 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                                     onSubmit(buildBasicJql({}));
                                 }
                             }}
-                            placeholder={t('m3.navigator.searchText')}
+                            placeholder={t('search.navigator.searchText')}
                             className="h-8 w-48 text-xs"
                         />
 
@@ -301,7 +301,7 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="__all__">{t('m3.navigator.allProjects')}</SelectItem>
+                                <SelectItem value="__all__">{t('search.navigator.allProjects')}</SelectItem>
                                 {metadata.projects.map((p) => (
                                     <SelectItem key={p.id} value={p.key}>
                                         {p.key} — {p.name}
@@ -323,7 +323,7 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="__all__">{t('m3.navigator.allTypes')}</SelectItem>
+                                <SelectItem value="__all__">{t('search.navigator.allTypes')}</SelectItem>
                                 {metadata.issueTypes.map((it) => (
                                     <SelectItem key={it.id} value={it.name}>
                                         {it.name}
@@ -345,7 +345,7 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="__all__">{t('m3.navigator.allStatuses')}</SelectItem>
+                                <SelectItem value="__all__">{t('search.navigator.allStatuses')}</SelectItem>
                                 {metadata.statuses.map((st) => (
                                     <SelectItem key={st.id} value={st.name}>
                                         {st.name}
@@ -367,7 +367,7 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="__all__">{t('m3.navigator.allPriorities')}</SelectItem>
+                                <SelectItem value="__all__">{t('search.navigator.allPriorities')}</SelectItem>
                                 {metadata.priorities.map((pr) => (
                                     <SelectItem key={pr.id} value={pr.name}>
                                         {pr.name}
@@ -389,9 +389,9 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="__all__">{t('m3.navigator.allAssignees')}</SelectItem>
+                                <SelectItem value="__all__">{t('search.navigator.allAssignees')}</SelectItem>
                                 <SelectItem value="__me__">currentUser()</SelectItem>
-                                <SelectItem value="__unassigned__">{t('m3.bulk.unassigned')}</SelectItem>
+                                <SelectItem value="__unassigned__">{t('search.bulk.unassigned')}</SelectItem>
                                 {metadata.users.map((u) => (
                                     <SelectItem key={u.id} value={u.email}>
                                         {u.name}
@@ -415,7 +415,9 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                                         </span>
                                     ))
                                 ) : (
-                                    <span className="text-[var(--text-muted)]">{t('m3.navigator.jqlPlaceholder')}</span>
+                                    <span className="text-[var(--text-muted)]">
+                                        {t('search.navigator.jqlPlaceholder')}
+                                    </span>
                                 )}
                             </div>
                             <input
@@ -432,20 +434,20 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                                 spellCheck={false}
                                 autoComplete="off"
                                 className="relative z-10 w-full bg-transparent font-mono text-xs leading-5 text-transparent caret-[var(--text-primary)] outline-none"
-                                aria-label="JQL Query"
+                                aria-label={t('ui.jqlQuery')}
                             />
                             <div className="relative z-10 ml-2 flex shrink-0 items-center gap-1">
                                 {value.trim() &&
                                     (isValid ? (
                                         <span
-                                            title={t('m3.navigator.validJql')}
+                                            title={t('search.navigator.validJql')}
                                             className="inline-flex items-center text-emerald-500"
                                         >
                                             <CheckCircle2 className="h-3.5 w-3.5" />
                                         </span>
                                     ) : (
                                         <span
-                                            title={validationMsg ?? t('m3.navigator.invalidJql')}
+                                            title={validationMsg ?? t('search.navigator.invalidJql')}
                                             className="inline-flex items-center text-rose-500"
                                         >
                                             <AlertCircle className="h-3.5 w-3.5" />
@@ -487,12 +489,12 @@ export function JqlSearchBar({ value, onChange, onSubmit, metadata, serverError 
                 <div className="flex items-center gap-1.5">
                     <Button size="sm" onClick={() => onSubmit(value)} className="h-8 gap-1.5 text-xs">
                         <Search className="h-3.5 w-3.5" />
-                        {t('m3.navigator.searchBtn')}
+                        {t('search.navigator.searchBtn')}
                     </Button>
                     {value && (
                         <Button size="sm" variant="ghost" onClick={handleClear} className="h-8 gap-1 text-xs">
                             <X className="h-3.5 w-3.5" />
-                            {t('m3.navigator.clearBtn')}
+                            {t('search.navigator.clearBtn')}
                         </Button>
                     )}
                 </div>

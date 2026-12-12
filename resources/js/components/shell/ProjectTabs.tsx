@@ -424,7 +424,7 @@ export function ProjectTabs({ project, activeTab }: { project: Project; activeTa
     // Save as template dialog
     const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
     const templateForm = useForm({
-        name: t('m5Extra.projectTemplateDefault', { name: project.name }),
+        name: t('ui.projectTemplateDefault', { name: project.name }),
         description: project.description ?? '',
         category: 'custom',
     });
@@ -584,7 +584,10 @@ export function ProjectTabs({ project, activeTab }: { project: Project; activeTa
 
     return (
         <header className="mb-4" data-testid="project-tabs">
-            <nav className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]" aria-label="breadcrumb">
+            <nav
+                className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]"
+                aria-label={t('common.breadcrumb')}
+            >
                 <Link href="/projects" className="hover:text-[var(--text-primary)] hover:underline">
                     {t('projects.tabs.breadcrumb')}
                 </Link>

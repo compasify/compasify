@@ -43,7 +43,7 @@ import type {
     DirectoryTestAuthResponse,
     LdapEnvStatusDto,
     SyncSummary,
-} from '@/types/m6';
+} from '@/types/integrations';
 
 const DEFAULT_USER_FILTER = '(&(objectClass=inetOrgPerson)(|(uid={login})(mail={login})))';
 const DEFAULT_GROUP_FILTER = '(objectClass=groupOfNames)';
@@ -176,7 +176,7 @@ export function DirectoryTab({
 
     const loadEnvDefaults = () => {
         if (!ldapEnvDefaults || !ldapEnvDefaults.configured) {
-            toast.info(t('m6.directory.envNotConfigured'));
+            toast.info(t('integrations.directory.envNotConfigured'));
             return;
         }
         // Strictly pre-fill ONLY non-secret fields; never populate bindPassword.
@@ -196,7 +196,7 @@ export function DirectoryTab({
             setAllowInsecureTls(ldapEnvDefaults.allow_insecure_tls);
         }
         setUseEnvDefaults(true);
-        toast.success(t('m6.directory.envDefaultsLoaded'));
+        toast.success(t('integrations.directory.envDefaultsLoaded'));
     };
 
     const submitForm = (e: React.FormEvent) => {
@@ -208,23 +208,23 @@ export function DirectoryTab({
         try {
             const gm = JSON.parse(groupMappingText.trim() || '{}') as unknown;
             if (!gm || typeof gm !== 'object' || Array.isArray(gm)) {
-                setFormError(t('m6.directory.errGroupMappingNotObject'));
+                setFormError(t('integrations.directory.errGroupMappingNotObject'));
                 return;
             }
             parsedGroupMapping = gm as Record<string, string>;
         } catch {
-            setFormError(t('m6.directory.errGroupMappingInvalidJson'));
+            setFormError(t('integrations.directory.errGroupMappingInvalidJson'));
             return;
         }
         try {
             const am = JSON.parse(attrMapText.trim() || '{}') as unknown;
             if (!am || typeof am !== 'object' || Array.isArray(am)) {
-                setFormError(t('m6.directory.errAttrMappingNotObject'));
+                setFormError(t('integrations.directory.errAttrMappingNotObject'));
                 return;
             }
             parsedAttrMap = am as Record<string, unknown>;
         } catch {
-            setFormError(t('m6.directory.errAttrMappingInvalidJson'));
+            setFormError(t('integrations.directory.errAttrMappingInvalidJson'));
             return;
         }
 
@@ -297,13 +297,15 @@ export function DirectoryTab({
             if (res.ok && data && 'reachable' in data) {
                 setConnReports((prev) => ({ ...prev, [cfg.id]: data }));
                 if (data.reachable && data.bind_ok) {
-                    toast.success(`${cfg.name}: ${t('m6.directory.connectionOk')}`);
+                    toast.success(`${cfg.name}: ${t('integrations.directory.connectionOk')}`);
                 } else {
-                    toast.error(`${cfg.name}: ${t('m6.directory.connectionFailed')}`);
+                    toast.error(`${cfg.name}: ${t('integrations.directory.connectionFailed')}`);
                 }
             } else {
                 const msg =
-                    data && 'message' in data && data.message ? data.message : t('m6.directory.connectionFailed');
+                    data && 'message' in data && data.message
+                        ? data.message
+                        : t('integrations.directory.connectionFailed');
                 toast.error(msg);
             }
         } finally {
@@ -321,7 +323,7 @@ export function DirectoryTab({
             const data = (await res.json().catch(() => null)) as SyncSummary | { message?: string } | null;
             if (res.ok && data && 'users_scanned' in data) {
                 setSyncPreviews((prev) => ({ ...prev, [cfg.id]: data }));
-                toast.success(`${cfg.name}: ${t('m6.directory.dryRunBadge')}`);
+                toast.success(`${cfg.name}: ${t('integrations.directory.dryRunBadge')}`);
             } else {
                 const msg = data && 'message' in data && data.message ? data.message : t('errors.serverErrorTitle');
                 toast.error(msg);
@@ -346,7 +348,7 @@ export function DirectoryTab({
                 if (data && 'users_scanned' in data) {
                     setSyncPreviews((prev) => ({ ...prev, [cfg.id]: data }));
                 }
-                toast.success(`${cfg.name}: ${t('m6.directory.liveSyncBadge')}`);
+                toast.success(`${cfg.name}: ${t('integrations.directory.liveSyncBadge')}`);
                 router.reload({ only: ['directoryConfigs', 'syncLogs'] });
             } else {
                 const msg = data && 'message' in data && data.message ? data.message : t('errors.serverErrorTitle');
@@ -375,7 +377,7 @@ export function DirectoryTab({
             if (data) {
                 setAuthResult(data);
             } else {
-                setAuthResult({ authenticated: false, error: t('m6.directory.authFailed') });
+                setAuthResult({ authenticated: false, error: t('integrations.directory.authFailed') });
             }
         } finally {
             setAuthPassword('');
@@ -395,21 +397,23 @@ export function DirectoryTab({
         <div className="space-y-4" data-testid="hub-directory-panel">
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <h2 className="text-base font-semibold text-[var(--text-primary)]">{t('m6.directory.title')}</h2>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">{t('m6.directory.subtitle')}</p>
+                    <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                        {t('integrations.directory.title')}
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">{t('integrations.directory.subtitle')}</p>
                 </div>
                 <Button type="button" onClick={openCreate} data-testid="add-directory-btn">
                     <Plus className="mr-1.5 h-4 w-4" />
-                    {t('m6.directory.addDirectory')}
+                    {t('integrations.directory.addDirectory')}
                 </Button>
             </div>
 
             {configs.length === 0 ? (
                 <EmptyState
                     variant="generic"
-                    title={t('m6.directory.title')}
-                    description={t('m6.directory.empty')}
-                    actionLabel={t('m6.directory.addDirectory')}
+                    title={t('integrations.directory.title')}
+                    description={t('integrations.directory.empty')}
+                    actionLabel={t('integrations.directory.addDirectory')}
                     onAction={openCreate}
                 />
             ) : (
@@ -445,10 +449,10 @@ export function DirectoryTab({
                                                 <span>TLS: {cfg.tls_mode}</span>
                                             </div>
                                             <p className="text-[11px] text-[var(--text-muted)]">
-                                                {t('m6.directory.lastSynced')}:{' '}
+                                                {t('integrations.directory.lastSynced')}:{' '}
                                                 {cfg.last_synced_at
                                                     ? new Date(cfg.last_synced_at).toLocaleString()
-                                                    : t('m6.directory.neverSynced')}
+                                                    : t('integrations.directory.neverSynced')}
                                                 {cfg.last_sync_status ? ` (${cfg.last_sync_status})` : ''}
                                             </p>
                                         </div>
@@ -463,7 +467,7 @@ export function DirectoryTab({
                                                 data-testid={`test-connection-btn-${cfg.id}`}
                                             >
                                                 <Play className="mr-1 h-3.5 w-3.5" />
-                                                {t('m6.directory.testConnection')}
+                                                {t('integrations.directory.testConnection')}
                                             </Button>
                                             <Button
                                                 type="button"
@@ -479,7 +483,7 @@ export function DirectoryTab({
                                                 data-testid={`test-auth-btn-${cfg.id}`}
                                             >
                                                 <KeyRound className="mr-1 h-3.5 w-3.5" />
-                                                {t('m6.directory.testAuth')}
+                                                {t('integrations.directory.testAuth')}
                                             </Button>
                                             <Button
                                                 type="button"
@@ -490,7 +494,7 @@ export function DirectoryTab({
                                                 data-testid={`dry-run-sync-btn-${cfg.id}`}
                                             >
                                                 <Eye className="mr-1 h-3.5 w-3.5" />
-                                                {t('m6.directory.dryRunPreview')}
+                                                {t('integrations.directory.dryRunPreview')}
                                             </Button>
                                             <Button
                                                 type="button"
@@ -500,7 +504,7 @@ export function DirectoryTab({
                                                 data-testid={`sync-now-btn-${cfg.id}`}
                                             >
                                                 <RefreshCw className="mr-1 h-3.5 w-3.5" />
-                                                {t('m6.directory.syncNow')}
+                                                {t('integrations.directory.syncNow')}
                                             </Button>
                                             <Button
                                                 type="button"
@@ -541,31 +545,36 @@ export function DirectoryTab({
                                                         )}
                                                         <span>
                                                             {report.reachable && report.bind_ok
-                                                                ? t('m6.directory.connectionOk')
-                                                                : t('m6.directory.connectionFailed')}
+                                                                ? t('integrations.directory.connectionOk')
+                                                                : t('integrations.directory.connectionFailed')}
                                                         </span>
                                                     </span>
                                                     <span className="font-mono text-[var(--text-muted)]">
-                                                        {t('m6.directory.latencyMs')}: {report.latency_ms}ms
+                                                        {t('integrations.directory.latencyMs')}: {report.latency_ms}ms
                                                     </span>
                                                 </div>
                                                 <div className="flex flex-wrap gap-2">
                                                     <Badge variant={report.reachable ? 'success' : 'danger'}>
-                                                        {t('m6.directory.reachable')}:{' '}
+                                                        {t('integrations.directory.reachable')}:{' '}
                                                         {report.reachable ? 'OK' : 'FAIL'}
                                                     </Badge>
                                                     <Badge variant={report.bind_ok ? 'success' : 'danger'}>
-                                                        {t('m6.directory.bindOk')}: {report.bind_ok ? 'OK' : 'FAIL'}
+                                                        {t('integrations.directory.bindOk')}:{' '}
+                                                        {report.bind_ok ? 'OK' : 'FAIL'}
                                                     </Badge>
                                                     <Badge variant={report.tls_active ? 'success' : 'warning'}>
-                                                        {t('m6.directory.tlsActive')}:{' '}
-                                                        {report.tls_active ? 'TLS' : t('m6.directory.tlsPlain')}
+                                                        {t('integrations.directory.tlsActive')}:{' '}
+                                                        {report.tls_active
+                                                            ? 'TLS'
+                                                            : t('integrations.directory.tlsPlain')}
                                                     </Badge>
                                                     <Badge variant="outline">
-                                                        {t('m6.directory.sampleUsers')}: {report.sample_user_count}
+                                                        {t('integrations.directory.sampleUsers')}:{' '}
+                                                        {report.sample_user_count}
                                                     </Badge>
                                                     <Badge variant="outline">
-                                                        {t('m6.directory.sampleGroups')}: {report.sample_group_count}
+                                                        {t('integrations.directory.sampleGroups')}:{' '}
+                                                        {report.sample_group_count}
                                                     </Badge>
                                                 </div>
                                                 {report.diagnostics.length > 0 && (
@@ -585,19 +594,19 @@ export function DirectoryTab({
                                             >
                                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                                     <span className="font-semibold text-[var(--text-primary)]">
-                                                        {t('m6.directory.previewTitle')}
+                                                        {t('integrations.directory.previewTitle')}
                                                     </span>
                                                     <Badge variant={preview.dry_run ? 'warning' : 'success'}>
                                                         {preview.dry_run
-                                                            ? t('m6.directory.dryRunBadge')
-                                                            : t('m6.directory.liveSyncBadge')}
+                                                            ? t('integrations.directory.dryRunBadge')
+                                                            : t('integrations.directory.liveSyncBadge')}
                                                     </Badge>
                                                 </div>
 
                                                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-7">
                                                     <div className="rounded bg-[var(--bg-elevated)] p-2">
                                                         <div className="text-[10px] text-[var(--text-muted)]">
-                                                            {t('m6.directory.scanned')}
+                                                            {t('integrations.directory.scanned')}
                                                         </div>
                                                         <div className="font-semibold text-[var(--text-primary)]">
                                                             {preview.users_scanned}
@@ -605,7 +614,7 @@ export function DirectoryTab({
                                                     </div>
                                                     <div className="rounded bg-[var(--bg-elevated)] p-2">
                                                         <div className="text-[10px] text-[var(--text-muted)]">
-                                                            {t('m6.directory.created')}
+                                                            {t('integrations.directory.created')}
                                                         </div>
                                                         <div className="font-semibold text-[var(--success-fg)]">
                                                             {preview.users_created}
@@ -613,7 +622,7 @@ export function DirectoryTab({
                                                     </div>
                                                     <div className="rounded bg-[var(--bg-elevated)] p-2">
                                                         <div className="text-[10px] text-[var(--text-muted)]">
-                                                            {t('m6.directory.updated')}
+                                                            {t('integrations.directory.updated')}
                                                         </div>
                                                         <div className="font-semibold text-[var(--accent-fg)]">
                                                             {preview.users_updated}
@@ -621,7 +630,7 @@ export function DirectoryTab({
                                                     </div>
                                                     <div className="rounded bg-[var(--bg-elevated)] p-2">
                                                         <div className="text-[10px] text-[var(--text-muted)]">
-                                                            {t('m6.directory.suspended')}
+                                                            {t('integrations.directory.suspended')}
                                                         </div>
                                                         <div className="font-semibold text-[var(--danger-fg)]">
                                                             {preview.users_suspended}
@@ -629,7 +638,7 @@ export function DirectoryTab({
                                                     </div>
                                                     <div className="rounded bg-[var(--bg-elevated)] p-2">
                                                         <div className="text-[10px] text-[var(--text-muted)]">
-                                                            {t('m6.directory.reactivated')}
+                                                            {t('integrations.directory.reactivated')}
                                                         </div>
                                                         <div className="font-semibold text-[var(--text-primary)]">
                                                             {preview.users_reactivated}
@@ -637,7 +646,7 @@ export function DirectoryTab({
                                                     </div>
                                                     <div className="rounded bg-[var(--bg-elevated)] p-2">
                                                         <div className="text-[10px] text-[var(--text-muted)]">
-                                                            {t('m6.directory.groupsSynced')}
+                                                            {t('integrations.directory.groupsSynced')}
                                                         </div>
                                                         <div className="font-semibold text-[var(--text-primary)]">
                                                             {preview.groups_synced}
@@ -645,8 +654,8 @@ export function DirectoryTab({
                                                     </div>
                                                     <div className="rounded bg-[var(--bg-elevated)] p-2">
                                                         <div className="text-[10px] text-[var(--text-muted)]">
-                                                            {t('m6.directory.membershipsAdded')} /{' '}
-                                                            {t('m6.directory.membershipsRemoved')}
+                                                            {t('integrations.directory.membershipsAdded')} /{' '}
+                                                            {t('integrations.directory.membershipsRemoved')}
                                                         </div>
                                                         <div className="font-semibold text-[var(--text-primary)]">
                                                             +{preview.memberships_added} / -
@@ -660,7 +669,8 @@ export function DirectoryTab({
                                                         <div className="flex items-center gap-1 font-semibold">
                                                             <AlertTriangle className="h-3.5 w-3.5" />
                                                             <span>
-                                                                {t('m6.directory.warnings')} ({preview.warnings.length})
+                                                                {t('integrations.directory.warnings')} (
+                                                                {preview.warnings.length})
                                                             </span>
                                                         </div>
                                                         <ul className="list-disc pl-4 text-[11px] space-y-0.5">
@@ -673,7 +683,7 @@ export function DirectoryTab({
 
                                                 {preview.diff_preview.length === 0 ? (
                                                     <p className="text-[11px] text-[var(--text-muted)]">
-                                                        {t('m6.directory.diffEmpty')}
+                                                        {t('integrations.directory.diffEmpty')}
                                                     </p>
                                                 ) : (
                                                     <div className="max-h-56 overflow-auto rounded border border-[var(--border-default)] bg-[var(--bg-elevated)]">
@@ -681,13 +691,13 @@ export function DirectoryTab({
                                                             <thead className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)] text-[10px] uppercase text-[var(--text-muted)]">
                                                                 <tr>
                                                                     <th className="px-2.5 py-1.5">
-                                                                        {t('m6.directory.colKind')}
+                                                                        {t('integrations.directory.colKind')}
                                                                     </th>
                                                                     <th className="px-2.5 py-1.5">
-                                                                        {t('m6.directory.colSubject')}
+                                                                        {t('integrations.directory.colSubject')}
                                                                     </th>
                                                                     <th className="px-2.5 py-1.5">
-                                                                        {t('m6.directory.colDetail')}
+                                                                        {t('integrations.directory.colDetail')}
                                                                     </th>
                                                                 </tr>
                                                             </thead>
@@ -731,9 +741,11 @@ export function DirectoryTab({
                     header={
                         <DialogHeader>
                             <DialogTitle>
-                                {editing ? t('m6.directory.editDirectory') : t('m6.directory.addDirectory')}
+                                {editing
+                                    ? t('integrations.directory.editDirectory')
+                                    : t('integrations.directory.addDirectory')}
                             </DialogTitle>
-                            <DialogDescription>{t('m6.directory.subtitle')}</DialogDescription>
+                            <DialogDescription>{t('integrations.directory.subtitle')}</DialogDescription>
                         </DialogHeader>
                     }
                 >
@@ -746,31 +758,37 @@ export function DirectoryTab({
                             data-testid="load-ldap-env-defaults-btn"
                         >
                             <Download className="mr-1.5 h-3.5 w-3.5" />
-                            {t('m6.directory.loadEnvDefaults')}
+                            {t('integrations.directory.loadEnvDefaults')}
                         </Button>
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.directory.name')}</Label>
+                                <Label className="text-xs">{t('integrations.directory.name')}</Label>
                                 <Input value={name} onChange={(e) => setName(e.target.value)} required />
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.directory.flavor')}</Label>
+                                <Label className="text-xs">{t('integrations.directory.flavor')}</Label>
                                 <Select value={flavor} onValueChange={setFlavor}>
                                     <SelectTrigger>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="generic">{t('m6.directory.flavors.generic')}</SelectItem>
-                                        <SelectItem value="active_directory">
-                                            {t('m6.directory.flavors.active_directory')}
+                                        <SelectItem value="generic">
+                                            {t('integrations.directory.flavors.generic')}
                                         </SelectItem>
-                                        <SelectItem value="open_ldap">{t('m6.directory.flavors.open_ldap')}</SelectItem>
-                                        <SelectItem value="free_ipa">{t('m6.directory.flavors.free_ipa')}</SelectItem>
+                                        <SelectItem value="active_directory">
+                                            {t('integrations.directory.flavors.active_directory')}
+                                        </SelectItem>
+                                        <SelectItem value="open_ldap">
+                                            {t('integrations.directory.flavors.open_ldap')}
+                                        </SelectItem>
+                                        <SelectItem value="free_ipa">
+                                            {t('integrations.directory.flavors.free_ipa')}
+                                        </SelectItem>
                                     </SelectContent>
                                 </Select>
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.directory.ldapUrl')}</Label>
+                                <Label className="text-xs">{t('integrations.directory.ldapUrl')}</Label>
                                 <Input
                                     value={ldapUrl}
                                     onChange={(e) => setLdapUrl(e.target.value)}
@@ -779,22 +797,26 @@ export function DirectoryTab({
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.directory.tlsMode')}</Label>
+                                <Label className="text-xs">{t('integrations.directory.tlsMode')}</Label>
                                 <Select value={tlsMode} onValueChange={setTlsMode}>
                                     <SelectTrigger>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
                                         <SelectItem value="start_tls">
-                                            {t('m6.directory.tlsModes.start_tls')}
+                                            {t('integrations.directory.tlsModes.start_tls')}
                                         </SelectItem>
-                                        <SelectItem value="ldaps">{t('m6.directory.tlsModes.ldaps')}</SelectItem>
-                                        <SelectItem value="none">{t('m6.directory.tlsModes.none')}</SelectItem>
+                                        <SelectItem value="ldaps">
+                                            {t('integrations.directory.tlsModes.ldaps')}
+                                        </SelectItem>
+                                        <SelectItem value="none">
+                                            {t('integrations.directory.tlsModes.none')}
+                                        </SelectItem>
                                     </SelectContent>
                                 </Select>
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.directory.bindDn')}</Label>
+                                <Label className="text-xs">{t('integrations.directory.bindDn')}</Label>
                                 <Input
                                     value={bindDn}
                                     onChange={(e) => setBindDn(e.target.value)}
@@ -802,7 +824,7 @@ export function DirectoryTab({
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.directory.bindPassword')}</Label>
+                                <Label className="text-xs">{t('integrations.directory.bindPassword')}</Label>
                                 <Input
                                     type="password"
                                     autoComplete="new-password"
@@ -813,13 +835,13 @@ export function DirectoryTab({
                                     }}
                                     placeholder={
                                         editing
-                                            ? t('m6.directory.bindPasswordSavedHint')
-                                            : t('m6.directory.bindPasswordPlaceholder')
+                                            ? t('integrations.directory.bindPasswordSavedHint')
+                                            : t('integrations.directory.bindPasswordPlaceholder')
                                     }
                                 />
                             </div>
                             <div className="space-y-1 sm:col-span-2">
-                                <Label className="text-xs">{t('m6.directory.baseDn')}</Label>
+                                <Label className="text-xs">{t('integrations.directory.baseDn')}</Label>
                                 <Input
                                     value={baseDn}
                                     onChange={(e) => setBaseDn(e.target.value)}
@@ -828,7 +850,7 @@ export function DirectoryTab({
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.directory.userSearchBase')}</Label>
+                                <Label className="text-xs">{t('integrations.directory.userSearchBase')}</Label>
                                 <Input
                                     value={userSearchBase}
                                     onChange={(e) => setUserSearchBase(e.target.value)}
@@ -836,7 +858,7 @@ export function DirectoryTab({
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.directory.groupSearchBase')}</Label>
+                                <Label className="text-xs">{t('integrations.directory.groupSearchBase')}</Label>
                                 <Input
                                     value={groupSearchBase}
                                     onChange={(e) => setGroupSearchBase(e.target.value)}
@@ -844,7 +866,7 @@ export function DirectoryTab({
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.directory.userFilter')}</Label>
+                                <Label className="text-xs">{t('integrations.directory.userFilter')}</Label>
                                 <Input
                                     value={userFilter}
                                     onChange={(e) => setUserFilter(e.target.value)}
@@ -853,7 +875,7 @@ export function DirectoryTab({
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.directory.groupFilter')}</Label>
+                                <Label className="text-xs">{t('integrations.directory.groupFilter')}</Label>
                                 <Input
                                     value={groupFilter}
                                     onChange={(e) => setGroupFilter(e.target.value)}
@@ -862,7 +884,7 @@ export function DirectoryTab({
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.directory.pageSize')}</Label>
+                                <Label className="text-xs">{t('integrations.directory.pageSize')}</Label>
                                 <Input
                                     type="number"
                                     min="50"
@@ -872,7 +894,7 @@ export function DirectoryTab({
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.directory.syncCron')}</Label>
+                                <Label className="text-xs">{t('integrations.directory.syncCron')}</Label>
                                 <Input
                                     value={syncCron}
                                     onChange={(e) => setSyncCron(e.target.value)}
@@ -882,7 +904,7 @@ export function DirectoryTab({
                         </div>
 
                         <div className="space-y-1">
-                            <Label className="text-xs">{t('m6.directory.groupMapping')}</Label>
+                            <Label className="text-xs">{t('integrations.directory.groupMapping')}</Label>
                             <Textarea
                                 rows={3}
                                 value={groupMappingText}
@@ -890,11 +912,13 @@ export function DirectoryTab({
                                 placeholder={'{\n  "cn=developers,ou=groups,dc=example,dc=com": "developers"\n}'}
                                 className="font-mono text-xs"
                             />
-                            <p className="text-[11px] text-[var(--text-muted)]">{t('m6.directory.groupMappingHint')}</p>
+                            <p className="text-[11px] text-[var(--text-muted)]">
+                                {t('integrations.directory.groupMappingHint')}
+                            </p>
                         </div>
 
                         <div className="space-y-1">
-                            <Label className="text-xs">{t('m6.directory.attributeMap')}</Label>
+                            <Label className="text-xs">{t('integrations.directory.attributeMap')}</Label>
                             <Textarea
                                 rows={3}
                                 value={attrMapText}
@@ -905,7 +929,7 @@ export function DirectoryTab({
 
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.marketplace.ssrfAllowlist')}</Label>
+                                <Label className="text-xs">{t('integrations.marketplace.ssrfAllowlist')}</Label>
                                 <Textarea
                                     rows={2}
                                     value={ssrfAllowlistText}
@@ -915,7 +939,7 @@ export function DirectoryTab({
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.marketplace.customCaPem')}</Label>
+                                <Label className="text-xs">{t('integrations.marketplace.customCaPem')}</Label>
                                 <Textarea
                                     rows={2}
                                     value={customCaPem}
@@ -928,15 +952,15 @@ export function DirectoryTab({
 
                         <div className="grid gap-2 rounded-md border border-[var(--border-subtle)] p-3 sm:grid-cols-2">
                             <label className="flex items-center justify-between gap-2 text-xs">
-                                <span>{t('m6.directory.autoProvision')}</span>
+                                <span>{t('integrations.directory.autoProvision')}</span>
                                 <Switch checked={autoProvision} onCheckedChange={setAutoProvision} />
                             </label>
                             <label className="flex items-center justify-between gap-2 text-xs">
-                                <span>{t('m6.directory.autoSuspend')}</span>
+                                <span>{t('integrations.directory.autoSuspend')}</span>
                                 <Switch checked={autoSuspend} onCheckedChange={setAutoSuspend} />
                             </label>
                             <label className="flex items-center justify-between gap-2 text-xs">
-                                <span>{t('m6.marketplace.allowInsecureTls')}</span>
+                                <span>{t('integrations.marketplace.allowInsecureTls')}</span>
                                 <Switch checked={allowInsecureTls} onCheckedChange={setAllowInsecureTls} />
                             </label>
                             <label className="flex items-center justify-between gap-2 text-xs">
@@ -963,12 +987,12 @@ export function DirectoryTab({
             <Dialog open={Boolean(authTarget)} onOpenChange={(open) => !open && setAuthTarget(null)}>
                 <DialogContent className="max-w-md">
                     <DialogHeader>
-                        <DialogTitle>{t('m6.directory.testAuthTitle')}</DialogTitle>
-                        <DialogDescription>{t('m6.directory.testAuthDesc')}</DialogDescription>
+                        <DialogTitle>{t('integrations.directory.testAuthTitle')}</DialogTitle>
+                        <DialogDescription>{t('integrations.directory.testAuthDesc')}</DialogDescription>
                     </DialogHeader>
                     <form onSubmit={runTestAuth} className="space-y-3">
                         <div className="space-y-1">
-                            <Label className="text-xs">{t('m6.directory.testAuthUsername')}</Label>
+                            <Label className="text-xs">{t('integrations.directory.testAuthUsername')}</Label>
                             <Input
                                 value={authUsername}
                                 onChange={(e) => setAuthUsername(e.target.value)}
@@ -977,7 +1001,7 @@ export function DirectoryTab({
                             />
                         </div>
                         <div className="space-y-1">
-                            <Label className="text-xs">{t('m6.directory.testAuthPassword')}</Label>
+                            <Label className="text-xs">{t('integrations.directory.testAuthPassword')}</Label>
                             <Input
                                 type="password"
                                 value={authPassword}
@@ -996,8 +1020,10 @@ export function DirectoryTab({
                             >
                                 <p className="font-semibold">
                                     {authResult.authenticated
-                                        ? t('m6.directory.authSuccess')
-                                        : authResult.error || authResult.message || t('m6.directory.authFailed')}
+                                        ? t('integrations.directory.authSuccess')
+                                        : authResult.error ||
+                                          authResult.message ||
+                                          t('integrations.directory.authFailed')}
                                 </p>
                                 {authResult.user && (
                                     <div className="space-y-0.5 text-[11px] font-mono">
@@ -1007,7 +1033,8 @@ export function DirectoryTab({
                                         </p>
                                         {authResult.user.groups.length > 0 && (
                                             <p>
-                                                {t('m6.directory.groupsLabel')}: {authResult.user.groups.join(', ')}
+                                                {t('integrations.directory.groupsLabel')}:{' '}
+                                                {authResult.user.groups.join(', ')}
                                             </p>
                                         )}
                                     </div>
@@ -1020,7 +1047,7 @@ export function DirectoryTab({
                                 {t('common.close')}
                             </Button>
                             <Button type="submit" disabled={authTesting}>
-                                {t('m6.directory.testAuthRun')}
+                                {t('integrations.directory.testAuthRun')}
                             </Button>
                         </div>
                     </form>
@@ -1031,13 +1058,13 @@ export function DirectoryTab({
             <AlertDialog open={Boolean(syncConfirmTarget)} onOpenChange={(open) => !open && setSyncConfirmTarget(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>{t('m6.directory.syncConfirmTitle')}</AlertDialogTitle>
-                        <AlertDialogDescription>{t('m6.directory.syncConfirmDesc')}</AlertDialogDescription>
+                        <AlertDialogTitle>{t('integrations.directory.syncConfirmTitle')}</AlertDialogTitle>
+                        <AlertDialogDescription>{t('integrations.directory.syncConfirmDesc')}</AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                         <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
                         <AlertDialogAction onClick={() => void runLiveSync()}>
-                            {t('m6.directory.syncNow')}
+                            {t('integrations.directory.syncNow')}
                         </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
@@ -1047,9 +1074,9 @@ export function DirectoryTab({
             <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>{t('m6.directory.deleteTitle')}</AlertDialogTitle>
+                        <AlertDialogTitle>{t('integrations.directory.deleteTitle')}</AlertDialogTitle>
                         <AlertDialogDescription>
-                            {t('m6.directory.deleteDesc', { name: deleteTarget?.name ?? '' })}
+                            {t('integrations.directory.deleteDesc', { name: deleteTarget?.name ?? '' })}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

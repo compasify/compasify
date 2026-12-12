@@ -24,7 +24,7 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
-import type { ChatConnectionDto, ChatPlatform } from '@/types/m7';
+import type { ChatConnectionDto, ChatPlatform } from '@/types/enterprise-integrations';
 
 export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }) {
     const { t } = useTranslation();
@@ -157,13 +157,13 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
             });
             const data = (await res.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
             if (res.ok && data?.ok !== false) {
-                toast.success(data?.message || t('m7.chatops.testMessageSent'));
+                toast.success(data?.message || t('enterpriseIntegrations.chatops.testMessageSent'));
                 setTestTarget(null);
             } else {
-                toast.error(data?.message || t('m7.chatops.testMessageFailed'));
+                toast.error(data?.message || t('enterpriseIntegrations.chatops.testMessageFailed'));
             }
         } catch {
-            toast.error(t('m7.chatops.testMessageFailed'));
+            toast.error(t('enterpriseIntegrations.chatops.testMessageFailed'));
         } finally {
             setTesting(false);
         }
@@ -185,21 +185,25 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
         <div className="space-y-4" data-testid="hub-chatops-panel">
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <h2 className="text-base font-semibold text-[var(--text-primary)]">{t('m7.chatops.title')}</h2>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">{t('m7.chatops.subtitle')}</p>
+                    <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                        {t('enterpriseIntegrations.chatops.title')}
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                        {t('enterpriseIntegrations.chatops.subtitle')}
+                    </p>
                 </div>
                 <Button type="button" onClick={openCreate} data-testid="add-chat-connection-btn">
                     <Plus className="mr-1.5 h-4 w-4" />
-                    {t('m7.chatops.addConnection')}
+                    {t('enterpriseIntegrations.chatops.addConnection')}
                 </Button>
             </div>
 
             {connections.length === 0 ? (
                 <EmptyState
                     variant="generic"
-                    title={t('m7.chatops.title')}
-                    description={t('m7.chatops.empty')}
-                    actionLabel={t('m7.chatops.addConnection')}
+                    title={t('enterpriseIntegrations.chatops.title')}
+                    description={t('enterpriseIntegrations.chatops.empty')}
+                    actionLabel={t('enterpriseIntegrations.chatops.addConnection')}
                     onAction={openCreate}
                 />
             ) : (
@@ -214,7 +218,7 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
                                             <span>{conn.name}</span>
                                             <Badge variant="outline" className="text-[10px]">
                                                 {t(
-                                                    `m7.chatops.platforms.${(conn.platform === 'ms_teams' || conn.platform === 'mattermost' || conn.platform === 'discord' ? conn.platform : 'slack') as ChatPlatform}`,
+                                                    `enterpriseIntegrations.chatops.platforms.${(conn.platform === 'ms_teams' || conn.platform === 'mattermost' || conn.platform === 'discord' ? conn.platform : 'slack') as ChatPlatform}`,
                                                 )}
                                             </Badge>
                                             <Badge
@@ -239,7 +243,7 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
                                             data-testid={`test-chat-btn-${conn.id}`}
                                         >
                                             <Send className="mr-1 h-3.5 w-3.5" />
-                                            {t('m7.chatops.sendTestMessage')}
+                                            {t('enterpriseIntegrations.chatops.sendTestMessage')}
                                         </Button>
                                         <Button
                                             type="button"
@@ -265,20 +269,26 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
                             </CardHeader>
                             <CardContent className="border-t border-[var(--border-subtle)] pt-3 text-[11px] text-[var(--text-muted)] space-y-1">
                                 <div>
-                                    <span className="font-semibold">{t('m7.chatops.commandsEndpoint')}:</span>{' '}
+                                    <span className="font-semibold">
+                                        {t('enterpriseIntegrations.chatops.commandsEndpoint')}:
+                                    </span>{' '}
                                     <code className="font-mono">
                                         {conn.commands_url ?? `/webhooks/chat/${conn.platform}/${conn.id}/commands`}
                                     </code>
                                 </div>
                                 <div>
-                                    <span className="font-semibold">{t('m7.chatops.interactionsEndpoint')}:</span>{' '}
+                                    <span className="font-semibold">
+                                        {t('enterpriseIntegrations.chatops.interactionsEndpoint')}:
+                                    </span>{' '}
                                     <code className="font-mono">
                                         {conn.interactions_url ??
                                             `/webhooks/chat/${conn.platform}/${conn.id}/interactions`}
                                     </code>
                                 </div>
                                 <div>
-                                    <span className="font-semibold">{t('m7.chatops.eventsEndpoint')}:</span>{' '}
+                                    <span className="font-semibold">
+                                        {t('enterpriseIntegrations.chatops.eventsEndpoint')}:
+                                    </span>{' '}
                                     <code className="font-mono">
                                         {conn.events_url ?? `/webhooks/chat/${conn.platform}/${conn.id}/events`}
                                     </code>
@@ -295,9 +305,11 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
                     header={
                         <DialogHeader>
                             <DialogTitle>
-                                {editing ? t('m7.chatops.editConnection') : t('m7.chatops.addConnection')}
+                                {editing
+                                    ? t('enterpriseIntegrations.chatops.editConnection')
+                                    : t('enterpriseIntegrations.chatops.addConnection')}
                             </DialogTitle>
-                            <DialogDescription>{t('m7.chatops.subtitle')}</DialogDescription>
+                            <DialogDescription>{t('enterpriseIntegrations.chatops.subtitle')}</DialogDescription>
                         </DialogHeader>
                     }
                 >
@@ -309,23 +321,29 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
                         )}
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-1">
-                                <Label>{t('m7.chatops.platform')}</Label>
+                                <Label>{t('enterpriseIntegrations.chatops.platform')}</Label>
                                 <Select value={platform} onValueChange={(v) => setPlatform(v as ChatPlatform)}>
                                     <SelectTrigger>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="slack">{t('m7.chatops.platforms.slack')}</SelectItem>
-                                        <SelectItem value="ms_teams">{t('m7.chatops.platforms.ms_teams')}</SelectItem>
-                                        <SelectItem value="mattermost">
-                                            {t('m7.chatops.platforms.mattermost')}
+                                        <SelectItem value="slack">
+                                            {t('enterpriseIntegrations.chatops.platforms.slack')}
                                         </SelectItem>
-                                        <SelectItem value="discord">{t('m7.chatops.platforms.discord')}</SelectItem>
+                                        <SelectItem value="ms_teams">
+                                            {t('enterpriseIntegrations.chatops.platforms.ms_teams')}
+                                        </SelectItem>
+                                        <SelectItem value="mattermost">
+                                            {t('enterpriseIntegrations.chatops.platforms.mattermost')}
+                                        </SelectItem>
+                                        <SelectItem value="discord">
+                                            {t('enterpriseIntegrations.chatops.platforms.discord')}
+                                        </SelectItem>
                                     </SelectContent>
                                 </Select>
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m7.chatops.name')}</Label>
+                                <Label>{t('enterpriseIntegrations.chatops.name')}</Label>
                                 <Input
                                     value={name}
                                     onChange={(e) => setName(e.target.value)}
@@ -334,20 +352,20 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
                                 />
                             </div>
                             <div className="space-y-1 sm:col-span-2">
-                                <Label>{t('m7.chatops.webhookUrl')}</Label>
+                                <Label>{t('enterpriseIntegrations.chatops.webhookUrl')}</Label>
                                 <Input
                                     type="password"
                                     value={webhookUrl}
                                     onChange={(e) => setWebhookUrl(e.target.value)}
                                     placeholder={
                                         editing?.has_webhook_url
-                                            ? t('m7.chatops.secretSavedHint')
+                                            ? t('enterpriseIntegrations.chatops.secretSavedHint')
                                             : 'https://hooks.slack.com/services/...'
                                     }
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m7.chatops.apiBaseUrl')}</Label>
+                                <Label>{t('enterpriseIntegrations.chatops.apiBaseUrl')}</Label>
                                 <Input
                                     value={apiBaseUrl}
                                     onChange={(e) => setApiBaseUrl(e.target.value)}
@@ -355,26 +373,34 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m7.chatops.botToken')}</Label>
+                                <Label>{t('enterpriseIntegrations.chatops.botToken')}</Label>
                                 <Input
                                     type="password"
                                     value={botToken}
                                     onChange={(e) => setBotToken(e.target.value)}
-                                    placeholder={editing?.has_bot_token ? t('m7.chatops.secretSavedHint') : 'xoxb-...'}
+                                    placeholder={
+                                        editing?.has_bot_token
+                                            ? t('enterpriseIntegrations.chatops.secretSavedHint')
+                                            : 'xoxb-...'
+                                    }
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m7.chatops.signingSecret')}</Label>
+                                <Label>{t('enterpriseIntegrations.chatops.signingSecret')}</Label>
                                 <Input
                                     type="password"
                                     value={signingSecret}
                                     onChange={(e) => setSigningSecret(e.target.value)}
-                                    placeholder={editing?.has_signing_secret ? t('m7.chatops.secretSavedHint') : '...'}
+                                    placeholder={
+                                        editing?.has_signing_secret
+                                            ? t('enterpriseIntegrations.chatops.secretSavedHint')
+                                            : '...'
+                                    }
                                 />
                             </div>
                             {platform === 'discord' && (
                                 <div className="space-y-1">
-                                    <Label>{t('m7.chatops.publicKeyHex')}</Label>
+                                    <Label>{t('enterpriseIntegrations.chatops.publicKeyHex')}</Label>
                                     <Input
                                         value={publicKeyHex}
                                         onChange={(e) => setPublicKeyHex(e.target.value)}
@@ -385,7 +411,7 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
                         </div>
 
                         <div className="space-y-1">
-                            <Label>{t('m7.confluence.ssrfAllowlist')}</Label>
+                            <Label>{t('enterpriseIntegrations.confluence.ssrfAllowlist')}</Label>
                             <Textarea
                                 rows={2}
                                 value={ssrfAllowlistText}
@@ -395,7 +421,7 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
                         </div>
 
                         <div className="space-y-1">
-                            <Label>{t('m7.confluence.customCaPem')}</Label>
+                            <Label>{t('enterpriseIntegrations.confluence.customCaPem')}</Label>
                             <Textarea
                                 rows={2}
                                 value={customCaPem}
@@ -407,7 +433,7 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
                         <div className="flex flex-wrap items-center gap-6">
                             <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
                                 <Switch checked={allowInsecureTls} onCheckedChange={setAllowInsecureTls} />
-                                <span>{t('m7.confluence.allowInsecureTls')}</span>
+                                <span>{t('enterpriseIntegrations.confluence.allowInsecureTls')}</span>
                             </label>
                             <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
                                 <Switch checked={isActive} onCheckedChange={setIsActive} />
@@ -431,20 +457,20 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
                 <DialogContent className="max-w-md">
                     <DialogHeader>
                         <DialogTitle>
-                            {t('m7.chatops.sendTestMessage')}: {testTarget?.name}
+                            {t('enterpriseIntegrations.chatops.sendTestMessage')}: {testTarget?.name}
                         </DialogTitle>
                     </DialogHeader>
                     <form onSubmit={(e) => void sendTest(e)} className="space-y-3">
                         <div className="space-y-1">
-                            <Label>{t('m7.chatops.channelId')}</Label>
+                            <Label>{t('enterpriseIntegrations.chatops.channelId')}</Label>
                             <Input
                                 value={testChannel}
                                 onChange={(e) => setTestChannel(e.target.value)}
-                                placeholder={t('m7.chatops.testChannelPlaceholder')}
+                                placeholder={t('enterpriseIntegrations.chatops.testChannelPlaceholder')}
                             />
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('m7.automation.chatMessageLabel')}</Label>
+                            <Label>{t('enterpriseIntegrations.automation.chatMessageLabel')}</Label>
                             <Textarea rows={2} value={testMessage} onChange={(e) => setTestMessage(e.target.value)} />
                         </div>
                         <div className="flex justify-end gap-2">
@@ -452,7 +478,7 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit" disabled={testing}>
-                                {t('m7.chatops.sendTestMessage')}
+                                {t('enterpriseIntegrations.chatops.sendTestMessage')}
                             </Button>
                         </div>
                     </form>
@@ -462,9 +488,9 @@ export function ChatOpsTab({ connections }: { connections: ChatConnectionDto[] }
             <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>{t('m7.chatops.deleteTitle')}</AlertDialogTitle>
+                        <AlertDialogTitle>{t('enterpriseIntegrations.chatops.deleteTitle')}</AlertDialogTitle>
                         <AlertDialogDescription>
-                            {t('m7.chatops.deleteDesc', { name: deleteTarget?.name ?? '' })}
+                            {t('enterpriseIntegrations.chatops.deleteDesc', { name: deleteTarget?.name ?? '' })}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

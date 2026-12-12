@@ -56,29 +56,40 @@ use crate::services::workflow_engine::{TransitionInput, WorkflowEngine};
 
 type HmacSha256 = Hmac<Sha256>;
 
-pub fn encrypt_m7_secret(org_id: u64, scope: &str, raw: &str) -> laravel::Result<Option<String>> {
+pub fn encrypt_enterprise_secret(org_id: u64, scope: &str, raw: &str) -> laravel::Result<Option<String>> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Ok(None);
     }
     let cipher = app_secret_cipher().map_err(|err| laravel::Error::msg(err.to_string()))?;
-    let aad = format!("org:{org_id}:m7:{scope}");
+    let aad = format!("org:{org_id}:enterprise_integrations:{scope}");
     let enc = cipher
         .encrypt_str(trimmed, aad.as_bytes())
         .map_err(|err| laravel::Error::msg(err.to_string()))?;
     Ok(Some(enc))
 }
 
-pub fn decrypt_m7_secret(org_id: u64, scope: &str, ciphertext: Option<&str>) -> laravel::Result<Option<String>> {
+pub fn decrypt_enterprise_secret(
+    org_id: u64,
+    scope: &str,
+    ciphertext: Option<&str>,
+) -> laravel::Result<Option<String>> {
     let Some(enc) = ciphertext.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
     let cipher = app_secret_cipher().map_err(|err| laravel::Error::msg(err.to_string()))?;
-    let aad = format!("org:{org_id}:m7:{scope}");
-    let plain = cipher
-        .decrypt_str(enc, aad.as_bytes())
-        .map_err(|err| laravel::Error::msg(err.to_string()))?;
-    Ok(Some(plain))
+    let aad = format!("org:{org_id}:enterprise_integrations:{scope}");
+    match cipher.decrypt_str(enc, aad.as_bytes()) {
+        Ok(plain) => Ok(Some(plain)),
+        Err(primary_err) => {
+            // Backward compatibility for secrets encrypted with the legacy AAD tag.
+            let legacy_aad = format!("org:{org_id}:m7:{scope}");
+            cipher
+                .decrypt_str(enc, legacy_aad.as_bytes())
+                .map(Some)
+                .map_err(|_| laravel::Error::msg(primary_err.to_string()))
+        }
+    }
 }
 
 fn app_base_url() -> String {
@@ -344,7 +355,7 @@ pub struct ConfluenceService;
 impl ConfluenceService {
     pub fn build_context(inst: &ConfluenceInstance) -> laravel::Result<PluginContext> {
         let mut secrets = SecretMap::new();
-        if let Some(tok) = decrypt_m7_secret(
+        if let Some(tok) = decrypt_enterprise_secret(
             inst.organization_id,
             "confluence_token",
             inst.token_ciphertext.as_deref(),
@@ -961,7 +972,7 @@ impl GitLabService {
             return Ok(());
         }
 
-        let Some(refresh_token) = decrypt_m7_secret(
+        let Some(refresh_token) = decrypt_enterprise_secret(
             inst.organization_id,
             "gitlab_oauth_refresh_token",
             inst.oauth_refresh_token_ciphertext.as_deref(),
@@ -972,7 +983,7 @@ impl GitLabService {
         let Some(client_id) = inst.oauth_client_id.as_deref().filter(|s| !s.trim().is_empty()) else {
             return Ok(());
         };
-        let client_secret = decrypt_m7_secret(
+        let client_secret = decrypt_enterprise_secret(
             inst.organization_id,
             "gitlab_oauth_client_secret",
             inst.oauth_client_secret_ciphertext.as_deref(),
@@ -997,10 +1008,10 @@ impl GitLabService {
             .await
             .map_err(|err| laravel::Error::msg(err.to_string()))?;
 
-        let access_ct = encrypt_m7_secret(inst.organization_id, "gitlab_oauth_access_token", &tok.access_token)?;
+        let access_ct = encrypt_enterprise_secret(inst.organization_id, "gitlab_oauth_access_token", &tok.access_token)?;
         let refresh_ct = match tok.refresh_token {
             Some(ref rt) if !rt.trim().is_empty() => {
-                encrypt_m7_secret(inst.organization_id, "gitlab_oauth_refresh_token", rt)?
+                encrypt_enterprise_secret(inst.organization_id, "gitlab_oauth_refresh_token", rt)?
             }
             _ => inst.oauth_refresh_token_ciphertext.clone(),
         };
@@ -1025,17 +1036,17 @@ impl GitLabService {
 
     pub fn build_context_readonly(inst: &GitLabInstance) -> laravel::Result<PluginContext> {
         let mut secrets = SecretMap::new();
-        if let Some(tok) = decrypt_m7_secret(inst.organization_id, "gitlab_token", inst.token_ciphertext.as_deref())? {
+        if let Some(tok) = decrypt_enterprise_secret(inst.organization_id, "gitlab_token", inst.token_ciphertext.as_deref())? {
             secrets.insert("api_token", tok);
         }
-        if let Some(ws) = decrypt_m7_secret(
+        if let Some(ws) = decrypt_enterprise_secret(
             inst.organization_id,
             "gitlab_webhook_secret",
             inst.webhook_secret_ciphertext.as_deref(),
         )? {
             secrets.insert("webhook_secret", ws);
         }
-        if let Some(at) = decrypt_m7_secret(
+        if let Some(at) = decrypt_enterprise_secret(
             inst.organization_id,
             "gitlab_oauth_access_token",
             inst.oauth_access_token_ciphertext.as_deref(),
@@ -1126,7 +1137,7 @@ impl GitLabService {
         if let Some(did) = mapping.dev_integration_id {
             return Ok(did);
         }
-        let secret = decrypt_m7_secret(
+        let secret = decrypt_enterprise_secret(
             inst.organization_id,
             "gitlab_webhook_secret",
             inst.webhook_secret_ciphertext.as_deref(),
@@ -1157,7 +1168,7 @@ impl GitLabService {
         mapping: &mut GitLabRepoMapping,
     ) -> laravel::Result<u64> {
         let ctx = Self::build_context(inst).await?;
-        let secret = decrypt_m7_secret(
+        let secret = decrypt_enterprise_secret(
             inst.organization_id,
             "gitlab_webhook_secret",
             inst.webhook_secret_ciphertext.as_deref(),
@@ -2502,21 +2513,21 @@ pub struct ChatOpsService;
 impl ChatOpsService {
     pub fn build_context(conn: &ChatConnection) -> laravel::Result<PluginContext> {
         let mut secrets = SecretMap::new();
-        if let Some(wh) = decrypt_m7_secret(
+        if let Some(wh) = decrypt_enterprise_secret(
             conn.organization_id,
             "chat_webhook_url",
             conn.webhook_url_ciphertext.as_deref(),
         )? {
             secrets.insert("webhook_url", wh);
         }
-        if let Some(bt) = decrypt_m7_secret(
+        if let Some(bt) = decrypt_enterprise_secret(
             conn.organization_id,
             "chat_bot_token",
             conn.bot_token_ciphertext.as_deref(),
         )? {
             secrets.insert("bot_token", bt);
         }
-        if let Some(ss) = decrypt_m7_secret(
+        if let Some(ss) = decrypt_enterprise_secret(
             conn.organization_id,
             "chat_signing_secret",
             conn.signing_secret_ciphertext.as_deref(),
@@ -2609,7 +2620,7 @@ impl ChatOpsService {
         let Ok(platform) = ChatPlatform::from_str(&conn.platform) else {
             return false;
         };
-        let signing_secret = decrypt_m7_secret(
+        let signing_secret = decrypt_enterprise_secret(
             conn.organization_id,
             "chat_signing_secret",
             conn.signing_secret_ciphertext.as_deref(),
@@ -3153,14 +3164,14 @@ pub struct MailIngestService;
 impl MailIngestService {
     pub fn build_context(cfg: &MailIngestConfig) -> laravel::Result<PluginContext> {
         let mut secrets = SecretMap::new();
-        if let Some(pw) = decrypt_m7_secret(
+        if let Some(pw) = decrypt_enterprise_secret(
             cfg.organization_id,
             "mail_imap_password",
             cfg.imap_password_ciphertext.as_deref(),
         )? {
             secrets.insert("imap_password", pw);
         }
-        if let Some(ws) = decrypt_m7_secret(
+        if let Some(ws) = decrypt_enterprise_secret(
             cfg.organization_id,
             "mail_webhook_secret",
             cfg.webhook_secret_ciphertext.as_deref(),

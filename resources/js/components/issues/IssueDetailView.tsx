@@ -54,15 +54,15 @@ import type {
     WorklogDto,
 } from '@/types/issue';
 import type { LinkedDocDto } from '@/types/issue';
-import type { IssueDevLinkDto } from '@/types/m4';
-import type { UiSlotPayload } from '@/types/m6';
+import type { IssueDevLinkDto } from '@/types/automation';
+import type { UiSlotPayload } from '@/types/integrations';
 import type {
     ConfluenceInstanceDto,
     DevDeploymentDto,
     DevPipelineDto,
     GitLabRepoMappingDto,
     IssueConfluenceLinkDto,
-} from '@/types/m7';
+} from '@/types/enterprise-integrations';
 import { ActivityStream } from './ActivityStream';
 import { AttachmentLightbox } from './AttachmentLightbox';
 import { ConcurrencyBanner } from './ConcurrencyBanner';
@@ -330,7 +330,7 @@ export function IssueDetailView({
             if (res.status === 422 && body.requires_screen && !transitionModalOpen && pendingTransition) {
                 setTransitionModalOpen(true);
             }
-            setTransitionErr(body.message || body.error || t('m5Extra.transitionFailed'));
+            setTransitionErr(body.message || body.error || t('ui.transitionFailed'));
         } finally {
             setTransitioning(false);
         }
@@ -344,7 +344,7 @@ export function IssueDetailView({
         const tr = availableTransitions.find((tItem) => String(tItem.id) === val);
         if (!tr) return;
         if (!tr.allowed) {
-            setTransitionErr(tr.denial_reason || t('m5Extra.transitionBlocked'));
+            setTransitionErr(tr.denial_reason || t('ui.transitionBlocked'));
             return;
         }
         setPendingTransition(tr);
@@ -989,7 +989,7 @@ export function IssueDetailView({
 
                             {metadata.sprints && metadata.sprints.length > 0 && (
                                 <div className="grid grid-cols-3 items-center gap-2">
-                                    <span className="text-[var(--text-muted)]">{t('m5Extra.sprintLabel')}</span>
+                                    <span className="text-[var(--text-muted)]">{t('ui.sprintLabel')}</span>
                                     <div className="col-span-2">
                                         <Select
                                             disabled={!permissions.canEdit}
@@ -1118,7 +1118,7 @@ export function IssueDetailView({
                                             <Input
                                                 value={newLabel}
                                                 onChange={(e) => setNewLabel(e.target.value)}
-                                                placeholder={t('m5Extra.addLabelPlaceholder')}
+                                                placeholder={t('ui.addLabelPlaceholder')}
                                                 className="h-7 text-xs"
                                             />
                                         </form>
@@ -1160,7 +1160,7 @@ export function IssueDetailView({
 
                             {metadata.securityLevels && metadata.securityLevels.length > 0 && (
                                 <div className="grid grid-cols-3 items-center gap-2">
-                                    <span className="text-[var(--text-muted)]">{t('m3.admin.securityLevel')}</span>
+                                    <span className="text-[var(--text-muted)]">{t('search.admin.securityLevel')}</span>
                                     <div className="col-span-2">
                                         <Select
                                             disabled={!permissions.canEdit}
@@ -1173,7 +1173,9 @@ export function IssueDetailView({
                                                 <SelectValue />
                                             </SelectTrigger>
                                             <SelectContent>
-                                                <SelectItem value="none">{t('m3.admin.noSecurityLevel')}</SelectItem>
+                                                <SelectItem value="none">
+                                                    {t('search.admin.noSecurityLevel')}
+                                                </SelectItem>
                                                 {metadata.securityLevels.map((lv) => (
                                                     <SelectItem key={lv.id} value={String(lv.id)}>
                                                         {lv.name}

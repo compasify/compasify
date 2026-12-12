@@ -1,8 +1,12 @@
+use std::collections::{HashMap, HashSet};
+
+use krilla::image::Image;
 use laravel::http::Response;
 use laravel::prelude::*;
+use laravel::storage;
 use laravel::validation::invalid;
 
-use crate::models::{Page, PagePolicy, User};
+use crate::models::{Page, PageAsset, PageAssetKind, PagePolicy, User};
 use crate::services::{docs, docs_export, tiptap};
 
 #[laravel::query]
@@ -35,11 +39,22 @@ pub async fn export(
                 "html",
             )
         }
-        "pdf" => (
-            docs_export::to_pdf(&page.title, &page.content_json, include_assets, &summaries),
-            "application/pdf",
-            "pdf",
-        ),
+        "pdf" => {
+            let images = if include_assets {
+                pdf_images(&page).await?
+            } else {
+                HashMap::new()
+            };
+            let body = tokio::task::spawn_blocking(move || {
+                docs_export::to_pdf(&page.title, &page.content_json, include_assets, &summaries, &images)
+            })
+            .await
+            .map_err(|err| {
+                tracing::error!(?err, "Docs PDF renderer stopped unexpectedly");
+                laravel::abort(500)
+            })??;
+            (body, "application/pdf", "pdf")
+        }
         _ => invalid!(format => "Format must be md, html, or pdf."),
     };
 
@@ -49,6 +64,54 @@ pub async fn export(
             "content-disposition",
             format!("attachment; filename=\"{filename}.{extension}\""),
         ))
+}
+
+async fn pdf_images(page: &Page) -> laravel::Result<HashMap<String, Image>> {
+    const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+    let mut remaining_bytes = 64 * 1024 * 1024;
+    let mut remaining_pixels = 40_000_000;
+    let mut sources = HashSet::new();
+    let prefix = format!("/docs/{}/assets/", page.id);
+    let ids: Vec<u64> = docs_export::media_sources(&page.content_json)
+        .filter_map(|src| src.strip_prefix(&prefix)?.parse().ok())
+        .filter(|id| sources.insert(*id))
+        .collect();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let mut assets: HashMap<u64, PageAsset> = PageAsset::query()
+        .filter(PageAsset::page_id.eq(page.id) & PageAsset::id.is_in(&ids))
+        .get()
+        .await?
+        .into_iter()
+        .map(|asset| (asset.id, asset))
+        .collect();
+    let mut images = HashMap::new();
+    for id in ids {
+        let Some(asset) = assets.remove(&id) else { continue };
+        let limit = remaining_bytes.min(MAX_IMAGE_BYTES);
+        if asset.kind != PageAssetKind::Image || asset.size_bytes > limit as i64 || limit == 0 {
+            continue;
+        }
+        let Ok(bytes) = storage::disk(&asset.storage_disk)?
+            .get_with_limit(&asset.storage_path, limit as u64)
+            .await
+        else {
+            continue;
+        };
+        remaining_bytes -= bytes.len();
+        let Some(image) = docs_export::pdf_image(bytes.to_vec()) else {
+            continue;
+        };
+        let (width, height) = image.size();
+        let pixels = u64::from(width) * u64::from(height);
+        if pixels <= remaining_pixels {
+            remaining_pixels -= pixels;
+            images.insert(asset.url(), image);
+        }
+    }
+    Ok(images)
 }
 
 pub async fn print_view(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Response> {

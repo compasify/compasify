@@ -92,23 +92,20 @@ export default function BoardSettingsPage({
     };
 
     const addColumn = () => {
-        setColumns((prev) => [
-            ...prev,
-            { name: t('m5Extra.newColumnDefault'), min_wip: '', max_wip: '', status_ids: [] },
-        ]);
+        setColumns((prev) => [...prev, { name: t('ui.newColumnDefault'), min_wip: '', max_wip: '', status_ids: [] }]);
     };
 
     const addQuickFilter = () => {
         setQuickFilters((prev) => [
             ...prev,
-            { name: t('m5Extra.highPriorityDefault'), preset: 'custom', priority: 'high', text: '', jql: '' },
+            { name: t('ui.highPriorityDefault'), preset: 'custom', priority: 'high', text: '', jql: '' },
         ]);
     };
 
     const addSwimlaneQuery = () => {
         setSwimlaneQueries((prev) => [
             ...prev,
-            { name: t('m5Extra.urgentLaneDefault'), filter_spec: { priority: 'highest' } },
+            { name: t('ui.urgentLaneDefault'), filter_spec: { priority: 'highest' } },
         ]);
     };
 
@@ -155,25 +152,25 @@ export default function BoardSettingsPage({
     };
 
     const layoutToggles: { key: keyof ExtendedBoardCardLayout; label: string }[] = [
-        { key: 'show_key', label: t('m2.boardSettings.showKey') },
-        { key: 'show_assignee', label: t('m2.boardSettings.showAssignee') },
-        { key: 'show_priority', label: t('m2.boardSettings.showPriority') },
-        { key: 'show_story_points', label: t('m2.boardSettings.showStoryPoints') },
-        { key: 'show_labels', label: t('m2.boardSettings.showLabels') },
-        { key: 'show_epic', label: t('m2.boardSettings.showEpic') },
-        { key: 'show_due_date', label: t('m2.boardSettings.showDueDate') },
-        { key: 'show_flagged', label: t('m2.boardSettings.showFlagged') },
-        { key: 'show_development', label: t('m2.boardSettings.showDevelopment') },
+        { key: 'show_key', label: t('agile.boardSettings.showKey') },
+        { key: 'show_assignee', label: t('agile.boardSettings.showAssignee') },
+        { key: 'show_priority', label: t('agile.boardSettings.showPriority') },
+        { key: 'show_story_points', label: t('agile.boardSettings.showStoryPoints') },
+        { key: 'show_labels', label: t('agile.boardSettings.showLabels') },
+        { key: 'show_epic', label: t('agile.boardSettings.showEpic') },
+        { key: 'show_due_date', label: t('agile.boardSettings.showDueDate') },
+        { key: 'show_flagged', label: t('agile.boardSettings.showFlagged') },
+        { key: 'show_development', label: t('agile.boardSettings.showDevelopment') },
     ];
 
     return (
         <ProjectLayout project={project}>
-            <Head title={`${project.key} · ${t('m2.boardSettings.title')}`} />
+            <Head title={`${project.key} · ${t('agile.boardSettings.title')}`} />
             <form onSubmit={handleSave} className="space-y-6">
                 <div className="flex items-center justify-between gap-3">
                     <div>
                         <h1 className="text-2xl font-bold tracking-tight" data-testid="board-settings-title">
-                            {t('m2.boardSettings.title')}
+                            {t('agile.boardSettings.title')}
                         </h1>
                         <p className="text-sm text-[var(--text-muted)]">
                             {project.name} ({project.key})
@@ -187,7 +184,7 @@ export default function BoardSettingsPage({
                             className="gap-1.5"
                         >
                             <Save className="h-4 w-4" />
-                            <span>{saving ? t('common.saving') : t('m2.boardSettings.saveSettings')}</span>
+                            <span>{saving ? t('common.saving') : t('agile.boardSettings.saveSettings')}</span>
                         </Button>
                     )}
                 </div>
@@ -195,12 +192,12 @@ export default function BoardSettingsPage({
                 {/* General & Swimlanes */}
                 <Card>
                     <CardHeader>
-                        <CardTitle className="text-base">{t('m2.boardSettings.generalTitle')}</CardTitle>
+                        <CardTitle className="text-base">{t('agile.boardSettings.generalTitle')}</CardTitle>
                     </CardHeader>
                     <CardContent className="space-y-4">
                         <div className="grid gap-4 sm:grid-cols-2">
                             <div className="space-y-1">
-                                <Label>{t('m2.boardSettings.boardName')}</Label>
+                                <Label>{t('agile.boardSettings.boardName')}</Label>
                                 <Input
                                     disabled={!canAdminister}
                                     value={boardName}
@@ -209,7 +206,7 @@ export default function BoardSettingsPage({
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m2.board.swimlanes')}</Label>
+                                <Label>{t('agile.board.swimlanes')}</Label>
                                 <Select
                                     disabled={!canAdminister}
                                     value={swimlaneBy}
@@ -219,17 +216,17 @@ export default function BoardSettingsPage({
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="none">{t('m2.board.swimlaneNone')}</SelectItem>
-                                        <SelectItem value="epic">{t('m2.board.swimlaneEpic')}</SelectItem>
-                                        <SelectItem value="assignee">{t('m2.board.swimlaneAssignee')}</SelectItem>
-                                        <SelectItem value="stories">{t('m2.board.swimlaneStories')}</SelectItem>
-                                        <SelectItem value="priority">{t('m2.board.swimlanePriority')}</SelectItem>
-                                        <SelectItem value="issue_type">{t('m2.board.swimlaneIssueType')}</SelectItem>
-                                        <SelectItem value="labels">{t('m2.board.swimlaneLabels')}</SelectItem>
-                                        <SelectItem value="subtask">{t('m2.board.swimlaneSubtask')}</SelectItem>
-                                        <SelectItem value="team">{t('m2.board.swimlaneTeam')}</SelectItem>
-                                        <SelectItem value="project">{t('m2.board.swimlaneProject')}</SelectItem>
-                                        <SelectItem value="query">{t('m2.board.swimlaneQuery')}</SelectItem>
+                                        <SelectItem value="none">{t('agile.board.swimlaneNone')}</SelectItem>
+                                        <SelectItem value="epic">{t('agile.board.swimlaneEpic')}</SelectItem>
+                                        <SelectItem value="assignee">{t('agile.board.swimlaneAssignee')}</SelectItem>
+                                        <SelectItem value="stories">{t('agile.board.swimlaneStories')}</SelectItem>
+                                        <SelectItem value="priority">{t('agile.board.swimlanePriority')}</SelectItem>
+                                        <SelectItem value="issue_type">{t('agile.board.swimlaneIssueType')}</SelectItem>
+                                        <SelectItem value="labels">{t('agile.board.swimlaneLabels')}</SelectItem>
+                                        <SelectItem value="subtask">{t('agile.board.swimlaneSubtask')}</SelectItem>
+                                        <SelectItem value="team">{t('agile.board.swimlaneTeam')}</SelectItem>
+                                        <SelectItem value="project">{t('agile.board.swimlaneProject')}</SelectItem>
+                                        <SelectItem value="query">{t('agile.board.swimlaneQuery')}</SelectItem>
                                     </SelectContent>
                                 </Select>
                             </div>
@@ -238,11 +235,11 @@ export default function BoardSettingsPage({
                         {swimlaneBy === 'query' && (
                             <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
                                 <div className="flex items-center justify-between">
-                                    <Label className="text-xs">{t('m5Extra.querySwimlanes')}</Label>
+                                    <Label className="text-xs">{t('ui.querySwimlanes')}</Label>
                                     {canAdminister && (
                                         <Button type="button" size="sm" variant="outline" onClick={addSwimlaneQuery}>
                                             <Plus className="h-3.5 w-3.5 mr-1" />
-                                            {t('m5Extra.addQueryLane')}
+                                            {t('ui.addQueryLane')}
                                         </Button>
                                     )}
                                 </div>
@@ -258,7 +255,7 @@ export default function BoardSettingsPage({
                                                     ),
                                                 )
                                             }
-                                            placeholder={t('m5Extra.laneNamePlaceholder')}
+                                            placeholder={t('ui.laneNamePlaceholder')}
                                             className="h-8 text-xs"
                                         />
                                         <Input
@@ -273,7 +270,7 @@ export default function BoardSettingsPage({
                                                     ),
                                                 )
                                             }
-                                            placeholder={t('m5Extra.prioritySlugPlaceholder')}
+                                            placeholder={t('ui.prioritySlugPlaceholder')}
                                             className="h-8 text-xs"
                                         />
                                         {canAdminister && (
@@ -281,8 +278,8 @@ export default function BoardSettingsPage({
                                                 type="button"
                                                 size="icon"
                                                 variant="ghost"
-                                                aria-label={t('m5Extra.deleteSwimlane')}
-                                                title={t('m5Extra.deleteSwimlane')}
+                                                aria-label={t('ui.deleteSwimlane')}
+                                                title={t('ui.deleteSwimlane')}
                                                 onClick={() =>
                                                     setSwimlaneQueries((prev) => prev.filter((_, i) => i !== idx))
                                                 }
@@ -301,11 +298,11 @@ export default function BoardSettingsPage({
                 {/* Columns & Multi-status mapping & WIP */}
                 <Card>
                     <CardHeader className="flex flex-row items-center justify-between">
-                        <CardTitle className="text-base">{t('m2.boardSettings.columnsTitle')}</CardTitle>
+                        <CardTitle className="text-base">{t('agile.boardSettings.columnsTitle')}</CardTitle>
                         {canAdminister && (
                             <Button type="button" size="sm" variant="outline" onClick={addColumn}>
                                 <Plus className="h-3.5 w-3.5 mr-1" />
-                                {t('m2.boardSettings.addColumn')}
+                                {t('agile.boardSettings.addColumn')}
                             </Button>
                         )}
                     </CardHeader>
@@ -326,7 +323,7 @@ export default function BoardSettingsPage({
                                             )
                                         }
                                         className="w-48 h-8 text-xs font-semibold"
-                                        placeholder={t('m2.boardSettings.columnName')}
+                                        placeholder={t('agile.boardSettings.columnName')}
                                         required
                                     />
                                     <Input
@@ -340,7 +337,7 @@ export default function BoardSettingsPage({
                                             )
                                         }
                                         className="w-24 h-8 text-xs"
-                                        placeholder={t('m2.boardSettings.minWip')}
+                                        placeholder={t('agile.boardSettings.minWip')}
                                     />
                                     <Input
                                         type="number"
@@ -353,7 +350,7 @@ export default function BoardSettingsPage({
                                             )
                                         }
                                         className="w-24 h-8 text-xs"
-                                        placeholder={t('m2.boardSettings.maxWip')}
+                                        placeholder={t('agile.boardSettings.maxWip')}
                                     />
 
                                     {canAdminister && (
@@ -362,8 +359,8 @@ export default function BoardSettingsPage({
                                                 type="button"
                                                 size="icon"
                                                 variant="ghost"
-                                                aria-label={t('m5Extra.moveUp')}
-                                                title={t('m5Extra.moveUp')}
+                                                aria-label={t('ui.moveUp')}
+                                                title={t('ui.moveUp')}
                                                 onClick={() => moveColumn(idx, -1)}
                                                 disabled={idx === 0}
                                                 className="h-7 w-7"
@@ -374,8 +371,8 @@ export default function BoardSettingsPage({
                                                 type="button"
                                                 size="icon"
                                                 variant="ghost"
-                                                aria-label={t('m5Extra.moveDown')}
-                                                title={t('m5Extra.moveDown')}
+                                                aria-label={t('ui.moveDown')}
+                                                title={t('ui.moveDown')}
                                                 onClick={() => moveColumn(idx, 1)}
                                                 disabled={idx === columns.length - 1}
                                                 className="h-7 w-7"
@@ -430,11 +427,11 @@ export default function BoardSettingsPage({
                 {/* Quick Filters */}
                 <Card>
                     <CardHeader className="flex flex-row items-center justify-between">
-                        <CardTitle className="text-base">{t('m2.boardSettings.quickFiltersTitle')}</CardTitle>
+                        <CardTitle className="text-base">{t('agile.boardSettings.quickFiltersTitle')}</CardTitle>
                         {canAdminister && (
                             <Button type="button" size="sm" variant="outline" onClick={addQuickFilter}>
                                 <Plus className="h-3.5 w-3.5 mr-1" />
-                                {t('m2.boardSettings.addQuickFilter')}
+                                {t('agile.boardSettings.addQuickFilter')}
                             </Button>
                         )}
                     </CardHeader>
@@ -452,7 +449,7 @@ export default function BoardSettingsPage({
                                         )
                                     }
                                     className="w-44 h-8 text-xs"
-                                    placeholder={t('m2.boardSettings.filterName')}
+                                    placeholder={t('agile.boardSettings.filterName')}
                                     required
                                 />
                                 <Select
@@ -468,14 +465,12 @@ export default function BoardSettingsPage({
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="only_my_issues">
-                                            {t('m5Extra.presetOnlyMyIssues')}
-                                        </SelectItem>
+                                        <SelectItem value="only_my_issues">{t('ui.presetOnlyMyIssues')}</SelectItem>
                                         <SelectItem value="recently_updated">
-                                            {t('m5Extra.presetRecentlyUpdated')}
+                                            {t('ui.presetRecentlyUpdated')}
                                         </SelectItem>
-                                        <SelectItem value="blocked">{t('m5Extra.presetBlocked')}</SelectItem>
-                                        <SelectItem value="custom">{t('m5Extra.presetCustomRule')}</SelectItem>
+                                        <SelectItem value="blocked">{t('ui.presetBlocked')}</SelectItem>
+                                        <SelectItem value="custom">{t('ui.presetCustomRule')}</SelectItem>
                                     </SelectContent>
                                 </Select>
                                 {qf.preset === 'custom' && (
@@ -490,7 +485,7 @@ export default function BoardSettingsPage({
                                                     ),
                                                 )
                                             }
-                                            placeholder={t('m5Extra.prioritySlugPlaceholder')}
+                                            placeholder={t('ui.prioritySlugPlaceholder')}
                                             className="w-32 h-8 text-xs"
                                         />
                                         <Input
@@ -513,8 +508,8 @@ export default function BoardSettingsPage({
                                         type="button"
                                         size="icon"
                                         variant="ghost"
-                                        aria-label={t('m5Extra.deleteQuickFilter')}
-                                        title={t('m5Extra.deleteQuickFilter')}
+                                        aria-label={t('ui.deleteQuickFilter')}
+                                        title={t('ui.deleteQuickFilter')}
                                         onClick={() => setQuickFilters((prev) => prev.filter((_, i) => i !== idx))}
                                         className="h-8 w-8 text-[var(--danger-fg)]"
                                     >
@@ -529,7 +524,7 @@ export default function BoardSettingsPage({
                 {/* Card Layout */}
                 <Card>
                     <CardHeader>
-                        <CardTitle className="text-base">{t('m2.boardSettings.cardLayoutTitle')}</CardTitle>
+                        <CardTitle className="text-base">{t('agile.boardSettings.cardLayoutTitle')}</CardTitle>
                     </CardHeader>
                     <CardContent className="grid gap-3 sm:grid-cols-3">
                         {layoutToggles.map((item) => {

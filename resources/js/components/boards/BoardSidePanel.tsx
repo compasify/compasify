@@ -24,15 +24,15 @@ const STUCK_DAYS = 7;
 const DUE_WINDOW_DAYS = 7;
 
 const FIELD_LABELS: Record<CardField, TranslationKey> = {
-    show_key: 'm2.board.fieldKey',
-    show_assignee: 'm2.board.fieldAssignee',
-    show_priority: 'm2.board.fieldPriority',
-    show_story_points: 'm2.board.fieldStoryPoints',
-    show_labels: 'm2.board.fieldLabels',
-    show_epic: 'm2.board.fieldEpic',
-    show_due_date: 'm2.board.fieldDueDate',
-    show_flagged: 'm2.board.fieldFlagged',
-    show_development: 'm2.board.fieldDevelopment',
+    show_key: 'agile.board.fieldKey',
+    show_assignee: 'agile.board.fieldAssignee',
+    show_priority: 'agile.board.fieldPriority',
+    show_story_points: 'agile.board.fieldStoryPoints',
+    show_labels: 'agile.board.fieldLabels',
+    show_epic: 'agile.board.fieldEpic',
+    show_due_date: 'agile.board.fieldDueDate',
+    show_flagged: 'agile.board.fieldFlagged',
+    show_development: 'agile.board.fieldDevelopment',
 };
 
 function formatDuration(seconds: number): string {
@@ -103,7 +103,7 @@ export function BoardSidePanel({
         >
             <div className={`flex items-center justify-between pb-3 ${variant === 'sheet' ? 'min-h-8 pr-8' : ''}`}>
                 <h2 className="text-base font-semibold text-[var(--text-primary)]" aria-hidden={variant === 'sheet'}>
-                    {panel === 'insights' ? t('m2.board.insights') : t('m2.board.viewSettings')}
+                    {panel === 'insights' ? t('agile.board.insights') : t('agile.board.viewSettings')}
                 </h2>
                 {/* The sheet renders its own close button. */}
                 {variant === 'inline' && (
@@ -144,11 +144,11 @@ export function BoardSidePanel({
 type InsightTab = 'all' | 'due' | 'stuck' | 'blocked' | 'flagged';
 
 const TAB_LABELS: Record<InsightTab, TranslationKey> = {
-    all: 'm2.board.insightsAll',
-    due: 'm2.board.insightsDue',
-    stuck: 'm2.board.insightsStuck',
-    blocked: 'm2.board.insightsBlocked',
-    flagged: 'm2.board.insightsFlagged',
+    all: 'agile.board.insightsAll',
+    due: 'agile.board.insightsDue',
+    stuck: 'agile.board.insightsStuck',
+    blocked: 'agile.board.insightsBlocked',
+    flagged: 'agile.board.insightsFlagged',
 };
 
 function InsightsContent({
@@ -178,11 +178,11 @@ function InsightsContent({
     }, [issues]);
 
     const summary: Record<InsightTab, string> = {
-        all: t('m2.board.insightsAllSummary', { count: buckets.all.length }),
-        due: t('m2.board.insightsDueSummary', { count: buckets.due.length }),
-        stuck: t('m2.board.insightsStuckSummary', { count: buckets.stuck.length, days: STUCK_DAYS }),
-        blocked: t('m2.board.insightsBlockedSummary', { count: buckets.blocked.length }),
-        flagged: t('m2.board.insightsFlaggedSummary', { count: buckets.flagged.length }),
+        all: t('agile.board.insightsAllSummary', { count: buckets.all.length }),
+        due: t('agile.board.insightsDueSummary', { count: buckets.due.length }),
+        stuck: t('agile.board.insightsStuckSummary', { count: buckets.stuck.length, days: STUCK_DAYS }),
+        blocked: t('agile.board.insightsBlockedSummary', { count: buckets.blocked.length }),
+        flagged: t('agile.board.insightsFlaggedSummary', { count: buckets.flagged.length }),
     };
 
     const columnStats = useMemo(
@@ -210,9 +210,9 @@ function InsightsContent({
                     const item = arr[0] as { dataIndex?: number } | undefined;
                     const stat = item?.dataIndex !== undefined ? statusTimeStats[item.dataIndex] : undefined;
                     if (!stat) return '';
-                    return `${stat.status_name}<br/>${t('m2.board.insightsAvgTime', {
+                    return `${stat.status_name}<br/>${t('agile.board.insightsAvgTime', {
                         time: formatDuration(stat.avg_seconds),
-                    })} · ${t('m2.board.insightsTotalTime', {
+                    })} · ${t('agile.board.insightsTotalTime', {
                         time: formatDuration(stat.total_seconds),
                     })}`;
                 },
@@ -248,10 +248,12 @@ function InsightsContent({
 
     return (
         <div className="min-h-0 flex-1 space-y-6 overflow-y-auto pr-1 pb-6">
-            <p className="text-sm text-[var(--text-secondary)]">{t('m2.board.insightsDesc')}</p>
+            <p className="text-sm text-[var(--text-secondary)]">{t('agile.board.insightsDesc')}</p>
 
             <section className="space-y-3">
-                <h3 className="text-sm font-semibold text-[var(--text-primary)]">{t('m2.board.insightsAttention')}</h3>
+                <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                    {t('agile.board.insightsAttention')}
+                </h3>
                 <div className="flex flex-wrap gap-2.5 border-b border-[var(--border-default)]" role="tablist">
                     {(Object.keys(TAB_LABELS) as InsightTab[]).map((key) => (
                         <button
@@ -273,7 +275,7 @@ function InsightsContent({
                     ))}
                 </div>
                 <p className="text-xs text-[var(--text-muted)]">
-                    {list.length === 0 ? t('m2.board.insightsNone') : summary[tab]}
+                    {list.length === 0 ? t('agile.board.insightsNone') : summary[tab]}
                 </p>
                 <ul className="space-y-2">
                     {list.map((iss) => {
@@ -303,8 +305,8 @@ function InsightsContent({
                                                 <Chip tone={overdue ? 'danger' : 'default'}>
                                                     <CalendarDays className="h-3 w-3" />
                                                     {overdue
-                                                        ? t('m2.board.overdue')
-                                                        : t('m2.board.dueOn', {
+                                                        ? t('agile.board.overdue')
+                                                        : t('agile.board.dueOn', {
                                                               date: formatShortDate(iss.due_date, locale),
                                                           })}
                                                 </Chip>
@@ -312,13 +314,13 @@ function InsightsContent({
                                             {iss.is_flagged && (tab === 'all' || tab === 'flagged') && (
                                                 <Chip tone="warning">
                                                     <Flag className="h-3 w-3 fill-current" />
-                                                    {t('m2.board.flagged')}
+                                                    {t('agile.board.flagged')}
                                                 </Chip>
                                             )}
                                             {iss.is_blocked && (tab === 'all' || tab === 'blocked') && (
                                                 <Chip tone="danger">
                                                     <AlertTriangle className="h-3 w-3" />
-                                                    {t('m2.board.blocked')}
+                                                    {t('agile.board.blocked')}
                                                 </Chip>
                                             )}
                                             {(tab === 'all' || tab === 'stuck') &&
@@ -338,7 +340,9 @@ function InsightsContent({
             </section>
 
             <section className="space-y-3">
-                <h3 className="text-sm font-semibold text-[var(--text-primary)]">{t('m2.board.insightsProgress')}</h3>
+                <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                    {t('agile.board.insightsProgress')}
+                </h3>
                 <ul className="space-y-2.5">
                     {columnStats.map(({ column, count, points }) => (
                         <li key={column.id} className="space-y-1">
@@ -346,7 +350,7 @@ function InsightsContent({
                                 <span className="truncate font-medium text-[var(--text-secondary)]">{column.name}</span>
                                 <span className="shrink-0 text-[var(--text-muted)]">
                                     {count}
-                                    {points > 0 && <> · {t('m2.board.insightsPoints', { points })}</>}
+                                    {points > 0 && <> · {t('agile.board.insightsPoints', { points })}</>}
                                 </span>
                             </div>
                             <div className="h-1.5 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
@@ -362,10 +366,10 @@ function InsightsContent({
 
             <section className="space-y-3" data-testid="insights-time-in-status">
                 <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                    {t('m2.board.insightsTimeInStatus')}
+                    {t('agile.board.insightsTimeInStatus')}
                 </h3>
                 {statusTimeStats.length === 0 ? (
-                    <p className="text-xs text-[var(--text-muted)]">{t('m2.board.insightsTimeInStatusEmpty')}</p>
+                    <p className="text-xs text-[var(--text-muted)]">{t('agile.board.insightsTimeInStatusEmpty')}</p>
                 ) : (
                     <>
                         <EChart
@@ -381,8 +385,10 @@ function InsightsContent({
                                 >
                                     <span className="truncate font-medium">{stat.status_name}</span>
                                     <span className="shrink-0 text-[var(--text-muted)]">
-                                        {t('m2.board.insightsAvgTime', { time: formatDuration(stat.avg_seconds) })} ·{' '}
-                                        {t('m2.board.insightsTotalTime', { time: formatDuration(stat.total_seconds) })}
+                                        {t('agile.board.insightsAvgTime', { time: formatDuration(stat.avg_seconds) })} ·{' '}
+                                        {t('agile.board.insightsTotalTime', {
+                                            time: formatDuration(stat.total_seconds),
+                                        })}
                                     </span>
                                 </li>
                             ))}
@@ -440,7 +446,7 @@ function ViewSettingsContent({
         <div className="min-h-0 flex-1 space-y-6 overflow-y-auto pr-1 pb-6">
             <section className="space-y-1">
                 <h3 className="pb-1 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                    {t('m2.board.viewSettingsFields')}
+                    {t('agile.board.viewSettingsFields')}
                 </h3>
                 {CARD_FIELDS.map((field) => (
                     <label
@@ -458,10 +464,10 @@ function ViewSettingsContent({
             </section>
             <section className="space-y-3">
                 <h3 className="pb-1 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                    {t('m2.board.viewSettingsLayout')}
+                    {t('agile.board.viewSettingsLayout')}
                 </h3>
                 <label className="flex cursor-pointer items-center justify-between rounded-md px-2 py-2 text-sm text-[var(--text-primary)] hover:bg-[var(--bg-hover)]">
-                    {t('m2.board.compactCards')}
+                    {t('agile.board.compactCards')}
                     <Switch
                         checked={isCompact}
                         onCheckedChange={(checked) => setDensity(checked ? 'compact' : 'comfortable')}
@@ -470,7 +476,7 @@ function ViewSettingsContent({
 
                 <div className="space-y-2 rounded-md px-2 py-1.5" data-testid="view-hide-done-days">
                     <div className="flex items-center justify-between text-sm text-[var(--text-primary)]">
-                        <span>{t('m2.board.hideDoneAfter')}</span>
+                        <span>{t('agile.board.hideDoneAfter')}</span>
                         <Switch
                             checked={hideDoneDays !== null}
                             onCheckedChange={(checked) => onHideDoneDaysChange(checked ? 7 : null)}
@@ -484,10 +490,10 @@ function ViewSettingsContent({
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                            <SelectItem value="off">{t('m2.board.hideDoneOff')}</SelectItem>
+                            <SelectItem value="off">{t('agile.board.hideDoneOff')}</SelectItem>
                             {HIDE_DONE_OPTIONS.map((d) => (
                                 <SelectItem key={d} value={String(d)}>
-                                    {t('m2.board.hideDoneDays', { days: d })}
+                                    {t('agile.board.hideDoneDays', { days: d })}
                                 </SelectItem>
                             ))}
                         </SelectContent>
@@ -495,7 +501,7 @@ function ViewSettingsContent({
                 </div>
 
                 <div className="space-y-1.5 px-2">
-                    <span className="block text-sm text-[var(--text-primary)]">{t('m2.board.columnWidthMode')}</span>
+                    <span className="block text-sm text-[var(--text-primary)]">{t('agile.board.columnWidthMode')}</span>
                     <div
                         className="grid grid-cols-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] p-0.5"
                         data-testid="view-column-mode"
@@ -511,14 +517,16 @@ function ViewSettingsContent({
                                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                                 }`}
                             >
-                                {mode === 'fixed' ? t('m2.board.columnWidthFixed') : t('m2.board.columnWidthFlexible')}
+                                {mode === 'fixed'
+                                    ? t('agile.board.columnWidthFixed')
+                                    : t('agile.board.columnWidthFlexible')}
                             </button>
                         ))}
                     </div>
                 </div>
 
                 <div className="space-y-1.5 px-2">
-                    <span className="block text-sm text-[var(--text-primary)]">{t('m2.board.scrollMode')}</span>
+                    <span className="block text-sm text-[var(--text-primary)]">{t('agile.board.scrollMode')}</span>
                     <div
                         className="grid grid-cols-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] p-0.5"
                         data-testid="view-scroll-mode"
@@ -534,7 +542,9 @@ function ViewSettingsContent({
                                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                                 }`}
                             >
-                                {mode === 'board' ? t('m2.board.scrollModeBoard') : t('m2.board.scrollModeColumn')}
+                                {mode === 'board'
+                                    ? t('agile.board.scrollModeBoard')
+                                    : t('agile.board.scrollModeColumn')}
                             </button>
                         ))}
                     </div>
@@ -545,7 +555,7 @@ function ViewSettingsContent({
                 onClick={onReset}
                 className="w-full rounded-md border border-[var(--border-default)] px-3 py-1.5 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-                {t('m2.board.resetView')}
+                {t('agile.board.resetView')}
             </button>
         </div>
     );

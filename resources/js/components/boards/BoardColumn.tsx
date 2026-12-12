@@ -87,9 +87,9 @@ export function BoardColumnHeader({
     };
     const { exceedsMax, belowMin } = wipState(column, count);
     const wipMessage = exceedsMax
-        ? t('m2.board.wipMaxWarning', { max: column.max_wip ?? 0 })
+        ? t('agile.board.wipMaxWarning', { max: column.max_wip ?? 0 })
         : belowMin
-          ? t('m2.board.wipMinWarning', { min: column.min_wip ?? 0 })
+          ? t('agile.board.wipMinWarning', { min: column.min_wip ?? 0 })
           : null;
 
     const tone = exceedsMax
@@ -104,7 +104,7 @@ export function BoardColumnHeader({
             <button
                 type="button"
                 onClick={onToggleCollapse}
-                title={`${t('m2.board.expandColumn')}: ${column.name}`}
+                title={`${t('agile.board.expandColumn')}: ${column.name}`}
                 data-testid={`board-column-header-${column.id}`}
                 className={`flex h-10 w-full items-center justify-center gap-1 text-xs font-semibold hover:brightness-95 cursor-pointer ${radius} ${tone}`}
             >
@@ -126,7 +126,7 @@ export function BoardColumnHeader({
                         ref={renameRef}
                         value={draftName}
                         maxLength={80}
-                        aria-label={t('m2.board.renameColumn')}
+                        aria-label={t('agile.board.renameColumn')}
                         data-testid={`column-rename-input-${column.id}`}
                         onChange={(e) => setDraftName(e.target.value)}
                         onFocus={(e) => e.currentTarget.select()}
@@ -146,7 +146,7 @@ export function BoardColumnHeader({
                     <button
                         type="button"
                         onClick={startRename}
-                        title={t('m2.board.renameColumn')}
+                        title={t('agile.board.renameColumn')}
                         className="truncate rounded px-0.5 text-left hover:bg-[var(--bg-hover)] cursor-text"
                     >
                         <h3 className="truncate">{column.name}</h3>
@@ -180,8 +180,8 @@ export function BoardColumnHeader({
             >
                 <button
                     type="button"
-                    aria-label={t('m2.board.collapseColumn')}
-                    title={t('m2.board.collapseColumn')}
+                    aria-label={t('agile.board.collapseColumn')}
+                    title={t('agile.board.collapseColumn')}
                     onClick={onToggleCollapse}
                     className={iconButton}
                 >
@@ -192,7 +192,7 @@ export function BoardColumnHeader({
                         <DropdownMenuTrigger asChild>
                             <button
                                 type="button"
-                                aria-label={t('m2.board.columnActions')}
+                                aria-label={t('agile.board.columnActions')}
                                 className={`${iconButton} data-[state=open]:bg-[var(--accent-subtle)] data-[state=open]:text-[var(--accent-fg)]`}
                             >
                                 <Ellipsis className="h-4 w-4" />
@@ -207,29 +207,29 @@ export function BoardColumnHeader({
                         >
                             <DropdownMenuItem onSelect={startRename}>
                                 <Pencil className="h-4 w-4 text-[var(--text-muted)]" />
-                                {t('m2.board.renameColumn')}
+                                {t('agile.board.renameColumn')}
                             </DropdownMenuItem>
                             <DropdownMenuItem onSelect={() => onMenuAction('setLimit')}>
                                 <Gauge className="h-4 w-4 text-[var(--text-muted)]" />
-                                {t('m2.board.setLimit')}
+                                {t('agile.board.setLimit')}
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem disabled={index === 0} onSelect={() => onMenuAction('moveLeft')}>
                                 <ArrowLeft className="h-4 w-4 text-[var(--text-muted)]" />
-                                {t('m2.board.moveLeft')}
+                                {t('agile.board.moveLeft')}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                                 disabled={index === columnCount - 1}
                                 onSelect={() => onMenuAction('moveRight')}
                             >
                                 <ArrowRight className="h-4 w-4 text-[var(--text-muted)]" />
-                                {t('m2.board.moveRight')}
+                                {t('agile.board.moveRight')}
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem asChild>
                                 <Link href={settingsHref}>
                                     <Settings2 className="h-4 w-4 text-[var(--text-muted)]" />
-                                    {t('m2.board.configureColumns')}
+                                    {t('agile.board.configureColumns')}
                                 </Link>
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
@@ -240,7 +240,7 @@ export function BoardColumnHeader({
                                 data-testid={`column-delete-${column.id}`}
                             >
                                 <Trash2 className="h-4 w-4" />
-                                {t('m2.board.deleteColumn')}
+                                {t('agile.board.deleteColumn')}
                             </DropdownMenuItem>
                         </DropdownMenuContent>
                     </DropdownMenu>
@@ -394,7 +394,7 @@ function ColumnQuickCreate({
                 }`}
             >
                 <Plus className="h-4 w-4" />
-                {t('m2.board.createInColumn')}
+                {t('agile.board.createInColumn')}
             </button>
         );
     }
@@ -407,7 +407,7 @@ function ColumnQuickCreate({
                 rows={2}
                 maxLength={500}
                 disabled={submitting}
-                placeholder={t('m2.backlog.quickCreatePlaceholder')}
+                placeholder={t('agile.backlog.quickCreatePlaceholder')}
                 onChange={(e) => setSummary(e.target.value)}
                 onKeyDown={(e) => {
                     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -456,7 +456,7 @@ function ColumnQuickCreate({
                     </SelectContent>
                 </Select>
                 <span className="truncate text-[10px] text-[var(--text-muted)]">
-                    {t('m2.board.createInColumnHint')}
+                    {t('agile.board.createInColumnHint')}
                 </span>
             </div>
         </div>

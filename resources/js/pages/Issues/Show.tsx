@@ -15,14 +15,14 @@ import type {
     LinkedDocDto,
     WorklogDto,
 } from '@/types/issue';
-import type { IssueDevLinkDto } from '@/types/m4';
+import type { IssueDevLinkDto } from '@/types/automation';
 import type {
     ConfluenceInstanceDto,
     DevDeploymentDto,
     DevPipelineDto,
     GitLabRepoMappingDto,
     IssueConfluenceLinkDto,
-} from '@/types/m7';
+} from '@/types/enterprise-integrations';
 
 export default function IssuesShow({
     issue,

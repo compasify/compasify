@@ -24,7 +24,12 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
-import type { PluginCategory, PluginDescriptor, PluginHealthStatusDto, PluginInstallationDto } from '@/types/m6';
+import type {
+    PluginCategory,
+    PluginDescriptor,
+    PluginHealthStatusDto,
+    PluginInstallationDto,
+} from '@/types/integrations';
 import type { Project } from '@/types/org';
 import { PluginIcon } from './PluginUiSlotRenderer';
 
@@ -140,12 +145,12 @@ export function CatalogAndAppsTab({
             const raw = configText.trim() || '{}';
             const parsed = JSON.parse(raw) as unknown;
             if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-                setFormError(t('m6.marketplace.errConfigNotObject'));
+                setFormError(t('integrations.marketplace.errConfigNotObject'));
                 return;
             }
             parsedConfig = parsed as Record<string, unknown>;
         } catch {
-            setFormError(t('m6.marketplace.errConfigInvalidJson'));
+            setFormError(t('integrations.marketplace.errConfigInvalidJson'));
             return;
         }
 
@@ -246,17 +251,17 @@ export function CatalogAndAppsTab({
     const categoryLabel = (cat: string): string => {
         switch (cat) {
             case 'identity':
-                return t('m6.marketplace.categories.identity');
+                return t('integrations.marketplace.categories.identity');
             case 'wiki':
-                return t('m6.marketplace.categories.wiki');
+                return t('integrations.marketplace.categories.wiki');
             case 'scm_cicd':
-                return t('m6.marketplace.categories.scm_cicd');
+                return t('integrations.marketplace.categories.scm_cicd');
             case 'chat_ops':
-                return t('m6.marketplace.categories.chat_ops');
+                return t('integrations.marketplace.categories.chat_ops');
             case 'email':
-                return t('m6.marketplace.categories.email');
+                return t('integrations.marketplace.categories.email');
             case 'monitoring':
-                return t('m6.marketplace.categories.monitoring');
+                return t('integrations.marketplace.categories.monitoring');
             default:
                 return cat;
         }
@@ -265,13 +270,13 @@ export function CatalogAndAppsTab({
     const healthLabel = (state: string): string => {
         switch (state.toLowerCase()) {
             case 'healthy':
-                return t('m6.marketplace.healthStates.healthy');
+                return t('integrations.marketplace.healthStates.healthy');
             case 'degraded':
-                return t('m6.marketplace.healthStates.degraded');
+                return t('integrations.marketplace.healthStates.degraded');
             case 'unhealthy':
-                return t('m6.marketplace.healthStates.unhealthy');
+                return t('integrations.marketplace.healthStates.unhealthy');
             case 'unknown':
-                return t('m6.marketplace.healthStates.unknown');
+                return t('integrations.marketplace.healthStates.unknown');
             default:
                 return state;
         }
@@ -288,7 +293,7 @@ export function CatalogAndAppsTab({
                     <Input
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
-                        placeholder={t('m6.marketplace.searchPlaceholder')}
+                        placeholder={t('integrations.marketplace.searchPlaceholder')}
                         className="pl-9"
                         data-testid="marketplace-search-input"
                     />
@@ -300,7 +305,7 @@ export function CatalogAndAppsTab({
                         variant={categoryFilter === 'all' ? 'default' : 'outline'}
                         onClick={() => setCategoryFilter('all')}
                     >
-                        {t('m6.marketplace.allCategories')}
+                        {t('integrations.marketplace.allCategories')}
                     </Button>
                     {CATEGORIES.map((cat) => (
                         <Button
@@ -319,14 +324,14 @@ export function CatalogAndAppsTab({
             {/* Installed Apps */}
             <div className="space-y-3">
                 <h2 className="text-sm font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    {t('m6.marketplace.installedApps')} ({filteredInstallations.length})
+                    {t('integrations.marketplace.installedApps')} ({filteredInstallations.length})
                 </h2>
 
                 {filteredInstallations.length === 0 ? (
                     <EmptyState
                         variant="generic"
-                        title={t('m6.marketplace.installedApps')}
-                        description={t('m6.marketplace.noInstalled')}
+                        title={t('integrations.marketplace.installedApps')}
+                        description={t('integrations.marketplace.noInstalled')}
                     />
                 ) : (
                     <div className="grid gap-3 md:grid-cols-2">
@@ -355,7 +360,7 @@ export function CatalogAndAppsTab({
                                                     <Badge variant="outline" className="text-[10px]">
                                                         {proj
                                                             ? `${proj.key} — ${proj.name}`
-                                                            : t('m6.marketplace.orgScopeBadge')}
+                                                            : t('integrations.marketplace.orgScopeBadge')}
                                                     </Badge>
                                                     <Badge
                                                         variant={healthBadgeVariant(inst.health_status)}
@@ -388,7 +393,7 @@ export function CatalogAndAppsTab({
                                                 data-testid={`health-check-btn-${inst.id}`}
                                             >
                                                 <Activity className="mr-1.5 h-3.5 w-3.5" />
-                                                {t('m6.marketplace.healthCheck')}
+                                                {t('integrations.marketplace.healthCheck')}
                                             </Button>
                                             <div className="flex items-center gap-1.5">
                                                 <Button
@@ -399,7 +404,7 @@ export function CatalogAndAppsTab({
                                                     data-testid={`configure-app-btn-${inst.id}`}
                                                 >
                                                     <Settings2 className="mr-1 h-3.5 w-3.5" />
-                                                    {t('m6.marketplace.configureApp')}
+                                                    {t('integrations.marketplace.configureApp')}
                                                 </Button>
                                                 <Button
                                                     type="button"
@@ -424,14 +429,14 @@ export function CatalogAndAppsTab({
             {/* Catalog */}
             <div className="space-y-3">
                 <h2 className="text-sm font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    {t('m6.marketplace.catalogTitle')} ({filteredCatalog.length})
+                    {t('integrations.marketplace.catalogTitle')} ({filteredCatalog.length})
                 </h2>
 
                 {filteredCatalog.length === 0 ? (
                     <EmptyState
                         variant="generic"
-                        title={t('m6.marketplace.catalogTitle')}
-                        description={t('m6.marketplace.noCatalogMatch')}
+                        title={t('integrations.marketplace.catalogTitle')}
+                        description={t('integrations.marketplace.noCatalogMatch')}
                     />
                 ) : (
                     <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
@@ -451,7 +456,7 @@ export function CatalogAndAppsTab({
                                                 <span>{desc.name}</span>
                                             </CardTitle>
                                             <Badge variant="outline" className="font-mono text-[10px] shrink-0">
-                                                {t('m6.marketplace.versionLabel', { version: desc.version })}
+                                                {t('integrations.marketplace.versionLabel', { version: desc.version })}
                                             </Badge>
                                         </div>
                                     </CardHeader>
@@ -464,25 +469,25 @@ export function CatalogAndAppsTab({
                                                 </Badge>
                                                 {desc.supports_org_scope && (
                                                     <Badge variant="outline" className="text-[10px]">
-                                                        {t('m6.marketplace.supportsOrg')}
+                                                        {t('integrations.marketplace.supportsOrg')}
                                                     </Badge>
                                                 )}
                                                 {desc.supports_project_scope && (
                                                     <Badge variant="outline" className="text-[10px]">
                                                         <Layers className="mr-1 h-2.5 w-2.5" />
-                                                        {t('m6.marketplace.supportsProject')}
+                                                        {t('integrations.marketplace.supportsProject')}
                                                     </Badge>
                                                 )}
                                                 {desc.ui_slots.length > 0 && (
                                                     <Badge variant="outline" className="text-[10px]">
-                                                        {t('m6.marketplace.uiSlotsCount', {
+                                                        {t('integrations.marketplace.uiSlotsCount', {
                                                             count: desc.ui_slots.length,
                                                         })}
                                                     </Badge>
                                                 )}
                                                 {desc.automation_actions.length > 0 && (
                                                     <Badge variant="outline" className="text-[10px]">
-                                                        {t('m6.marketplace.actionsCount', {
+                                                        {t('integrations.marketplace.actionsCount', {
                                                             count: desc.automation_actions.length,
                                                         })}
                                                     </Badge>
@@ -494,7 +499,7 @@ export function CatalogAndAppsTab({
                                             {isInstalledOrg ? (
                                                 <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--success-fg)]">
                                                     <CheckCircle2 className="h-3.5 w-3.5" />
-                                                    {t('m6.marketplace.orgScopeBadge')}
+                                                    {t('integrations.marketplace.orgScopeBadge')}
                                                 </span>
                                             ) : (
                                                 <span className="text-[11px] font-mono text-[var(--text-muted)]">
@@ -508,7 +513,7 @@ export function CatalogAndAppsTab({
                                                 data-testid={`install-app-btn-${desc.id}`}
                                             >
                                                 <Plus className="mr-1 h-3.5 w-3.5" />
-                                                {t('m6.marketplace.installApp')}
+                                                {t('integrations.marketplace.installApp')}
                                             </Button>
                                         </div>
                                     </CardContent>
@@ -526,7 +531,9 @@ export function CatalogAndAppsTab({
                     header={
                         <DialogHeader>
                             <DialogTitle>
-                                {editingInst ? t('m6.marketplace.configureApp') : t('m6.marketplace.installApp')}
+                                {editingInst
+                                    ? t('integrations.marketplace.configureApp')
+                                    : t('integrations.marketplace.installApp')}
                                 {activeDescriptor ? ` — ${activeDescriptor.name}` : ''}
                             </DialogTitle>
                             <DialogDescription>
@@ -538,19 +545,21 @@ export function CatalogAndAppsTab({
                     <form onSubmit={submitModal} className="space-y-4">
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.marketplace.displayName')}</Label>
+                                <Label className="text-xs">{t('integrations.marketplace.displayName')}</Label>
                                 <Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} required />
                             </div>
                             {!editingInst && activeDescriptor?.supports_project_scope && (
                                 <div className="space-y-1">
-                                    <Label className="text-xs">{t('m6.marketplace.scopeLabel')}</Label>
+                                    <Label className="text-xs">{t('integrations.marketplace.scopeLabel')}</Label>
                                     <Select value={scopeProjectId} onValueChange={setScopeProjectId}>
                                         <SelectTrigger>
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
                                             {activeDescriptor.supports_org_scope && (
-                                                <SelectItem value="__org__">{t('m6.marketplace.scopeOrg')}</SelectItem>
+                                                <SelectItem value="__org__">
+                                                    {t('integrations.marketplace.scopeOrg')}
+                                                </SelectItem>
                                             )}
                                             {projects.map((p) => (
                                                 <SelectItem key={p.id} value={String(p.id)}>
@@ -564,7 +573,7 @@ export function CatalogAndAppsTab({
                         </div>
 
                         <div className="space-y-1">
-                            <Label className="text-xs">{t('m6.marketplace.configJson')}</Label>
+                            <Label className="text-xs">{t('integrations.marketplace.configJson')}</Label>
                             <Textarea
                                 rows={4}
                                 value={configText}
@@ -577,10 +586,10 @@ export function CatalogAndAppsTab({
                             <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3 space-y-2.5">
                                 <div>
                                     <p className="text-xs font-semibold text-[var(--text-primary)]">
-                                        {t('m6.marketplace.secretsTitle')}
+                                        {t('integrations.marketplace.secretsTitle')}
                                     </p>
                                     <p className="text-[11px] text-[var(--text-muted)]">
-                                        {t('m6.marketplace.secretsHint')}
+                                        {t('integrations.marketplace.secretsHint')}
                                     </p>
                                 </div>
                                 <div className="grid gap-2 sm:grid-cols-2">
@@ -599,7 +608,7 @@ export function CatalogAndAppsTab({
                                                 }
                                                 placeholder={
                                                     editingInst
-                                                        ? t('m6.marketplace.secretsUnchangedPlaceholder')
+                                                        ? t('integrations.marketplace.secretsUnchangedPlaceholder')
                                                         : fieldKey
                                                 }
                                             />
@@ -610,7 +619,7 @@ export function CatalogAndAppsTab({
                         )}
 
                         <div className="space-y-1">
-                            <Label className="text-xs">{t('m6.marketplace.ssrfAllowlist')}</Label>
+                            <Label className="text-xs">{t('integrations.marketplace.ssrfAllowlist')}</Label>
                             <Textarea
                                 rows={2}
                                 value={allowlistText}
@@ -619,12 +628,12 @@ export function CatalogAndAppsTab({
                                 className="font-mono text-xs"
                             />
                             <p className="text-[11px] text-[var(--text-muted)]">
-                                {t('m6.marketplace.ssrfAllowlistHint')}
+                                {t('integrations.marketplace.ssrfAllowlistHint')}
                             </p>
                         </div>
 
                         <div className="space-y-1">
-                            <Label className="text-xs">{t('m6.marketplace.customCaPem')}</Label>
+                            <Label className="text-xs">{t('integrations.marketplace.customCaPem')}</Label>
                             <Textarea
                                 rows={3}
                                 value={customCaPem}
@@ -638,10 +647,10 @@ export function CatalogAndAppsTab({
                             <label className="flex items-center justify-between gap-2 text-xs">
                                 <span>
                                     <span className="font-medium text-[var(--text-primary)]">
-                                        {t('m6.marketplace.allowInsecureTls')}
+                                        {t('integrations.marketplace.allowInsecureTls')}
                                     </span>
                                     <span className="block text-[11px] text-[var(--text-muted)]">
-                                        {t('m6.marketplace.allowInsecureTlsHint')}
+                                        {t('integrations.marketplace.allowInsecureTlsHint')}
                                     </span>
                                 </span>
                                 <Switch checked={allowInsecureTls} onCheckedChange={setAllowInsecureTls} />
@@ -675,9 +684,9 @@ export function CatalogAndAppsTab({
             <AlertDialog open={Boolean(uninstallTarget)} onOpenChange={(open) => !open && setUninstallTarget(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>{t('m6.marketplace.uninstallTitle')}</AlertDialogTitle>
+                        <AlertDialogTitle>{t('integrations.marketplace.uninstallTitle')}</AlertDialogTitle>
                         <AlertDialogDescription>
-                            {t('m6.marketplace.uninstallDesc', { name: uninstallTarget?.display_name ?? '' })}
+                            {t('integrations.marketplace.uninstallDesc', { name: uninstallTarget?.display_name ?? '' })}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

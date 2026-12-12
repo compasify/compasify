@@ -1,5 +1,12 @@
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
+use krilla::Document;
+use krilla::geom::{Point, Size, Transform};
+use krilla::image::Image;
+use krilla::metadata::Metadata;
+use krilla::page::PageSettings;
+use krilla::text::{Font as PdfFont, TextDirection};
 use serde_json::Value;
 
 use crate::services::tiptap;
@@ -57,7 +64,7 @@ mark.comment-highlight {{ background: transparent; }}
     )
 }
 
-/// Folds Vietnamese and other accented Latin letters to ASCII so the built-in Helvetica font renders them legibly.
+/// Folds accented Latin letters to ASCII for the download filename.
 pub fn transliterate(text: &str) -> String {
     const GROUPS: [(&str, char); 14] = [
         ("àáạảãâầấậẩẫăằắặẳẵäåā", 'a'),
@@ -110,11 +117,17 @@ enum Font {
 }
 
 impl Font {
-    fn resource(self) -> &'static str {
+    fn embedded(self) -> PdfFont {
+        static REGULAR: LazyLock<PdfFont> =
+            LazyLock::new(|| embedded_font(include_bytes!("../../resources/fonts/NotoSans-Regular.ttf")));
+        static BOLD: LazyLock<PdfFont> =
+            LazyLock::new(|| embedded_font(include_bytes!("../../resources/fonts/NotoSans-Bold.ttf")));
+        static MONO: LazyLock<PdfFont> =
+            LazyLock::new(|| embedded_font(include_bytes!("../../resources/fonts/NotoSansMono-Regular.ttf")));
         match self {
-            Self::Regular => "F1",
-            Self::Bold => "F2",
-            Self::Mono => "F3",
+            Self::Regular => REGULAR.clone(),
+            Self::Bold => BOLD.clone(),
+            Self::Mono => MONO.clone(),
         }
     }
 
@@ -127,6 +140,10 @@ impl Font {
     }
 }
 
+fn embedded_font(bytes: &'static [u8]) -> PdfFont {
+    PdfFont::new(bytes.to_vec().into(), 0).expect("bundled Docs PDF font is valid")
+}
+
 struct Line {
     font: Font,
     size: f32,
@@ -135,15 +152,20 @@ struct Line {
     space_before: f32,
 }
 
+enum Block {
+    Text(Line),
+    Image { image: Image, size: Size, indent: f32 },
+}
+
 struct Layout<'a> {
-    lines: Vec<Line>,
+    blocks: Vec<Block>,
     issue_summaries: &'a HashMap<String, String>,
     include_assets: bool,
+    images: &'a HashMap<String, Image>,
 }
 
 impl Layout<'_> {
     fn push_wrapped(&mut self, text: &str, font: Font, size: f32, indent: f32, space_before: f32) {
-        let text = transliterate(text);
         let max_chars = (((PAGE_WIDTH - 2.0 * MARGIN - indent) / font.char_width(size)) as usize).max(10);
         let mut first = true;
         for raw_line in text.split('\n') {
@@ -187,7 +209,6 @@ impl Layout<'_> {
     }
 
     fn push_preformatted(&mut self, text: &str, indent: f32) {
-        let text = transliterate(text);
         let max_chars = (((PAGE_WIDTH - 2.0 * MARGIN - indent) / Font::Mono.char_width(9.5)) as usize).max(10);
         let mut first = true;
         for line in text.split('\n') {
@@ -203,13 +224,13 @@ impl Layout<'_> {
     }
 
     fn emit(&mut self, text: String, font: Font, size: f32, indent: f32, first: &mut bool, space_before: f32) {
-        self.lines.push(Line {
+        self.blocks.push(Block::Text(Line {
             font,
             size,
             indent,
             text,
             space_before: if *first { space_before } else { 0.0 },
-        });
+        }));
         *first = false;
     }
 
@@ -231,7 +252,18 @@ impl Layout<'_> {
                 self.push_wrapped(&text, Font::Bold, size, indent, 12.0);
             }
             "paragraph" => {
-                let text = format!("{prefix}{}", self.inline(node));
+                let mut text = prefix.to_owned();
+                for child in children(node) {
+                    if self.include_assets && is_media(child) {
+                        if !text.trim().is_empty() {
+                            self.push_wrapped(&text, Font::Regular, 11.0, indent, 6.0);
+                        }
+                        text.clear();
+                        self.media(child, indent);
+                    } else {
+                        text.push_str(&self.inline_node(child));
+                    }
+                }
                 if !text.trim().is_empty() {
                     self.push_wrapped(&text, Font::Regular, 11.0, indent, 6.0);
                 }
@@ -310,6 +342,7 @@ impl Layout<'_> {
                         == Some("tableHeader");
                     let font = if is_header { Font::Bold } else { Font::Regular };
                     self.push_wrapped(&cells.join("  |  "), font, 10.0, indent, 4.0);
+                    self.table_media(row, indent);
                 }
             }
             "horizontalRule" => self.push_wrapped(
@@ -319,14 +352,7 @@ impl Layout<'_> {
                 indent,
                 8.0,
             ),
-            "image" | "mediaEmbed" => {
-                if self.include_assets {
-                    let name = attr(node, "alt")
-                        .or_else(|| attr(node, "filename"))
-                        .unwrap_or_else(|| "Attachment".to_owned());
-                    self.push_wrapped(&format!("[{name}]"), Font::Regular, 10.0, indent, 6.0);
-                }
-            }
+            "image" | "mediaEmbed" => self.media(node, indent),
             "tocBlock" => {}
             "issueEmbed" | "pageEmbed" | "smartLink" | "text" | "mention" => {
                 let text = self.inline_node(node);
@@ -336,6 +362,41 @@ impl Layout<'_> {
                 for child in children(node) {
                     self.block(child, indent, "");
                 }
+            }
+        }
+    }
+
+    fn media(&mut self, node: &Value, indent: f32) {
+        if !self.include_assets {
+            return;
+        }
+        if let Some(image) = attr(node, "src").and_then(|src| self.images.get(&src)) {
+            let (width, height) = image.size();
+            let (width, height) = (width as f32, height as f32);
+            let scale = (0.75_f32)
+                .min((PAGE_WIDTH - 2.0 * MARGIN - indent).max(1.0) / width)
+                .min((PAGE_HEIGHT - 2.0 * MARGIN - 6.0) / height);
+            if let Some(size) = Size::from_wh(width * scale, height * scale) {
+                self.blocks.push(Block::Image {
+                    image: image.clone(),
+                    size,
+                    indent,
+                });
+                return;
+            }
+        }
+        let name = attr(node, "alt")
+            .or_else(|| attr(node, "filename"))
+            .unwrap_or_else(|| "Attachment".to_owned());
+        self.push_wrapped(&format!("[{name}]"), Font::Regular, 10.0, indent, 6.0);
+    }
+
+    fn table_media(&mut self, node: &Value, indent: f32) {
+        for child in children(node) {
+            if is_media(child) {
+                self.media(child, indent);
+            } else {
+                self.table_media(child, indent);
             }
         }
     }
@@ -370,6 +431,42 @@ impl Layout<'_> {
     }
 }
 
+fn is_media(node: &Value) -> bool {
+    matches!(node.get("type").and_then(Value::as_str), Some("image" | "mediaEmbed"))
+}
+
+pub fn media_sources(doc: &Value) -> impl Iterator<Item = String> {
+    let mut nodes = vec![doc];
+    std::iter::from_fn(move || {
+        while let Some(node) = nodes.pop() {
+            nodes.extend(children(node).iter().rev());
+            if is_media(node)
+                && let Some(src) = attr(node, "src")
+            {
+                return Some(src);
+            }
+        }
+        None
+    })
+}
+
+pub fn pdf_image(bytes: Vec<u8>) -> Option<Image> {
+    let image = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Image::from_png(bytes.into(), true)
+    } else if bytes.starts_with(b"\xff\xd8") {
+        Image::from_jpeg(bytes.into(), true)
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Image::from_gif(bytes.into(), true)
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Image::from_webp(bytes.into(), true)
+    } else {
+        return None;
+    }
+    .ok()?;
+    let (width, height) = image.size();
+    (width > 0 && height > 0 && u64::from(width) * u64::from(height) <= 20_000_000).then_some(image)
+}
+
 fn children(node: &Value) -> &[Value] {
     node.get("content")
         .and_then(Value::as_array)
@@ -386,12 +483,18 @@ fn attr(node: &Value, key: &str) -> Option<String> {
     }
 }
 
-/// Renders a page into a dependency-free PDF 1.4 document using the standard Helvetica and Courier fonts.
-pub fn to_pdf(title: &str, doc: &Value, include_assets: bool, issue_summaries: &HashMap<String, String>) -> Vec<u8> {
+pub fn to_pdf(
+    title: &str,
+    doc: &Value,
+    include_assets: bool,
+    issue_summaries: &HashMap<String, String>,
+    images: &HashMap<String, Image>,
+) -> laravel::Result<Vec<u8>> {
     let mut layout = Layout {
-        lines: Vec::new(),
+        blocks: Vec::new(),
         issue_summaries,
         include_assets,
+        images,
     };
     if !title.trim().is_empty() {
         layout.push_wrapped(title.trim(), Font::Bold, 22.0, 0.0, 0.0);
@@ -407,111 +510,49 @@ pub fn to_pdf(title: &str, doc: &Value, include_assets: bool, issue_summaries: &
             layout.block(node, 0.0, "");
         }
     }
-    if layout.lines.is_empty() {
-        layout.push_wrapped(" ", Font::Regular, 11.0, 0.0, 0.0);
-    }
-
-    let pages = paginate(&layout.lines);
-    write_pdf(&pages, title)
-}
-
-fn paginate(lines: &[Line]) -> Vec<String> {
-    let mut pages = Vec::new();
-    let mut stream = String::new();
-    let mut y = PAGE_HEIGHT - MARGIN;
-
-    for line in lines {
-        let height = line.size * 1.4 + line.space_before;
-        if y - height < MARGIN && !stream.is_empty() {
-            pages.push(std::mem::take(&mut stream));
-            y = PAGE_HEIGHT - MARGIN;
+    let mut document = Document::new();
+    document.set_metadata(Metadata::new().title(title.to_owned()));
+    let mut blocks = layout.blocks.into_iter().peekable();
+    loop {
+        let mut page = document.start_page_with(PageSettings::from_wh(PAGE_WIDTH, PAGE_HEIGHT).unwrap());
+        let mut surface = page.surface();
+        let mut y = MARGIN;
+        while let Some(block) = blocks.peek() {
+            let height = match block {
+                Block::Text(line) => line.space_before + line.size * 1.4,
+                Block::Image { size, .. } => 6.0 + size.height(),
+            };
+            if y + height > PAGE_HEIGHT - MARGIN && y > MARGIN {
+                break;
+            }
+            match blocks.next().unwrap() {
+                Block::Text(line) if !line.text.is_empty() => surface.draw_text(
+                    Point::from_xy(MARGIN + line.indent, y + line.space_before + line.size),
+                    line.font.embedded(),
+                    line.size,
+                    &line.text,
+                    false,
+                    TextDirection::Auto,
+                ),
+                Block::Text(_) => {}
+                Block::Image { image, size, indent } => {
+                    surface.push_transform(&Transform::from_translate(MARGIN + indent, y + 6.0));
+                    surface.draw_image(image, size);
+                    surface.pop();
+                }
+            }
+            y += height;
         }
-        y -= height;
-        if line.text.is_empty() {
-            continue;
-        }
-        stream.push_str(&format!(
-            "BT /{} {:.1} Tf {:.2} {:.2} Td ({}) Tj ET\n",
-            line.font.resource(),
-            line.size,
-            MARGIN + line.indent,
-            y,
-            pdf_escape(&line.text)
-        ));
-    }
-    if !stream.is_empty() || pages.is_empty() {
-        pages.push(stream);
-    }
-    pages
-}
-
-fn pdf_escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '(' => out.push_str("\\("),
-            ')' => out.push_str("\\)"),
-            c if (' '..='~').contains(&c) => out.push(c),
-            c if ('\u{00A0}'..='\u{00FF}').contains(&c) => out.push_str(&format!("\\{:03o}", c as u32)),
-            _ => out.push('?'),
+        surface.finish();
+        page.finish();
+        if blocks.peek().is_none() {
+            break;
         }
     }
-    out
-}
-
-fn write_pdf(page_streams: &[String], title: &str) -> Vec<u8> {
-    let font_ids = [3_usize, 4, 5];
-    let first_page_obj = 6;
-    let mut objects: Vec<String> = Vec::new();
-
-    let kids: Vec<String> = (0..page_streams.len())
-        .map(|i| format!("{} 0 R", first_page_obj + i * 2))
-        .collect();
-    objects.push("<< /Type /Catalog /Pages 2 0 R >>".to_owned());
-    objects.push(format!(
-        "<< /Type /Pages /Kids [{}] /Count {} >>",
-        kids.join(" "),
-        page_streams.len()
-    ));
-    for base in ["Helvetica", "Helvetica-Bold", "Courier"] {
-        objects.push(format!(
-            "<< /Type /Font /Subtype /Type1 /BaseFont /{base} /Encoding /WinAnsiEncoding >>"
-        ));
-    }
-    for (i, stream) in page_streams.iter().enumerate() {
-        let content_obj = first_page_obj + i * 2 + 1;
-        objects.push(format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_WIDTH} {PAGE_HEIGHT}] /Resources << /Font << /F1 {} 0 R /F2 {} 0 R /F3 {} 0 R >> >> /Contents {content_obj} 0 R >>",
-            font_ids[0], font_ids[1], font_ids[2]
-        ));
-        objects.push(format!("<< /Length {} >>\nstream\n{stream}endstream", stream.len()));
-    }
-    let info_obj = objects.len() + 1;
-    objects.push(format!(
-        "<< /Title ({}) /Producer (Compasify Native Docs) >>",
-        pdf_escape(&transliterate(title))
-    ));
-
-    let mut out = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
-    let mut offsets = Vec::with_capacity(objects.len());
-    for (i, object) in objects.iter().enumerate() {
-        offsets.push(out.len());
-        out.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", i + 1).as_bytes());
-    }
-    let xref_offset = out.len();
-    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
-    for offset in offsets {
-        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
-    }
-    out.extend_from_slice(
-        format!(
-            "trailer\n<< /Size {} /Root 1 0 R /Info {info_obj} 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
-            objects.len() + 1
-        )
-        .as_bytes(),
-    );
-    out
+    document.finish().map_err(|err| {
+        tracing::error!(?err, "Could not generate Docs PDF");
+        laravel::abort(500)
+    })
 }
 
 #[cfg(test)]
@@ -535,11 +576,10 @@ mod tests {
                 { "type": "codeBlock", "content": [{ "type": "text", "text": "fn main() {}" }] }
             ]
         });
-        let pdf = to_pdf("Tài liệu", &doc, true, &HashMap::new());
+        let pdf = to_pdf("Tài liệu", &doc, true, &HashMap::new(), &HashMap::new()).unwrap();
         let text = String::from_utf8_lossy(&pdf);
-        assert!(text.starts_with("%PDF-1.4"));
-        assert!(text.contains("(Ke hoach) Tj"));
-        assert!(text.contains("Noi dung \\(quan trong\\)"));
+        assert!(text.starts_with("%PDF-"));
+        assert!(text.contains("/ToUnicode"));
         assert!(text.trim_end().ends_with("%%EOF"));
     }
 }

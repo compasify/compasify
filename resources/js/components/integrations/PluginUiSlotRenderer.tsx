@@ -14,7 +14,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
-import type { UiSlotPayload } from '@/types/m6';
+import type { UiSlotPayload } from '@/types/integrations';
 
 export function PluginIcon({ icon, className = 'h-3.5 w-3.5' }: { icon?: string | null; className?: string }) {
     const key = (icon || '').toLowerCase();
@@ -137,7 +137,7 @@ export function PluginIssueDetailPanels({ slots }: { slots: UiSlotPayload[] }) {
                                         href={slot.action_url}
                                         className="text-[11px] font-medium text-[var(--accent-fg)] hover:underline"
                                     >
-                                        {t('m6.slots.openExternal')}
+                                        {t('integrations.slots.openExternal')}
                                     </Link>
                                 ) : (
                                     <a
@@ -146,7 +146,7 @@ export function PluginIssueDetailPanels({ slots }: { slots: UiSlotPayload[] }) {
                                         rel="noreferrer"
                                         className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent-fg)] hover:underline"
                                     >
-                                        <span>{t('m6.slots.openExternal')}</span>
+                                        <span>{t('integrations.slots.openExternal')}</span>
                                         <ExternalLink className="h-3 w-3" />
                                     </a>
                                 ))}
@@ -155,7 +155,7 @@ export function PluginIssueDetailPanels({ slots }: { slots: UiSlotPayload[] }) {
 
                     {slot.items.length === 0 ? (
                         <p className="text-xs text-[var(--text-muted)]">
-                            {slot.empty_message || t('m6.slots.noIssuePanels')}
+                            {slot.empty_message || t('integrations.slots.noIssuePanels')}
                         </p>
                     ) : (
                         <div className="space-y-1.5 text-xs">

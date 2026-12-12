@@ -1,8 +1,9 @@
+use laravel::db::{self, AssertSqlSafe};
 use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
-use crate::models::{Issue, OrganizationMember, Team, User};
+use crate::models::{OrganizationMember, Project, Team, User};
 use crate::services::issue_security::IssueSecurityService;
 use crate::services::page_search::{PageSearchHit, PageSearchService};
 use crate::services::permissions::PermissionService;
@@ -50,6 +51,14 @@ pub struct QuickSearchIssueItem {
     pub url: String,
 }
 
+#[derive(db::FromRow)]
+struct IssueSearchRow {
+    id: i64,
+    key: String,
+    summary: String,
+    status_name: String,
+}
+
 pub type QuickSearchPageItem = PageSearchHit;
 
 #[derive(Serialize)]
@@ -70,7 +79,7 @@ pub async fn index(
     let term = q.trim().to_lowercase();
 
     let browsable = PermissionService::browsable_projects(&user, org.id).await?;
-    let browsable_ids: Vec<u64> = browsable.iter().map(|p| p.id).collect();
+    let issues = search_issues(&user, org.id, &browsable, &term).await?;
     let projects: Vec<QuickSearchProjectItem> = browsable
         .into_iter()
         .filter(|p| term.is_empty() || p.name.to_lowercase().contains(&term) || p.key.to_lowercase().contains(&term))
@@ -84,33 +93,6 @@ pub async fn index(
             template: format!("{:?}", p.template).to_lowercase(),
         })
         .collect();
-
-    let issues: Vec<QuickSearchIssueItem> = if browsable_ids.is_empty() {
-        Vec::new()
-    } else {
-        let raw_issues = Issue::query()
-            .filter(Issue::project_id.is_in(&browsable_ids) & Issue::archived_at.is_null())
-            .with(Issue::status)
-            .order_by(Issue::updated_at.desc())
-            .limit(80)
-            .get()
-            .await?;
-        IssueSecurityService::filter_visible_issues(&user, org.id, raw_issues)
-            .await?
-            .into_iter()
-            .filter(|i| {
-                term.is_empty() || i.key.to_lowercase().contains(&term) || i.summary.to_lowercase().contains(&term)
-            })
-            .take(8)
-            .map(|i| QuickSearchIssueItem {
-                url: format!("/browse/{}", i.key),
-                id: i.id,
-                key: i.key,
-                summary: i.summary,
-                status_name: i.status.name.clone(),
-            })
-            .collect()
-    };
 
     let all_teams = Team::query()
         .filter(Team::organization_id.eq(org.id))
@@ -159,4 +141,54 @@ pub async fn index(
         issues,
         pages,
     }))
+}
+
+async fn search_issues(
+    user: &User,
+    organization_id: u64,
+    projects: &[Project],
+    term: &str,
+) -> laravel::Result<Vec<QuickSearchIssueItem>> {
+    if projects.is_empty() {
+        return Ok(Vec::new());
+    }
+    let project_params = (4..4 + projects.len())
+        .map(|i| format!("${i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut next_param = 4 + projects.len();
+    let (security_sql, security_binds) =
+        IssueSecurityService::sql_filter_for_user(user.id, organization_id, projects, &mut next_param).await?;
+    let sql = format!(
+        "SELECT i.id, i.key, i.summary, s.name AS status_name
+         FROM issues i JOIN statuses s ON s.id = i.status_id
+         WHERE i.organization_id = $1 AND i.project_id IN ({project_params})
+           AND i.archived_at IS NULL AND {security_sql}
+           AND (i.key ILIKE $2 OR i.summary ILIKE $2)
+         ORDER BY (lower(i.key) = $3) DESC, i.updated_at DESC, i.id DESC LIMIT 8"
+    );
+    let escaped = term.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+    let conn = db::default_connection()?;
+    let mut query = conn
+        .query(AssertSqlSafe(sql))
+        .bind(organization_id as i64)
+        .bind(format!("%{escaped}%"))
+        .bind(term.to_owned());
+    for project in projects {
+        query = query.bind(project.id as i64);
+    }
+    for binding in security_binds {
+        query = query.bind(binding);
+    }
+    let rows = query.select_as::<IssueSearchRow>().await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| QuickSearchIssueItem {
+            url: format!("/browse/{}", row.key),
+            id: row.id as u64,
+            key: row.key,
+            summary: row.summary,
+            status_name: row.status_name,
+        })
+        .collect())
 }

@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::models::{ChatConnection, CiAlertReceiver, GitLabInstance, MailIngestConfig};
 use crate::services::enterprise_integrations::{
-    ChatOpsService, GitLabService, MailIngestOutcome, MailIngestService, decrypt_m7_secret,
+    ChatOpsService, GitLabService, MailIngestOutcome, MailIngestService, decrypt_enterprise_secret,
 };
 
 fn collect_headers(request: &Request) -> Vec<(String, String)> {
@@ -49,7 +49,7 @@ pub async fn gitlab_instance_webhook(Params(instance_id): Params<u64>, request: 
     if !instance.is_active {
         return Err(laravel::abort(404));
     }
-    let Some(secret) = decrypt_m7_secret(
+    let Some(secret) = decrypt_enterprise_secret(
         instance.organization_id,
         "gitlab_webhook_secret",
         instance.webhook_secret_ciphertext.as_deref(),
@@ -84,7 +84,7 @@ pub async fn ci_webhook(
         return Err(laravel::abort(404));
     }
 
-    let Some(secret) = decrypt_m7_secret(
+    let Some(secret) = decrypt_enterprise_secret(
         receiver.organization_id,
         "ci_alert_secret",
         receiver.secret_ciphertext.as_deref(),
@@ -120,7 +120,7 @@ pub async fn alert_webhook(
         return Err(laravel::abort(404));
     }
 
-    let Some(secret) = decrypt_m7_secret(
+    let Some(secret) = decrypt_enterprise_secret(
         receiver.organization_id,
         "ci_alert_secret",
         receiver.secret_ciphertext.as_deref(),
@@ -215,7 +215,7 @@ pub async fn mail_webhook(Params(token): Params<String>, request: Request) -> la
     .await?
     .or_abort(404)?;
 
-    let Some(secret) = decrypt_m7_secret(
+    let Some(secret) = decrypt_enterprise_secret(
         cfg.organization_id,
         "mail_webhook_secret",
         cfg.webhook_secret_ciphertext.as_deref(),

@@ -15,7 +15,7 @@ import type {
     ConfluencePagePreviewDto,
     IssueConfluenceLinkDto,
     WikiPageSummaryDto,
-} from '@/types/m7';
+} from '@/types/enterprise-integrations';
 
 export function ConfluencePagesPanel({
     issueId,
@@ -183,7 +183,7 @@ export function ConfluencePagesPanel({
             <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
                     <BookOpen className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
-                    <span>{t('m7.confluence.linkedPagesTitle')}</span>
+                    <span>{t('enterpriseIntegrations.confluence.linkedPagesTitle')}</span>
                 </span>
                 <div className="flex items-center gap-1">
                     {canEdit && instances.length > 0 && (
@@ -200,7 +200,7 @@ export function ConfluencePagesPanel({
                                 className="h-6 px-1.5 text-[11px] text-[var(--accent-fg)]"
                             >
                                 <Link2 className="mr-1 h-3 w-3" />
-                                {t('m7.confluence.linkPage')}
+                                {t('enterpriseIntegrations.confluence.linkPage')}
                             </Button>
                             <Button
                                 type="button"
@@ -223,7 +223,9 @@ export function ConfluencePagesPanel({
             </div>
 
             {links.length === 0 ? (
-                <p className="text-xs text-[var(--text-muted)]">{t('m7.confluence.noLinkedPages')}</p>
+                <p className="text-xs text-[var(--text-muted)]">
+                    {t('enterpriseIntegrations.confluence.noLinkedPages')}
+                </p>
             ) : (
                 <div className="space-y-1.5 text-xs">
                     {links.map((lnk) => (
@@ -253,8 +255,8 @@ export function ConfluencePagesPanel({
                                     variant="ghost"
                                     disabled={previewLoading}
                                     onClick={() => void openPreview(lnk)}
-                                    title={t('m7.confluence.previewPage')}
-                                    aria-label={t('m7.confluence.previewPage')}
+                                    title={t('enterpriseIntegrations.confluence.previewPage')}
+                                    aria-label={t('enterpriseIntegrations.confluence.previewPage')}
                                     data-testid={`preview-confluence-link-${lnk.id}`}
                                     className="h-6 w-6"
                                 >
@@ -266,8 +268,8 @@ export function ConfluencePagesPanel({
                                         size="icon"
                                         variant="ghost"
                                         onClick={() => unlink(lnk)}
-                                        title={t('m7.confluence.unlinkPage')}
-                                        aria-label={t('m7.confluence.unlinkPage')}
+                                        title={t('enterpriseIntegrations.confluence.unlinkPage')}
+                                        aria-label={t('enterpriseIntegrations.confluence.unlinkPage')}
                                         data-testid={`unlink-confluence-link-${lnk.id}`}
                                         className="h-6 w-6 text-[var(--danger-fg)]"
                                     >
@@ -284,8 +286,8 @@ export function ConfluencePagesPanel({
             <Dialog open={linkModalOpen} onOpenChange={setLinkModalOpen}>
                 <DialogContent className="max-w-lg">
                     <DialogHeader>
-                        <DialogTitle>{t('m7.confluence.cqlSearchTitle')}</DialogTitle>
-                        <DialogDescription>{t('m7.confluence.cqlPlaceholder')}</DialogDescription>
+                        <DialogTitle>{t('enterpriseIntegrations.confluence.cqlSearchTitle')}</DialogTitle>
+                        <DialogDescription>{t('enterpriseIntegrations.confluence.cqlPlaceholder')}</DialogDescription>
                     </DialogHeader>
                     <form onSubmit={(e) => void searchPages(e)} className="space-y-3">
                         {linkError && (
@@ -311,7 +313,7 @@ export function ConfluencePagesPanel({
                             <Input
                                 value={query}
                                 onChange={(e) => setQuery(e.target.value)}
-                                placeholder={t('m7.confluence.cqlPlaceholder')}
+                                placeholder={t('enterpriseIntegrations.confluence.cqlPlaceholder')}
                                 data-testid="issue-confluence-search-input"
                             />
                             <Button type="submit" disabled={searching}>
@@ -343,7 +345,7 @@ export function ConfluencePagesPanel({
                                     onClick={() => linkPage(pg)}
                                     data-testid={`select-confluence-page-${pg.id}`}
                                 >
-                                    {t('m7.confluence.linkPage')}
+                                    {t('enterpriseIntegrations.confluence.linkPage')}
                                 </Button>
                             </div>
                         ))}
@@ -355,7 +357,7 @@ export function ConfluencePagesPanel({
             <Dialog open={createModalOpen} onOpenChange={setCreateModalOpen}>
                 <DialogContent className="max-w-lg">
                     <DialogHeader>
-                        <DialogTitle>{t('m7.confluence.createPage')}</DialogTitle>
+                        <DialogTitle>{t('enterpriseIntegrations.confluence.createPage')}</DialogTitle>
                     </DialogHeader>
                     <form onSubmit={createPage} className="space-y-3">
                         {createError && (
@@ -365,7 +367,7 @@ export function ConfluencePagesPanel({
                         )}
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-1">
-                                <Label>{t('m7.confluence.instanceLabel')}</Label>
+                                <Label>{t('enterpriseIntegrations.confluence.instanceLabel')}</Label>
                                 <Select value={activeInstanceId} onValueChange={setInstanceId}>
                                     <SelectTrigger>
                                         <SelectValue />
@@ -380,7 +382,7 @@ export function ConfluencePagesPanel({
                                 </Select>
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m7.confluence.spaceKey')}</Label>
+                                <Label>{t('enterpriseIntegrations.confluence.spaceKey')}</Label>
                                 <Input
                                     value={spaceKey}
                                     onChange={(e) => setSpaceKey(e.target.value)}
@@ -391,16 +393,16 @@ export function ConfluencePagesPanel({
                         </div>
                         <div className="grid gap-3 sm:grid-cols-3">
                             <div className="space-y-1 sm:col-span-2">
-                                <Label>{t('m7.confluence.pageTitle')}</Label>
+                                <Label>{t('enterpriseIntegrations.confluence.pageTitle')}</Label>
                                 <Input value={pageTitle} onChange={(e) => setPageTitle(e.target.value)} required />
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m7.confluence.parentPageId')}</Label>
+                                <Label>{t('enterpriseIntegrations.confluence.parentPageId')}</Label>
                                 <Input value={parentId} onChange={(e) => setParentId(e.target.value)} />
                             </div>
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('m7.confluence.pageBodyMarkdown')}</Label>
+                            <Label>{t('enterpriseIntegrations.confluence.pageBodyMarkdown')}</Label>
                             <Textarea
                                 rows={5}
                                 value={contentMarkdown}
@@ -412,7 +414,7 @@ export function ConfluencePagesPanel({
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit" disabled={creating} data-testid="submit-create-confluence-page">
-                                {creating ? t('common.creating') : t('m7.confluence.createPage')}
+                                {creating ? t('common.creating') : t('enterpriseIntegrations.confluence.createPage')}
                             </Button>
                         </div>
                     </form>
@@ -429,7 +431,7 @@ export function ConfluencePagesPanel({
                                 <span>{previewData?.title}</span>
                                 {previewData?.cached && (
                                     <Badge variant="outline" className="text-[10px]">
-                                        {t('m7.confluence.cachedBadge')}
+                                        {t('enterpriseIntegrations.confluence.cachedBadge')}
                                     </Badge>
                                 )}
                             </DialogTitle>
@@ -447,7 +449,7 @@ export function ConfluencePagesPanel({
                             <div className="flex justify-end">
                                 <Button variant="outline" size="sm" asChild>
                                     <a href={previewData.url} target="_blank" rel="noreferrer">
-                                        <span>{t('m6.slots.openExternal')}</span>
+                                        <span>{t('integrations.slots.openExternal')}</span>
                                         <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
                                     </a>
                                 </Button>

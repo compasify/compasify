@@ -190,10 +190,10 @@ export default function OrganizationMembers({
                                         ) : (
                                             <Mail className="h-4 w-4 text-[var(--text-muted)]" />
                                         )}
-                                        <span>{inv.email || t('m5Extra.shareableInviteLink')}</span>
+                                        <span>{inv.email || t('ui.shareableInviteLink')}</span>
                                         <Badge variant="outline">{inv.role}</Badge>
                                         <span className="text-xs text-[var(--text-muted)]">
-                                            {t('m5Extra.inviteUses')} {inv.use_count}
+                                            {t('ui.inviteUses')} {inv.use_count}
                                             {inv.max_uses ? `/${inv.max_uses}` : ''}
                                         </span>
                                     </div>
@@ -201,8 +201,8 @@ export default function OrganizationMembers({
                                         type="button"
                                         size="sm"
                                         variant="ghost"
-                                        aria-label={t('m5Extra.revokeInvite')}
-                                        title={t('m5Extra.revokeInvite')}
+                                        aria-label={t('ui.revokeInvite')}
+                                        title={t('ui.revokeInvite')}
                                         onClick={() => router.delete(`/organizations/invitations/${inv.id}`)}
                                     >
                                         <Trash2 className="h-4 w-4 text-[var(--danger-fg)]" />

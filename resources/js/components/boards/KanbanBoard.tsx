@@ -197,7 +197,7 @@ export function KanbanBoard({
                                       ),
                                       createDefaults: { epic_id: iss.epic.id },
                                   }
-                                : { title: t('m2.board.noEpicLane') },
+                                : { title: t('agile.board.noEpicLane') },
                     ),
                     'no-epic',
                 );
@@ -219,7 +219,7 @@ export function KanbanBoard({
                                       ),
                                       createDefaults: { assignee_id: iss.assignee.id },
                                   }
-                                : { title: t('m2.board.unassignedLane') },
+                                : { title: t('agile.board.unassignedLane') },
                     ),
                     'unassigned',
                 );
@@ -268,12 +268,12 @@ export function KanbanBoard({
                                     : parentsWithChildren.has(iss.id)
                                       ? iss.id
                                       : null;
-                            if (parentId === null) return { title: t('m2.board.otherLane') };
+                            if (parentId === null) return { title: t('agile.board.otherLane') };
                             const parent = byId.get(parentId);
                             return {
                                 title: parent
                                     ? `${parent.key} · ${parent.summary}`
-                                    : t('m2.board.parentLane', { key: `#${parentId}` }),
+                                    : t('agile.board.parentLane', { key: `#${parentId}` }),
                             };
                         },
                     ),
@@ -309,7 +309,7 @@ export function KanbanBoard({
                 if (noLabelIssues.length > 0) {
                     ordered.push({
                         id: 'no-labels',
-                        title: t('m2.board.noLabelsLane'),
+                        title: t('agile.board.noLabelsLane'),
                         issues: noLabelIssues,
                     });
                 }
@@ -333,12 +333,12 @@ export function KanbanBoard({
                                     : parentsWithSubtasks.has(iss.id)
                                       ? iss.id
                                       : null;
-                            if (parentId === null) return { title: t('m2.board.otherSubtaskLane') };
+                            if (parentId === null) return { title: t('agile.board.otherSubtaskLane') };
                             const parent = byId.get(parentId);
                             return {
                                 title: parent
                                     ? `${parent.key} · ${parent.summary}`
-                                    : t('m2.board.parentLane', { key: `#${parentId}` }),
+                                    : t('agile.board.parentLane', { key: `#${parentId}` }),
                             };
                         },
                     ),
@@ -363,7 +363,7 @@ export function KanbanBoard({
                                       ),
                                       createDefaults: { team_id: team.id },
                                   }
-                                : { title: t('m2.board.noTeamLane') };
+                                : { title: t('agile.board.noTeamLane') };
                         },
                     ),
                     'no-team',
@@ -386,7 +386,7 @@ export function KanbanBoard({
                 }
                 const rest = visibleIssues.filter((i) => !assigned.has(i.id));
                 if (rest.length > 0) {
-                    lanes.push({ id: 'q-other', title: t('m2.board.otherLane'), issues: rest });
+                    lanes.push({ id: 'q-other', title: t('agile.board.otherLane'), issues: rest });
                 }
                 return lanes;
             }
@@ -466,7 +466,7 @@ export function KanbanBoard({
                 const matched = dragged.available_transitions.find((tr) => tr.to_status_id === targetStatusId) ?? {
                     id: extra?.transition_id ?? 0,
                     workflow_id: 0,
-                    name: metadata.statuses.find((s) => s.id === targetStatusId)?.name ?? 'Transition',
+                    name: metadata.statuses.find((s) => s.id === targetStatusId)?.name ?? t('ui.transitionAction'),
                     description: null,
                     from_status_id: dragged.status_id,
                     to_status_id: targetStatusId,
@@ -484,14 +484,14 @@ export function KanbanBoard({
                     nextIssueId,
                     transition: matched,
                 });
-                setTransitionErr(extra ? body.message || 'Please complete required fields.' : null);
+                setTransitionErr(extra ? body.message || t('ui.transitionRequiredFields') : null);
                 return;
             }
 
-            onError?.(body.message || body.error || 'Unable to move issue.');
+            onError?.(body.message || body.error || t('ui.boardMoveFailed'));
         } catch {
             setIssues(snapshot);
-            onError?.('Network error while moving issue.');
+            onError?.(t('ui.boardMoveNetworkError'));
         }
     };
 
@@ -522,12 +522,12 @@ export function KanbanBoard({
     ) => {
         if (targetStatusId !== dragged.status_id) {
             if (!permissions.canTransition) {
-                onError?.(t('m2.board.noPermissionTransition'));
+                onError?.(t('agile.board.noPermissionTransition'));
                 return;
             }
             const matchedTransition = dragged.available_transitions.find((tr) => tr.to_status_id === targetStatusId);
             if (matchedTransition && !matchedTransition.allowed) {
-                onError?.(matchedTransition.denial_reason || 'Transition is blocked by workflow conditions.');
+                onError?.(matchedTransition.denial_reason || t('ui.transitionBlocked'));
                 return;
             }
             if (matchedTransition?.requires_screen) {
@@ -614,14 +614,14 @@ export function KanbanBoard({
             if (!res.ok) {
                 const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
                 setIssues(snapshot);
-                onError?.(body.message || body.error || t('m2.board.updateFailed'));
+                onError?.(body.message || body.error || t('agile.board.updateFailed'));
                 return;
             }
-            toast.success(t('m2.board.updated', { key: issue.key }));
+            toast.success(t('agile.board.updated', { key: issue.key }));
             router.reload({ only: ['issues', 'querySwimlanes', 'activeSprintCounts', 'statusTimeStats'] });
         } catch {
             setIssues(snapshot);
-            onError?.(t('m2.board.updateFailed'));
+            onError?.(t('agile.board.updateFailed'));
         }
     };
 
@@ -643,10 +643,10 @@ export function KanbanBoard({
                 (Array.isArray(firstError) ? firstError[0] : firstError) ||
                 body.message ||
                 body.error ||
-                t('m2.board.requestFailed')
+                t('agile.board.requestFailed')
             );
         } catch {
-            return t('m2.board.requestFailed');
+            return t('agile.board.requestFailed');
         }
     };
 
@@ -662,7 +662,7 @@ export function KanbanBoard({
             onError?.(err);
             return;
         }
-        toast.success(t(flagged ? 'm2.board.flagAdded' : 'm2.board.flagRemoved', { key: issue.key }));
+        toast.success(t(flagged ? 'agile.board.flagAdded' : 'agile.board.flagRemoved', { key: issue.key }));
     };
 
     const deleteIssue = async (issue: BoardIssueDto) => {
@@ -675,7 +675,7 @@ export function KanbanBoard({
             onError?.(err);
             return;
         }
-        toast.success(t('m2.board.issueDeleted', { key: issue.key }));
+        toast.success(t('agile.board.issueDeleted', { key: issue.key }));
         reloadBoard();
     };
 
@@ -695,7 +695,7 @@ export function KanbanBoard({
             onError?.(err);
             return err;
         }
-        toast.success(t('m2.board.columnAdded', { name }));
+        toast.success(t('agile.board.columnAdded', { name }));
         router.reload({ only: ['columns', 'issues', 'metadata'] });
         return null;
     };
@@ -708,14 +708,14 @@ export function KanbanBoard({
             onError?.(err);
             return;
         }
-        toast.success(t('m2.board.columnDeleted', { name: column.name }));
+        toast.success(t('agile.board.columnDeleted', { name: column.name }));
         reloadBoard();
     };
 
     const copyText = async (text: string) => {
         try {
             await navigator.clipboard.writeText(text);
-            toast.success(t('m2.board.copied'));
+            toast.success(t('agile.board.copied'));
         } catch {
             onError?.(text);
         }
@@ -884,7 +884,7 @@ export function KanbanBoard({
                         ) : (
                             <ChevronsDownUp className="h-3.5 w-3.5" />
                         )}
-                        {allLanesCollapsed ? t('m2.board.expandAllLanes') : t('m2.board.collapseAllLanes')}
+                        {allLanesCollapsed ? t('agile.board.expandAllLanes') : t('agile.board.collapseAllLanes')}
                     </button>
                 </div>
             )}
@@ -1022,9 +1022,9 @@ export function KanbanBoard({
                 <DialogContent className="max-w-sm" data-testid="column-limit-modal">
                     <DialogHeader>
                         <DialogTitle>
-                            {t('m2.board.setLimitTitle')}: {limitColumn?.name}
+                            {t('agile.board.setLimitTitle')}: {limitColumn?.name}
                         </DialogTitle>
-                        <DialogDescription>{t('m2.board.setLimitHint')}</DialogDescription>
+                        <DialogDescription>{t('agile.board.setLimitHint')}</DialogDescription>
                     </DialogHeader>
                     <form
                         className="space-y-4"
@@ -1038,7 +1038,7 @@ export function KanbanBoard({
                     >
                         <div className="grid grid-cols-2 gap-3">
                             <div className="space-y-1">
-                                <Label htmlFor="wip-min">{t('m2.board.minWip')}</Label>
+                                <Label htmlFor="wip-min">{t('agile.board.minWip')}</Label>
                                 <Input
                                     id="wip-min"
                                     type="number"
@@ -1048,7 +1048,7 @@ export function KanbanBoard({
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label htmlFor="wip-max">{t('m2.board.maxWip')}</Label>
+                                <Label htmlFor="wip-max">{t('agile.board.maxWip')}</Label>
                                 <Input
                                     id="wip-max"
                                     type="number"
@@ -1060,7 +1060,7 @@ export function KanbanBoard({
                             </div>
                         </div>
                         {limitInvalid && (
-                            <p className="text-xs text-[var(--danger-fg)]">{t('m2.board.limitInvalid')}</p>
+                            <p className="text-xs text-[var(--danger-fg)]">{t('agile.board.limitInvalid')}</p>
                         )}
                         <div className="flex justify-end gap-2">
                             <Button type="button" variant="ghost" onClick={() => setLimitColumn(null)}>

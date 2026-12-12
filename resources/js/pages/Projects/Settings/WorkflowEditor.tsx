@@ -14,7 +14,7 @@ import { AppShell } from '@/layouts/AppShell';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { TransitionFieldConfig, WorkflowDto, WorkflowStatusDto, WorkflowTransitionDto } from '@/types/board';
 import type { ResolutionDto, StatusCategory, StatusDto } from '@/types/issue';
-import type { FieldScreenDto } from '@/types/m3';
+import type { FieldScreenDto } from '@/types/search';
 import type { GroupDto, Project, ProjectRole } from '@/types/org';
 
 const SCREEN_FIELDS = ['resolution_id', 'assignee_id', 'priority_id', 'story_points', 'due_date', 'team_id'];
@@ -258,11 +258,9 @@ export default function WorkflowEditorPage({
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <h1 className="text-2xl font-bold tracking-tight" data-testid="workflow-editor-title">
-                        {t('m2.workflows.title')}
+                        {t('agile.workflows.title')}
                     </h1>
-                    <p className="text-sm text-[var(--text-muted)]">
-                        Design statuses, transitions, conditions, validators, screens, and post-functions.
-                    </p>
+                    <p className="text-sm text-[var(--text-muted)]">{t('ui.workflowEditorDescription')}</p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -275,14 +273,14 @@ export default function WorkflowEditorPage({
                     >
                         <Button type="button" size="sm" variant="outline" className="gap-1.5">
                             <GitFork className="h-3.5 w-3.5" />
-                            <span>{t('m2.workflows.schemesTitle')}</span>
+                            <span>{t('agile.workflows.schemesTitle')}</span>
                         </Button>
                     </Link>
                     {canManage && (
                         <>
                             <Button type="button" size="sm" variant="outline" onClick={() => setCreateStatusOpen(true)}>
                                 <Plus className="h-3.5 w-3.5 mr-1" />
-                                {t('m2.workflows.createStatus')}
+                                {t('agile.workflows.createStatus')}
                             </Button>
                             <Button
                                 type="button"
@@ -292,7 +290,7 @@ export default function WorkflowEditorPage({
                                 data-testid="create-workflow-btn"
                             >
                                 <Plus className="h-3.5 w-3.5 mr-1" />
-                                {t('m2.workflows.createWorkflow')}
+                                {t('agile.workflows.createWorkflow')}
                             </Button>
                             <Button
                                 type="button"
@@ -303,7 +301,7 @@ export default function WorkflowEditorPage({
                                 className="gap-1.5"
                             >
                                 <Save className="h-3.5 w-3.5" />
-                                <span>{saving ? t('common.saving') : t('m2.workflows.saveWorkflow')}</span>
+                                <span>{saving ? t('common.saving') : t('agile.workflows.saveWorkflow')}</span>
                             </Button>
                         </>
                     )}
@@ -319,7 +317,7 @@ export default function WorkflowEditorPage({
                     <SelectContent>
                         {workflows.map((w) => (
                             <SelectItem key={w.id} value={String(w.id)}>
-                                {w.name} {w.is_default ? t('m5Extra.defaultSuffix') : ''}
+                                {w.name} {w.is_default ? t('ui.defaultSuffix') : ''}
                             </SelectItem>
                         ))}
                     </SelectContent>
@@ -336,7 +334,7 @@ export default function WorkflowEditorPage({
                     <div className="flex items-center gap-2 ml-auto">
                         <Select value="" onValueChange={addStatusNode}>
                             <SelectTrigger className="w-48 h-8 text-xs">
-                                <SelectValue placeholder={t('m2.workflows.addStatusToCanvas')} />
+                                <SelectValue placeholder={t('agile.workflows.addStatusToCanvas')} />
                             </SelectTrigger>
                             <SelectContent>
                                 {statuses
@@ -358,7 +356,7 @@ export default function WorkflowEditorPage({
                             className="h-8 text-xs"
                         >
                             <Plus className="h-3.5 w-3.5 mr-1" />
-                            {t('m2.workflows.addTransition')}
+                            {t('agile.workflows.addTransition')}
                         </Button>
                     </div>
                 )}
@@ -368,8 +366,8 @@ export default function WorkflowEditorPage({
                 {/* Visual Canvas */}
                 <Card className="lg:col-span-2 overflow-hidden">
                     <CardHeader className="py-2.5 px-4 border-b border-[var(--border-default)] flex flex-row items-center justify-between">
-                        <CardTitle className="text-sm">{t('m5Extra.diagramCanvas')}</CardTitle>
-                        <span className="text-[11px] text-[var(--text-muted)]">{t('m5Extra.dragNodesHint')}</span>
+                        <CardTitle className="text-sm">{t('ui.diagramCanvas')}</CardTitle>
+                        <span className="text-[11px] text-[var(--text-muted)]">{t('ui.dragNodesHint')}</span>
                     </CardHeader>
                     <div
                         ref={canvasRef}
@@ -478,7 +476,7 @@ export default function WorkflowEditorPage({
                                         <span>{node.status.category}</span>
                                         {node.is_initial ? (
                                             <Badge variant="outline" className="text-[9px] px-1 py-0">
-                                                {t('m5Extra.initialBadge')}
+                                                {t('ui.initialBadge')}
                                             </Badge>
                                         ) : (
                                             canManage && (
@@ -490,7 +488,7 @@ export default function WorkflowEditorPage({
                                                     }}
                                                     className="underline cursor-pointer"
                                                 >
-                                                    {t('m2.workflows.setInitial')}
+                                                    {t('agile.workflows.setInitial')}
                                                 </button>
                                             )
                                         )}
@@ -504,14 +502,14 @@ export default function WorkflowEditorPage({
                 {/* Transitions & Rule Inspector */}
                 <Card>
                     <CardHeader className="py-3 px-4 border-b border-[var(--border-default)]">
-                        <CardTitle className="text-sm">{t('m5Extra.transitionsAndRules')}</CardTitle>
+                        <CardTitle className="text-sm">{t('ui.transitionsAndRules')}</CardTitle>
                     </CardHeader>
                     <CardContent className="p-3 space-y-4">
                         <div className="space-y-1 max-h-44 overflow-y-auto">
                             {transitions.map((tr, idx) => {
                                 const fromName = tr.from_status_id
                                     ? (statuses.find((s) => s.id === tr.from_status_id)?.name ?? '?')
-                                    : t('m5Extra.anyStatus');
+                                    : t('ui.anyStatus');
                                 const toName = statuses.find((s) => s.id === tr.to_status_id)?.name ?? '?';
                                 const selected = selectedTransIdx === idx;
                                 return (
@@ -552,7 +550,7 @@ export default function WorkflowEditorPage({
                         {selectedTransition && (
                             <div className="space-y-4 border-t border-[var(--border-default)] pt-3 text-xs">
                                 <div className="space-y-1">
-                                    <Label className="text-xs">{t('m2.workflows.transitionName')}</Label>
+                                    <Label className="text-xs">{t('agile.workflows.transitionName')}</Label>
                                     <Input
                                         disabled={!canManage}
                                         value={selectedTransition.name}
@@ -566,7 +564,7 @@ export default function WorkflowEditorPage({
                                 {/* Conditions */}
                                 <div className="space-y-1.5">
                                     <p className="font-semibold text-[var(--text-secondary)]">
-                                        {t('m2.workflows.conditions')}
+                                        {t('agile.workflows.conditions')}
                                     </p>
                                     <label className="flex items-center gap-2">
                                         <Checkbox
@@ -576,7 +574,7 @@ export default function WorkflowEditorPage({
                                             )}
                                             onCheckedChange={() => toggleCondition('only_assignee')}
                                         />
-                                        <span>{t('m2.workflows.condOnlyAssignee')}</span>
+                                        <span>{t('agile.workflows.condOnlyAssignee')}</span>
                                     </label>
                                     <label className="flex items-center gap-2">
                                         <Checkbox
@@ -586,7 +584,7 @@ export default function WorkflowEditorPage({
                                             )}
                                             onCheckedChange={() => toggleCondition('only_reporter')}
                                         />
-                                        <span>{t('m2.workflows.condOnlyReporter')}</span>
+                                        <span>{t('agile.workflows.condOnlyReporter')}</span>
                                     </label>
                                     {roles.length > 0 && (
                                         <div className="flex items-center gap-2">
@@ -599,7 +597,7 @@ export default function WorkflowEditorPage({
                                                     toggleCondition('project_role', { project_role_id: roles[0].id })
                                                 }
                                             />
-                                            <span>{t('m2.workflows.condProjectRole')}</span>
+                                            <span>{t('agile.workflows.condProjectRole')}</span>
                                         </div>
                                     )}
                                     {groups.length > 0 && (
@@ -613,7 +611,7 @@ export default function WorkflowEditorPage({
                                                     toggleCondition('user_in_group', { group_id: groups[0].id })
                                                 }
                                             />
-                                            <span>{t('m2.workflows.condUserGroup')}</span>
+                                            <span>{t('agile.workflows.condUserGroup')}</span>
                                         </div>
                                     )}
                                 </div>
@@ -621,7 +619,8 @@ export default function WorkflowEditorPage({
                                 {/* Validators & Screen Fields */}
                                 <div className="space-y-1.5">
                                     <p className="font-semibold text-[var(--text-secondary)]">
-                                        {t('m2.workflows.transitionScreenFields')} & {t('m2.workflows.validators')}
+                                        {t('agile.workflows.transitionScreenFields')} &{' '}
+                                        {t('agile.workflows.validators')}
                                     </p>
                                     {fieldScreens.length > 0 && (
                                         <div className="space-y-1 pb-1">
@@ -664,7 +663,7 @@ export default function WorkflowEditorPage({
                                             )}
                                             onCheckedChange={toggleRequiredComment}
                                         />
-                                        <span>{t('m2.workflows.valRequiredComment')}</span>
+                                        <span>{t('agile.workflows.valRequiredComment')}</span>
                                     </label>
                                     <div className="grid grid-cols-2 gap-1.5 pt-1">
                                         {SCREEN_FIELDS.map((field) => {
@@ -699,9 +698,9 @@ export default function WorkflowEditorPage({
                                                                 ? 'bg-[var(--danger-fg)]/15 text-[var(--danger-fg)] font-semibold'
                                                                 : 'text-[var(--text-muted)]'
                                                         }`}
-                                                        title={t('m5Extra.toggleRequiredValidator')}
+                                                        title={t('ui.toggleRequiredValidator')}
                                                     >
-                                                        {isReq ? t('m5Extra.reqShort') : t('m5Extra.optShort')}
+                                                        {isReq ? t('ui.reqShort') : t('ui.optShort')}
                                                     </button>
                                                 </div>
                                             );
@@ -712,21 +711,21 @@ export default function WorkflowEditorPage({
                                 {/* Post-functions */}
                                 <div className="space-y-1.5">
                                     <p className="font-semibold text-[var(--text-secondary)]">
-                                        {t('m2.workflows.postFunctions')}
+                                        {t('agile.workflows.postFunctions')}
                                     </p>
                                     {[
                                         {
                                             type: 'set_resolution',
-                                            label: t('m2.workflows.pfSetResolution'),
+                                            label: t('agile.workflows.pfSetResolution'),
                                             extra: { resolution_id: resolutions[0]?.id },
                                         },
-                                        { type: 'clear_resolution', label: t('m2.workflows.pfClearResolution') },
+                                        { type: 'clear_resolution', label: t('agile.workflows.pfClearResolution') },
                                         {
                                             type: 'assign_to_current_user',
-                                            label: t('m2.workflows.pfAssignCurrentUser'),
+                                            label: t('agile.workflows.pfAssignCurrentUser'),
                                         },
-                                        { type: 'assign_to_lead', label: t('m2.workflows.pfAssignLead') },
-                                        { type: 'set_resolved_at', label: t('m2.workflows.pfSetResolvedAt') },
+                                        { type: 'assign_to_lead', label: t('agile.workflows.pfAssignLead') },
+                                        { type: 'set_resolved_at', label: t('agile.workflows.pfSetResolvedAt') },
                                     ].map((pf) => (
                                         <label key={pf.type} className="flex items-center gap-2">
                                             <Checkbox
@@ -749,13 +748,13 @@ export default function WorkflowEditorPage({
             <Dialog open={createWfOpen} onOpenChange={setCreateWfOpen}>
                 <DialogContent className="max-w-sm">
                     <DialogHeader>
-                        <DialogTitle>{t('m2.workflows.createWorkflow')}</DialogTitle>
+                        <DialogTitle>{t('agile.workflows.createWorkflow')}</DialogTitle>
                     </DialogHeader>
                     <form onSubmit={createWorkflow} className="space-y-3">
                         <Input
                             value={newWfName}
                             onChange={(e) => setNewWfName(e.target.value)}
-                            placeholder="e.g. Strict Review Workflow"
+                            placeholder={t('ui.workflowNameExample')}
                             required
                         />
                         <div className="flex justify-end gap-2">
@@ -771,28 +770,28 @@ export default function WorkflowEditorPage({
             <Dialog open={createStatusOpen} onOpenChange={setCreateStatusOpen}>
                 <DialogContent className="max-w-sm">
                     <DialogHeader>
-                        <DialogTitle>{t('m2.workflows.createStatus')}</DialogTitle>
+                        <DialogTitle>{t('agile.workflows.createStatus')}</DialogTitle>
                     </DialogHeader>
                     <form onSubmit={createStatus} className="space-y-3">
                         <div className="space-y-1">
-                            <Label>{t('m2.workflows.statusName')}</Label>
+                            <Label>{t('agile.workflows.statusName')}</Label>
                             <Input
                                 value={newStatusName}
                                 onChange={(e) => setNewStatusName(e.target.value)}
-                                placeholder="In Review"
+                                placeholder={t('ui.statusInProgress')}
                                 required
                             />
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('m2.workflows.statusCategory')}</Label>
+                            <Label>{t('agile.workflows.statusCategory')}</Label>
                             <Select value={newStatusCat} onValueChange={(v: StatusCategory) => setNewStatusCat(v)}>
                                 <SelectTrigger>
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="to_do">{t('m5Extra.statusToDo')}</SelectItem>
-                                    <SelectItem value="in_progress">{t('m5Extra.statusInProgress')}</SelectItem>
-                                    <SelectItem value="done">{t('m5Extra.statusDone')}</SelectItem>
+                                    <SelectItem value="to_do">{t('ui.statusToDo')}</SelectItem>
+                                    <SelectItem value="in_progress">{t('ui.statusInProgress')}</SelectItem>
+                                    <SelectItem value="done">{t('ui.statusDone')}</SelectItem>
                                 </SelectContent>
                             </Select>
                         </div>
@@ -809,26 +808,26 @@ export default function WorkflowEditorPage({
             <Dialog open={addTransOpen} onOpenChange={setAddTransOpen}>
                 <DialogContent className="max-w-sm">
                     <DialogHeader>
-                        <DialogTitle>{t('m2.workflows.addTransition')}</DialogTitle>
+                        <DialogTitle>{t('agile.workflows.addTransition')}</DialogTitle>
                     </DialogHeader>
                     <form onSubmit={handleAddTransition} className="space-y-3">
                         <div className="space-y-1">
-                            <Label>{t('m2.workflows.transitionName')}</Label>
+                            <Label>{t('agile.workflows.transitionName')}</Label>
                             <Input
                                 value={newTransName}
                                 onChange={(e) => setNewTransName(e.target.value)}
-                                placeholder={t('m5Extra.sendToReviewPlaceholder')}
+                                placeholder={t('ui.sendToReviewPlaceholder')}
                                 required
                             />
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('m2.workflows.fromStatus')}</Label>
+                            <Label>{t('agile.workflows.fromStatus')}</Label>
                             <Select value={newTransFrom} onValueChange={setNewTransFrom}>
                                 <SelectTrigger>
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="any">{t('m2.workflows.fromAnyStatus')}</SelectItem>
+                                    <SelectItem value="any">{t('agile.workflows.fromAnyStatus')}</SelectItem>
                                     {nodes.map((n) => (
                                         <SelectItem key={n.status_id} value={String(n.status_id)}>
                                             {n.status.name}
@@ -838,7 +837,7 @@ export default function WorkflowEditorPage({
                             </Select>
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('m2.workflows.toStatus')}</Label>
+                            <Label>{t('agile.workflows.toStatus')}</Label>
                             <Select value={newTransTo} onValueChange={setNewTransTo}>
                                 <SelectTrigger>
                                     <SelectValue />
@@ -867,7 +866,7 @@ export default function WorkflowEditorPage({
     if (project) {
         return (
             <ProjectLayout project={project} wide>
-                <Head title={`${project.key} · ${t('m2.workflows.title')}`} />
+                <Head title={`${project.key} · ${t('agile.workflows.title')}`} />
                 {content}
             </ProjectLayout>
         );
@@ -875,7 +874,7 @@ export default function WorkflowEditorPage({
 
     return (
         <AppShell>
-            <Head title={t('m2.workflows.title')} />
+            <Head title={t('agile.workflows.title')} />
             {content}
         </AppShell>
     );

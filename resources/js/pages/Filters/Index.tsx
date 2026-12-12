@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { AppShell } from '@/layouts/AppShell';
 import { useTranslation } from '@/i18n';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
-import type { FilterShareScope, SavedFilterDto, SubscriptionFrequency } from '@/types/m3';
+import type { FilterShareScope, SavedFilterDto, SubscriptionFrequency } from '@/types/search';
 import type { GroupDto, Organization, Project, TeamDto } from '@/types/org';
 
 interface FiltersPageProps extends SharedPageProps {
@@ -139,17 +139,19 @@ export default function FiltersIndex() {
 
     return (
         <AppShell>
-            <Head title={t('m3.filters.title')} />
+            <Head title={t('search.filters.title')} />
 
             <div className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                        <h1 className="text-xl font-semibold text-[var(--text-primary)]">{t('m3.filters.title')}</h1>
-                        <p className="text-xs text-[var(--text-muted)]">{t('m3.filters.subtitle')}</p>
+                        <h1 className="text-xl font-semibold text-[var(--text-primary)]">
+                            {t('search.filters.title')}
+                        </h1>
+                        <p className="text-xs text-[var(--text-muted)]">{t('search.filters.subtitle')}</p>
                     </div>
                     <Button size="sm" onClick={openCreate} className="gap-1.5 text-xs">
                         <Plus className="h-3.5 w-3.5" />
-                        {t('m3.filters.newFilter')}
+                        {t('search.filters.newFilter')}
                     </Button>
                 </div>
 
@@ -157,9 +159,9 @@ export default function FiltersIndex() {
                 <div className="flex gap-1 border-b border-[var(--border-subtle)]">
                     {(
                         [
-                            ['mine', t('m3.filters.tabMine')],
-                            ['favorites', t('m3.filters.tabFavorites')],
-                            ['shared', t('m3.filters.tabShared')],
+                            ['mine', t('search.filters.tabMine')],
+                            ['favorites', t('search.filters.tabFavorites')],
+                            ['shared', t('search.filters.tabShared')],
                         ] as const
                     ).map(([key, label]) => (
                         <button
@@ -195,7 +197,9 @@ export default function FiltersIndex() {
                                                     : 'text-[var(--text-muted)] hover:text-amber-400'
                                             }`}
                                             title={
-                                                f.is_favorite ? t('m3.filters.unfavorite') : t('m3.filters.favorite')
+                                                f.is_favorite
+                                                    ? t('search.filters.unfavorite')
+                                                    : t('search.filters.favorite')
                                             }
                                         >
                                             <Star className="h-4 w-4" fill={f.is_favorite ? 'currentColor' : 'none'} />
@@ -211,7 +215,7 @@ export default function FiltersIndex() {
                                         </span>
                                         {f.owner_name && (
                                             <span className="text-[11px] text-[var(--text-muted)]">
-                                                {t('m5Extra.filterByOwner', { name: f.owner_name })}
+                                                {t('ui.filterByOwner', { name: f.owner_name })}
                                             </span>
                                         )}
                                     </div>
@@ -227,7 +231,7 @@ export default function FiltersIndex() {
                                         className="inline-flex h-8 items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                                     >
                                         <ExternalLink className="h-3.5 w-3.5" />
-                                        {t('m3.filters.openInNavigator')}
+                                        {t('search.filters.openInNavigator')}
                                     </Link>
                                     <Button
                                         size="sm"
@@ -270,24 +274,24 @@ export default function FiltersIndex() {
                 <DialogContent>
                     <DialogHeader>
                         <DialogTitle>
-                            {editingFilter ? t('m3.filters.editFilter') : t('m3.filters.newFilter')}
+                            {editingFilter ? t('search.filters.editFilter') : t('search.filters.newFilter')}
                         </DialogTitle>
                     </DialogHeader>
                     <div className="space-y-3 text-xs">
                         <div>
-                            <label className="mb-1 block font-medium">{t('m3.filters.name')}</label>
+                            <label className="mb-1 block font-medium">{t('search.filters.name')}</label>
                             <Input value={name} onChange={(e) => setName(e.target.value)} />
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium">{t('m3.filters.description')}</label>
+                            <label className="mb-1 block font-medium">{t('search.filters.description')}</label>
                             <Input value={description} onChange={(e) => setDescription(e.target.value)} />
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium">{t('m3.filters.jql')}</label>
+                            <label className="mb-1 block font-medium">{t('search.filters.jql')}</label>
                             <Input value={jql} onChange={(e) => setJql(e.target.value)} className="font-mono" />
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium">{t('m3.filters.sharing')}</label>
+                            <label className="mb-1 block font-medium">{t('search.filters.sharing')}</label>
                             <Select
                                 value={shareScope}
                                 onValueChange={(v) => {
@@ -299,11 +303,11 @@ export default function FiltersIndex() {
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="private">{t('m3.filters.sharePrivate')}</SelectItem>
-                                    <SelectItem value="project">{t('m3.filters.shareProject')}</SelectItem>
-                                    <SelectItem value="group">{t('m3.filters.shareGroup')}</SelectItem>
-                                    <SelectItem value="team">{t('m3.filters.shareTeam')}</SelectItem>
-                                    <SelectItem value="organization">{t('m3.filters.shareOrg')}</SelectItem>
+                                    <SelectItem value="private">{t('search.filters.sharePrivate')}</SelectItem>
+                                    <SelectItem value="project">{t('search.filters.shareProject')}</SelectItem>
+                                    <SelectItem value="group">{t('search.filters.shareGroup')}</SelectItem>
+                                    <SelectItem value="team">{t('search.filters.shareTeam')}</SelectItem>
+                                    <SelectItem value="organization">{t('search.filters.shareOrg')}</SelectItem>
                                 </SelectContent>
                             </Select>
                         </div>
@@ -314,7 +318,7 @@ export default function FiltersIndex() {
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="__none__">{t('m5Extra.selectProject')}</SelectItem>
+                                    <SelectItem value="__none__">{t('ui.selectProject')}</SelectItem>
                                     {projects.map((p) => (
                                         <SelectItem key={p.id} value={String(p.id)}>
                                             {p.key} — {p.name}
@@ -329,7 +333,7 @@ export default function FiltersIndex() {
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="__none__">{t('m5Extra.selectGroup')}</SelectItem>
+                                    <SelectItem value="__none__">{t('ui.selectGroup')}</SelectItem>
                                     {groups.map((g) => (
                                         <SelectItem key={g.id} value={String(g.id)}>
                                             {g.name}
@@ -344,7 +348,7 @@ export default function FiltersIndex() {
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="__none__">{t('m5Extra.selectTeam')}</SelectItem>
+                                    <SelectItem value="__none__">{t('ui.selectTeam')}</SelectItem>
                                     {teams.map((tm) => (
                                         <SelectItem key={tm.id} value={String(tm.id)}>
                                             {tm.name}
@@ -371,7 +375,7 @@ export default function FiltersIndex() {
                 <DialogContent className="max-w-lg">
                     <DialogHeader>
                         <DialogTitle>
-                            {t('m3.filters.subscriptions')} — {activeSubFilter?.name}
+                            {t('search.filters.subscriptions')} — {activeSubFilter?.name}
                         </DialogTitle>
                     </DialogHeader>
                     {activeSubFilter && (
@@ -379,7 +383,7 @@ export default function FiltersIndex() {
                             <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)]">
                                 {(activeSubFilter.subscriptions ?? []).length === 0 ? (
                                     <p className="p-3 text-center text-[var(--text-muted)]">
-                                        {t('m3.filters.noSubscriptions')}
+                                        {t('search.filters.noSubscriptions')}
                                     </p>
                                 ) : (
                                     activeSubFilter.subscriptions?.map((s) => (
@@ -389,7 +393,7 @@ export default function FiltersIndex() {
                                                     {s.frequency} {s.cron_expr ? `(${s.cron_expr})` : ''}
                                                 </div>
                                                 <div className="text-[11px] text-[var(--text-muted)]">
-                                                    {t('m5Extra.subRecipientsNext', {
+                                                    {t('ui.subRecipientsNext', {
                                                         type: s.recipient_type,
                                                         next: s.next_run_at ? String(s.next_run_at).slice(0, 16) : '—',
                                                     })}
@@ -416,7 +420,7 @@ export default function FiltersIndex() {
                             </div>
 
                             <div className="space-y-2.5 rounded-lg bg-[var(--bg-subtle)] p-3">
-                                <div className="font-semibold">{t('m3.filters.addSubscription')}</div>
+                                <div className="font-semibold">{t('search.filters.addSubscription')}</div>
                                 <div className="grid grid-cols-2 gap-2">
                                     <Select
                                         value={frequency}
@@ -426,10 +430,10 @@ export default function FiltersIndex() {
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            <SelectItem value="hourly">{t('m5Extra.freqHourly')}</SelectItem>
-                                            <SelectItem value="daily">{t('m5Extra.freqDaily')}</SelectItem>
-                                            <SelectItem value="weekly">{t('m5Extra.freqWeekly')}</SelectItem>
-                                            <SelectItem value="cron">{t('m5Extra.freqCron')}</SelectItem>
+                                            <SelectItem value="hourly">{t('ui.freqHourly')}</SelectItem>
+                                            <SelectItem value="daily">{t('ui.freqDaily')}</SelectItem>
+                                            <SelectItem value="weekly">{t('ui.freqWeekly')}</SelectItem>
+                                            <SelectItem value="cron">{t('ui.freqCron')}</SelectItem>
                                         </SelectContent>
                                     </Select>
                                     <Select
@@ -440,7 +444,7 @@ export default function FiltersIndex() {
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            <SelectItem value="self">{t('m5Extra.recipientSelf')}</SelectItem>
+                                            <SelectItem value="self">{t('ui.recipientSelf')}</SelectItem>
                                             <SelectItem value="group">{t('projects.subjectGroup')}</SelectItem>
                                             <SelectItem value="users">
                                                 {t('notificationSchemes.recipients.user')}
@@ -460,7 +464,7 @@ export default function FiltersIndex() {
                                     <Input
                                         value={recipientIdsText}
                                         onChange={(e) => setRecipientIdsText(e.target.value)}
-                                        placeholder={t('m3.filters.recipients')}
+                                        placeholder={t('search.filters.recipients')}
                                         className="h-8 text-xs"
                                     />
                                 )}
@@ -470,10 +474,10 @@ export default function FiltersIndex() {
                                         checked={emailWhenEmpty}
                                         onChange={(e) => setEmailWhenEmpty(e.target.checked)}
                                     />
-                                    <span>{t('m5Extra.emailWhenEmpty')}</span>
+                                    <span>{t('ui.emailWhenEmpty')}</span>
                                 </label>
                                 <Button size="sm" onClick={addSubscription}>
-                                    {t('m3.filters.addSubscription')}
+                                    {t('search.filters.addSubscription')}
                                 </Button>
                             </div>
                         </div>

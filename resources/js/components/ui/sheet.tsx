@@ -2,6 +2,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { X } from 'lucide-react';
 import * as React from 'react';
+import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 export const Sheet = DialogPrimitive.Root;
@@ -42,20 +43,23 @@ export interface SheetContentProps
     extends React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>, VariantProps<typeof sheetVariants> {}
 
 export const SheetContent = React.forwardRef<React.ComponentRef<typeof DialogPrimitive.Content>, SheetContentProps>(
-    ({ side = 'right', className, children, ...props }, ref) => (
-        <SheetPortal>
-            <SheetOverlay />
-            <DialogPrimitive.Content ref={ref} className={cn(sheetVariants({ side }), className)} {...props}>
-                {children}
-                <DialogPrimitive.Close
-                    aria-label="Close"
-                    className="absolute top-4 right-4 rounded-md p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] cursor-pointer"
-                >
-                    <X className="h-4 w-4" />
-                </DialogPrimitive.Close>
-            </DialogPrimitive.Content>
-        </SheetPortal>
-    ),
+    ({ side = 'right', className, children, ...props }, ref) => {
+        const { t } = useTranslation();
+        return (
+            <SheetPortal>
+                <SheetOverlay />
+                <DialogPrimitive.Content ref={ref} className={cn(sheetVariants({ side }), className)} {...props}>
+                    {children}
+                    <DialogPrimitive.Close
+                        aria-label={t('common.close')}
+                        className="absolute top-4 right-4 rounded-md p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] cursor-pointer"
+                    >
+                        <X className="h-4 w-4" />
+                    </DialogPrimitive.Close>
+                </DialogPrimitive.Content>
+            </SheetPortal>
+        );
+    },
 );
 SheetContent.displayName = DialogPrimitive.Content.displayName;
 

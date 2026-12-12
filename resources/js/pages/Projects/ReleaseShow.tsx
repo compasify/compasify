@@ -14,7 +14,7 @@ import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { UserSummary } from '@/types/auth';
 import type { IssueTypeDto, StatusCategory, VersionDto } from '@/types/issue';
-import type { ConfluenceInstanceDto, ConfluenceSpaceMappingDto } from '@/types/m7';
+import type { ConfluenceInstanceDto, ConfluenceSpaceMappingDto } from '@/types/enterprise-integrations';
 import type { Project } from '@/types/org';
 
 interface ReleaseIssueItem {
@@ -94,7 +94,7 @@ export default function ReleaseShow({
                             className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)] hover:underline"
                         >
                             <ArrowLeft className="h-3.5 w-3.5" />
-                            <span>{t('m2.releases.title')}</span>
+                            <span>{t('agile.releases.title')}</span>
                         </Link>
                         <div className="flex items-center gap-2.5">
                             <h1 className="text-2xl font-bold tracking-tight" data-testid="release-detail-title">
@@ -117,7 +117,7 @@ export default function ReleaseShow({
                                 router.patch(`/projects/${project.id}/releases/${version.id}`, { status: 'released' })
                             }
                         >
-                            {t('m2.releases.markReleased')}
+                            {t('agile.releases.markReleased')}
                         </Button>
                     )}
                 </div>
@@ -126,7 +126,7 @@ export default function ReleaseShow({
                 <Card>
                     <CardContent className="p-4 space-y-3">
                         <div className="flex items-center justify-between text-xs">
-                            <span className="font-semibold">{t('m2.releases.progress')}</span>
+                            <span className="font-semibold">{t('agile.releases.progress')}</span>
                             <span className="text-[var(--text-muted)]">
                                 {progress.done} / {progress.total} ({donePct}%)
                             </span>
@@ -146,9 +146,9 @@ export default function ReleaseShow({
                             />
                         </div>
                         <div className="flex gap-4 text-xs text-[var(--text-muted)]">
-                            <span>{t('m5Extra.statusToDoCount', { count: progress.to_do })}</span>
-                            <span>{t('m5Extra.statusInProgressCount', { count: progress.in_progress })}</span>
-                            <span>{t('m5Extra.statusDoneCount', { count: progress.done })}</span>
+                            <span>{t('ui.statusToDoCount', { count: progress.to_do })}</span>
+                            <span>{t('ui.statusInProgressCount', { count: progress.in_progress })}</span>
+                            <span>{t('ui.statusDoneCount', { count: progress.done })}</span>
                         </div>
                     </CardContent>
                 </Card>
@@ -156,7 +156,7 @@ export default function ReleaseShow({
                 {/* Generated Release Notes */}
                 <Card data-testid="release-notes-card">
                     <CardHeader className="flex flex-row items-center justify-between py-3 px-4 border-b border-[var(--border-default)]">
-                        <CardTitle className="text-base">{t('m2.releases.releaseNotes')}</CardTitle>
+                        <CardTitle className="text-base">{t('agile.releases.releaseNotes')}</CardTitle>
                         <div className="flex items-center gap-2">
                             {canAdminister && (
                                 <Button
@@ -171,7 +171,7 @@ export default function ReleaseShow({
                                     className="gap-1.5"
                                 >
                                     <BookOpen className="h-3.5 w-3.5" />
-                                    <span>{t('m7.confluence.publishReleaseNotes')}</span>
+                                    <span>{t('enterpriseIntegrations.confluence.publishReleaseNotes')}</span>
                                 </Button>
                             )}
                             <Button
@@ -186,7 +186,7 @@ export default function ReleaseShow({
                                 ) : (
                                     <Copy className="h-3.5 w-3.5" />
                                 )}
-                                <span>{copied ? t('common.copied') : t('m2.releases.copyMarkdown')}</span>
+                                <span>{copied ? t('common.copied') : t('agile.releases.copyMarkdown')}</span>
                             </Button>
                         </div>
                     </CardHeader>
@@ -238,7 +238,7 @@ export default function ReleaseShow({
                             <table className="w-full text-left text-sm">
                                 <thead className="border-b border-[var(--border-default)] bg-[var(--bg-surface)] text-xs font-semibold uppercase text-[var(--text-muted)]">
                                     <tr>
-                                        <th className="px-4 py-2.5">{t('m5Extra.colKey')}</th>
+                                        <th className="px-4 py-2.5">{t('ui.colKey')}</th>
                                         <th className="px-4 py-2.5">{t('globalCreate.summaryLabel')}</th>
                                         <th className="px-4 py-2.5">{t('issues.status')}</th>
                                         <th className="px-4 py-2.5">{t('issues.assignee')}</th>
@@ -278,7 +278,7 @@ export default function ReleaseShow({
             <Dialog open={publishOpen} onOpenChange={setPublishOpen}>
                 <DialogContent className="max-w-md" data-testid="publish-release-confluence-modal">
                     <DialogHeader>
-                        <DialogTitle>{t('m7.confluence.publishReleaseNotesTitle')}</DialogTitle>
+                        <DialogTitle>{t('enterpriseIntegrations.confluence.publishReleaseNotesTitle')}</DialogTitle>
                     </DialogHeader>
                     <form
                         onSubmit={(e) => {
@@ -314,7 +314,7 @@ export default function ReleaseShow({
                         )}
                         {confluenceInstances.length > 0 && (
                             <div className="space-y-1">
-                                <Label>{t('m7.confluence.instanceLabel')}</Label>
+                                <Label>{t('enterpriseIntegrations.confluence.instanceLabel')}</Label>
                                 <Select value={pubInstanceId} onValueChange={setPubInstanceId}>
                                     <SelectTrigger>
                                         <SelectValue />
@@ -331,7 +331,7 @@ export default function ReleaseShow({
                         )}
                         <div className="space-y-1">
                             <Label>
-                                {t('m7.confluence.spaceKey')} ({t('common.optional')})
+                                {t('enterpriseIntegrations.confluence.spaceKey')} ({t('common.optional')})
                             </Label>
                             <Input
                                 value={pubSpaceKey}
@@ -340,7 +340,7 @@ export default function ReleaseShow({
                             />
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('m7.confluence.pageTitle')}</Label>
+                            <Label>{t('enterpriseIntegrations.confluence.pageTitle')}</Label>
                             <Input value={pubTitle} onChange={(e) => setPubTitle(e.target.value)} />
                         </div>
                         <div className="flex justify-end gap-2">
@@ -348,7 +348,9 @@ export default function ReleaseShow({
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit" disabled={publishing} data-testid="publish-release-confluence-submit">
-                                {publishing ? t('common.saving') : t('m7.confluence.publishReleaseNotes')}
+                                {publishing
+                                    ? t('common.saving')
+                                    : t('enterpriseIntegrations.confluence.publishReleaseNotes')}
                             </Button>
                         </div>
                     </form>

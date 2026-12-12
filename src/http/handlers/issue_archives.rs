@@ -43,6 +43,7 @@ pub async fn store(
         .await?;
 
         broadcast_archive_change(&issue, user.id).await;
+        crate::actions::goals::rollup::recalculate_for_issue(&issue).await?;
     }
 
     if request.wants_json() && request.header("x-inertia").is_none() {
@@ -95,6 +96,7 @@ pub async fn destroy(
         .await?;
 
         broadcast_archive_change(&issue, user.id).await;
+        crate::actions::goals::rollup::recalculate_for_issue(&issue).await?;
     }
 
     if request.wants_json() && request.header("x-inertia").is_none() {

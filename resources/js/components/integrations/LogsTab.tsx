@@ -2,7 +2,7 @@ import { EmptyState } from '@/components/empty/EmptyState';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useTranslation } from '@/i18n';
-import type { IntegrationDeliveryLogDto, PluginSyncLogDto } from '@/types/m6';
+import type { IntegrationDeliveryLogDto, PluginSyncLogDto } from '@/types/integrations';
 
 function statusVariant(status: string, code?: number | null): 'success' | 'warning' | 'danger' | 'default' {
     const s = status.toLowerCase();
@@ -32,28 +32,28 @@ export function LogsTab({
             {/* Directory & Plugin Sync Logs */}
             <Card>
                 <CardHeader className="pb-3">
-                    <CardTitle className="text-base">{t('m6.logs.syncLogsTitle')}</CardTitle>
+                    <CardTitle className="text-base">{t('integrations.logs.syncLogsTitle')}</CardTitle>
                 </CardHeader>
                 <CardContent>
                     {syncLogs.length === 0 ? (
                         <EmptyState
                             variant="audit"
-                            title={t('m6.logs.syncLogsTitle')}
-                            description={t('m6.logs.noSyncLogs')}
+                            title={t('integrations.logs.syncLogsTitle')}
+                            description={t('integrations.logs.noSyncLogs')}
                         />
                     ) : (
                         <div className="overflow-x-auto rounded-md border border-[var(--border-default)]">
                             <table className="w-full text-left text-xs">
                                 <thead className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)] text-[10px] uppercase text-[var(--text-muted)]">
                                     <tr>
-                                        <th className="px-3 py-2">{t('m6.logs.startedAt')}</th>
-                                        <th className="px-3 py-2">{t('m6.logs.pluginCol')}</th>
-                                        <th className="px-3 py-2">{t('m6.logs.triggerMode')}</th>
-                                        <th className="px-3 py-2">{t('m6.logs.status')}</th>
-                                        <th className="px-3 py-2">{t('m6.logs.usersScanned')}</th>
-                                        <th className="px-3 py-2">{t('m6.logs.createdUpdatedSuspended')}</th>
-                                        <th className="px-3 py-2">{t('m6.logs.groupsSynced')}</th>
-                                        <th className="px-3 py-2">{t('m6.logs.errorMessage')}</th>
+                                        <th className="px-3 py-2">{t('integrations.logs.startedAt')}</th>
+                                        <th className="px-3 py-2">{t('integrations.logs.pluginCol')}</th>
+                                        <th className="px-3 py-2">{t('integrations.logs.triggerMode')}</th>
+                                        <th className="px-3 py-2">{t('integrations.logs.status')}</th>
+                                        <th className="px-3 py-2">{t('integrations.logs.usersScanned')}</th>
+                                        <th className="px-3 py-2">{t('integrations.logs.createdUpdatedSuspended')}</th>
+                                        <th className="px-3 py-2">{t('integrations.logs.groupsSynced')}</th>
+                                        <th className="px-3 py-2">{t('integrations.logs.errorMessage')}</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -89,28 +89,28 @@ export function LogsTab({
             {/* Integration Delivery Logs */}
             <Card>
                 <CardHeader className="pb-3">
-                    <CardTitle className="text-base">{t('m6.logs.deliveryLogsTitle')}</CardTitle>
+                    <CardTitle className="text-base">{t('integrations.logs.deliveryLogsTitle')}</CardTitle>
                 </CardHeader>
                 <CardContent>
                     {deliveryLogs.length === 0 ? (
                         <EmptyState
                             variant="audit"
-                            title={t('m6.logs.deliveryLogsTitle')}
-                            description={t('m6.logs.noDeliveryLogs')}
+                            title={t('integrations.logs.deliveryLogsTitle')}
+                            description={t('integrations.logs.noDeliveryLogs')}
                         />
                     ) : (
                         <div className="overflow-x-auto rounded-md border border-[var(--border-default)]">
                             <table className="w-full text-left text-xs">
                                 <thead className="border-b border-[var(--border-default)] bg-[var(--bg-subtle)] text-[10px] uppercase text-[var(--text-muted)]">
                                     <tr>
-                                        <th className="px-3 py-2">{t('m6.logs.startedAt')}</th>
-                                        <th className="px-3 py-2">{t('m6.logs.pluginCol')}</th>
-                                        <th className="px-3 py-2">{t('m6.logs.direction')}</th>
-                                        <th className="px-3 py-2">{t('m6.logs.eventName')}</th>
-                                        <th className="px-3 py-2">{t('m6.logs.statusCode')}</th>
-                                        <th className="px-3 py-2">{t('m6.logs.durationMs')}</th>
-                                        <th className="px-3 py-2">{t('m6.logs.targetUrl')}</th>
-                                        <th className="px-3 py-2">{t('m6.logs.errorMessage')}</th>
+                                        <th className="px-3 py-2">{t('integrations.logs.startedAt')}</th>
+                                        <th className="px-3 py-2">{t('integrations.logs.pluginCol')}</th>
+                                        <th className="px-3 py-2">{t('integrations.logs.direction')}</th>
+                                        <th className="px-3 py-2">{t('integrations.logs.eventName')}</th>
+                                        <th className="px-3 py-2">{t('integrations.logs.statusCode')}</th>
+                                        <th className="px-3 py-2">{t('integrations.logs.durationMs')}</th>
+                                        <th className="px-3 py-2">{t('integrations.logs.targetUrl')}</th>
+                                        <th className="px-3 py-2">{t('integrations.logs.errorMessage')}</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-[var(--border-subtle)]">

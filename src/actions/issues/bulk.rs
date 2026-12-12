@@ -410,6 +410,7 @@ async fn run_bulk_move(
     let target_default_level_id = target_scheme_levels.iter().find(|l| l.is_default).map(|l| l.id);
 
     let mut succeeded_ids = Vec::new();
+    let mut affected_project_ids = Vec::new();
     let mut failed = Vec::new();
     for issue in issues {
         let id = issue.id;
@@ -422,6 +423,7 @@ async fn run_bulk_move(
             });
             continue;
         }
+        let old_project_id = issue.project_id;
         let old_status_id = issue.status_id;
         let mapped_status_id = mv.status_mapping.get(&old_status_id).copied();
         let target_project_clone = target_project.clone();
@@ -485,13 +487,26 @@ async fn run_bulk_move(
         .await;
 
         match tx_res {
-            Ok(()) => succeeded_ids.push(id),
+            Ok(()) => {
+                succeeded_ids.push(id);
+                if !affected_project_ids.contains(&old_project_id) {
+                    affected_project_ids.push(old_project_id);
+                }
+            }
             Err(e) => failed.push(BulkFailureItem {
                 issue_id: id,
                 key,
                 error: e.to_string(),
             }),
         }
+    }
+
+    if !succeeded_ids.is_empty() {
+        if !affected_project_ids.contains(&target_project.id) {
+            affected_project_ids.push(target_project.id);
+        }
+        crate::actions::goals::rollup::recalculate_for_issue_ids_and_projects(&succeeded_ids, &affected_project_ids)
+            .await?;
     }
 
     Ok((succeeded_ids, failed))
@@ -515,15 +530,44 @@ async fn run_bulk_watch(
 }
 
 async fn run_bulk_delete(issues: Vec<Issue>) -> Result<(Vec<u64>, Vec<BulkFailureItem>), BulkError> {
+    let deleted_ids: Vec<u64> = issues.iter().map(|i| i.id).collect();
+    let deleted_set: HashSet<u64> = deleted_ids.iter().copied().collect();
+    let mut affected_parent_ids: Vec<u64> = Vec::new();
+    let mut affected_project_ids: Vec<u64> = Vec::new();
+
+    for issue in &issues {
+        if let Some(pid) = issue.parent_id
+            && !deleted_set.contains(&pid)
+            && !affected_parent_ids.contains(&pid)
+        {
+            affected_parent_ids.push(pid);
+        }
+        if let Some(eid) = issue.epic_id
+            && !deleted_set.contains(&eid)
+            && !affected_parent_ids.contains(&eid)
+        {
+            affected_parent_ids.push(eid);
+        }
+        if !affected_project_ids.contains(&issue.project_id) {
+            affected_project_ids.push(issue.project_id);
+        }
+    }
+
     let mut succeeded_ids = Vec::new();
-    db::transaction(async |_| {
+    let affected_goal_ids = db::transaction(async |_| {
+        let goal_ids = crate::actions::goals::rollup::cleanup_links_for_issues(&deleted_ids).await?;
         for issue in issues {
             let id = issue.id;
             issue.delete().await?;
             succeeded_ids.push(id);
         }
-        Ok(())
+        Ok(goal_ids)
     })
     .await?;
+
+    crate::actions::goals::rollup::recalculate_goal_ids(&affected_goal_ids).await?;
+    crate::actions::goals::rollup::recalculate_for_issue_ids_and_projects(&affected_parent_ids, &affected_project_ids)
+        .await?;
+
     Ok((succeeded_ids, Vec::new()))
 }

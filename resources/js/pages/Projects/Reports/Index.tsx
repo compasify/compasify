@@ -23,36 +23,36 @@ export default function ReportsIndex({
     const cards = [
         {
             href: `/projects/${project.id}/reports/burndown`,
-            title: t('m2.reports.burndownTitle'),
-            desc: t('m2.reports.burndownDesc'),
+            title: t('agile.reports.burndownTitle'),
+            desc: t('agile.reports.burndownDesc'),
             icon: Flame,
             testId: 'report-card-burndown',
         },
         {
             href: `/projects/${project.id}/reports/velocity`,
-            title: t('m2.reports.velocityTitle'),
-            desc: t('m2.reports.velocityDesc'),
+            title: t('agile.reports.velocityTitle'),
+            desc: t('agile.reports.velocityDesc'),
             icon: BarChart3,
             testId: 'report-card-velocity',
         },
         {
             href: `/projects/${project.id}/reports/cfd`,
-            title: t('m2.reports.cfdTitle'),
-            desc: t('m2.reports.cfdDesc'),
+            title: t('agile.reports.cfdTitle'),
+            desc: t('agile.reports.cfdDesc'),
             icon: Layers,
             testId: 'report-card-cfd',
         },
         {
             href: `/projects/${project.id}/reports/control`,
-            title: t('m2.reports.controlTitle'),
-            desc: t('m2.reports.controlDesc'),
+            title: t('agile.reports.controlTitle'),
+            desc: t('agile.reports.controlDesc'),
             icon: Clock,
             testId: 'report-card-control',
         },
         {
             href: `/projects/${project.id}/reports/created-vs-resolved`,
-            title: t('m2.reports.createdResolvedTitle'),
-            desc: t('m2.reports.createdResolvedDesc'),
+            title: t('agile.reports.createdResolvedTitle'),
+            desc: t('agile.reports.createdResolvedDesc'),
             icon: TrendingUp,
             testId: 'report-card-created-resolved',
         },
@@ -60,13 +60,13 @@ export default function ReportsIndex({
 
     return (
         <ProjectLayout project={project} tabs>
-            <Head title={`${project.key} · ${t('m2.reports.title')}`} />
+            <Head title={`${project.key} · ${t('agile.reports.title')}`} />
             <div className="space-y-6">
                 <div>
                     <h1 className="text-2xl font-bold tracking-tight" data-testid="reports-title">
-                        {t('m2.reports.title')}
+                        {t('agile.reports.title')}
                     </h1>
-                    <p className="text-sm text-[var(--text-muted)]">{t('m2.reports.subtitle')}</p>
+                    <p className="text-sm text-[var(--text-muted)]">{t('agile.reports.subtitle')}</p>
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-3">
@@ -91,10 +91,10 @@ export default function ReportsIndex({
                     <Card>
                         <CardContent className="p-4 flex items-center justify-between">
                             <div>
-                                <p className="text-xs text-[var(--text-muted)]">{t('m5Extra.activeSprintTitle')}</p>
+                                <p className="text-xs text-[var(--text-muted)]">{t('ui.activeSprintTitle')}</p>
                                 <p className="text-sm font-semibold truncate">
                                     {summary.activeSprint?.name ??
-                                        t('m5Extra.closedCount', { count: summary.closedSprintsCount })}
+                                        t('ui.closedCount', { count: summary.closedSprintsCount })}
                                 </p>
                             </div>
                             <BarChart3 className="h-5 w-5 text-[#904EE2]" />

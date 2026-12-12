@@ -47,7 +47,7 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
-import type { DevIntegrationDto, DevProvider } from '@/types/m4';
+import type { DevIntegrationDto, DevProvider } from '@/types/automation';
 import type {
     DirectoryConfigDto,
     IntegrationDeliveryLogDto,
@@ -57,7 +57,7 @@ import type {
     PluginDescriptor,
     PluginInstallationDto,
     PluginSyncLogDto,
-} from '@/types/m6';
+} from '@/types/integrations';
 import type {
     AlertIncidentDto,
     ChatConnectionDto,
@@ -67,7 +67,7 @@ import type {
     GitLabEnvDefaultsDto,
     GitLabInstanceDto,
     MailIngestConfigDto,
-} from '@/types/m7';
+} from '@/types/enterprise-integrations';
 import type { Organization, Project } from '@/types/org';
 
 const VALID_TABS = new Set([
@@ -201,15 +201,15 @@ export default function AdminIntegrations({
 
     return (
         <AppShell>
-            <Head title={t('m6.hub.title')} />
+            <Head title={t('integrations.hub.title')} />
             <div className="mx-auto max-w-6xl space-y-6 p-6" data-testid="admin-integrations-page">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                         <h1 className="flex items-center gap-2 text-xl font-bold text-[var(--text-primary)]">
                             <Blocks className="h-5 w-5 text-[var(--accent-fg)]" />
-                            <span>{t('m6.hub.title')}</span>
+                            <span>{t('integrations.hub.title')}</span>
                         </h1>
-                        <p className="mt-1 text-sm text-[var(--text-muted)]">{t('m6.hub.subtitle')}</p>
+                        <p className="mt-1 text-sm text-[var(--text-muted)]">{t('integrations.hub.subtitle')}</p>
                     </div>
                 </div>
 
@@ -217,47 +217,47 @@ export default function AdminIntegrations({
                     <TabsList className="flex flex-wrap h-auto w-full justify-start gap-1">
                         <TabsTrigger value="marketplace" className="gap-1.5 text-xs" data-testid="hub-tab-marketplace">
                             <Blocks className="h-3.5 w-3.5" />
-                            <span>{t('m6.hub.tabMarketplace')}</span>
+                            <span>{t('integrations.hub.tabMarketplace')}</span>
                         </TabsTrigger>
                         <TabsTrigger value="directory" className="gap-1.5 text-xs" data-testid="hub-tab-directory">
                             <Server className="h-3.5 w-3.5" />
-                            <span>{t('m6.hub.tabDirectory')}</span>
+                            <span>{t('integrations.hub.tabDirectory')}</span>
                         </TabsTrigger>
                         <TabsTrigger value="oidc" className="gap-1.5 text-xs" data-testid="hub-tab-oidc">
                             <Globe className="h-3.5 w-3.5" />
-                            <span>{t('m6.hub.tabOidc')}</span>
+                            <span>{t('integrations.hub.tabOidc')}</span>
                         </TabsTrigger>
                         <TabsTrigger value="oauth" className="gap-1.5 text-xs" data-testid="hub-tab-oauth">
                             <KeyRound className="h-3.5 w-3.5" />
-                            <span>{t('m6.hub.tabOAuth')}</span>
+                            <span>{t('integrations.hub.tabOAuth')}</span>
                         </TabsTrigger>
                         <TabsTrigger value="confluence" className="gap-1.5 text-xs" data-testid="hub-tab-confluence">
                             <BookOpen className="h-3.5 w-3.5" />
-                            <span>{t('m7.hub.tabConfluence')}</span>
+                            <span>{t('enterpriseIntegrations.hub.tabConfluence')}</span>
                         </TabsTrigger>
                         <TabsTrigger value="gitlab" className="gap-1.5 text-xs" data-testid="hub-tab-gitlab">
                             <GitMerge className="h-3.5 w-3.5" />
-                            <span>{t('m7.hub.tabGitlab')}</span>
+                            <span>{t('enterpriseIntegrations.hub.tabGitlab')}</span>
                         </TabsTrigger>
                         <TabsTrigger value="chatops" className="gap-1.5 text-xs" data-testid="hub-tab-chatops">
                             <MessageSquare className="h-3.5 w-3.5" />
-                            <span>{t('m7.hub.tabChatops')}</span>
+                            <span>{t('enterpriseIntegrations.hub.tabChatops')}</span>
                         </TabsTrigger>
                         <TabsTrigger value="mail" className="gap-1.5 text-xs" data-testid="hub-tab-mail">
                             <Mail className="h-3.5 w-3.5" />
-                            <span>{t('m7.hub.tabMail')}</span>
+                            <span>{t('enterpriseIntegrations.hub.tabMail')}</span>
                         </TabsTrigger>
                         <TabsTrigger value="ci_alerts" className="gap-1.5 text-xs" data-testid="hub-tab-ci-alerts">
                             <Activity className="h-3.5 w-3.5" />
-                            <span>{t('m7.hub.tabCiAlerts')}</span>
+                            <span>{t('enterpriseIntegrations.hub.tabCiAlerts')}</span>
                         </TabsTrigger>
                         <TabsTrigger value="git" className="gap-1.5 text-xs" data-testid="hub-tab-git">
                             <GitBranch className="h-3.5 w-3.5" />
-                            <span>{t('m6.hub.tabGit')}</span>
+                            <span>{t('integrations.hub.tabGit')}</span>
                         </TabsTrigger>
                         <TabsTrigger value="logs" className="gap-1.5 text-xs" data-testid="hub-tab-logs">
                             <FileText className="h-3.5 w-3.5" />
-                            <span>{t('m6.hub.tabLogs')}</span>
+                            <span>{t('integrations.hub.tabLogs')}</span>
                         </TabsTrigger>
                     </TabsList>
 
@@ -301,10 +301,10 @@ export default function AdminIntegrations({
                         <div className="flex flex-wrap items-center justify-between gap-3">
                             <div>
                                 <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                                    {t('m4.integrations.title')}
+                                    {t('platform.integrations.title')}
                                 </h2>
                                 <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                                    {t('m4.integrations.subtitle')}
+                                    {t('platform.integrations.subtitle')}
                                 </p>
                             </div>
                             <Button
@@ -313,20 +313,20 @@ export default function AdminIntegrations({
                                 data-testid="toggle-add-integration-btn"
                             >
                                 <Plus className="mr-1.5 h-4 w-4" />
-                                {t('m4.integrations.create')}
+                                {t('platform.integrations.create')}
                             </Button>
                         </div>
 
                         {showForm && (
                             <Card>
                                 <CardHeader>
-                                    <CardTitle className="text-base">{t('m4.integrations.create')}</CardTitle>
+                                    <CardTitle className="text-base">{t('platform.integrations.create')}</CardTitle>
                                 </CardHeader>
                                 <CardContent>
                                     <form onSubmit={submit} className="grid grid-cols-1 gap-4 md:grid-cols-2">
                                         <div>
                                             <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                                {t('m4.integrations.provider')}
+                                                {t('platform.integrations.provider')}
                                             </label>
                                             <Select
                                                 value={form.data.provider}
@@ -343,7 +343,7 @@ export default function AdminIntegrations({
                                         </div>
                                         <div>
                                             <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                                {t('m4.integrations.name')}
+                                                {t('platform.integrations.name')}
                                             </label>
                                             <Input
                                                 value={form.data.name}
@@ -359,13 +359,13 @@ export default function AdminIntegrations({
                                         </div>
                                         <div>
                                             <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                                {t('m4.integrations.webhookSecret')}
+                                                {t('platform.integrations.webhookSecret')}
                                             </label>
                                             <Input
                                                 type="password"
                                                 value={form.data.webhook_secret}
                                                 onChange={(e) => form.setData('webhook_secret', e.target.value)}
-                                                placeholder="HMAC / Token secret"
+                                                placeholder={t('ui.integrationSecretPlaceholder')}
                                                 required
                                             />
                                             {form.errors.webhook_secret && (
@@ -376,7 +376,7 @@ export default function AdminIntegrations({
                                         </div>
                                         <div>
                                             <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                                {t('m4.integrations.repoFilter')}
+                                                {t('platform.integrations.repoFilter')}
                                             </label>
                                             <Input
                                                 value={form.data.repo_filter}
@@ -386,7 +386,7 @@ export default function AdminIntegrations({
                                         </div>
                                         <div>
                                             <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                                {t('m5Extra.apiTokenOptional')}
+                                                {t('ui.apiTokenOptional')}
                                             </label>
                                             <Input
                                                 type="password"
@@ -403,7 +403,7 @@ export default function AdminIntegrations({
                                                         form.setData('smart_transitions_enabled', checked)
                                                     }
                                                 />
-                                                <span>{t('m4.integrations.smartTransitions')}</span>
+                                                <span>{t('platform.integrations.smartTransitions')}</span>
                                             </label>
                                         </div>
                                         <div className="md:col-span-2 flex justify-end gap-2">
@@ -423,9 +423,9 @@ export default function AdminIntegrations({
                             {integrations.length === 0 ? (
                                 <EmptyState
                                     variant="generic"
-                                    title={t('m4.integrations.empty')}
-                                    description={t('m4.integrations.subtitle')}
-                                    actionLabel={!showForm ? t('m4.integrations.create') : undefined}
+                                    title={t('platform.integrations.empty')}
+                                    description={t('platform.integrations.subtitle')}
+                                    actionLabel={!showForm ? t('platform.integrations.create') : undefined}
                                     onAction={!showForm ? () => setShowForm(true) : undefined}
                                 />
                             ) : (
@@ -451,7 +451,7 @@ export default function AdminIntegrations({
                                                 </div>
                                                 <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
                                                     <span className="font-medium">
-                                                        {t('m4.integrations.webhookUrl')}:
+                                                        {t('platform.integrations.webhookUrl')}:
                                                     </span>
                                                     <code className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
                                                         {item.webhook_url}
@@ -477,7 +477,7 @@ export default function AdminIntegrations({
                                                         checked={item.smart_transitions_enabled}
                                                         onCheckedChange={() => toggleSmartTransitions(item)}
                                                     />
-                                                    <span>{t('m4.integrations.smartTransitions')}</span>
+                                                    <span>{t('platform.integrations.smartTransitions')}</span>
                                                 </label>
                                                 <label className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
                                                     <Switch
@@ -513,8 +513,8 @@ export default function AdminIntegrations({
             <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>{t('m5Extra.integrationDeleteTitle')}</AlertDialogTitle>
-                        <AlertDialogDescription>{t('m5Extra.integrationDeleteDesc')}</AlertDialogDescription>
+                        <AlertDialogTitle>{t('ui.integrationDeleteTitle')}</AlertDialogTitle>
+                        <AlertDialogDescription>{t('ui.integrationDeleteDesc')}</AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                         <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>

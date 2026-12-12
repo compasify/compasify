@@ -140,7 +140,7 @@ export function IssueCard({
                         value={draft}
                         rows={3}
                         maxLength={500}
-                        aria-label={t('m2.board.editSummary')}
+                        aria-label={t('agile.board.editSummary')}
                         data-testid={`board-card-edit-${issue.key}`}
                         onChange={(e) => setDraft(e.target.value)}
                         onClick={(e) => e.stopPropagation()}
@@ -227,7 +227,7 @@ export function IssueCard({
                                   ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400'
                                   : 'border-[var(--border-default)] text-[var(--text-secondary)]'
                         }`}
-                        title={due === 'overdue' ? t('m2.board.overdue') : undefined}
+                        title={due === 'overdue' ? t('agile.board.overdue') : undefined}
                     >
                         <CalendarDays className="h-3 w-3" />
                         {formatShortDate(issue.due_date, locale)}
@@ -310,7 +310,7 @@ export function IssueCard({
                     {isFlaggedVisible && (
                         <span
                             className="inline-flex items-center rounded-sm bg-amber-500/15 p-0.5 text-amber-700 dark:text-amber-400"
-                            title={t('m2.board.flagged')}
+                            title={t('agile.board.flagged')}
                             data-testid={`board-card-flagged-${issue.key}`}
                         >
                             <Flag className="h-3 w-3 fill-current" />
@@ -319,7 +319,7 @@ export function IssueCard({
                     {issue.is_blocked && (
                         <span
                             className="inline-flex items-center rounded-sm bg-[var(--danger-fg)]/10 p-0.5 text-[var(--danger-fg)]"
-                            title={t('m2.board.blocked')}
+                            title={t('agile.board.blocked')}
                         >
                             <AlertTriangle className="h-3 w-3" />
                         </span>
@@ -327,7 +327,7 @@ export function IssueCard({
                     {issue.subtask_count > 0 && (
                         <span
                             className="inline-flex items-center gap-0.5 text-[11px]"
-                            title={t('m2.board.subtasks', { count: issue.subtask_count })}
+                            title={t('agile.board.subtasks', { count: issue.subtask_count })}
                         >
                             <GitBranch className="h-3 w-3" />
                             <span>{issue.subtask_count}</span>
@@ -339,7 +339,7 @@ export function IssueCard({
                     {showPoints && issue.story_points !== null && (
                         <span
                             className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--bg-subtle)] px-1.5 text-[11px] font-semibold text-[var(--text-primary)]"
-                            title={t('m2.board.fieldStoryPoints')}
+                            title={t('agile.board.fieldStoryPoints')}
                         >
                             {issue.story_points}
                         </span>
@@ -365,7 +365,7 @@ export function IssueCard({
                         ) : (
                             <span
                                 className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)]"
-                                title={t('m2.board.unassigned')}
+                                title={t('agile.board.unassigned')}
                             >
                                 <UserRound className="h-3.5 w-3.5" />
                             </span>

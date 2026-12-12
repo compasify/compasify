@@ -1,4 +1,4 @@
-import type { UiSlotPayload } from './m6';
+import type { UiSlotPayload } from './integrations';
 import type { ProjectContextProp } from './org';
 
 export type Locale = 'en' | 'vi';

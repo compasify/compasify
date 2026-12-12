@@ -25,8 +25,19 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 
 ## Commands
 
+### Cargo preflight for concurrent agents
+
+Reserve `target/` for `npm run dev` (server and queue can rebuild on file changes). For agent `build`, `check`, `test`, `clippy` and `run` commands, use a separate build directory in the same checkout. This rule also applies to examples in skills.
+
+1. Before each invocation, inspect active Cargo commands. On Windows: `Get-CimInstance Win32_Process -Filter "Name='cargo.exe'" | Select-Object ProcessId,CommandLine | Format-List`. Check `--target-dir` arguments; the mere presence of `.cargo-lock` does not mean it is held.
+2. Share **one** `target-tests/` cache across all agents. Never create per-agent, per-session or per-crate targets. Run from the workspace root; use `-p <package>` for a workspace member. If busy, continue independent work and recheck once before finishing. Report any deferred checks explicitly.
+3. Run sequentially: `cargo check --target-dir target-tests --all-targets` or `cargo test --target-dir target-tests --test <file> [filter]`. Select the test binary explicitly: a bare name filter can still link every integration binary. Put `--target-dir` before any `--` separator.
+4. If two agents race and Cargo reports `Blocking waiting for file lock on build directory`, cancel only your own waiting command and follow step 2. Never stop the dev server, delete lock files, or run `cargo clean` to resolve contention.
+
+### Command reference
+
 - Check compilation/warnings: `cargo check --all-targets` (do NOT run `cargo build --all-targets` just to check for errors/warnings — `tests/` has 30+ integration test binaries and linking all of them at once is very slow and memory-heavy, especially on Windows)
-- Run tests: `cargo test --test <file>` or `cargo test <filter>` (prefer targeted test runs during development; run full `cargo test` only when explicitly verifying the entire suite)
+- Run tests: `cargo test --target-dir target-tests --test <file> [filter]` or `cargo test --target-dir target-tests --lib [filter]` (run the full suite only when explicitly requested)
 - Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `cargo run -- <command>` if the `laravel` CLI is not installed
 - Lint Rust: `cargo clippy --all-targets`
 - Format Rust: `cargo fmt`
@@ -40,6 +51,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - Check sibling files before adding new code and match the application's existing patterns. Be disciplined about creating new folders—organize cleanly by domain, keep a model's factory and policy in the same file as the model, and group small sets of events or listeners together rather than splitting every type into its own file.
 - Keep handlers lean and resource-oriented, using standard CRUD actions (`index`, `show`, `create`, `store`, `edit`, `update`, `destroy`). When an operation doesn't fit those verbs, create a focused sub-resource handler module rather than adding custom verb functions to an existing resource.
 - Write expressive, direct, idiomatic Rust. Favor clear domain names, short cohesive functions, and shallow structure over layers of indirection (no speculative repositories or abstract wrappers). Use comments sparingly—only for a non-obvious *why*, never to narrate what the code does.
+- Never use roadmap milestone tags (e.g., `M0`, `M1`, `M2`, ..., `M9`, `m5_1`) in production code file names, directory names, module names, variable/function/type identifiers, or i18n keys. Roadmap milestones are for project planning only; name code after its domain so developers can understand it without consulting the roadmap. Test file names and test names may reference milestones when helpful.
 - Keep tests straightforward and focused on app behavior. Write HTTP feature tests (`app.get`, `app.post`, etc.) with subsystem fakes (`queue::fake`, `mail::fake`, etc.), and test jobs, listeners, and scheduled logic directly in their own test files. Verify changes with real tests rather than throwaway scripts, and do not test framework behavior itself.
 
 ## Skills

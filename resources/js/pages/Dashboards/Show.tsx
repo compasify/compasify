@@ -27,7 +27,7 @@ import type {
     DashboardShareScope,
     GadgetType,
     SavedFilterDto,
-} from '@/types/m3';
+} from '@/types/search';
 import type { GroupDto, Organization, Project, TeamDto } from '@/types/org';
 
 interface DashboardsShowProps extends SharedPageProps {
@@ -225,7 +225,7 @@ export default function DashboardsShow() {
     const openAddGadget = () => {
         setEditingGadget(null);
         setGadgetType('assigned_to_me');
-        setGadgetTitle(t('m3.dashboards.types.assigned_to_me'));
+        setGadgetTitle(t('search.dashboards.types.assigned_to_me'));
         setGadgetCol(0);
         setCfgFilterId('');
         setCfgJql('');
@@ -292,7 +292,7 @@ export default function DashboardsShow() {
                 `/dashboards/${dashboard.id}/gadgets`,
                 {
                     gadget_type: gadgetType,
-                    title: gadgetTitle.trim() || t(`m3.dashboards.types.${gadgetType}`),
+                    title: gadgetTitle.trim() || t(`search.dashboards.types.${gadgetType}`),
                     column_index: gadgetCol,
                     config: config as never,
                 },
@@ -333,9 +333,9 @@ export default function DashboardsShow() {
                         <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
                             <Link href="/dashboards" className="inline-flex items-center gap-1 hover:underline">
                                 <ArrowLeft className="h-3.5 w-3.5" />
-                                {t('m3.dashboards.title')}
+                                {t('search.dashboards.title')}
                             </Link>
-                            {canEdit && <span>· {t('m3.dashboards.dragHint')}</span>}
+                            {canEdit && <span>· {t('search.dashboards.dragHint')}</span>}
                         </div>
                         <h1 className="mt-1 text-xl font-semibold text-[var(--text-primary)]">{dashboard.name}</h1>
                         {dashboard.description && (
@@ -352,11 +352,11 @@ export default function DashboardsShow() {
                                 className="gap-1.5 text-xs"
                             >
                                 <Settings2 className="h-3.5 w-3.5" />
-                                {t('m3.dashboards.editDashboard')}
+                                {t('search.dashboards.editDashboard')}
                             </Button>
                             <Button size="sm" onClick={openAddGadget} className="gap-1.5 text-xs">
                                 <Plus className="h-3.5 w-3.5" />
-                                {t('m3.dashboards.addGadget')}
+                                {t('search.dashboards.addGadget')}
                             </Button>
                         </div>
                     )}
@@ -369,7 +369,7 @@ export default function DashboardsShow() {
                                 key={colIdx}
                                 colIndex={colIdx}
                                 isEmpty={colGadgets.length === 0}
-                                emptyLabel={t('m3.dashboards.emptyColumn')}
+                                emptyLabel={t('search.dashboards.emptyColumn')}
                             >
                                 <SortableContext
                                     items={colGadgets.map((g) => g.id)}
@@ -396,19 +396,19 @@ export default function DashboardsShow() {
                 <DialogContent className="max-w-md">
                     <DialogHeader>
                         <DialogTitle>
-                            {editingGadget ? t('m3.dashboards.configureGadget') : t('m3.dashboards.addGadget')}
+                            {editingGadget ? t('search.dashboards.configureGadget') : t('search.dashboards.addGadget')}
                         </DialogTitle>
                     </DialogHeader>
                     <div className="space-y-3 text-xs">
                         {!editingGadget && (
                             <div>
-                                <label className="mb-1 block font-medium">{t('m3.dashboards.gadgetType')}</label>
+                                <label className="mb-1 block font-medium">{t('search.dashboards.gadgetType')}</label>
                                 <Select
                                     value={gadgetType}
                                     onValueChange={(val) => {
                                         const gt = val as GadgetType;
                                         setGadgetType(gt);
-                                        setGadgetTitle(t(`m3.dashboards.types.${gt}`));
+                                        setGadgetTitle(t(`search.dashboards.types.${gt}`));
                                     }}
                                 >
                                     <SelectTrigger className="h-9 text-xs">
@@ -417,7 +417,7 @@ export default function DashboardsShow() {
                                     <SelectContent>
                                         {GADGET_TYPES.map((gt) => (
                                             <SelectItem key={gt} value={gt}>
-                                                {t(`m3.dashboards.types.${gt}`)}
+                                                {t(`search.dashboards.types.${gt}`)}
                                             </SelectItem>
                                         ))}
                                     </SelectContent>
@@ -427,11 +427,11 @@ export default function DashboardsShow() {
 
                         <div className="grid grid-cols-3 gap-2">
                             <div className="col-span-2">
-                                <label className="mb-1 block font-medium">{t('m3.dashboards.gadgetTitle')}</label>
+                                <label className="mb-1 block font-medium">{t('search.dashboards.gadgetTitle')}</label>
                                 <Input value={gadgetTitle} onChange={(e) => setGadgetTitle(e.target.value)} />
                             </div>
                             <div>
-                                <label className="mb-1 block font-medium">{t('m5Extra.columnLabel')}</label>
+                                <label className="mb-1 block font-medium">{t('ui.columnLabel')}</label>
                                 <Select value={String(gadgetCol)} onValueChange={(val) => setGadgetCol(Number(val))}>
                                     <SelectTrigger className="h-9 text-xs">
                                         <SelectValue />
@@ -439,7 +439,7 @@ export default function DashboardsShow() {
                                     <SelectContent>
                                         {Array.from({ length: colCount }, (_, i) => (
                                             <SelectItem key={i} value={String(i)}>
-                                                {t('m5Extra.columnN', { n: i + 1 })}
+                                                {t('ui.columnN', { n: i + 1 })}
                                             </SelectItem>
                                         ))}
                                     </SelectContent>
@@ -452,7 +452,7 @@ export default function DashboardsShow() {
                             gadgetType === 'two_dimensional' ||
                             gadgetType === 'created_vs_resolved') && (
                             <div>
-                                <label className="mb-1 block font-medium">{t('m3.dashboards.filterOrJql')}</label>
+                                <label className="mb-1 block font-medium">{t('search.dashboards.filterOrJql')}</label>
                                 <Select
                                     value={cfgFilterId || '__custom__'}
                                     onValueChange={(val) => setCfgFilterId(val === '__custom__' ? '' : val)}
@@ -461,7 +461,7 @@ export default function DashboardsShow() {
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="__custom__">{t('m5Extra.customJqlBelow')}</SelectItem>
+                                        <SelectItem value="__custom__">{t('ui.customJqlBelow')}</SelectItem>
                                         {savedFilters.map((f) => (
                                             <SelectItem key={f.id} value={String(f.id)}>
                                                 {f.name}
@@ -480,7 +480,7 @@ export default function DashboardsShow() {
 
                         {gadgetType === 'pie_chart' && (
                             <div>
-                                <label className="mb-1 block font-medium">{t('m3.dashboards.groupBy')}</label>
+                                <label className="mb-1 block font-medium">{t('search.dashboards.groupBy')}</label>
                                 <Select value={cfgGroupBy} onValueChange={setCfgGroupBy}>
                                     <SelectTrigger className="h-8 text-xs">
                                         <SelectValue />
@@ -499,7 +499,7 @@ export default function DashboardsShow() {
                         {gadgetType === 'two_dimensional' && (
                             <div className="grid grid-cols-2 gap-2">
                                 <div>
-                                    <label className="mb-1 block font-medium">{t('m3.dashboards.xField')}</label>
+                                    <label className="mb-1 block font-medium">{t('search.dashboards.xField')}</label>
                                     <Select value={cfgXField} onValueChange={setCfgXField}>
                                         <SelectTrigger className="h-8 text-xs">
                                             <SelectValue />
@@ -515,7 +515,7 @@ export default function DashboardsShow() {
                                     </Select>
                                 </div>
                                 <div>
-                                    <label className="mb-1 block font-medium">{t('m3.dashboards.yField')}</label>
+                                    <label className="mb-1 block font-medium">{t('search.dashboards.yField')}</label>
                                     <Select value={cfgYField} onValueChange={setCfgYField}>
                                         <SelectTrigger className="h-8 text-xs">
                                             <SelectValue />
@@ -535,7 +535,7 @@ export default function DashboardsShow() {
 
                         {gadgetType === 'created_vs_resolved' && (
                             <div>
-                                <label className="mb-1 block font-medium">{t('m3.dashboards.windowDays')}</label>
+                                <label className="mb-1 block font-medium">{t('search.dashboards.windowDays')}</label>
                                 <Input
                                     type="number"
                                     min={7}
@@ -559,7 +559,7 @@ export default function DashboardsShow() {
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            <SelectItem value="__first__">{t('m5Extra.firstProject')}</SelectItem>
+                                            <SelectItem value="__first__">{t('ui.firstProject')}</SelectItem>
                                             {projects.map((p) => (
                                                 <SelectItem key={p.id} value={String(p.id)}>
                                                     {p.key}
@@ -569,7 +569,7 @@ export default function DashboardsShow() {
                                     </Select>
                                 </div>
                                 <div>
-                                    <label className="mb-1 block font-medium">{t('m2.reports.selectSprint')}</label>
+                                    <label className="mb-1 block font-medium">{t('agile.reports.selectSprint')}</label>
                                     <Select
                                         value={cfgSprintId || '__active__'}
                                         onValueChange={(val) => setCfgSprintId(val === '__active__' ? '' : val)}
@@ -578,7 +578,7 @@ export default function DashboardsShow() {
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            <SelectItem value="__active__">{t('m5Extra.activeSprint')}</SelectItem>
+                                            <SelectItem value="__active__">{t('ui.activeSprint')}</SelectItem>
                                             {sprints.map((s) => (
                                                 <SelectItem key={s.id} value={String(s.id)}>
                                                     {s.name}
@@ -594,7 +594,7 @@ export default function DashboardsShow() {
                             gadgetType === 'filter_results' ||
                             gadgetType === 'activity_stream') && (
                             <div>
-                                <label className="mb-1 block font-medium">{t('m3.dashboards.maxItems')}</label>
+                                <label className="mb-1 block font-medium">{t('search.dashboards.maxItems')}</label>
                                 <Input
                                     type="number"
                                     min={1}
@@ -622,7 +622,7 @@ export default function DashboardsShow() {
             <Dialog open={dashOpen} onOpenChange={setDashOpen}>
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>{t('m3.dashboards.editDashboard')}</DialogTitle>
+                        <DialogTitle>{t('search.dashboards.editDashboard')}</DialogTitle>
                     </DialogHeader>
                     <div className="space-y-3 text-xs">
                         <div>
@@ -630,29 +630,29 @@ export default function DashboardsShow() {
                             <Input value={dashName} onChange={(e) => setDashName(e.target.value)} />
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium">{t('m3.dashboards.columnsCount')}</label>
+                            <label className="mb-1 block font-medium">{t('search.dashboards.columnsCount')}</label>
                             <Select value={dashLayout} onValueChange={(v) => setDashLayout(v as DashboardLayout)}>
                                 <SelectTrigger className="h-9 text-xs">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="1_col">{t('m3.dashboards.col1')}</SelectItem>
-                                    <SelectItem value="2_col">{t('m3.dashboards.col2')}</SelectItem>
-                                    <SelectItem value="2_col_left">{t('m5Extra.wideLeft')}</SelectItem>
-                                    <SelectItem value="2_col_right">{t('m5Extra.wideRight')}</SelectItem>
-                                    <SelectItem value="3_col">{t('m3.dashboards.col3')}</SelectItem>
+                                    <SelectItem value="1_col">{t('search.dashboards.col1')}</SelectItem>
+                                    <SelectItem value="2_col">{t('search.dashboards.col2')}</SelectItem>
+                                    <SelectItem value="2_col_left">{t('ui.wideLeft')}</SelectItem>
+                                    <SelectItem value="2_col_right">{t('ui.wideRight')}</SelectItem>
+                                    <SelectItem value="3_col">{t('search.dashboards.col3')}</SelectItem>
                                 </SelectContent>
                             </Select>
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium">{t('m3.filters.sharing')}</label>
+                            <label className="mb-1 block font-medium">{t('search.filters.sharing')}</label>
                             <Select value={dashShare} onValueChange={(v) => setDashShare(v as DashboardShareScope)}>
                                 <SelectTrigger className="h-9 text-xs">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="private">{t('m3.dashboards.private')}</SelectItem>
-                                    <SelectItem value="organization">{t('m3.filters.shareOrg')}</SelectItem>
+                                    <SelectItem value="private">{t('search.dashboards.private')}</SelectItem>
+                                    <SelectItem value="organization">{t('search.filters.shareOrg')}</SelectItem>
                                 </SelectContent>
                             </Select>
                         </div>

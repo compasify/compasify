@@ -46,22 +46,22 @@ export default function OrganizationPermissionSchemes({
     const [grantTargetId, setGrantTargetId] = useState<string>(roles[0]?.id ? String(roles[0].id) : '');
 
     const formatGrantee = (g: PermissionSchemeGrant) => {
-        if (g.grantee_type === 'any_logged_in') return t('m5Extra.granteeAnyLoggedIn');
-        if (g.grantee_type === 'project_lead') return t('m5Extra.granteeProjectLead');
-        if (g.grantee_type === 'reporter') return t('m5Extra.granteeReporter');
-        if (g.grantee_type === 'assignee') return t('m5Extra.granteeAssignee');
+        if (g.grantee_type === 'any_logged_in') return t('ui.granteeAnyLoggedIn');
+        if (g.grantee_type === 'project_lead') return t('ui.granteeProjectLead');
+        if (g.grantee_type === 'reporter') return t('ui.granteeReporter');
+        if (g.grantee_type === 'assignee') return t('ui.granteeAssignee');
         if (g.grantee_type === 'project_role') {
-            return t('m5Extra.rolePrefix', {
+            return t('ui.rolePrefix', {
                 name: String(roles.find((r) => r.id === g.grantee_id)?.name ?? g.grantee_id ?? ''),
             });
         }
         if (g.grantee_type === 'group') {
-            return t('m5Extra.groupPrefix', {
+            return t('ui.groupPrefix', {
                 name: String(groups.find((gr) => gr.id === g.grantee_id)?.name ?? g.grantee_id ?? ''),
             });
         }
         if (g.grantee_type === 'user') {
-            return t('m5Extra.userPrefix', {
+            return t('ui.userPrefix', {
                 name: String(users.find((u) => u.id === g.grantee_id)?.name ?? g.grantee_id ?? ''),
             });
         }
@@ -132,7 +132,7 @@ export default function OrganizationPermissionSchemes({
                                     <Input
                                         value={roleForm.data.name}
                                         onChange={(e) => roleForm.setData('name', e.target.value)}
-                                        placeholder="QA Reviewers"
+                                        placeholder={t('ui.projectRoleExample')}
                                         required
                                     />
                                     <Button type="submit" size="sm" disabled={roleForm.processing}>
@@ -151,8 +151,8 @@ export default function OrganizationPermissionSchemes({
                                         {canManage && !role.is_system && (
                                             <button
                                                 type="button"
-                                                aria-label={t('m5Extra.deleteRole')}
-                                                title={t('m5Extra.deleteRole')}
+                                                aria-label={t('ui.deleteRole')}
+                                                title={t('ui.deleteRole')}
                                                 onClick={() => router.delete(`/organizations/project-roles/${role.id}`)}
                                                 className="ml-1 text-[var(--danger-fg)] cursor-pointer"
                                             >
@@ -186,7 +186,7 @@ export default function OrganizationPermissionSchemes({
                                             id="scheme-name"
                                             value={schemeForm.data.name}
                                             onChange={(e) => schemeForm.setData('name', e.target.value)}
-                                            placeholder="Restricted Security Scheme"
+                                            placeholder={t('ui.permissionSchemeExample')}
                                             required
                                         />
                                     </div>
@@ -215,7 +215,7 @@ export default function OrganizationPermissionSchemes({
                                 <CardTitle className="flex items-center gap-2 text-base">
                                     <Shield className="h-4 w-4 text-[var(--accent-fg)]" />
                                     <span>{scheme.name}</span>
-                                    {scheme.is_default && <Badge variant="primary">{t('m5Extra.defaultLabel')}</Badge>}
+                                    {scheme.is_default && <Badge variant="primary">{t('ui.defaultLabel')}</Badge>}
                                 </CardTitle>
                                 {scheme.description && <CardDescription>{scheme.description}</CardDescription>}
                             </div>
@@ -224,8 +224,8 @@ export default function OrganizationPermissionSchemes({
                                     type="button"
                                     size="icon"
                                     variant="ghost"
-                                    aria-label={t('m5Extra.deleteScheme')}
-                                    title={t('m5Extra.deleteScheme')}
+                                    aria-label={t('ui.deleteScheme')}
+                                    title={t('ui.deleteScheme')}
                                     onClick={() => router.delete(`/organizations/permission-schemes/${scheme.id}`)}
                                 >
                                     <Trash2 className="h-4 w-4 text-[var(--danger-fg)]" />
@@ -263,19 +263,13 @@ export default function OrganizationPermissionSchemes({
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            <SelectItem value="project_role">
-                                                {t('m5Extra.granteeProjectRole')}
-                                            </SelectItem>
-                                            <SelectItem value="group">{t('m5Extra.granteeGroup')}</SelectItem>
-                                            <SelectItem value="user">{t('m5Extra.granteeUser')}</SelectItem>
-                                            <SelectItem value="any_logged_in">
-                                                {t('m5Extra.granteeAnyLoggedIn')}
-                                            </SelectItem>
-                                            <SelectItem value="project_lead">
-                                                {t('m5Extra.granteeProjectLead')}
-                                            </SelectItem>
-                                            <SelectItem value="reporter">{t('m5Extra.granteeReporter')}</SelectItem>
-                                            <SelectItem value="assignee">{t('m5Extra.granteeAssignee')}</SelectItem>
+                                            <SelectItem value="project_role">{t('ui.granteeProjectRole')}</SelectItem>
+                                            <SelectItem value="group">{t('ui.granteeGroup')}</SelectItem>
+                                            <SelectItem value="user">{t('ui.granteeUser')}</SelectItem>
+                                            <SelectItem value="any_logged_in">{t('ui.granteeAnyLoggedIn')}</SelectItem>
+                                            <SelectItem value="project_lead">{t('ui.granteeProjectLead')}</SelectItem>
+                                            <SelectItem value="reporter">{t('ui.granteeReporter')}</SelectItem>
+                                            <SelectItem value="assignee">{t('ui.granteeAssignee')}</SelectItem>
                                         </SelectContent>
                                     </Select>
 
@@ -336,8 +330,8 @@ export default function OrganizationPermissionSchemes({
                                                             {canManage && (
                                                                 <button
                                                                     type="button"
-                                                                    aria-label={t('m5Extra.deleteGrant')}
-                                                                    title={t('m5Extra.deleteGrant')}
+                                                                    aria-label={t('ui.deleteGrant')}
+                                                                    title={t('ui.deleteGrant')}
                                                                     onClick={() => removeGrant(scheme, g.id)}
                                                                     className="ml-1 text-[var(--danger-fg)] cursor-pointer"
                                                                 >

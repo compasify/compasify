@@ -24,7 +24,7 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
-import type { OauthAppDto, OauthCreatedAppResponse } from '@/types/m6';
+import type { OauthAppDto, OauthCreatedAppResponse } from '@/types/integrations';
 
 const OAUTH_SCOPES = [
     'read:user',
@@ -39,19 +39,19 @@ type OAuthScopeKey = (typeof OAUTH_SCOPES)[number];
 
 const SCOPE_TRANSLATION_KEY: Record<
     OAuthScopeKey,
-    | 'm6.oauth.scopes.read:user'
-    | 'm6.oauth.scopes.read:projects'
-    | 'm6.oauth.scopes.write:projects'
-    | 'm6.oauth.scopes.read:issues'
-    | 'm6.oauth.scopes.write:issues'
-    | 'm6.oauth.scopes.offline_access'
+    | 'integrations.oauth.scopes.read:user'
+    | 'integrations.oauth.scopes.read:projects'
+    | 'integrations.oauth.scopes.write:projects'
+    | 'integrations.oauth.scopes.read:issues'
+    | 'integrations.oauth.scopes.write:issues'
+    | 'integrations.oauth.scopes.offline_access'
 > = {
-    'read:user': 'm6.oauth.scopes.read:user',
-    'read:projects': 'm6.oauth.scopes.read:projects',
-    'write:projects': 'm6.oauth.scopes.write:projects',
-    'read:issues': 'm6.oauth.scopes.read:issues',
-    'write:issues': 'm6.oauth.scopes.write:issues',
-    offline_access: 'm6.oauth.scopes.offline_access',
+    'read:user': 'integrations.oauth.scopes.read:user',
+    'read:projects': 'integrations.oauth.scopes.read:projects',
+    'write:projects': 'integrations.oauth.scopes.write:projects',
+    'read:issues': 'integrations.oauth.scopes.read:issues',
+    'write:issues': 'integrations.oauth.scopes.write:issues',
+    offline_access: 'integrations.oauth.scopes.offline_access',
 };
 
 export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
@@ -115,11 +115,11 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
             .filter(Boolean);
 
         if (redirectUris.length === 0) {
-            setFormError(t('m6.oauth.errRedirectUriRequired'));
+            setFormError(t('integrations.oauth.errRedirectUriRequired'));
             return;
         }
         if (allowedScopes.length === 0) {
-            setFormError(t('m6.oauth.errScopeRequired'));
+            setFormError(t('integrations.oauth.errScopeRequired'));
             return;
         }
 
@@ -197,21 +197,23 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
         <div className="space-y-4" data-testid="hub-oauth-panel">
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <h2 className="text-base font-semibold text-[var(--text-primary)]">{t('m6.oauth.title')}</h2>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">{t('m6.oauth.subtitle')}</p>
+                    <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                        {t('integrations.oauth.title')}
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">{t('integrations.oauth.subtitle')}</p>
                 </div>
                 <Button type="button" onClick={openCreate} data-testid="add-oauth-app-btn">
                     <Plus className="mr-1.5 h-4 w-4" />
-                    {t('m6.oauth.addApp')}
+                    {t('integrations.oauth.addApp')}
                 </Button>
             </div>
 
             {apps.length === 0 ? (
                 <EmptyState
                     variant="generic"
-                    title={t('m6.oauth.title')}
-                    description={t('m6.oauth.empty')}
-                    actionLabel={t('m6.oauth.addApp')}
+                    title={t('integrations.oauth.title')}
+                    description={t('integrations.oauth.empty')}
+                    actionLabel={t('integrations.oauth.addApp')}
                     onAction={openCreate}
                 />
             ) : (
@@ -226,8 +228,8 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
                                             <span>{app.name}</span>
                                             <Badge variant="outline" className="text-[10px]">
                                                 {app.is_confidential
-                                                    ? t('m6.oauth.confidentialBadge')
-                                                    : t('m6.oauth.publicPkceBadge')}
+                                                    ? t('integrations.oauth.confidentialBadge')
+                                                    : t('integrations.oauth.publicPkceBadge')}
                                             </Badge>
                                             <Badge
                                                 variant={app.is_active ? 'success' : 'default'}
@@ -240,7 +242,7 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
                                             <p className="text-xs text-[var(--text-muted)]">{app.description}</p>
                                         )}
                                         <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
-                                            <span>{t('m6.oauth.clientId')}:</span>
+                                            <span>{t('integrations.oauth.clientId')}:</span>
                                             <code className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
                                                 {app.client_id}
                                             </code>
@@ -251,7 +253,7 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
                                         <Switch
                                             checked={app.is_active}
                                             onCheckedChange={() => toggleActive(app)}
-                                            aria-label={t('m6.oauth.isActive')}
+                                            aria-label={t('integrations.oauth.isActive')}
                                         />
                                         <Button
                                             type="button"
@@ -297,22 +299,24 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
                 <DialogContent
                     header={
                         <DialogHeader>
-                            <DialogTitle>{editing ? t('m6.oauth.editApp') : t('m6.oauth.addApp')}</DialogTitle>
-                            <DialogDescription>{t('m6.oauth.subtitle')}</DialogDescription>
+                            <DialogTitle>
+                                {editing ? t('integrations.oauth.editApp') : t('integrations.oauth.addApp')}
+                            </DialogTitle>
+                            <DialogDescription>{t('integrations.oauth.subtitle')}</DialogDescription>
                         </DialogHeader>
                     }
                 >
                     <form onSubmit={(e) => void submitForm(e)} className="space-y-4">
                         <div className="space-y-1">
-                            <Label className="text-xs">{t('m6.oauth.name')}</Label>
+                            <Label className="text-xs">{t('integrations.oauth.name')}</Label>
                             <Input value={name} onChange={(e) => setName(e.target.value)} required />
                         </div>
                         <div className="space-y-1">
-                            <Label className="text-xs">{t('m6.oauth.description')}</Label>
+                            <Label className="text-xs">{t('integrations.oauth.description')}</Label>
                             <Input value={description} onChange={(e) => setDescription(e.target.value)} />
                         </div>
                         <div className="space-y-1">
-                            <Label className="text-xs">{t('m6.oauth.redirectUris')}</Label>
+                            <Label className="text-xs">{t('integrations.oauth.redirectUris')}</Label>
                             <Textarea
                                 rows={3}
                                 value={redirectUrisText}
@@ -320,11 +324,13 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
                                 className="font-mono text-xs"
                                 required
                             />
-                            <p className="text-[11px] text-[var(--text-muted)]">{t('m6.oauth.redirectUrisHint')}</p>
+                            <p className="text-[11px] text-[var(--text-muted)]">
+                                {t('integrations.oauth.redirectUrisHint')}
+                            </p>
                         </div>
 
                         <div className="space-y-2">
-                            <Label className="text-xs">{t('m6.oauth.allowedScopes')}</Label>
+                            <Label className="text-xs">{t('integrations.oauth.allowedScopes')}</Label>
                             <div className="grid gap-2 rounded-md border border-[var(--border-subtle)] p-3">
                                 {OAUTH_SCOPES.map((scope) => (
                                     <label key={scope} className="flex items-center gap-2 text-xs cursor-pointer">
@@ -340,11 +346,11 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
 
                         <div className="grid gap-2 rounded-md border border-[var(--border-subtle)] p-3 sm:grid-cols-2">
                             <label className="flex items-center justify-between gap-2 text-xs">
-                                <span>{t('m6.oauth.isConfidential')}</span>
+                                <span>{t('integrations.oauth.isConfidential')}</span>
                                 <Switch checked={isConfidential} onCheckedChange={setIsConfidential} />
                             </label>
                             <label className="flex items-center justify-between gap-2 text-xs">
-                                <span>{t('m6.oauth.isActive')}</span>
+                                <span>{t('integrations.oauth.isActive')}</span>
                                 <Switch checked={isActive} onCheckedChange={setIsActive} />
                             </label>
                         </div>
@@ -367,18 +373,18 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
             <Dialog open={Boolean(createdSecret)} onOpenChange={(open) => !open && setCreatedSecret(null)}>
                 <DialogContent className="max-w-md" data-testid="oauth-secret-modal">
                     <DialogHeader>
-                        <DialogTitle>{t('m6.oauth.secretModalTitle')}</DialogTitle>
-                        <DialogDescription>{t('m6.oauth.secretModalDesc')}</DialogDescription>
+                        <DialogTitle>{t('integrations.oauth.secretModalTitle')}</DialogTitle>
+                        <DialogDescription>{t('integrations.oauth.secretModalDesc')}</DialogDescription>
                     </DialogHeader>
                     {createdSecret && (
                         <div className="space-y-3">
                             <div className="rounded-md border border-[var(--warning-fg)]/30 bg-[var(--warning-bg)] p-2.5 text-xs text-[var(--warning-fg)] flex items-start gap-2">
                                 <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
-                                <span>{t('m6.oauth.secretModalWarning')}</span>
+                                <span>{t('integrations.oauth.secretModalWarning')}</span>
                             </div>
 
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.oauth.clientId')}</Label>
+                                <Label className="text-xs">{t('integrations.oauth.clientId')}</Label>
                                 <div className="flex items-center gap-1.5">
                                     <Input
                                         readOnly
@@ -402,7 +408,7 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
                             </div>
 
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.oauth.clientSecretLabel')}</Label>
+                                <Label className="text-xs">{t('integrations.oauth.clientSecretLabel')}</Label>
                                 <div className="flex items-center gap-1.5">
                                     <Input
                                         readOnly
@@ -439,9 +445,9 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
             <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>{t('m6.oauth.deleteTitle')}</AlertDialogTitle>
+                        <AlertDialogTitle>{t('integrations.oauth.deleteTitle')}</AlertDialogTitle>
                         <AlertDialogDescription>
-                            {t('m6.oauth.deleteDesc', { name: deleteTarget?.name ?? '' })}
+                            {t('integrations.oauth.deleteDesc', { name: deleteTarget?.name ?? '' })}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

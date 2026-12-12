@@ -16,6 +16,8 @@ pub async fn store(Authenticated(user): Authenticated<User>, mut project: Projec
     })
     .await?;
 
+    crate::actions::goals::rollup::recalculate_for_project(project.id).await?;
+
     let _ = AuditLogger::record(
         project.organization_id,
         Some(user.id),
@@ -41,6 +43,8 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, mut project: Proj
         archived_by: None,
     })
     .await?;
+
+    crate::actions::goals::rollup::recalculate_for_project(project.id).await?;
 
     let _ = AuditLogger::record(
         project.organization_id,

@@ -252,11 +252,15 @@ async fn update_issue_inner(
         board_moved,
         transition_comment_id,
         transition_comment_excerpt,
+        old_epic_id,
+        old_parent_id,
     ) = db::transaction(async |_| {
         db::query!("SELECT id FROM issues WHERE id = {iid_i64} FOR UPDATE")
             .select_as::<LockedIssueIdRow>()
             .await?;
         let mut issue = Issue::find_or_fail(issue_id).await?;
+        let old_epic_id = issue.epic_id;
+        let old_parent_id = issue.parent_id;
 
         let mut updated_fields: Vec<String> = Vec::new();
         let mut assignee_changed = false;
@@ -739,6 +743,8 @@ async fn update_issue_inner(
             board_moved,
             transition_comment_id,
             transition_comment_excerpt,
+            old_epic_id,
+            old_parent_id,
         ))
     })
     .await?;
@@ -791,6 +797,24 @@ async fn update_issue_inner(
         })
         .to_others()
         .await;
+    }
+
+    crate::actions::goals::rollup::recalculate_for_issue(&updated_issue).await?;
+
+    let mut old_target_ids = Vec::new();
+    if let Some(eid) = old_epic_id
+        && Some(eid) != updated_issue.epic_id
+    {
+        old_target_ids.push(eid);
+    }
+    if let Some(pid) = old_parent_id
+        && Some(pid) != updated_issue.parent_id
+        && !old_target_ids.contains(&pid)
+    {
+        old_target_ids.push(pid);
+    }
+    if !old_target_ids.is_empty() {
+        crate::actions::goals::rollup::recalculate_for_issue_ids_and_projects(&old_target_ids, &[]).await?;
     }
 
     Ok(updated_issue)

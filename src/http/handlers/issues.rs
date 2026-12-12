@@ -1,5 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use laravel::db::{self, AssertSqlSafe, Value as DbValue, col};
 use laravel::http::{Created, Response};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
@@ -13,20 +14,67 @@ use crate::actions::issues::create::{CreateIssueParams, create_issue_with_option
 use crate::actions::issues::update::{UpdateIssueParams, update_description_optimistic, update_issue};
 use crate::actions::issues::worklog::parse_jira_duration;
 use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defaults, ensure_user_has_organization};
+use crate::http::handlers::table_views;
 use crate::models::{
-    ActivityAction, Attachment, Comment, Component, ConfluenceInstance, CustomField, DevDeployment, DevPipeline,
-    GitLabInstance, GitLabRepoMapping, Issue, IssueActivity, IssueConfluenceLink, IssueDevLink, IssueKeyRedirect,
-    IssueLink, IssueLinkType, IssuePolicy, IssueSecurityLevel, IssueType, IssueVote, IssueWatcher, Label,
-    OrganizationMember, Priority, Project, ProjectPermission, ProjectPolicy, Resolution, Sprint, SprintState, Status,
-    Team, User, UserSummary, Version, Worklog,
+    ActivityAction, Attachment, Comment, Component, ConfluenceInstance, CustomField, CustomFieldContext,
+    CustomFieldType, DevDeployment, DevPipeline, GitLabInstance, GitLabRepoMapping, Issue, IssueActivity,
+    IssueConfluenceLink, IssueDevLink, IssueKeyRedirect, IssueLink, IssueLinkType, IssuePolicy, IssueSecurityLevel,
+    IssueType, IssueVote, IssueWatcher, Label, OrganizationMember, Priority, Project, ProjectPermission, ProjectPolicy,
+    Resolution, Sprint, SprintState, Status, Team, User, UserSummary, Version, Worklog,
 };
-use crate::services::custom_fields::CustomFieldService;
+use crate::services::custom_fields::{CustomFieldService, parse_string_options};
 use crate::services::enterprise_integrations::{confluence_instance_to_dto, gitlab_repo_mapping_to_dto};
 use crate::services::issue_security::IssueSecurityService;
 use crate::services::permissions::PermissionService;
 use crate::services::plugin_registry::PluginService;
 use crate::services::tiptap;
 use crate::services::workflow_engine::WorkflowEngine;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TableIssueRowDto {
+    pub id: u64,
+    pub key: String,
+    pub issue_number: i64,
+    pub summary: String,
+    pub issue_type_id: u64,
+    pub issue_type: IssueType,
+    pub status_id: u64,
+    pub status: Status,
+    pub priority_id: u64,
+    pub priority: Priority,
+    pub assignee_id: Option<u64>,
+    pub assignee: Option<UserSummary>,
+    pub team_id: Option<u64>,
+    pub team: Option<Team>,
+    pub sprint_id: Option<u64>,
+    pub sprint: Option<Sprint>,
+    pub parent_id: Option<u64>,
+    pub epic_id: Option<u64>,
+    pub story_points: Option<f64>,
+    pub original_estimate_minutes: Option<i32>,
+    pub remaining_estimate_minutes: Option<i32>,
+    pub time_spent_minutes: i32,
+    pub start_date: Option<Date>,
+    pub due_date: Option<Date>,
+    pub labels: Vec<Label>,
+    pub custom_fields: Value,
+    pub is_flagged: bool,
+    pub archived_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TableCustomFieldDto {
+    pub id: u64,
+    pub organization_id: u64,
+    pub name: String,
+    pub field_key: String,
+    pub field_type: CustomFieldType,
+    pub description: Option<String>,
+    pub options: Vec<String>,
+    pub contexts: Vec<CustomFieldContext>,
+}
 
 #[derive(Serialize)]
 pub struct IssueSummaryDto {
@@ -178,39 +226,136 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
     user.authorize(ProjectPolicy::browse, &project).await?;
     ensure_organization_metadata_defaults(project.organization_id).await?;
 
-    let raw_issues = Issue::query()
-        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null())
-        .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
-        .order_by(Issue::issue_number.desc())
-        .get()
-        .await?;
-    let issues = IssueSecurityService::filter_visible_issues(&user, project.organization_id, raw_issues).await?;
+    const INITIAL_LIMIT: u64 = 2_000;
+    let (issue_dtos, total_count) = query_project_table_rows(&user, &project, None, INITIAL_LIMIT, 0).await?;
+    let has_more = (issue_dtos.len() as u64) < total_count;
+    let used_type_ids: Vec<u64> = issue_dtos
+        .iter()
+        .map(|i| i.issue_type_id)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
 
-    let used_type_ids: Vec<u64> = issues.iter().map(|i| i.issue_type_id).collect();
-    let issue_dtos: Vec<IssueSummaryDto> = issues.into_iter().map(to_summary_dto).collect();
-    let can_create = user.can(ProjectPolicy::create_issues, &project).await?;
+    let (
+        can_create,
+        can_edit,
+        can_assign,
+        can_transition,
+        issue_types,
+        statuses,
+        priorities,
+        resolutions,
+        org_members,
+        teams,
+        sprints,
+        labels,
+        custom_fields_raw,
+        saved_table_views,
+    ) = tokio::try_join!(
+        user.can(ProjectPolicy::create_issues, &project),
+        user.can(ProjectPolicy::edit_issues, &project),
+        user.can(ProjectPolicy::assign_issues, &project),
+        user.can(ProjectPolicy::transition_issues, &project),
+        IssueType::for_project(&project, &used_type_ids),
+        Status::query()
+            .filter(Status::organization_id.eq(project.organization_id))
+            .order_by(Status::id)
+            .get(),
+        Priority::query()
+            .filter(Priority::organization_id.eq(project.organization_id))
+            .order_by(Priority::rank)
+            .get(),
+        Resolution::query()
+            .filter(Resolution::organization_id.eq(project.organization_id))
+            .order_by(Resolution::id)
+            .get(),
+        OrganizationMember::query()
+            .filter(OrganizationMember::organization_id.eq(project.organization_id))
+            .with(OrganizationMember::user)
+            .get(),
+        Team::query()
+            .filter(Team::organization_id.eq(project.organization_id))
+            .order_by(Team::name)
+            .get(),
+        Sprint::query()
+            .filter(Sprint::project_id.eq(project.id))
+            .order_by(Sprint::state.asc())
+            .order_by(Sprint::position.asc())
+            .order_by(Sprint::id.desc())
+            .get(),
+        Label::query()
+            .filter(Label::organization_id.eq(project.organization_id))
+            .order_by(Label::name)
+            .get(),
+        CustomField::query()
+            .filter(CustomField::organization_id.eq(project.organization_id))
+            .with(CustomField::contexts)
+            .order_by(CustomField::id)
+            .get(),
+        table_views::list_visible_for_project(&user, &project),
+    )?;
 
-    let issue_types = IssueType::for_project(&project, &used_type_ids).await?;
-    let statuses = Status::query()
-        .filter(Status::organization_id.eq(project.organization_id))
-        .order_by(Status::id)
-        .get()
-        .await?;
-    let priorities = Priority::query()
-        .filter(Priority::organization_id.eq(project.organization_id))
-        .order_by(Priority::rank)
-        .get()
-        .await?;
+    let users: Vec<UserSummary> = org_members.into_iter().map(|m| m.user.to_summary()).collect();
+    let custom_fields: Vec<TableCustomFieldDto> = custom_fields_raw
+        .into_iter()
+        .map(|cf| TableCustomFieldDto {
+            id: cf.id,
+            organization_id: cf.organization_id,
+            name: cf.name,
+            field_key: cf.field_key,
+            field_type: cf.field_type,
+            description: cf.description,
+            options: parse_string_options(&cf.options),
+            contexts: cf.contexts.to_vec(),
+        })
+        .collect();
+
+    let epic_type_ids: Vec<u64> = issue_types
+        .iter()
+        .filter(|t| t.hierarchy_level >= 2)
+        .map(|t| t.id)
+        .collect();
+    let epics: Vec<Value> = if epic_type_ids.is_empty() {
+        Vec::new()
+    } else {
+        let raw_epics = Issue::query()
+            .filter(
+                Issue::project_id.eq(project.id)
+                    & Issue::issue_type_id.is_in(epic_type_ids)
+                    & Issue::archived_at.is_null(),
+            )
+            .order_by(Issue::issue_number.desc())
+            .get()
+            .await?;
+        IssueSecurityService::filter_visible_issues(&user, project.organization_id, raw_epics)
+            .await?
+            .into_iter()
+            .map(|e| json!({ "id": e.id, "key": e.key, "summary": e.summary }))
+            .collect()
+    };
 
     Ok(inertia::render(
         "Projects/Issues",
         props! {
             "project" => project,
             "issues" => issue_dtos,
+            "totalCount" => total_count,
+            "hasMore" => has_more,
             "canCreate" => can_create,
+            "canEdit" => can_edit,
+            "canAssign" => can_assign,
+            "canTransition" => can_transition,
             "issueTypes" => issue_types,
             "statuses" => statuses,
             "priorities" => priorities,
+            "resolutions" => resolutions,
+            "users" => users,
+            "teams" => teams,
+            "sprints" => sprints,
+            "labels" => labels,
+            "epics" => epics,
+            "customFields" => custom_fields,
+            "savedTableViews" => saved_table_views,
         },
     ))
 }
@@ -1125,8 +1270,29 @@ pub async fn destroy(
     user.authorize(IssuePolicy::delete, &issue).await?;
     let project_id = issue.project_id;
     let issue_id = issue.id;
+    let epic_id = issue.epic_id;
+    let parent_id = issue.parent_id;
     let key = issue.key.clone();
-    issue.delete().await?;
+
+    let affected_goal_ids = db::transaction(async |_| {
+        let goal_ids = crate::actions::goals::rollup::cleanup_links_for_issues(&[issue_id]).await?;
+        issue.delete().await?;
+        Ok(goal_ids)
+    })
+    .await?;
+
+    let mut parent_targets = Vec::new();
+    if let Some(pid) = parent_id {
+        parent_targets.push(pid);
+    }
+    if let Some(eid) = epic_id
+        && !parent_targets.contains(&eid)
+    {
+        parent_targets.push(eid);
+    }
+
+    crate::actions::goals::rollup::recalculate_goal_ids(&affected_goal_ids).await?;
+    crate::actions::goals::rollup::recalculate_for_issue_ids_and_projects(&parent_targets, &[project_id]).await?;
 
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Json(json!({ "deleted": true, "id": issue_id, "key": key })).into_response());
@@ -1143,6 +1309,265 @@ pub async fn destroy(
         return Ok(Redirect::back().into_response());
     }
     Ok(Redirect::to(format!("/projects/{project_id}/issues")).into_response())
+}
+
+#[laravel::query]
+pub struct TableDataQuery {
+    pub q: Option<String>,
+    pub limit: Option<u64>,
+    pub offset: Option<u64>,
+}
+
+pub async fn table_data(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    Query(query): Query<TableDataQuery>,
+) -> laravel::Result<Response> {
+    user.authorize(ProjectPolicy::browse, &project).await?;
+
+    let limit = query.limit.unwrap_or(15_000).clamp(1, 50_000);
+    let offset = query.offset.unwrap_or(0);
+    let (rows, total) = query_project_table_rows(&user, &project, query.q.as_deref(), limit, offset).await?;
+    let has_more = offset.saturating_add(rows.len() as u64) < total;
+
+    Ok(Json(json!({
+        "total": total,
+        "offset": offset,
+        "limit": limit,
+        "has_more": has_more,
+        "rows": rows,
+    }))
+    .into_response())
+}
+
+#[derive(db::FromRow)]
+struct LightweightTableIssueRow {
+    id: i64,
+    key: String,
+    issue_number: i64,
+    summary: String,
+    issue_type_id: i64,
+    status_id: i64,
+    priority_id: i64,
+    assignee_id: Option<i64>,
+    team_id: Option<i64>,
+    sprint_id: Option<i64>,
+    parent_id: Option<i64>,
+    epic_id: Option<i64>,
+    story_points: Option<f64>,
+    original_estimate_minutes: Option<i32>,
+    remaining_estimate_minutes: Option<i32>,
+    time_spent_minutes: i32,
+    start_date: Option<Date>,
+    due_date: Option<Date>,
+    custom_fields: Value,
+    is_flagged: bool,
+    archived_at: Option<Timestamp>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+#[derive(db::FromRow)]
+struct TableIssueLabelRow {
+    issue_id: i64,
+    label_id: i64,
+}
+
+async fn query_project_table_rows(
+    user: &User,
+    project: &Project,
+    q: Option<&str>,
+    limit: u64,
+    offset: u64,
+) -> laravel::Result<(Vec<TableIssueRowDto>, u64)> {
+    let mut prefix_binds: Vec<DbValue<'static>> = Vec::new();
+    prefix_binds.push(DbValue::UnsignedInteger(Some(project.id)));
+    prefix_binds.push(DbValue::UnsignedInteger(Some(project.organization_id)));
+
+    let mut next_idx = 3_usize;
+    let (sec_sql, sec_binds) = IssueSecurityService::sql_filter_for_user(
+        user.id,
+        project.organization_id,
+        std::slice::from_ref(project),
+        &mut next_idx,
+    )
+    .await?;
+    prefix_binds.extend(sec_binds);
+
+    let mut where_sql = format!("i.project_id = $1 AND i.organization_id = $2 AND i.archived_at IS NULL AND {sec_sql}");
+    let search_pattern = q.map(str::trim).filter(|s| !s.is_empty()).map(|trimmed| {
+        let escaped = trimmed.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        let q_idx = next_idx;
+        next_idx += 1;
+        where_sql.push_str(&format!(" AND (i.key ILIKE ${q_idx} OR i.summary ILIKE ${q_idx})"));
+        format!("%{escaped}%")
+    });
+
+    let limit_idx = next_idx;
+    let offset_idx = next_idx + 1;
+
+    let count_sql = format!("SELECT COUNT(*) FROM issues i WHERE {where_sql}");
+    let select_sql = format!(
+        "SELECT i.id, i.key, i.issue_number, i.summary, i.issue_type_id, i.status_id, i.priority_id, \
+         i.assignee_id, i.team_id, i.sprint_id, i.parent_id, i.epic_id, i.story_points, \
+         i.original_estimate_minutes, i.remaining_estimate_minutes, i.time_spent_minutes, \
+         i.start_date, i.due_date, i.custom_fields, i.is_flagged, i.archived_at, i.created_at, i.updated_at \
+         FROM issues i WHERE {where_sql} ORDER BY i.issue_number DESC, i.id DESC LIMIT ${limit_idx} OFFSET ${offset_idx}"
+    );
+
+    let conn = db::default_connection()?;
+    let count_fut = async {
+        let mut query = conn.query(AssertSqlSafe(count_sql));
+        for b in &prefix_binds {
+            query = query.bind(b.clone());
+        }
+        if let Some(ref pat) = search_pattern {
+            query = query.bind(pat.clone());
+        }
+        Ok::<u64, laravel::Error>(query.scalar::<i64>().await?.unwrap_or(0) as u64)
+    };
+    let rows_fut = async {
+        let mut query = conn.query(AssertSqlSafe(select_sql));
+        for b in &prefix_binds {
+            query = query.bind(b.clone());
+        }
+        if let Some(ref pat) = search_pattern {
+            query = query.bind(pat.clone());
+        }
+        query = query.bind(limit as i64).bind(offset as i64);
+        query.select_as::<LightweightTableIssueRow>().await
+    };
+
+    let (total, raw_rows) = tokio::try_join!(count_fut, rows_fut)?;
+    if raw_rows.is_empty() {
+        return Ok((Vec::new(), total));
+    }
+
+    let (issue_types, statuses, priorities, org_members, teams, sprints, labels) = tokio::try_join!(
+        IssueType::query()
+            .filter(IssueType::organization_id.eq(project.organization_id))
+            .get(),
+        Status::query()
+            .filter(Status::organization_id.eq(project.organization_id))
+            .get(),
+        Priority::query()
+            .filter(Priority::organization_id.eq(project.organization_id))
+            .get(),
+        OrganizationMember::query()
+            .filter(OrganizationMember::organization_id.eq(project.organization_id))
+            .with(OrganizationMember::user)
+            .get(),
+        Team::query()
+            .filter(Team::organization_id.eq(project.organization_id))
+            .get(),
+        Sprint::query().filter(Sprint::project_id.eq(project.id)).get(),
+        Label::query()
+            .filter(Label::organization_id.eq(project.organization_id))
+            .get(),
+    )?;
+
+    let type_map: HashMap<u64, IssueType> = issue_types.into_iter().map(|t| (t.id, t)).collect();
+    let status_map: HashMap<u64, Status> = statuses.into_iter().map(|s| (s.id, s)).collect();
+    let priority_map: HashMap<u64, Priority> = priorities.into_iter().map(|p| (p.id, p)).collect();
+    let mut user_map: HashMap<u64, UserSummary> = org_members
+        .into_iter()
+        .map(|m| (m.user_id, m.user.to_summary()))
+        .collect();
+    let team_map: HashMap<u64, Team> = teams.into_iter().map(|t| (t.id, t)).collect();
+    let sprint_map: HashMap<u64, Sprint> = sprints.into_iter().map(|s| (s.id, s)).collect();
+    let label_map: HashMap<u64, Label> = labels.into_iter().map(|l| (l.id, l)).collect();
+
+    let mut missing_assignee_ids: Vec<u64> = Vec::new();
+    let mut issue_ids: Vec<u64> = Vec::with_capacity(raw_rows.len());
+    for row in &raw_rows {
+        issue_ids.push(row.id as u64);
+        if let Some(aid) = row.assignee_id.map(|id| id as u64)
+            && !user_map.contains_key(&aid)
+            && !missing_assignee_ids.contains(&aid)
+        {
+            missing_assignee_ids.push(aid);
+        }
+    }
+
+    if !missing_assignee_ids.is_empty() {
+        for u in User::find_many(missing_assignee_ids).await? {
+            user_map.insert(u.id, u.to_summary());
+        }
+    }
+
+    let mut labels_by_issue: HashMap<u64, Vec<Label>> = HashMap::new();
+    if !label_map.is_empty() {
+        for chunk in issue_ids.chunks(5_000) {
+            let chunk_i64: Vec<i64> = chunk.iter().map(|&id| id as i64).collect();
+            let link_rows = db::table("issue_labels")
+                .select(["issue_id", "label_id"])
+                .filter(col("issue_id").is_in(chunk_i64))
+                .get::<TableIssueLabelRow>()
+                .await?;
+            for lr in link_rows {
+                if let Some(lbl) = label_map.get(&(lr.label_id as u64)) {
+                    labels_by_issue.entry(lr.issue_id as u64).or_default().push(lbl.clone());
+                }
+            }
+        }
+    }
+
+    let mut dtos = Vec::with_capacity(raw_rows.len());
+    for row in raw_rows {
+        let id = row.id as u64;
+        let issue_type_id = row.issue_type_id as u64;
+        let status_id = row.status_id as u64;
+        let priority_id = row.priority_id as u64;
+
+        let Some(issue_type) = type_map.get(&issue_type_id).cloned() else {
+            continue;
+        };
+        let Some(status) = status_map.get(&status_id).cloned() else {
+            continue;
+        };
+        let Some(priority) = priority_map.get(&priority_id).cloned() else {
+            continue;
+        };
+
+        let assignee_id = row.assignee_id.map(|v| v as u64);
+        let team_id = row.team_id.map(|v| v as u64);
+        let sprint_id = row.sprint_id.map(|v| v as u64);
+
+        dtos.push(TableIssueRowDto {
+            id,
+            key: row.key,
+            issue_number: row.issue_number,
+            summary: row.summary,
+            issue_type_id,
+            issue_type,
+            status_id,
+            status,
+            priority_id,
+            priority,
+            assignee_id,
+            assignee: assignee_id.and_then(|aid| user_map.get(&aid).cloned()),
+            team_id,
+            team: team_id.and_then(|tid| team_map.get(&tid).cloned()),
+            sprint_id,
+            sprint: sprint_id.and_then(|sid| sprint_map.get(&sid).cloned()),
+            parent_id: row.parent_id.map(|v| v as u64),
+            epic_id: row.epic_id.map(|v| v as u64),
+            story_points: row.story_points,
+            original_estimate_minutes: row.original_estimate_minutes,
+            remaining_estimate_minutes: row.remaining_estimate_minutes,
+            time_spent_minutes: row.time_spent_minutes,
+            start_date: row.start_date,
+            due_date: row.due_date,
+            labels: labels_by_issue.remove(&id).unwrap_or_default(),
+            custom_fields: row.custom_fields,
+            is_flagged: row.is_flagged,
+            archived_at: row.archived_at,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        });
+    }
+
+    Ok((dtos, total))
 }
 
 fn to_summary_dto(i: Issue) -> IssueSummaryDto {

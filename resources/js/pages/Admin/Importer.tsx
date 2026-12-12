@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
-import type { ImportJobDto } from '@/types/m4';
+import type { ImportJobDto } from '@/types/automation';
 import type { Organization } from '@/types/org';
 
 interface ImportProgressPayload {
@@ -64,25 +64,25 @@ function ImportJobLiveRow({
 
             <div className="flex flex-wrap gap-4 text-xs text-[var(--text-muted)]">
                 <span>
-                    {t('m5Extra.importerProjectsCreated')} {summary.projects_created ?? 0}
+                    {t('ui.importerProjectsCreated')} {summary.projects_created ?? 0}
                 </span>
                 <span>
-                    {t('m5Extra.importerProjectsReused')} {summary.projects_reused ?? 0}
+                    {t('ui.importerProjectsReused')} {summary.projects_reused ?? 0}
                 </span>
                 <span>
-                    {t('m5Extra.importerUsersCreated')} {summary.users_created ?? 0}
+                    {t('ui.importerUsersCreated')} {summary.users_created ?? 0}
                 </span>
                 <span>
-                    {t('m5Extra.importerIssuesImported')} {summary.issues_imported ?? 0}
+                    {t('ui.importerIssuesImported')} {summary.issues_imported ?? 0}
                 </span>
                 <span>
-                    {t('m5Extra.importerComments')} {summary.comments_imported ?? 0}
+                    {t('ui.importerComments')} {summary.comments_imported ?? 0}
                 </span>
                 <span>
-                    {t('m5Extra.importerLinks')} {summary.links_imported ?? 0}
+                    {t('ui.importerLinks')} {summary.links_imported ?? 0}
                 </span>
                 <span>
-                    {t('m5Extra.importerAttachments')} {summary.attachments_imported ?? 0}
+                    {t('ui.importerAttachments')} {summary.attachments_imported ?? 0}
                 </span>
             </div>
 
@@ -156,26 +156,26 @@ export default function AdminImporter({ jobs: initialJobs }: { organization: Org
 
     return (
         <AppShell>
-            <Head title={t('m4.importer.title')} />
+            <Head title={t('platform.importer.title')} />
             <div className="mx-auto max-w-5xl space-y-6 p-6" data-testid="admin-importer-page">
                 <div>
                     <h1 className="flex items-center gap-2 text-xl font-bold text-[var(--text-primary)]">
                         <FileUp className="h-5 w-5 text-[var(--accent-fg)]" />
-                        <span>{t('m4.importer.title')}</span>
+                        <span>{t('platform.importer.title')}</span>
                     </h1>
-                    <p className="mt-1 text-sm text-[var(--text-muted)]">{t('m4.importer.subtitle')}</p>
+                    <p className="mt-1 text-sm text-[var(--text-muted)]">{t('platform.importer.subtitle')}</p>
                 </div>
 
                 <Card>
                     <CardHeader>
-                        <CardTitle className="text-base">{t('m4.importer.startImport')}</CardTitle>
+                        <CardTitle className="text-base">{t('platform.importer.startImport')}</CardTitle>
                     </CardHeader>
                     <CardContent>
                         <form onSubmit={submit} className="space-y-4">
                             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                                 <div>
                                     <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                        {t('m4.importer.sourceType')}
+                                        {t('platform.importer.sourceType')}
                                     </label>
                                     <Select
                                         value={sourceType}
@@ -185,14 +185,14 @@ export default function AdminImporter({ jobs: initialJobs }: { organization: Org
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            <SelectItem value="jira_json">{t('m5Extra.importerSourceJson')}</SelectItem>
-                                            <SelectItem value="jira_csv">{t('m5Extra.importerSourceCsv')}</SelectItem>
+                                            <SelectItem value="jira_json">{t('ui.importerSourceJson')}</SelectItem>
+                                            <SelectItem value="jira_csv">{t('ui.importerSourceCsv')}</SelectItem>
                                         </SelectContent>
                                     </Select>
                                 </div>
                                 <div>
                                     <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                        {t('m4.importer.fileLabel')}
+                                        {t('platform.importer.fileLabel')}
                                     </label>
                                     <Input
                                         type="file"
@@ -202,7 +202,7 @@ export default function AdminImporter({ jobs: initialJobs }: { organization: Org
                                 </div>
                                 <div>
                                     <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                        {t('m4.importer.defaultProjectKey')}
+                                        {t('platform.importer.defaultProjectKey')}
                                     </label>
                                     <Input
                                         value={defaultProjectKey}
@@ -214,7 +214,7 @@ export default function AdminImporter({ jobs: initialJobs }: { organization: Org
 
                             <div>
                                 <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                    {t('m4.importer.payloadLabel')}
+                                    {t('platform.importer.payloadLabel')}
                                 </label>
                                 <textarea
                                     rows={6}
@@ -228,7 +228,7 @@ export default function AdminImporter({ jobs: initialJobs }: { organization: Org
                             <div className="flex justify-end">
                                 <Button type="submit" disabled={submitting || (!file && !payload.trim())}>
                                     <Upload className="mr-1.5 h-4 w-4" />
-                                    {t('m4.importer.startImport')}
+                                    {t('platform.importer.startImport')}
                                 </Button>
                             </div>
                         </form>
@@ -237,12 +237,12 @@ export default function AdminImporter({ jobs: initialJobs }: { organization: Org
 
                 <Card>
                     <CardHeader>
-                        <CardTitle className="text-base">{t('m4.importer.historyTitle')}</CardTitle>
+                        <CardTitle className="text-base">{t('platform.importer.historyTitle')}</CardTitle>
                     </CardHeader>
                     <CardContent className="space-y-3">
                         {jobs.length === 0 ? (
                             <p className="py-6 text-center text-sm text-[var(--text-muted)]">
-                                {t('m4.importer.empty')}
+                                {t('platform.importer.empty')}
                             </p>
                         ) : (
                             jobs.map((job) => <ImportJobLiveRow key={job.id} job={job} onProgress={handleProgress} />)

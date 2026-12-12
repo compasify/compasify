@@ -36,7 +36,7 @@ export default function ProjectsCreate({
             <Head title={t('projects.createProject')} />
             <div className="space-y-6">
                 <div className="space-y-1">
-                    <nav aria-label="Breadcrumb" className="text-sm text-[var(--text-muted)]">
+                    <nav aria-label={t('common.breadcrumb')} className="text-sm text-[var(--text-muted)]">
                         <Link href="/projects" className="hover:text-[var(--text-primary)] hover:underline">
                             {t('nav.projects')}
                         </Link>

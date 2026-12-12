@@ -19,7 +19,7 @@ import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
-import type { AutomationRuleDto } from '@/types/m4';
+import type { AutomationRuleDto } from '@/types/automation';
 import type { Project } from '@/types/org';
 
 function Wrapper({ project, children }: { project: Project | null; children: ReactNode }) {
@@ -60,21 +60,21 @@ export default function AutomationIndex({
 
     return (
         <Wrapper project={project}>
-            <Head title={t('m4.automation.title')} />
+            <Head title={t('platform.automation.title')} />
             <div className="space-y-5" data-testid="automation-index">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                         <h1 className="flex items-center gap-2 text-xl font-bold text-[var(--text-primary)]">
                             <Zap className="h-5 w-5 text-[var(--accent-fg)]" />
-                            <span>{t('m4.automation.title')}</span>
-                            {isGlobal && <Badge variant="outline">Global</Badge>}
+                            <span>{t('platform.automation.title')}</span>
+                            {isGlobal && <Badge variant="outline">{t('ui.automationGlobalScope')}</Badge>}
                         </h1>
-                        <p className="mt-1 text-sm text-[var(--text-muted)]">{t('m4.automation.subtitle')}</p>
+                        <p className="mt-1 text-sm text-[var(--text-muted)]">{t('platform.automation.subtitle')}</p>
                     </div>
                     <Button asChild data-testid="create-automation-rule-btn">
                         <Link href={`${basePath}/builder`}>
                             <Plus className="mr-1.5 h-4 w-4" />
-                            {t('m4.automation.createRule')}
+                            {t('platform.automation.createRule')}
                         </Link>
                     </Button>
                 </div>
@@ -99,8 +99,8 @@ export default function AutomationIndex({
                                                 </Badge>
                                                 <Badge variant={rule.is_enabled ? 'success' : 'default'}>
                                                     {rule.is_enabled
-                                                        ? t('m4.automation.enabled')
-                                                        : t('m4.automation.disabled')}
+                                                        ? t('platform.automation.enabled')
+                                                        : t('platform.automation.disabled')}
                                                 </Badge>
                                             </CardTitle>
                                             {rule.description && (
@@ -117,7 +117,7 @@ export default function AutomationIndex({
                                             <Button variant="outline" size="sm" asChild>
                                                 <Link href={`${basePath}/${rule.id}/runs`}>
                                                     <History className="mr-1.5 h-3.5 w-3.5" />
-                                                    {t('m4.automation.auditLog')}
+                                                    {t('platform.automation.auditLog')}
                                                 </Link>
                                             </Button>
                                             <Button variant="outline" size="sm" asChild>
@@ -139,19 +139,19 @@ export default function AutomationIndex({
                                 </CardHeader>
                                 <CardContent className="pt-0 text-xs text-[var(--text-muted)] flex flex-wrap gap-4">
                                     <span>
-                                        {t('m4.automation.conditions')}: {rule.rule_tree.conditions?.length ?? 0}
+                                        {t('platform.automation.conditions')}: {rule.rule_tree.conditions?.length ?? 0}
                                     </span>
                                     <span>
-                                        {t('m4.automation.branches')}: {rule.rule_tree.branches?.length ?? 0}
+                                        {t('platform.automation.branches')}: {rule.rule_tree.branches?.length ?? 0}
                                     </span>
                                     <span>
-                                        {t('m4.automation.actions')}: {rule.rule_tree.actions?.length ?? 0}
+                                        {t('platform.automation.actions')}: {rule.rule_tree.actions?.length ?? 0}
                                     </span>
                                     <span>
-                                        {t('m4.automation.lastRun')}:{' '}
+                                        {t('platform.automation.lastRun')}:{' '}
                                         {rule.last_triggered_at
                                             ? new Date(rule.last_triggered_at).toLocaleString()
-                                            : t('m4.automation.neverRun')}
+                                            : t('platform.automation.neverRun')}
                                     </span>
                                     {rule.webhook_token && (
                                         <span className="font-mono text-[11px]">
@@ -168,9 +168,9 @@ export default function AutomationIndex({
             <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>{t('m5Extra.automationDeleteTitle')}</AlertDialogTitle>
+                        <AlertDialogTitle>{t('ui.automationDeleteTitle')}</AlertDialogTitle>
                         <AlertDialogDescription>
-                            {t('m5Extra.automationDeleteDesc', { name: deleteTarget?.name ?? '' })}
+                            {t('ui.automationDeleteDesc', { name: deleteTarget?.name ?? '' })}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

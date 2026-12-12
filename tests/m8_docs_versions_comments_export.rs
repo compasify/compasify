@@ -386,6 +386,14 @@ async fn exports_hydrate_issue_summaries_per_viewer(app: Application) -> laravel
     let f = fixture(&app).await?;
     let issue = make_issue(&f, "Ship the knowledge base").await?;
     let page_id = create_page(&app, &f.dev, "/docs", json!({ "title": "Tài liệu Đặc tả" })).await;
+    let asset = app
+        .post(format!("/docs/{page_id}/assets"))
+        .acting_as(&f.dev)
+        .header("accept", "application/json")
+        .attach("file", Attachment::fake_image("diagram.png", 8, 8))
+        .await
+        .assert_status(201)
+        .json();
     app.patch(format!("/docs/{page_id}/content"))
         .acting_as(&f.dev)
         .header("accept", "application/json")
@@ -394,6 +402,7 @@ async fn exports_hydrate_issue_summaries_per_viewer(app: Application) -> laravel
                 "type": "doc",
                 "content": [
                     { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Scope" }] },
+                    { "type": "image", "attrs": { "src": asset["url"], "alt": "Sơ đồ" } },
                     { "type": "issueEmbed", "attrs": { "issue_id": issue.id, "issue_key": issue.key } },
                     { "type": "taskList", "content": [{ "type": "taskItem", "attrs": { "checked": true }, "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Write docs" }] }] }] }
                 ]
@@ -427,6 +436,13 @@ async fn exports_hydrate_issue_summaries_per_viewer(app: Application) -> laravel
     let restricted_text = restricted.text();
     assert!(restricted_text.contains(&format!("[{}] (Restricted)", issue.key)));
     assert!(!restricted_text.contains("Ship the knowledge base"));
+    let preview_url = format!("/issues/preview/{}?page_id={page_id}", issue.key);
+    app.get(&preview_url)
+        .acting_as(&f.dev)
+        .await
+        .assert_ok()
+        .assert_json_path("id", issue.id);
+    app.get(&preview_url).acting_as(&f.outsider).await.assert_not_found();
 
     let html = app
         .get(format!("/docs/{page_id}/export?format=html"))
@@ -445,8 +461,16 @@ async fn exports_hydrate_issue_summaries_per_viewer(app: Application) -> laravel
         .assert_header("content-type", "application/pdf")
         .assert_header_contains("content-disposition", ".pdf");
     let pdf_text = pdf.text();
-    assert!(pdf_text.starts_with("%PDF-1.4"));
-    assert!(pdf_text.contains("Tai lieu Dac ta"));
+    assert!(pdf_text.starts_with("%PDF-"));
+    assert!(pdf_text.contains("/ToUnicode"));
+    assert!(pdf_text.contains("/Subtype/Image"));
+
+    let without_assets = app
+        .get(format!("/docs/{page_id}/export?format=pdf&include_assets=false"))
+        .acting_as(&f.dev)
+        .await;
+    without_assets.assert_ok();
+    assert!(!without_assets.text().contains("/Subtype/Image"));
 
     app.get(format!("/docs/{page_id}/export?format=docx"))
         .acting_as(&f.dev)

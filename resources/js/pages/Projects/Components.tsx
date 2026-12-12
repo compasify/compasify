@@ -72,12 +72,12 @@ export default function ProjectComponents({
 
     return (
         <ProjectLayout project={project} tabs>
-            <Head title={`${project.key} · ${t('m2.components.title')}`} />
+            <Head title={`${project.key} · ${t('agile.components.title')}`} />
             <div className="space-y-5">
                 <div className="flex items-center justify-between gap-3">
                     <div>
                         <h1 className="text-2xl font-bold tracking-tight" data-testid="components-title">
-                            {t('m2.components.title')}
+                            {t('agile.components.title')}
                         </h1>
                         <p className="text-sm text-[var(--text-muted)]">
                             {project.name} ({project.key})
@@ -91,7 +91,7 @@ export default function ProjectComponents({
                             data-testid="create-component-btn"
                         >
                             <Plus className="h-4 w-4" />
-                            <span>{t('m2.components.createComponent')}</span>
+                            <span>{t('agile.components.createComponent')}</span>
                         </Button>
                     )}
                 </div>
@@ -99,9 +99,9 @@ export default function ProjectComponents({
                 {components.length === 0 ? (
                     <EmptyState
                         variant="generic"
-                        title={t('m2.components.noComponents')}
-                        description={t('m2.components.title')}
-                        actionLabel={canAdminister ? t('m2.components.createComponent') : undefined}
+                        title={t('agile.components.noComponents')}
+                        description={t('agile.components.title')}
+                        actionLabel={canAdminister ? t('agile.components.createComponent') : undefined}
                         onAction={canAdminister ? () => setOpen(true) : undefined}
                     />
                 ) : (
@@ -110,10 +110,10 @@ export default function ProjectComponents({
                             <table className="w-full text-left text-sm">
                                 <thead className="border-b border-[var(--border-default)] bg-[var(--bg-surface)] text-xs font-semibold uppercase text-[var(--text-muted)]">
                                     <tr>
-                                        <th className="px-4 py-2.5">{t('m2.components.componentName')}</th>
-                                        <th className="px-4 py-2.5">{t('m2.components.componentLead')}</th>
-                                        <th className="px-4 py-2.5">{t('m2.components.defaultAssignee')}</th>
-                                        <th className="px-4 py-2.5">{t('m2.components.issuesCount')}</th>
+                                        <th className="px-4 py-2.5">{t('agile.components.componentName')}</th>
+                                        <th className="px-4 py-2.5">{t('agile.components.componentLead')}</th>
+                                        <th className="px-4 py-2.5">{t('agile.components.defaultAssignee')}</th>
+                                        <th className="px-4 py-2.5">{t('agile.components.issuesCount')}</th>
                                         <th className="px-4 py-2.5 text-right">{t('common.actions')}</th>
                                     </tr>
                                 </thead>
@@ -130,10 +130,10 @@ export default function ProjectComponents({
                                             <td className="px-4 py-3">
                                                 <Badge variant="outline" className="text-[10px]">
                                                     {c.default_assignee_type === 'component_lead'
-                                                        ? t('m2.components.leadAutoAssign')
+                                                        ? t('agile.components.leadAutoAssign')
                                                         : c.default_assignee_type === 'unassigned'
-                                                          ? t('m2.components.unassigned')
-                                                          : t('m2.components.projectDefault')}
+                                                          ? t('agile.components.unassigned')
+                                                          : t('agile.components.projectDefault')}
                                                 </Badge>
                                             </td>
                                             <td className="px-4 py-3 text-xs font-mono">{c.issue_count ?? 0}</td>
@@ -163,21 +163,21 @@ export default function ProjectComponents({
             <Dialog open={open} onOpenChange={setOpen}>
                 <DialogContent className="max-w-md" data-testid="create-component-modal">
                     <DialogHeader>
-                        <DialogTitle>{t('m2.components.createComponent')}</DialogTitle>
+                        <DialogTitle>{t('agile.components.createComponent')}</DialogTitle>
                     </DialogHeader>
                     <form onSubmit={submitCreate} className="space-y-4">
                         <div className="space-y-1">
-                            <Label>{t('m2.components.componentName')}</Label>
+                            <Label>{t('agile.components.componentName')}</Label>
                             <Input
                                 value={form.data.name}
                                 onChange={(e) => form.setData('name', e.target.value)}
-                                placeholder="e.g. Payments API"
+                                placeholder={t('ui.componentNameExample')}
                                 required
                                 data-testid="component-name-input"
                             />
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('m2.components.componentLead')}</Label>
+                            <Label>{t('agile.components.componentLead')}</Label>
                             <Select value={form.data.lead_id} onValueChange={(v) => form.setData('lead_id', v)}>
                                 <SelectTrigger>
                                     <SelectValue />
@@ -193,7 +193,7 @@ export default function ProjectComponents({
                             </Select>
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('m2.components.defaultAssignee')}</Label>
+                            <Label>{t('agile.components.defaultAssignee')}</Label>
                             <Select
                                 value={form.data.default_assignee_type}
                                 onValueChange={(v) => form.setData('default_assignee_type', v)}
@@ -202,9 +202,13 @@ export default function ProjectComponents({
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="component_lead">{t('m2.components.leadAutoAssign')}</SelectItem>
-                                    <SelectItem value="project_default">{t('m2.components.projectDefault')}</SelectItem>
-                                    <SelectItem value="unassigned">{t('m2.components.unassigned')}</SelectItem>
+                                    <SelectItem value="component_lead">
+                                        {t('agile.components.leadAutoAssign')}
+                                    </SelectItem>
+                                    <SelectItem value="project_default">
+                                        {t('agile.components.projectDefault')}
+                                    </SelectItem>
+                                    <SelectItem value="unassigned">{t('agile.components.unassigned')}</SelectItem>
                                 </SelectContent>
                             </Select>
                         </div>
@@ -231,8 +235,8 @@ export default function ProjectComponents({
             <AlertDialog open={deleteId !== null} onOpenChange={(o) => !o && setDeleteId(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>{t('m5Extra.componentsDeleteTitle')}</AlertDialogTitle>
-                        <AlertDialogDescription>{t('m5Extra.componentsDeleteDesc')}</AlertDialogDescription>
+                        <AlertDialogTitle>{t('ui.componentsDeleteTitle')}</AlertDialogTitle>
+                        <AlertDialogDescription>{t('ui.componentsDeleteDesc')}</AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                         <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>

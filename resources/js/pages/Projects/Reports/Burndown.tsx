@@ -50,7 +50,7 @@ export default function BurndownReportPage({ project, report }: { project: Proje
     const option = useMemo<EChartsOption>(
         () => ({
             tooltip: { trigger: 'axis' },
-            legend: { data: [t('m2.reports.idealRemaining'), t('m2.reports.actualRemaining')], bottom: 0 },
+            legend: { data: [t('agile.reports.idealRemaining'), t('agile.reports.actualRemaining')], bottom: 0 },
             grid: { left: 48, right: 24, top: 24, bottom: 48 },
             xAxis: {
                 type: 'category',
@@ -62,7 +62,7 @@ export default function BurndownReportPage({ project, report }: { project: Proje
             },
             series: [
                 {
-                    name: t('m2.reports.idealRemaining'),
+                    name: t('agile.reports.idealRemaining'),
                     type: 'line',
                     data: report.series.map((p) => p.ideal),
                     lineStyle: { type: 'dashed', width: 2, color: '#8C9BAB' },
@@ -70,7 +70,7 @@ export default function BurndownReportPage({ project, report }: { project: Proje
                     symbol: 'none',
                 },
                 {
-                    name: t('m2.reports.actualRemaining'),
+                    name: t('agile.reports.actualRemaining'),
                     type: 'line',
                     data: report.series.map((p) => p.actual),
                     lineStyle: { width: 3, color: '#0C66E4' },
@@ -85,7 +85,7 @@ export default function BurndownReportPage({ project, report }: { project: Proje
 
     return (
         <ProjectLayout project={project}>
-            <Head title={`${project.key} · ${t('m2.reports.burndownTitle')}`} />
+            <Head title={`${project.key} · ${t('agile.reports.burndownTitle')}`} />
             <div className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -94,10 +94,10 @@ export default function BurndownReportPage({ project, report }: { project: Proje
                             className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)] hover:underline"
                         >
                             <ArrowLeft className="h-3.5 w-3.5" />
-                            <span>{t('m2.reports.title')}</span>
+                            <span>{t('agile.reports.title')}</span>
                         </Link>
                         <h1 className="text-2xl font-bold tracking-tight" data-testid="burndown-title">
-                            {t('m2.reports.burndownTitle')}
+                            {t('agile.reports.burndownTitle')}
                         </h1>
                     </div>
 
@@ -108,7 +108,7 @@ export default function BurndownReportPage({ project, report }: { project: Proje
                                 onValueChange={(sid) => navigate(sid, report.metric)}
                             >
                                 <SelectTrigger className="w-48 h-8 text-xs">
-                                    <SelectValue placeholder={t('m2.reports.selectSprint')} />
+                                    <SelectValue placeholder={t('agile.reports.selectSprint')} />
                                 </SelectTrigger>
                                 <SelectContent>
                                     {report.sprints.map((sp) => (
@@ -127,8 +127,8 @@ export default function BurndownReportPage({ project, report }: { project: Proje
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="points">{t('m2.reports.metricPoints')}</SelectItem>
-                                <SelectItem value="count">{t('m2.reports.metricCount')}</SelectItem>
+                                <SelectItem value="points">{t('agile.reports.metricPoints')}</SelectItem>
+                                <SelectItem value="count">{t('agile.reports.metricCount')}</SelectItem>
                             </SelectContent>
                         </Select>
                     </div>
@@ -136,15 +136,13 @@ export default function BurndownReportPage({ project, report }: { project: Proje
 
                 <Card>
                     <CardHeader className="py-3 px-4 flex flex-row items-center justify-between">
-                        <CardTitle className="text-sm">
-                            {report.sprint?.name ?? t('m5Extra.noSprintsAvailable')}
-                        </CardTitle>
+                        <CardTitle className="text-sm">{report.sprint?.name ?? t('ui.noSprintsAvailable')}</CardTitle>
                         <div className="flex gap-3 text-xs text-[var(--text-muted)]">
                             <span>
-                                {t('m5Extra.burndownInitial')} {report.initial_scope}
+                                {t('ui.burndownInitial')} {report.initial_scope}
                             </span>
                             <span>
-                                {t('m5Extra.burndownRemaining')} {report.remaining_scope}
+                                {t('ui.burndownRemaining')} {report.remaining_scope}
                             </span>
                         </div>
                     </CardHeader>
@@ -156,16 +154,16 @@ export default function BurndownReportPage({ project, report }: { project: Proje
                 {report.scope_events.length > 0 && (
                     <Card>
                         <CardHeader className="py-3 px-4 border-b border-[var(--border-default)]">
-                            <CardTitle className="text-sm">{t('m2.reports.scopeCreepTitle')}</CardTitle>
+                            <CardTitle className="text-sm">{t('agile.reports.scopeCreepTitle')}</CardTitle>
                         </CardHeader>
                         <CardContent className="p-0">
                             <table className="w-full text-left text-xs">
                                 <thead className="bg-[var(--bg-surface)] text-[var(--text-muted)] uppercase">
                                     <tr>
-                                        <th className="px-4 py-2">{t('m5Extra.colDate')}</th>
-                                        <th className="px-4 py-2">{t('m5Extra.colIssue')}</th>
-                                        <th className="px-4 py-2">{t('m5Extra.colEvent')}</th>
-                                        <th className="px-4 py-2 text-right">{t('m5Extra.colDelta')}</th>
+                                        <th className="px-4 py-2">{t('ui.colDate')}</th>
+                                        <th className="px-4 py-2">{t('ui.colIssue')}</th>
+                                        <th className="px-4 py-2">{t('ui.colEvent')}</th>
+                                        <th className="px-4 py-2 text-right">{t('ui.colDelta')}</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-[var(--border-subtle)]">

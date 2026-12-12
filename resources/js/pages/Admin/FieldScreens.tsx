@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { AppShell } from '@/layouts/AppShell';
 import { useTranslation } from '@/i18n';
 import type { SharedPageProps } from '@/types/auth';
-import type { CustomFieldDto, FieldScreenDto, FieldScreenSchemeDto, ScreenFieldEntryDto } from '@/types/m3';
+import type { CustomFieldDto, FieldScreenDto, FieldScreenSchemeDto, ScreenFieldEntryDto } from '@/types/search';
 import type { Organization } from '@/types/org';
 
 interface FieldScreensPageProps extends SharedPageProps {
@@ -140,25 +140,25 @@ export default function AdminFieldScreens() {
 
     return (
         <AppShell>
-            <Head title={t('m3.admin.fieldScreensTitle')} />
+            <Head title={t('search.admin.fieldScreensTitle')} />
 
             <div className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                         <h1 className="text-xl font-semibold text-[var(--text-primary)]">
-                            {t('m3.admin.fieldScreensTitle')}
+                            {t('search.admin.fieldScreensTitle')}
                         </h1>
-                        <p className="text-xs text-[var(--text-muted)]">{t('m3.admin.fieldScreensSubtitle')}</p>
+                        <p className="text-xs text-[var(--text-muted)]">{t('search.admin.fieldScreensSubtitle')}</p>
                     </div>
                     {canManage && (
                         <div className="flex gap-2">
                             <Button size="sm" variant="outline" onClick={openCreateScheme} className="gap-1.5 text-xs">
                                 <Plus className="h-3.5 w-3.5" />
-                                {t('m3.admin.newScheme')}
+                                {t('search.admin.newScheme')}
                             </Button>
                             <Button size="sm" onClick={openCreateScreen} className="gap-1.5 text-xs">
                                 <Plus className="h-3.5 w-3.5" />
-                                {t('m3.admin.newScreen')}
+                                {t('search.admin.newScreen')}
                             </Button>
                         </div>
                     )}
@@ -169,7 +169,7 @@ export default function AdminFieldScreens() {
                     <h2 className="text-sm font-semibold text-[var(--text-primary)]">{t('nav.fieldScreens')}</h2>
                     <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xs">
                         {screens.length === 0 ? (
-                            <p className="p-8 text-center text-xs text-[var(--text-muted)]">{t('m5Extra.noScreens')}</p>
+                            <p className="p-8 text-center text-xs text-[var(--text-muted)]">{t('ui.noScreens')}</p>
                         ) : (
                             screens.map((s) => (
                                 <div key={s.id} className="flex items-center justify-between gap-3 px-4 py-3">
@@ -179,8 +179,7 @@ export default function AdminFieldScreens() {
                                             <span>{s.name}</span>
                                         </div>
                                         <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                                            {(s.fields_config ?? []).map((f) => f.field).join(', ') ||
-                                                t('m5Extra.noFields')}
+                                            {(s.fields_config ?? []).map((f) => f.field).join(', ') || t('ui.noFields')}
                                         </p>
                                     </div>
                                     {canManage && (
@@ -217,13 +216,11 @@ export default function AdminFieldScreens() {
 
                 {/* Screen Schemes list */}
                 <section className="space-y-2">
-                    <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                        {t('m5Extra.fieldScreenSchemes')}
-                    </h2>
+                    <h2 className="text-sm font-semibold text-[var(--text-primary)]">{t('ui.fieldScreenSchemes')}</h2>
                     <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xs">
                         {screenSchemes.length === 0 ? (
                             <p className="p-8 text-center text-xs text-[var(--text-muted)]">
-                                {t('m5Extra.noScreenSchemes')}
+                                {t('ui.noScreenSchemes')}
                             </p>
                         ) : (
                             screenSchemes.map((sc) => (
@@ -231,15 +228,15 @@ export default function AdminFieldScreens() {
                                     <div>
                                         <div className="text-sm font-semibold">{sc.name}</div>
                                         <p className="text-xs text-[var(--text-muted)]">
-                                            {t('m5Extra.screenCreatePrefix')}{' '}
+                                            {t('ui.screenCreatePrefix')}{' '}
                                             {screens.find((s) => s.id === sc.create_screen_id)?.name ??
-                                                t('m5Extra.defaultLabel')}{' '}
-                                            · {t('m5Extra.screenEditPrefix')}{' '}
+                                                t('ui.defaultLabel')}{' '}
+                                            · {t('ui.screenEditPrefix')}{' '}
                                             {screens.find((s) => s.id === sc.edit_screen_id)?.name ??
-                                                t('m5Extra.defaultLabel')}{' '}
-                                            · {t('m5Extra.screenViewPrefix')}{' '}
+                                                t('ui.defaultLabel')}{' '}
+                                            · {t('ui.screenViewPrefix')}{' '}
                                             {screens.find((s) => s.id === sc.view_screen_id)?.name ??
-                                                t('m5Extra.defaultLabel')}
+                                                t('ui.defaultLabel')}
                                         </p>
                                     </div>
                                     {canManage && (
@@ -280,7 +277,7 @@ export default function AdminFieldScreens() {
                 <DialogContent className="max-w-lg">
                     <DialogHeader>
                         <DialogTitle>
-                            {editingScreen ? `${t('common.edit')}: ${editingScreen.name}` : t('m3.admin.newScreen')}
+                            {editingScreen ? `${t('common.edit')}: ${editingScreen.name}` : t('search.admin.newScreen')}
                         </DialogTitle>
                     </DialogHeader>
                     <div className="space-y-3 text-xs">
@@ -293,7 +290,7 @@ export default function AdminFieldScreens() {
                             <Input value={screenDesc} onChange={(e) => setScreenDesc(e.target.value)} />
                         </div>
                         <div className="space-y-2 rounded-lg bg-[var(--bg-subtle)] p-3">
-                            <div className="font-semibold">{t('m5Extra.fieldsOnScreen')}</div>
+                            <div className="font-semibold">{t('ui.fieldsOnScreen')}</div>
                             {[
                                 ...SYSTEM_FIELDS.map((f) => ({
                                     key: f,
@@ -324,7 +321,7 @@ export default function AdminFieldScreens() {
                                                     checked={entry.required}
                                                     onChange={() => toggleFieldRequired(item.key)}
                                                 />
-                                                <span>{t('m3.admin.required')}</span>
+                                                <span>{t('search.admin.required')}</span>
                                             </label>
                                         )}
                                     </div>
@@ -348,7 +345,7 @@ export default function AdminFieldScreens() {
                 <DialogContent>
                     <DialogHeader>
                         <DialogTitle>
-                            {editingScheme ? `Edit: ${editingScheme.name}` : t('m3.admin.newScheme')}
+                            {editingScheme ? `Edit: ${editingScheme.name}` : t('search.admin.newScheme')}
                         </DialogTitle>
                     </DialogHeader>
                     <div className="space-y-3 text-xs">
@@ -357,9 +354,9 @@ export default function AdminFieldScreens() {
                             <Input value={schemeName} onChange={(e) => setSchemeName(e.target.value)} />
                         </div>
                         {[
-                            [t('m3.admin.createScreen'), createScreenId, setCreateScreenId] as const,
-                            [t('m3.admin.editScreen'), editScreenId, setEditScreenId] as const,
-                            [t('m3.admin.viewScreen'), viewScreenId, setViewScreenId] as const,
+                            [t('search.admin.createScreen'), createScreenId, setCreateScreenId] as const,
+                            [t('search.admin.editScreen'), editScreenId, setEditScreenId] as const,
+                            [t('search.admin.viewScreen'), viewScreenId, setViewScreenId] as const,
                         ].map(([label, val, setter]) => (
                             <div key={label}>
                                 <label className="mb-1 block font-medium">{label}</label>

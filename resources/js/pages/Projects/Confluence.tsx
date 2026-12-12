@@ -23,7 +23,7 @@ import type {
     ImportedDocDraftDto,
     IssueConfluenceLinkDto,
     WikiPageSummaryDto,
-} from '@/types/m7';
+} from '@/types/enterprise-integrations';
 import type { Project } from '@/types/org';
 
 interface ProjectLinkedPageDto extends IssueConfluenceLinkDto {
@@ -213,15 +213,17 @@ export default function ProjectConfluence({
 
     return (
         <ProjectLayout project={project}>
-            <Head title={`${project.key} · ${t('m7.sidebar.confluence')}`} />
+            <Head title={`${project.key} · ${t('enterpriseIntegrations.sidebar.confluence')}`} />
             <div className="space-y-6" data-testid="project-confluence-page">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                         <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
                             <BookOpen className="h-5 w-5 text-[var(--accent-fg)]" />
-                            <span>{t('m7.sidebar.confluence')}</span>
+                            <span>{t('enterpriseIntegrations.sidebar.confluence')}</span>
                         </h1>
-                        <p className="text-sm text-[var(--text-muted)]">{t('m7.confluence.spaceMappingsDesc')}</p>
+                        <p className="text-sm text-[var(--text-muted)]">
+                            {t('enterpriseIntegrations.confluence.spaceMappingsDesc')}
+                        </p>
                     </div>
                     {canAdminister && (
                         <Button
@@ -239,7 +241,7 @@ export default function ProjectConfluence({
                             data-testid="open-confluence-import-btn"
                         >
                             <Download className="mr-1.5 h-4 w-4" />
-                            {t('m7.confluence.importButton')}
+                            {t('enterpriseIntegrations.confluence.importButton')}
                         </Button>
                     )}
                 </div>
@@ -247,15 +249,19 @@ export default function ProjectConfluence({
                 {/* Space Mappings */}
                 <Card>
                     <CardHeader>
-                        <CardTitle className="text-base">{t('m7.confluence.spaceMappingsTitle')}</CardTitle>
-                        <CardDescription>{t('m7.confluence.spaceMappingsDesc')}</CardDescription>
+                        <CardTitle className="text-base">
+                            {t('enterpriseIntegrations.confluence.spaceMappingsTitle')}
+                        </CardTitle>
+                        <CardDescription>{t('enterpriseIntegrations.confluence.spaceMappingsDesc')}</CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-4">
                         {canAdminister && confluenceInstances.length > 0 && (
                             <form onSubmit={addSpaceMapping} className="grid gap-3 sm:grid-cols-4">
                                 <Select value={selectedInstanceId} onValueChange={setSelectedInstanceId}>
                                     <SelectTrigger>
-                                        <SelectValue placeholder={t('m7.confluence.instanceLabel')} />
+                                        <SelectValue
+                                            placeholder={t('enterpriseIntegrations.confluence.instanceLabel')}
+                                        />
                                     </SelectTrigger>
                                     <SelectContent>
                                         {confluenceInstances.map((inst) => (
@@ -268,29 +274,33 @@ export default function ProjectConfluence({
                                 <Input
                                     value={mapSpaceKey}
                                     onChange={(e) => setMapSpaceKey(e.target.value)}
-                                    placeholder={t('m7.confluence.spaceKey')}
+                                    placeholder={t('enterpriseIntegrations.confluence.spaceKey')}
                                     required
                                 />
                                 <Input
                                     value={mapSpaceName}
                                     onChange={(e) => setMapSpaceName(e.target.value)}
-                                    placeholder={t('m7.confluence.spaceName')}
+                                    placeholder={t('enterpriseIntegrations.confluence.spaceName')}
                                 />
                                 <div className="flex items-center justify-between gap-2">
                                     <label className="flex items-center gap-1.5 text-xs">
                                         <Switch checked={mapAutoLink} onCheckedChange={setMapAutoLink} />
-                                        <span className="truncate">{t('m7.confluence.autoLinkEnabled')}</span>
+                                        <span className="truncate">
+                                            {t('enterpriseIntegrations.confluence.autoLinkEnabled')}
+                                        </span>
                                     </label>
                                     <Button type="submit" size="sm" disabled={savingMapping}>
                                         <Plus className="mr-1 h-3.5 w-3.5" />
-                                        {t('m7.confluence.addSpaceMapping')}
+                                        {t('enterpriseIntegrations.confluence.addSpaceMapping')}
                                     </Button>
                                 </div>
                             </form>
                         )}
 
                         {spaceMappings.length === 0 ? (
-                            <p className="text-xs text-[var(--text-muted)]">{t('m7.confluence.noSpaceMappings')}</p>
+                            <p className="text-xs text-[var(--text-muted)]">
+                                {t('enterpriseIntegrations.confluence.noSpaceMappings')}
+                            </p>
                         ) : (
                             <div className="flex flex-wrap gap-2">
                                 {spaceMappings.map((m) => (
@@ -336,7 +346,7 @@ export default function ProjectConfluence({
                     <CardHeader>
                         <CardTitle className="flex items-center gap-2 text-base">
                             <Search className="h-4 w-4 text-[var(--accent-fg)]" />
-                            <span>{t('m7.confluence.cqlSearchTitle')}</span>
+                            <span>{t('enterpriseIntegrations.confluence.cqlSearchTitle')}</span>
                         </CardTitle>
                     </CardHeader>
                     <CardContent className="space-y-3">
@@ -344,7 +354,9 @@ export default function ProjectConfluence({
                             {confluenceInstances.length > 0 && (
                                 <Select value={selectedInstanceId} onValueChange={setSelectedInstanceId}>
                                     <SelectTrigger className="w-52">
-                                        <SelectValue placeholder={t('m7.confluence.instanceLabel')} />
+                                        <SelectValue
+                                            placeholder={t('enterpriseIntegrations.confluence.instanceLabel')}
+                                        />
                                     </SelectTrigger>
                                     <SelectContent>
                                         {confluenceInstances.map((inst) => (
@@ -358,13 +370,13 @@ export default function ProjectConfluence({
                             <Input
                                 value={cqlQuery}
                                 onChange={(e) => setCqlQuery(e.target.value)}
-                                placeholder={t('m7.confluence.cqlPlaceholder')}
+                                placeholder={t('enterpriseIntegrations.confluence.cqlPlaceholder')}
                                 className="flex-1 min-w-[220px]"
                                 data-testid="confluence-cql-input"
                             />
                             <Button type="submit" disabled={searching || !selectedInstanceId}>
                                 <Search className="mr-1.5 h-4 w-4" />
-                                {t('m7.confluence.searchPages')}
+                                {t('enterpriseIntegrations.confluence.searchPages')}
                             </Button>
                         </form>
 
@@ -405,12 +417,14 @@ export default function ProjectConfluence({
                 <Card>
                     <CardHeader>
                         <CardTitle className="text-base">
-                            {t('m7.confluence.linkedPagesTitle')} ({linkedPages.length})
+                            {t('enterpriseIntegrations.confluence.linkedPagesTitle')} ({linkedPages.length})
                         </CardTitle>
                     </CardHeader>
                     <CardContent>
                         {linkedPages.length === 0 ? (
-                            <p className="text-xs text-[var(--text-muted)]">{t('m7.confluence.noLinkedPages')}</p>
+                            <p className="text-xs text-[var(--text-muted)]">
+                                {t('enterpriseIntegrations.confluence.noLinkedPages')}
+                            </p>
                         ) : (
                             <div className="divide-y divide-[var(--border-subtle)]">
                                 {linkedPages.map((lp) => (
@@ -457,7 +471,7 @@ export default function ProjectConfluence({
                         <CardTitle className="flex items-center gap-2 text-base">
                             <FileText className="h-4 w-4 text-[var(--accent-fg)]" />
                             <span>
-                                {t('m7.confluence.importedDraftsTitle')} ({drafts.length})
+                                {t('enterpriseIntegrations.confluence.importedDraftsTitle')} ({drafts.length})
                             </span>
                         </CardTitle>
                         {importBatches.length > 0 && (
@@ -466,7 +480,7 @@ export default function ProjectConfluence({
                                     .slice(0, 3)
                                     .map(
                                         (b) =>
-                                            `${b.space_key}: ${t('m7.confluence.pagesImported', { count: b.pages_imported })}`,
+                                            `${b.space_key}: ${t('enterpriseIntegrations.confluence.pagesImported', { count: b.pages_imported })}`,
                                     )
                                     .join(' · ')}
                             </CardDescription>
@@ -484,7 +498,9 @@ export default function ProjectConfluence({
                                             {b.space_key}
                                         </span>
                                         <span className="text-[var(--text-muted)]">
-                                            {t('m7.confluence.pagesImported', { count: b.pages_imported })}
+                                            {t('enterpriseIntegrations.confluence.pagesImported', {
+                                                count: b.pages_imported,
+                                            })}
                                         </span>
                                         <Button
                                             type="button"
@@ -507,8 +523,8 @@ export default function ProjectConfluence({
                         {drafts.length === 0 ? (
                             <EmptyState
                                 variant="generic"
-                                title={t('m7.confluence.importedDraftsTitle')}
-                                description={t('m7.confluence.noDrafts')}
+                                title={t('enterpriseIntegrations.confluence.importedDraftsTitle')}
+                                description={t('enterpriseIntegrations.confluence.noDrafts')}
                             />
                         ) : (
                             <div className="divide-y divide-[var(--border-subtle)]">
@@ -534,7 +550,7 @@ export default function ProjectConfluence({
                                                 onClick={() => setActiveDraft(d)}
                                                 data-testid={`view-draft-btn-${d.id}`}
                                             >
-                                                {t('m7.confluence.viewDraft')}
+                                                {t('enterpriseIntegrations.confluence.viewDraft')}
                                             </Button>
                                             <Button
                                                 type="button"
@@ -563,8 +579,10 @@ export default function ProjectConfluence({
             <Dialog open={importOpen} onOpenChange={setImportOpen}>
                 <DialogContent className="max-w-md">
                     <DialogHeader>
-                        <DialogTitle>{t('m7.confluence.importTitle')}</DialogTitle>
-                        <DialogDescription>{t('m7.confluence.spaceMappingsDesc')}</DialogDescription>
+                        <DialogTitle>{t('enterpriseIntegrations.confluence.importTitle')}</DialogTitle>
+                        <DialogDescription>
+                            {t('enterpriseIntegrations.confluence.spaceMappingsDesc')}
+                        </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={runImport} className="space-y-4">
                         {importError && (
@@ -573,7 +591,7 @@ export default function ProjectConfluence({
                             </div>
                         )}
                         <div className="space-y-1">
-                            <Label>{t('m7.confluence.instanceLabel')}</Label>
+                            <Label>{t('enterpriseIntegrations.confluence.instanceLabel')}</Label>
                             <Select value={importInstanceId} onValueChange={setImportInstanceId}>
                                 <SelectTrigger>
                                     <SelectValue />
@@ -588,7 +606,7 @@ export default function ProjectConfluence({
                             </Select>
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('m7.confluence.spaceKey')}</Label>
+                            <Label>{t('enterpriseIntegrations.confluence.spaceKey')}</Label>
                             <Input
                                 value={importSpaceKey}
                                 onChange={(e) => setImportSpaceKey(e.target.value)}
@@ -602,7 +620,9 @@ export default function ProjectConfluence({
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit" disabled={importing} data-testid="submit-confluence-import-btn">
-                                {importing ? t('m7.confluence.importRunning') : t('m7.confluence.importButton')}
+                                {importing
+                                    ? t('enterpriseIntegrations.confluence.importRunning')
+                                    : t('enterpriseIntegrations.confluence.importButton')}
                             </Button>
                         </div>
                     </form>
@@ -645,17 +665,21 @@ export default function ProjectConfluence({
                                 ) : (
                                     <Copy className="mr-1.5 h-3.5 w-3.5" />
                                 )}
-                                {copiedMd ? t('common.copied') : t('m2.releases.copyMarkdown')}
+                                {copiedMd ? t('common.copied') : t('agile.releases.copyMarkdown')}
                             </Button>
                         </div>
                     )}
                     {activeDraft && (
                         <Tabs defaultValue="tiptap" className="w-full">
                             <TabsList>
-                                <TabsTrigger value="tiptap">{t('m7.confluence.tabTiptap')}</TabsTrigger>
-                                <TabsTrigger value="markdown">{t('m7.confluence.tabMarkdown')}</TabsTrigger>
-                                <TabsTrigger value="html">{t('m7.confluence.tabHtml')}</TabsTrigger>
-                                <TabsTrigger value="text">{t('m7.confluence.tabText')}</TabsTrigger>
+                                <TabsTrigger value="tiptap">
+                                    {t('enterpriseIntegrations.confluence.tabTiptap')}
+                                </TabsTrigger>
+                                <TabsTrigger value="markdown">
+                                    {t('enterpriseIntegrations.confluence.tabMarkdown')}
+                                </TabsTrigger>
+                                <TabsTrigger value="html">{t('enterpriseIntegrations.confluence.tabHtml')}</TabsTrigger>
+                                <TabsTrigger value="text">{t('enterpriseIntegrations.confluence.tabText')}</TabsTrigger>
                             </TabsList>
                             <TabsContent
                                 value="tiptap"

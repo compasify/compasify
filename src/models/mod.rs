@@ -8,6 +8,7 @@ mod directory;
 mod enterprise;
 mod enterprise_integrations;
 mod filter;
+mod goal;
 mod group;
 mod importer;
 mod issue;
@@ -20,11 +21,13 @@ mod permission_scheme;
 mod personal_api_token;
 mod plugin;
 mod project;
+mod project_form;
 mod project_parity;
 mod project_template;
 mod security_scheme;
 mod sprint;
 mod system_setting;
+mod table_view;
 mod team;
 mod user;
 mod workflow;
@@ -56,6 +59,10 @@ pub use enterprise_integrations::*;
 pub use filter::{
     FilterFavorite, FilterShareScope, FilterSubscription, SavedFilter, SavedFilterFactory, SavedFilterPolicy,
     SubscriptionFrequency, SubscriptionRecipientType,
+};
+pub use goal::{
+    Goal, GoalEntityType, GoalFactory, GoalLevel, GoalLink, GoalLinkFactory, GoalPolicy, GoalStatus, KeyResult,
+    KeyResultFactory, KeyResultMetricType,
 };
 pub use group::{Group, GroupFactory, GroupMember, GroupMemberFactory};
 pub use importer::{ImportJob, ImportJobPolicy, ImportJobStatus, ImportSourceType};
@@ -94,6 +101,10 @@ pub use project::{
     DefaultAssignee, Project, ProjectAccessLevel, ProjectCategory, ProjectCategoryFactory, ProjectFactory,
     ProjectPolicy, ProjectRoleAssignment, ProjectRoleAssignmentFactory, ProjectTemplate, SubjectType,
 };
+pub use project_form::{
+    FormChannel, FormSubmission, FormSubmissionFactory, FormSubmissionRoute, ProjectForm, ProjectFormFactory,
+    ProjectFormPolicy,
+};
 pub use project_parity::{
     ProjectFavorite, ProjectFeedback, ProjectShortcut, ProjectShortcutPolicy, ProjectTeam, ProjectTeamPolicy,
 };
@@ -106,6 +117,7 @@ pub use security_scheme::{
 };
 pub use sprint::{Sprint, SprintEvent, SprintEventType, SprintFactory, SprintPolicy, SprintState};
 pub use system_setting::SystemSetting;
+pub use table_view::{TableView, TableViewFactory, TableViewPolicy};
 pub use team::{Team, TeamFactory, TeamMember, TeamMemberFactory, TeamPolicy, TeamRole};
 pub use user::{User, UserFactory, UserSummary};
 pub use workflow::{

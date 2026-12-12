@@ -9,12 +9,23 @@ pub struct IssueNotificationMail {
     pub body: String,
     pub issue_url: String,
     pub message_id: Option<String>,
+    pub reply_to: Option<String>,
+}
+
+impl IssueNotificationMail {
+    pub(crate) fn subject_for(issue_key: &str, title: &str, reply_enabled: bool) -> String {
+        if reply_enabled {
+            format!("[Compasify] [{issue_key}]: {title}")
+        } else {
+            format!("[Compasify] {issue_key}: {title}")
+        }
+    }
 }
 
 impl Mailable for IssueNotificationMail {
     fn build(&self) -> laravel::Result<Message> {
         let mut msg = Message::new()
-            .subject(format!("[Compasify] {}: {}", self.issue_key, self.title))
+            .subject(Self::subject_for(&self.issue_key, &self.title, self.reply_to.is_some()))
             .view(view(
                 "mail.issue-notification",
                 data! {
@@ -25,6 +36,10 @@ impl Mailable for IssueNotificationMail {
                     issue_url => &self.issue_url,
                 },
             ));
+
+        if let Some(address) = &self.reply_to {
+            msg = msg.reply_to(address.as_str());
+        }
 
         if let Some(ref mid) = self.message_id {
             let trimmed = mid.trim();

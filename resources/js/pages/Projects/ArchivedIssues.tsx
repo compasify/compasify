@@ -118,7 +118,7 @@ export default function ProjectArchivedIssues({
                             <table className="w-full text-left text-sm">
                                 <thead className="border-b border-[var(--border-default)] bg-[var(--bg-surface)] text-xs font-semibold uppercase text-[var(--text-muted)]">
                                     <tr>
-                                        <th className="px-4 py-2.5">{t('m5Extra.colKey')}</th>
+                                        <th className="px-4 py-2.5">{t('ui.colKey')}</th>
                                         <th className="px-4 py-2.5">{t('globalCreate.summaryLabel')}</th>
                                         <th className="px-4 py-2.5">{t('issues.status')}</th>
                                         <th className="px-4 py-2.5">{t('issues.priority')}</th>

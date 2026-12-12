@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
-import type { UiSlotPayload } from '@/types/m6';
+import type { UiSlotPayload } from '@/types/integrations';
 import type { Project } from '@/types/org';
 
 function isInternalUrl(url: string): boolean {
@@ -43,7 +43,7 @@ export default function ProjectPluginTab({
     slotPayload?: UiSlotPayload | null;
 }) {
     const { t } = useTranslation();
-    const title = slotPayload?.title || pluginId || t('m6.slots.defaultAppTitle');
+    const title = slotPayload?.title || pluginId || t('integrations.slots.defaultAppTitle');
 
     return (
         <ProjectLayout project={project}>
@@ -71,10 +71,10 @@ export default function ProjectPluginTab({
                     {slotPayload?.action_url && (
                         <Button variant="outline" size="sm" asChild>
                             {isInternalUrl(slotPayload.action_url) ? (
-                                <Link href={slotPayload.action_url}>{t('m6.slots.openExternal')}</Link>
+                                <Link href={slotPayload.action_url}>{t('integrations.slots.openExternal')}</Link>
                             ) : (
                                 <a href={slotPayload.action_url} target="_blank" rel="noreferrer">
-                                    <span>{t('m6.slots.openExternal')}</span>
+                                    <span>{t('integrations.slots.openExternal')}</span>
                                     <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
                                 </a>
                             )}
@@ -83,12 +83,12 @@ export default function ProjectPluginTab({
                 </div>
 
                 {!slotPayload ? (
-                    <EmptyState variant="generic" title={title} description={t('m6.slots.pluginTabError')} />
+                    <EmptyState variant="generic" title={title} description={t('integrations.slots.pluginTabError')} />
                 ) : slotPayload.items.length === 0 ? (
                     <EmptyState
                         variant="generic"
                         title={title}
-                        description={slotPayload.empty_message || t('m6.slots.pluginTabEmpty')}
+                        description={slotPayload.empty_message || t('integrations.slots.pluginTabEmpty')}
                     />
                 ) : (
                     <Card>

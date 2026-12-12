@@ -30,7 +30,7 @@ import type {
     ConfluenceEnvDefaultsDto,
     ConfluenceInstanceDto,
     ConfluenceSpaceDto,
-} from '@/types/m7';
+} from '@/types/enterprise-integrations';
 
 export function ConfluenceTab({
     instances,
@@ -96,7 +96,7 @@ export function ConfluenceTab({
 
     const loadEnvDefaults = () => {
         if (!envDefaults || !envDefaults.configured) {
-            toast.info(t('m7.confluence.envNotConfigured'));
+            toast.info(t('enterpriseIntegrations.confluence.envNotConfigured'));
             return;
         }
         if (envDefaults.url) setBaseUrl(envDefaults.url);
@@ -113,7 +113,7 @@ export function ConfluenceTab({
             setSsrfAllowlistText(envDefaults.ssrf_allowlist.join('\n'));
         }
         setUseEnvDefaults(true);
-        toast.success(t('m7.confluence.envDefaultsLoaded'));
+        toast.success(t('enterpriseIntegrations.confluence.envDefaultsLoaded'));
     };
 
     const submitForm = (e: React.FormEvent) => {
@@ -183,17 +183,21 @@ export function ConfluenceTab({
             if (res.ok && data && 'reachable' in data) {
                 setReports((prev) => ({ ...prev, [inst.id]: data }));
                 if (data.reachable && data.authenticated) {
-                    toast.success(`${inst.name}: ${t('m7.confluence.connectionOk')}`);
+                    toast.success(`${inst.name}: ${t('enterpriseIntegrations.confluence.connectionOk')}`);
                 } else {
-                    toast.error(`${inst.name}: ${data.message || t('m7.confluence.connectionFailed')}`);
+                    toast.error(
+                        `${inst.name}: ${data.message || t('enterpriseIntegrations.confluence.connectionFailed')}`,
+                    );
                 }
             } else {
                 const msg =
-                    data && 'message' in data && data.message ? data.message : t('m7.confluence.connectionFailed');
+                    data && 'message' in data && data.message
+                        ? data.message
+                        : t('enterpriseIntegrations.confluence.connectionFailed');
                 toast.error(msg);
             }
         } catch {
-            toast.error(t('m7.confluence.connectionFailed'));
+            toast.error(t('enterpriseIntegrations.confluence.connectionFailed'));
         } finally {
             setBusyId(null);
         }
@@ -212,14 +216,16 @@ export function ConfluenceTab({
             if (res.ok && data) {
                 const list = Array.isArray(data) ? data : (data.spaces ?? []);
                 setSpacesByInstance((prev) => ({ ...prev, [inst.id]: list }));
-                toast.success(t('m7.confluence.spacesLoaded', { count: list.length }));
+                toast.success(t('enterpriseIntegrations.confluence.spacesLoaded', { count: list.length }));
             } else {
                 const msg =
-                    data && !Array.isArray(data) && data.message ? data.message : t('m7.confluence.connectionFailed');
+                    data && !Array.isArray(data) && data.message
+                        ? data.message
+                        : t('enterpriseIntegrations.confluence.connectionFailed');
                 toast.error(msg);
             }
         } catch {
-            toast.error(t('m7.confluence.connectionFailed'));
+            toast.error(t('enterpriseIntegrations.confluence.connectionFailed'));
         } finally {
             setBusyId(null);
         }
@@ -241,21 +247,25 @@ export function ConfluenceTab({
         <div className="space-y-4" data-testid="hub-confluence-panel">
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <h2 className="text-base font-semibold text-[var(--text-primary)]">{t('m7.confluence.title')}</h2>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">{t('m7.confluence.subtitle')}</p>
+                    <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                        {t('enterpriseIntegrations.confluence.title')}
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                        {t('enterpriseIntegrations.confluence.subtitle')}
+                    </p>
                 </div>
                 <Button type="button" onClick={openCreate} data-testid="add-confluence-instance-btn">
                     <Plus className="mr-1.5 h-4 w-4" />
-                    {t('m7.confluence.addInstance')}
+                    {t('enterpriseIntegrations.confluence.addInstance')}
                 </Button>
             </div>
 
             {instances.length === 0 ? (
                 <EmptyState
                     variant="generic"
-                    title={t('m7.confluence.title')}
-                    description={t('m7.confluence.empty')}
-                    actionLabel={t('m7.confluence.addInstance')}
+                    title={t('enterpriseIntegrations.confluence.title')}
+                    description={t('enterpriseIntegrations.confluence.empty')}
+                    actionLabel={t('enterpriseIntegrations.confluence.addInstance')}
                     onAction={openCreate}
                 />
             ) : (
@@ -292,10 +302,10 @@ export function ConfluenceTab({
                                                 )}
                                             </div>
                                             <p className="text-[11px] text-[var(--text-muted)]">
-                                                {t('m7.confluence.lastTested')}:{' '}
+                                                {t('enterpriseIntegrations.confluence.lastTested')}:{' '}
                                                 {inst.last_tested_at
                                                     ? new Date(inst.last_tested_at).toLocaleString()
-                                                    : t('m7.confluence.neverTested')}
+                                                    : t('enterpriseIntegrations.confluence.neverTested')}
                                                 {inst.last_status ? ` (${inst.last_status})` : ''}
                                             </p>
                                         </div>
@@ -309,7 +319,7 @@ export function ConfluenceTab({
                                                 data-testid={`test-confluence-btn-${inst.id}`}
                                             >
                                                 <Play className="mr-1 h-3.5 w-3.5" />
-                                                {t('m7.confluence.testConnection')}
+                                                {t('enterpriseIntegrations.confluence.testConnection')}
                                             </Button>
                                             <Button
                                                 type="button"
@@ -320,7 +330,7 @@ export function ConfluenceTab({
                                                 data-testid={`browse-confluence-spaces-btn-${inst.id}`}
                                             >
                                                 <FolderGit2 className="mr-1 h-3.5 w-3.5" />
-                                                {t('m7.confluence.browseSpaces')}
+                                                {t('enterpriseIntegrations.confluence.browseSpaces')}
                                             </Button>
                                             <Button
                                                 type="button"
@@ -363,7 +373,9 @@ export function ConfluenceTab({
                                                     </span>
                                                     <span className="font-mono text-[var(--text-muted)]">
                                                         {report.latency_ms}ms ·{' '}
-                                                        {t('m7.confluence.spaceCount', { count: report.space_count })}
+                                                        {t('enterpriseIntegrations.confluence.spaceCount', {
+                                                            count: report.space_count,
+                                                        })}
                                                     </span>
                                                 </div>
                                             </div>
@@ -393,9 +405,11 @@ export function ConfluenceTab({
                     header={
                         <DialogHeader>
                             <DialogTitle>
-                                {editing ? t('m7.confluence.editInstance') : t('m7.confluence.addInstance')}
+                                {editing
+                                    ? t('enterpriseIntegrations.confluence.editInstance')
+                                    : t('enterpriseIntegrations.confluence.addInstance')}
                             </DialogTitle>
-                            <DialogDescription>{t('m7.confluence.subtitle')}</DialogDescription>
+                            <DialogDescription>{t('enterpriseIntegrations.confluence.subtitle')}</DialogDescription>
                         </DialogHeader>
                     }
                 >
@@ -408,7 +422,7 @@ export function ConfluenceTab({
                             data-testid="load-confluence-env-defaults-btn"
                         >
                             <Download className="mr-1.5 h-3.5 w-3.5" />
-                            {t('m7.confluence.loadEnvDefaults')}
+                            {t('enterpriseIntegrations.confluence.loadEnvDefaults')}
                         </Button>
                     </div>
 
@@ -420,11 +434,11 @@ export function ConfluenceTab({
                         )}
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-1">
-                                <Label>{t('m7.confluence.name')}</Label>
+                                <Label>{t('enterpriseIntegrations.confluence.name')}</Label>
                                 <Input value={name} onChange={(e) => setName(e.target.value)} required />
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m7.confluence.baseUrl')}</Label>
+                                <Label>{t('enterpriseIntegrations.confluence.baseUrl')}</Label>
                                 <Input
                                     value={baseUrl}
                                     onChange={(e) => setBaseUrl(e.target.value)}
@@ -433,7 +447,7 @@ export function ConfluenceTab({
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m7.confluence.authMode')}</Label>
+                                <Label>{t('enterpriseIntegrations.confluence.authMode')}</Label>
                                 <Select
                                     value={authMode}
                                     onValueChange={(val) => setAuthMode(val as ConfluenceAuthMode)}
@@ -442,14 +456,18 @@ export function ConfluenceTab({
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="pat">{t('m7.confluence.authPat')}</SelectItem>
-                                        <SelectItem value="basic">{t('m7.confluence.authBasic')}</SelectItem>
+                                        <SelectItem value="pat">
+                                            {t('enterpriseIntegrations.confluence.authPat')}
+                                        </SelectItem>
+                                        <SelectItem value="basic">
+                                            {t('enterpriseIntegrations.confluence.authBasic')}
+                                        </SelectItem>
                                     </SelectContent>
                                 </Select>
                             </div>
                             {authMode === 'basic' && (
                                 <div className="space-y-1">
-                                    <Label>{t('m7.confluence.username')}</Label>
+                                    <Label>{t('enterpriseIntegrations.confluence.username')}</Label>
                                     <Input
                                         value={username}
                                         onChange={(e) => setUsername(e.target.value)}
@@ -458,22 +476,22 @@ export function ConfluenceTab({
                                 </div>
                             )}
                             <div className="space-y-1 sm:col-span-2">
-                                <Label>{t('m7.confluence.token')}</Label>
+                                <Label>{t('enterpriseIntegrations.confluence.token')}</Label>
                                 <Input
                                     type="password"
                                     value={token}
                                     onChange={(e) => setToken(e.target.value)}
                                     placeholder={
                                         editing?.has_token || (useEnvDefaults && envDefaults?.has_token)
-                                            ? t('m7.confluence.tokenSavedHint')
-                                            : t('m7.confluence.tokenPlaceholder')
+                                            ? t('enterpriseIntegrations.confluence.tokenSavedHint')
+                                            : t('enterpriseIntegrations.confluence.tokenPlaceholder')
                                     }
                                 />
                             </div>
                         </div>
 
                         <div className="space-y-1">
-                            <Label>{t('m7.confluence.ssrfAllowlist')}</Label>
+                            <Label>{t('enterpriseIntegrations.confluence.ssrfAllowlist')}</Label>
                             <Textarea
                                 rows={2}
                                 value={ssrfAllowlistText}
@@ -484,7 +502,7 @@ export function ConfluenceTab({
                         </div>
 
                         <div className="space-y-1">
-                            <Label>{t('m7.confluence.customCaPem')}</Label>
+                            <Label>{t('enterpriseIntegrations.confluence.customCaPem')}</Label>
                             <Textarea
                                 rows={3}
                                 value={customCaPem}
@@ -497,7 +515,7 @@ export function ConfluenceTab({
                         <div className="flex flex-wrap items-center gap-6">
                             <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
                                 <Switch checked={allowInsecureTls} onCheckedChange={setAllowInsecureTls} />
-                                <span>{t('m7.confluence.allowInsecureTls')}</span>
+                                <span>{t('enterpriseIntegrations.confluence.allowInsecureTls')}</span>
                             </label>
                             <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
                                 <Switch checked={isActive} onCheckedChange={setIsActive} />
@@ -520,9 +538,9 @@ export function ConfluenceTab({
             <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>{t('m7.confluence.deleteTitle')}</AlertDialogTitle>
+                        <AlertDialogTitle>{t('enterpriseIntegrations.confluence.deleteTitle')}</AlertDialogTitle>
                         <AlertDialogDescription>
-                            {t('m7.confluence.deleteDesc', { name: deleteTarget?.name ?? '' })}
+                            {t('enterpriseIntegrations.confluence.deleteDesc', { name: deleteTarget?.name ?? '' })}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

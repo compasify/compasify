@@ -2,6 +2,8 @@ import type { LucideIcon } from 'lucide-react';
 import {
     Archive,
     BarChart3,
+    CalendarDays,
+    ClipboardList,
     Columns3,
     FileText,
     GitBranch,
@@ -13,6 +15,7 @@ import {
     Paperclip,
     Rocket,
     Tag,
+    Target,
 } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import type { TranslationKey } from '@/i18n';
@@ -23,6 +26,9 @@ export type ProjectViewKey =
     | 'backlog'
     | 'board'
     | 'issues'
+    | 'calendar'
+    | 'goals'
+    | 'forms'
     | 'releases'
     | 'components'
     | 'reports'
@@ -63,6 +69,19 @@ export const ALL_PROJECT_VIEWS: readonly ProjectViewDefinition[] = [
     },
     { key: 'board', defaultLabelKey: 'projects.views.board', icon: Columns3, href: (id) => `/projects/${id}/board` },
     { key: 'issues', defaultLabelKey: 'projects.views.issues', icon: List, href: (id) => `/projects/${id}/issues` },
+    {
+        key: 'calendar',
+        defaultLabelKey: 'projects.views.calendar',
+        icon: CalendarDays,
+        href: (id) => `/projects/${id}/calendar`,
+    },
+    { key: 'goals', defaultLabelKey: 'projects.views.goals', icon: Target, href: (id) => `/projects/${id}/goals` },
+    {
+        key: 'forms',
+        defaultLabelKey: 'projects.views.forms',
+        icon: ClipboardList,
+        href: (id) => `/projects/${id}/forms`,
+    },
     {
         key: 'releases',
         defaultLabelKey: 'projects.views.releases',

@@ -38,7 +38,7 @@ export function ProjectSidebar({ project }: { project: Project }) {
               ]
             : []),
         {
-            label: t('m7.sidebar.confluence'),
+            label: t('enterpriseIntegrations.sidebar.confluence'),
             icon: BookOpen,
             href: confluenceUrl,
             testId: 'sidebar-link-confluence',
@@ -57,13 +57,13 @@ export function ProjectSidebar({ project }: { project: Project }) {
 
     const settingsItems = [
         {
-            label: t('m2.board.boardSettings'),
+            label: t('agile.board.boardSettings'),
             icon: SlidersHorizontal,
             href: boardSettingsUrl,
             matchPrefix: boardSettingsUrl,
         },
         {
-            label: t('m2.board.workflowSettings'),
+            label: t('agile.board.workflowSettings'),
             icon: GitFork,
             href: workflowsUrl,
             matchPrefix: '/organizations/workflow',
@@ -191,7 +191,7 @@ export function ProjectSidebar({ project }: { project: Project }) {
                     >
                         {!collapsed && (
                             <p className="hidden px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] md:block">
-                                {t('m6.slots.projectAppsSection')}
+                                {t('integrations.slots.projectAppsSection')}
                             </p>
                         )}
                         {pluginSidebarTabs.map((tab) => {

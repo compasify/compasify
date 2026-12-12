@@ -3,14 +3,33 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
-use crate::models::{Issue, IssueKeyRedirect, IssuePolicy, OrganizationMember, User};
+use crate::models::{Issue, IssueKeyRedirect, IssuePolicy, OrganizationMember, Page, PagePolicy, User};
+use crate::services::docs;
+
+#[laravel::query]
+pub struct IssuePreviewQuery {
+    pub page_id: Option<u64>,
+}
 
 pub async fn show(
     Authenticated(mut user): Authenticated<User>,
     Params(key): Params<String>,
+    Query(query): Query<IssuePreviewQuery>,
 ) -> laravel::Result<Json<Value>> {
-    let org = ensure_user_has_organization(&mut user).await?;
     let upper_key = key.trim().to_uppercase();
+    if let Some(page_id) = query.page_id {
+        let page = Page::find_or_fail(page_id).await?;
+        user.authorize(PagePolicy::view, &page).await?;
+        let keys = [upper_key];
+        let issue = docs::resolve_issue_keys(page.organization_id, &keys)
+            .await?
+            .remove(&keys[0])
+            .or_abort(404)?;
+        let preview = docs::issue_preview(&user, issue).await?.or_abort(404)?;
+        return Ok(Json(preview));
+    }
+
+    let org = ensure_user_has_organization(&mut user).await?;
 
     let mut issue =
         if let Some(found) = Issue::first_where(Issue::organization_id.eq(org.id) & Issue::key.eq(&upper_key)).await? {

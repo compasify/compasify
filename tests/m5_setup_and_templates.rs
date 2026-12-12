@@ -10,11 +10,76 @@ use app::services::custom_fields::CustomFieldService;
 use app::services::permissions::PermissionService;
 use app::services::workflow_engine::{TransitionInput, WorkflowEngine};
 use app::support::project_blueprints;
+use laravel::db;
 use laravel::http::client::Attachment;
 use laravel::mail;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
+
+#[laravel::test]
+async fn quick_search_finds_older_issues_and_treats_wildcards_as_text(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let org = create_organization_with_defaults(&owner, "Quick Search Org", Some("quick-search-org")).await?;
+    let project = create_project_from_template(CreateProjectFromTemplateParams {
+        organization: &org,
+        creator: &owner,
+        key: "OLD",
+        name: "Older Issues",
+        description: None,
+        blueprint_key: "bug_tracking",
+        template_override: None,
+        access_level: ProjectAccessLevel::Open,
+        lead_id: Some(owner.id),
+        default_assignee: DefaultAssignee::Unassigned,
+        avatar_color: None,
+        permission_scheme_id: None,
+        category_id: None,
+        notification_scheme_id: None,
+        seed_sample_data: true,
+    })
+    .await?;
+    let issue = Issue::query()
+        .filter(Issue::project_id.eq(project.id))
+        .order_by(Issue::issue_number.asc())
+        .first()
+        .await?
+        .unwrap();
+    let issue_id = issue.id as i64;
+    db::query!(
+        "UPDATE issues SET summary = 'Progress is 100% complete', updated_at = now() - interval '1 month'
+         WHERE id = {issue_id}"
+    )
+    .update()
+    .await?;
+    db::query!(
+        "INSERT INTO issues (organization_id, project_id, issue_type_id, status_id, priority_id, reporter_id,
+                             key, issue_number, summary, created_at, updated_at)
+         SELECT organization_id, project_id, issue_type_id, status_id, priority_id, reporter_id,
+                concat('OLD-', n), n, 'Progress is 1000 complete', now(), now()
+         FROM issues CROSS JOIN generate_series(1000, 1080) AS n WHERE id = {issue_id}"
+    )
+    .insert()
+    .await?;
+
+    let result = app
+        .get("/search/quick?q=100%25")
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .json();
+    let issues = result["issues"].as_array().unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0]["id"], issue.id);
+    let exact = app
+        .get(format!("/search/quick?q={}", issue.key.to_lowercase()))
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(exact["issues"][0]["id"], issue.id);
+    Ok(())
+}
 
 #[laravel::test]
 async fn setup_wizard_full_4_step_flow_and_concurrent_admin_guard(app: Application) -> laravel::Result<()> {

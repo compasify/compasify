@@ -9,7 +9,7 @@ import { Separator } from '@/components/ui/separator';
 import { useTranslation } from '@/i18n';
 import { AuthLayout } from '@/layouts/AuthLayout';
 import type { SharedPageProps } from '@/types/auth';
-import type { OidcPublicProviderDto } from '@/types/m6';
+import type { OidcPublicProviderDto } from '@/types/integrations';
 
 export default function Login({
     oidcProviders = [],

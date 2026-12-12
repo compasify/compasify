@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
-import type { AlertIncidentDto, DevDeploymentDto, DevPipelineDto } from '@/types/m7';
+import type { AlertIncidentDto, DevDeploymentDto, DevPipelineDto } from '@/types/enterprise-integrations';
 import type { Project } from '@/types/org';
 
 interface EnvironmentItem {
@@ -48,12 +48,12 @@ export default function ProjectDeployments({
 
     return (
         <ProjectLayout project={project} tabs>
-            <Head title={`${project.key} · ${t('m7.sidebar.deployments')}`} />
+            <Head title={`${project.key} · ${t('enterpriseIntegrations.sidebar.deployments')}`} />
             <div className="space-y-6" data-testid="project-deployments-page">
                 <div>
                     <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
                         <Rocket className="h-5 w-5 text-[var(--accent-fg)]" />
-                        <span>{t('m7.sidebar.deployments')}</span>
+                        <span>{t('enterpriseIntegrations.sidebar.deployments')}</span>
                     </h1>
                     <p className="text-sm text-[var(--text-muted)]">
                         {project.name} ({project.key})
@@ -66,13 +66,15 @@ export default function ProjectDeployments({
                         <CardTitle className="flex items-center gap-2 text-base">
                             <Server className="h-4 w-4 text-[var(--accent-fg)]" />
                             <span>
-                                {t('m7.gitlab.environmentsTitle')} ({normalizedEnvs.length})
+                                {t('enterpriseIntegrations.gitlab.environmentsTitle')} ({normalizedEnvs.length})
                             </span>
                         </CardTitle>
                     </CardHeader>
                     <CardContent>
                         {normalizedEnvs.length === 0 ? (
-                            <p className="text-xs text-[var(--text-muted)]">{t('m7.gitlab.noEnvironments')}</p>
+                            <p className="text-xs text-[var(--text-muted)]">
+                                {t('enterpriseIntegrations.gitlab.noEnvironments')}
+                            </p>
                         ) : (
                             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                                 {normalizedEnvs.map((env, idx) => {
@@ -117,7 +119,7 @@ export default function ProjectDeployments({
                         <CardTitle className="flex items-center gap-2 text-base">
                             <Rocket className="h-4 w-4 text-[var(--accent-fg)]" />
                             <span>
-                                {t('m7.gitlab.deploymentsTitle')} ({deployments.length})
+                                {t('enterpriseIntegrations.gitlab.deploymentsTitle')} ({deployments.length})
                             </span>
                         </CardTitle>
                     </CardHeader>
@@ -125,8 +127,8 @@ export default function ProjectDeployments({
                         {deployments.length === 0 ? (
                             <EmptyState
                                 variant="generic"
-                                title={t('m7.gitlab.deploymentsTitle')}
-                                description={t('m7.gitlab.noDeployments')}
+                                title={t('enterpriseIntegrations.gitlab.deploymentsTitle')}
+                                description={t('enterpriseIntegrations.gitlab.noDeployments')}
                             />
                         ) : (
                             <div className="divide-y divide-[var(--border-subtle)] text-xs">
@@ -170,7 +172,7 @@ export default function ProjectDeployments({
                                                 rel="noreferrer"
                                                 className="text-[var(--accent-fg)] hover:underline inline-flex items-center gap-1"
                                             >
-                                                <span>{t('m6.slots.openExternal')}</span>
+                                                <span>{t('integrations.slots.openExternal')}</span>
                                                 <ExternalLink className="h-3 w-3" />
                                             </a>
                                         )}
@@ -187,13 +189,15 @@ export default function ProjectDeployments({
                         <CardTitle className="flex items-center gap-2 text-base">
                             <Activity className="h-4 w-4 text-[var(--accent-fg)]" />
                             <span>
-                                {t('m7.gitlab.pipelinesTitle')} ({pipelines.length})
+                                {t('enterpriseIntegrations.gitlab.pipelinesTitle')} ({pipelines.length})
                             </span>
                         </CardTitle>
                     </CardHeader>
                     <CardContent>
                         {pipelines.length === 0 ? (
-                            <p className="text-xs text-[var(--text-muted)]">{t('m7.gitlab.noPipelines')}</p>
+                            <p className="text-xs text-[var(--text-muted)]">
+                                {t('enterpriseIntegrations.gitlab.noPipelines')}
+                            </p>
                         ) : (
                             <div className="divide-y divide-[var(--border-subtle)] text-xs">
                                 {pipelines.map((pl) => (
@@ -227,7 +231,7 @@ export default function ProjectDeployments({
                                             rel="noreferrer"
                                             className="text-[var(--accent-fg)] hover:underline inline-flex items-center gap-1"
                                         >
-                                            <span>{t('m6.slots.openExternal')}</span>
+                                            <span>{t('integrations.slots.openExternal')}</span>
                                             <ExternalLink className="h-3 w-3" />
                                         </a>
                                     </div>
@@ -243,13 +247,15 @@ export default function ProjectDeployments({
                         <CardTitle className="flex items-center gap-2 text-base">
                             <AlertTriangle className="h-4 w-4 text-[var(--warning-fg)]" />
                             <span>
-                                {t('m7.ciAlerts.incidentsTitle')} ({alertIncidents.length})
+                                {t('enterpriseIntegrations.ciAlerts.incidentsTitle')} ({alertIncidents.length})
                             </span>
                         </CardTitle>
                     </CardHeader>
                     <CardContent>
                         {alertIncidents.length === 0 ? (
-                            <p className="text-xs text-[var(--text-muted)]">{t('m7.ciAlerts.noIncidents')}</p>
+                            <p className="text-xs text-[var(--text-muted)]">
+                                {t('enterpriseIntegrations.ciAlerts.noIncidents')}
+                            </p>
                         ) : (
                             <div className="divide-y divide-[var(--border-subtle)] text-xs">
                                 {alertIncidents.map((inc) => (
@@ -273,8 +279,10 @@ export default function ProjectDeployments({
                                                 </span>
                                             </div>
                                             <p className="text-[11px] text-[var(--text-muted)]">
-                                                {t('m7.ciAlerts.occurrences', { count: inc.occurrence_count })} ·{' '}
-                                                {new Date(inc.last_seen_at).toLocaleString()}
+                                                {t('enterpriseIntegrations.ciAlerts.occurrences', {
+                                                    count: inc.occurrence_count,
+                                                })}{' '}
+                                                · {new Date(inc.last_seen_at).toLocaleString()}
                                             </p>
                                         </div>
                                         <div className="flex items-center gap-2">

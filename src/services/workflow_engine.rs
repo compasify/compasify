@@ -284,6 +284,7 @@ impl WorkflowEngine {
         })
         .await?;
         Self::broadcast_transition_events(&outcome, actor_id, automation_depth).await;
+        crate::actions::goals::rollup::recalculate_for_issue(&outcome.issue).await?;
         Ok(outcome.issue)
     }
 

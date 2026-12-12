@@ -9,8 +9,8 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
-import type { PaginatedResult } from '@/types/m3';
-import type { AuditLogDto } from '@/types/m4';
+import type { PaginatedResult } from '@/types/search';
+import type { AuditLogDto } from '@/types/automation';
 import type { Organization } from '@/types/org';
 
 const CATEGORIES = [
@@ -56,14 +56,14 @@ export default function AdminAuditLog({
 
     return (
         <AppShell>
-            <Head title={t('m4.auditLog.title')} />
+            <Head title={t('platform.auditLog.title')} />
             <div className="mx-auto max-w-6xl space-y-5 p-6" data-testid="admin-audit-log-page">
                 <div>
                     <h1 className="flex items-center gap-2 text-xl font-bold text-[var(--text-primary)]">
                         <ShieldCheck className="h-5 w-5 text-[var(--accent-fg)]" />
-                        <span>{t('m4.auditLog.title')}</span>
+                        <span>{t('platform.auditLog.title')}</span>
                     </h1>
-                    <p className="mt-1 text-sm text-[var(--text-muted)]">{t('m4.auditLog.subtitle')}</p>
+                    <p className="mt-1 text-sm text-[var(--text-muted)]">{t('platform.auditLog.subtitle')}</p>
                 </div>
 
                 <form onSubmit={submit} className="flex flex-wrap items-center gap-3">
@@ -75,13 +75,13 @@ export default function AdminAuditLog({
                                 applyFilters(val, query, 1);
                             }}
                         >
-                            <SelectTrigger aria-label={t('m4.auditLog.category')}>
+                            <SelectTrigger aria-label={t('platform.auditLog.category')}>
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
                                 {CATEGORIES.map((cat) => (
                                     <SelectItem key={cat} value={cat}>
-                                        {cat === 'all' ? t('m4.auditLog.allCategories') : cat}
+                                        {cat === 'all' ? t('platform.auditLog.allCategories') : cat}
                                     </SelectItem>
                                 ))}
                             </SelectContent>
@@ -92,7 +92,7 @@ export default function AdminAuditLog({
                         <Input
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
-                            placeholder={t('m4.auditLog.searchPlaceholder')}
+                            placeholder={t('platform.auditLog.searchPlaceholder')}
                             className="pl-8"
                         />
                     </div>
@@ -104,7 +104,7 @@ export default function AdminAuditLog({
                 {logs.data.length === 0 ? (
                     <EmptyState
                         variant="audit"
-                        title={t('m4.auditLog.empty')}
+                        title={t('platform.auditLog.empty')}
                         description={t('empty.audit.description')}
                     />
                 ) : (
@@ -114,12 +114,12 @@ export default function AdminAuditLog({
                                 <table className="w-full text-left text-sm">
                                     <thead className="sticky top-0 z-10 border-b border-[var(--border-default)] bg-[var(--bg-subtle)] text-xs uppercase text-[var(--text-muted)]">
                                         <tr>
-                                            <th className="px-4 py-2.5">{t('m4.auditLog.timestamp')}</th>
-                                            <th className="px-4 py-2.5">{t('m4.auditLog.actor')}</th>
-                                            <th className="px-4 py-2.5">{t('m4.auditLog.category')}</th>
-                                            <th className="px-4 py-2.5">{t('m4.auditLog.action')}</th>
-                                            <th className="px-4 py-2.5">{t('m4.auditLog.summary')}</th>
-                                            <th className="px-4 py-2.5">{t('m4.auditLog.ip')}</th>
+                                            <th className="px-4 py-2.5">{t('platform.auditLog.timestamp')}</th>
+                                            <th className="px-4 py-2.5">{t('platform.auditLog.actor')}</th>
+                                            <th className="px-4 py-2.5">{t('platform.auditLog.category')}</th>
+                                            <th className="px-4 py-2.5">{t('platform.auditLog.action')}</th>
+                                            <th className="px-4 py-2.5">{t('platform.auditLog.summary')}</th>
+                                            <th className="px-4 py-2.5">{t('platform.auditLog.ip')}</th>
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-[var(--border-default)]">

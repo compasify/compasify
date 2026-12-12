@@ -327,7 +327,7 @@ export default function ProfileSettings({
                                                     {s.ip_address || '127.0.0.1'}
                                                 </p>
                                                 <p className="truncate text-[var(--text-muted)]">
-                                                    {s.user_agent || 'Browser session'}
+                                                    {s.user_agent || t('ui.browserSession')}
                                                 </p>
                                             </div>
                                             <Button

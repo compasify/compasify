@@ -46,7 +46,7 @@ import type {
     SprintCompletionCountsDto,
     SprintDto,
 } from '@/types/board';
-import type { ConfluenceInstanceDto, ConfluenceSpaceMappingDto } from '@/types/m7';
+import type { ConfluenceInstanceDto, ConfluenceSpaceMappingDto } from '@/types/enterprise-integrations';
 import type { Project } from '@/types/org';
 
 function EpicDropRow({
@@ -98,7 +98,7 @@ function EpicDropRow({
                             {progress.done}/{progress.total}
                         </span>
                         <span>
-                            {progress.donePoints}/{progress.totalPoints} {t('m5Extra.ptsSuffix')}
+                            {progress.donePoints}/{progress.totalPoints} {t('ui.ptsSuffix')}
                         </span>
                     </div>
                 </div>
@@ -150,8 +150,8 @@ function BacklogIssueRow({
                     {...attributes}
                     {...listeners}
                     className="cursor-grab text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    aria-label={t('m5Extra.dragToReorder')}
-                    title={t('m5Extra.dragToReorder')}
+                    aria-label={t('ui.dragToReorder')}
+                    title={t('ui.dragToReorder')}
                 >
                     <GripVertical className="h-3.5 w-3.5" />
                 </button>
@@ -326,11 +326,11 @@ function SprintContainer({
                         {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                     </button>
                     <h3 className="text-sm font-bold text-[var(--text-primary)]">{title}</h3>
-                    {sprint?.state === 'active' && <Badge variant="success">{t('m2.backlog.activeBadge')}</Badge>}
-                    {sprint?.state === 'future' && <Badge variant="outline">{t('m2.backlog.futureBadge')}</Badge>}
+                    {sprint?.state === 'active' && <Badge variant="success">{t('agile.backlog.activeBadge')}</Badge>}
+                    {sprint?.state === 'future' && <Badge variant="outline">{t('agile.backlog.futureBadge')}</Badge>}
                     <span className="text-xs text-[var(--text-muted)]">
-                        ({t('m2.backlog.issuesCount', { count: issues.length })} ·{' '}
-                        {t('m2.backlog.pointsTotal', { pts: totalPoints })})
+                        ({t('agile.backlog.issuesCount', { count: issues.length })} ·{' '}
+                        {t('agile.backlog.pointsTotal', { pts: totalPoints })})
                     </span>
                 </div>
 
@@ -354,7 +354,7 @@ function SprintContainer({
                                     className="h-7 gap-1 text-xs"
                                 >
                                     <Play className="h-3 w-3" />
-                                    <span>{t('m2.backlog.startSprint')}</span>
+                                    <span>{t('agile.backlog.startSprint')}</span>
                                 </Button>
                             )}
                             {sprint.state === 'active' && onCompleteSprint && (
@@ -365,7 +365,7 @@ function SprintContainer({
                                     data-testid={`complete-sprint-btn-${sprint.id}`}
                                     className="h-7 text-xs"
                                 >
-                                    {t('m2.backlog.completeSprint')}
+                                    {t('agile.backlog.completeSprint')}
                                 </Button>
                             )}
                             {onCreateRetroPage && (
@@ -378,7 +378,7 @@ function SprintContainer({
                                     className="h-7 gap-1 text-xs"
                                 >
                                     <BookOpen className="h-3 w-3" />
-                                    <span>{t('m7.confluence.createRetroPage')}</span>
+                                    <span>{t('enterpriseIntegrations.confluence.createRetroPage')}</span>
                                 </Button>
                             )}
                             {onEditSprint && (
@@ -453,7 +453,7 @@ function SprintContainer({
                                     <Input
                                         value={newSummary}
                                         onChange={(e) => setNewSummary(e.target.value)}
-                                        placeholder={t('m2.backlog.quickCreatePlaceholder')}
+                                        placeholder={t('agile.backlog.quickCreatePlaceholder')}
                                         className="h-8 text-xs"
                                         autoFocus
                                     />
@@ -792,12 +792,12 @@ export default function ProjectBacklog({
 
     return (
         <ProjectLayout project={project} wide tabs>
-            <Head title={`${project.key} · ${t('m2.backlog.title')}`} />
+            <Head title={`${project.key} · ${t('agile.backlog.title')}`} />
             <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                         <h1 className="text-2xl font-bold tracking-tight" data-testid="backlog-title">
-                            {t('m2.backlog.title')}
+                            {t('agile.backlog.title')}
                         </h1>
                         <p className="text-sm text-[var(--text-muted)]">
                             {project.name} ({project.key})
@@ -812,12 +812,12 @@ export default function ProjectBacklog({
                             className="gap-1.5"
                         >
                             <Layers className="h-4 w-4" />
-                            <span>{t('m2.backlog.epicsPanel')}</span>
+                            <span>{t('agile.backlog.epicsPanel')}</span>
                         </Button>
                         {permissions.canManageSprints && (
                             <Button type="button" size="sm" onClick={createSprint} data-testid="create-sprint-btn">
                                 <Plus className="h-4 w-4" />
-                                <span>{t('m2.backlog.createSprint')}</span>
+                                <span>{t('agile.backlog.createSprint')}</span>
                             </Button>
                         )}
                     </div>
@@ -837,7 +837,7 @@ export default function ProjectBacklog({
                             >
                                 <div className="flex items-center justify-between px-1">
                                     <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                                        {t('m2.backlog.epicsPanel')}
+                                        {t('agile.backlog.epicsPanel')}
                                     </h2>
                                     {permissions.canCreate && (
                                         <button
@@ -855,7 +855,7 @@ export default function ProjectBacklog({
                                         <Input
                                             value={newEpicSummary}
                                             onChange={(e) => setNewEpicSummary(e.target.value)}
-                                            placeholder="Epic summary..."
+                                            placeholder={t('ui.epicSummaryPlaceholder')}
                                             className="h-7 text-xs"
                                             required
                                         />
@@ -878,13 +878,13 @@ export default function ProjectBacklog({
 
                                 <EpicDropRow
                                     id="all-epics"
-                                    label={t('m2.backlog.allIssues')}
+                                    label={t('agile.backlog.allIssues')}
                                     active={selectedEpicFilter === 'all'}
                                     onClick={() => setSelectedEpicFilter('all')}
                                 />
                                 <EpicDropRow
                                     id="epic-none"
-                                    label={t('m2.backlog.withoutEpic')}
+                                    label={t('agile.backlog.withoutEpic')}
                                     active={selectedEpicFilter === 'none'}
                                     onClick={() => setSelectedEpicFilter('none')}
                                 />
@@ -909,7 +909,7 @@ export default function ProjectBacklog({
                                     ))}
                                 </div>
                                 <p className="px-1 pt-1 text-[10px] text-[var(--text-muted)]">
-                                    {t('m2.backlog.dragToAssignEpic')}
+                                    {t('agile.backlog.dragToAssignEpic')}
                                 </p>
                             </aside>
                         )}
@@ -954,7 +954,7 @@ export default function ProjectBacklog({
 
                             <SprintContainer
                                 droppableId="sprint-backlog"
-                                title={t('m2.backlog.backlogSection')}
+                                title={t('agile.backlog.backlogSection')}
                                 sprint={null}
                                 issues={filteredIssues.filter((i) => i.sprint_id === null)}
                                 canDrag={canDrag}
@@ -1007,17 +1007,17 @@ export default function ProjectBacklog({
                 <DialogContent className="max-w-md" data-testid="sprint-modal">
                     <DialogHeader>
                         <DialogTitle>
-                            {startTarget ? t('m2.backlog.startSprint') : t('m2.backlog.editSprint')}
+                            {startTarget ? t('agile.backlog.startSprint') : t('agile.backlog.editSprint')}
                         </DialogTitle>
                     </DialogHeader>
                     <form onSubmit={startTarget ? submitStartSprint : submitEditSprint} className="space-y-4">
                         <div className="space-y-1">
-                            <Label>{t('m2.backlog.sprintName')}</Label>
+                            <Label>{t('agile.backlog.sprintName')}</Label>
                             <Input value={sprintName} onChange={(e) => setSprintName(e.target.value)} required />
                         </div>
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-1">
-                                <Label>{t('m2.backlog.startDate')}</Label>
+                                <Label>{t('agile.backlog.startDate')}</Label>
                                 <Input
                                     type="date"
                                     value={sprintStartDate}
@@ -1025,7 +1025,7 @@ export default function ProjectBacklog({
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m2.backlog.endDate')}</Label>
+                                <Label>{t('agile.backlog.endDate')}</Label>
                                 <Input
                                     type="date"
                                     value={sprintEndDate}
@@ -1034,7 +1034,7 @@ export default function ProjectBacklog({
                             </div>
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('m2.backlog.sprintGoal')}</Label>
+                            <Label>{t('agile.backlog.sprintGoal')}</Label>
                             <Textarea value={sprintGoal} onChange={(e) => setSprintGoal(e.target.value)} rows={3} />
                         </div>
                         <div className="flex justify-end gap-2">
@@ -1049,7 +1049,7 @@ export default function ProjectBacklog({
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit" data-testid="sprint-modal-submit">
-                                {startTarget ? t('m2.backlog.startSprint') : t('common.save')}
+                                {startTarget ? t('agile.backlog.startSprint') : t('common.save')}
                             </Button>
                         </div>
                     </form>
@@ -1061,28 +1061,28 @@ export default function ProjectBacklog({
                 <DialogContent className="max-w-md" data-testid="complete-sprint-modal">
                     <DialogHeader>
                         <DialogTitle>
-                            {t('m2.backlog.completeSprint')}: {completeTarget?.name}
+                            {t('agile.backlog.completeSprint')}: {completeTarget?.name}
                         </DialogTitle>
                     </DialogHeader>
                     <form onSubmit={submitCompleteSprint} className="space-y-4">
                         {selectedEpicFilter !== 'all' && (
                             <p className="rounded-md bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs text-[var(--text-muted)]">
-                                {t('m2.board.completeSprintWholeNote')}
+                                {t('agile.board.completeSprintWholeNote')}
                             </p>
                         )}
                         <div className="space-y-1 text-xs text-[var(--text-secondary)]">
-                            <p>{t('m2.backlog.completedCount', { count: completeDoneCount })}</p>
-                            <p>{t('m2.backlog.incompleteCount', { count: completeIncompleteCount })}</p>
+                            <p>{t('agile.backlog.completedCount', { count: completeDoneCount })}</p>
+                            <p>{t('agile.backlog.incompleteCount', { count: completeIncompleteCount })}</p>
                         </div>
                         {completeIncompleteCount > 0 && (
                             <div className="space-y-1">
-                                <Label>{t('m2.backlog.moveIncompleteTo')}</Label>
+                                <Label>{t('agile.backlog.moveIncompleteTo')}</Label>
                                 <Select value={rolloverSprintId} onValueChange={setRolloverSprintId}>
                                     <SelectTrigger>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="backlog">{t('m2.backlog.newBacklogTarget')}</SelectItem>
+                                        <SelectItem value="backlog">{t('agile.backlog.newBacklogTarget')}</SelectItem>
                                         {futureSprints
                                             .filter((s) => s.id !== completeTarget?.id)
                                             .map((sp) => (
@@ -1099,7 +1099,7 @@ export default function ProjectBacklog({
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit" data-testid="complete-sprint-submit">
-                                {t('m2.backlog.completeSprint')}
+                                {t('agile.backlog.completeSprint')}
                             </Button>
                         </div>
                     </form>
@@ -1110,7 +1110,7 @@ export default function ProjectBacklog({
             <Dialog open={Boolean(retroTarget)} onOpenChange={(o) => !o && setRetroTarget(null)}>
                 <DialogContent className="max-w-md" data-testid="sprint-retro-modal">
                     <DialogHeader>
-                        <DialogTitle>{t('m7.confluence.createRetroTitle')}</DialogTitle>
+                        <DialogTitle>{t('enterpriseIntegrations.confluence.createRetroTitle')}</DialogTitle>
                     </DialogHeader>
                     <form
                         onSubmit={(e) => {
@@ -1147,7 +1147,7 @@ export default function ProjectBacklog({
                         )}
                         {confluenceInstances.length > 0 && (
                             <div className="space-y-1">
-                                <Label>{t('m7.confluence.instanceLabel')}</Label>
+                                <Label>{t('enterpriseIntegrations.confluence.instanceLabel')}</Label>
                                 <Select value={retroInstanceId} onValueChange={setRetroInstanceId}>
                                     <SelectTrigger>
                                         <SelectValue />
@@ -1164,7 +1164,7 @@ export default function ProjectBacklog({
                         )}
                         <div className="space-y-1">
                             <Label>
-                                {t('m7.confluence.spaceKey')} ({t('common.optional')})
+                                {t('enterpriseIntegrations.confluence.spaceKey')} ({t('common.optional')})
                             </Label>
                             <Input
                                 value={retroSpaceKey}
@@ -1173,7 +1173,7 @@ export default function ProjectBacklog({
                             />
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('m7.confluence.pageTitle')}</Label>
+                            <Label>{t('enterpriseIntegrations.confluence.pageTitle')}</Label>
                             <Input value={retroTitle} onChange={(e) => setRetroTitle(e.target.value)} />
                         </div>
                         <div className="flex justify-end gap-2">
@@ -1181,7 +1181,9 @@ export default function ProjectBacklog({
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit" disabled={retroSubmitting} data-testid="sprint-retro-submit">
-                                {retroSubmitting ? t('common.creating') : t('m7.confluence.createPage')}
+                                {retroSubmitting
+                                    ? t('common.creating')
+                                    : t('enterpriseIntegrations.confluence.createPage')}
                             </Button>
                         </div>
                     </form>

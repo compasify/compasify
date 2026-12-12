@@ -1,5 +1,5 @@
 import { Head, Link, usePage } from '@inertiajs/react';
-import { ArrowRight, Building2, FolderPlus, Shield, Users } from 'lucide-react';
+import { ArrowRight, Building2, CheckSquare, FolderPlus, Shield, Target, Users } from 'lucide-react';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { ProjectAvatar } from '@/components/icons/JiraIcons';
 import { OnboardingChecklist } from '@/components/onboarding/OnboardingChecklist';
@@ -148,6 +148,18 @@ export default function YourWorkIndex({
                             </CardDescription>
                         </CardHeader>
                         <CardContent className="space-y-2">
+                            <Button asChild variant="outline" className="w-full justify-start">
+                                <Link href="/my-tasks" data-testid="quick-link-my-tasks">
+                                    <CheckSquare className="h-4 w-4" />
+                                    <span>{t('views.myTasks.title')}</span>
+                                </Link>
+                            </Button>
+                            <Button asChild variant="outline" className="w-full justify-start">
+                                <Link href="/goals" data-testid="quick-link-goals">
+                                    <Target className="h-4 w-4" />
+                                    <span>{t('views.goals.title')}</span>
+                                </Link>
+                            </Button>
                             <Button asChild variant="outline" className="w-full justify-start">
                                 <Link href="/organizations/settings">
                                     <Building2 className="h-4 w-4" />

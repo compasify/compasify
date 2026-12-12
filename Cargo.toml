@@ -36,6 +36,7 @@ integration-mail-ingest = { path = "crates/integration-mail-ingest" }
 integration-sdk = { path = "crates/integration-sdk" }
 jql = { path = "crates/jql" }
 jsonwebtoken = { version = "12", features = ["rust_crypto"] }
+krilla = "0.8.2"
 laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
 mimalloc = "0.1"
 rand = "0.10"

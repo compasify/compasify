@@ -35,7 +35,7 @@ import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { UserSummary } from '@/types/auth';
 import type { WorkflowSchemeDto } from '@/types/board';
 import type { IssueTypeDto } from '@/types/issue';
-import type { FieldScreenSchemeDto, IssueSecuritySchemeDto } from '@/types/m3';
+import type { FieldScreenSchemeDto, IssueSecuritySchemeDto } from '@/types/search';
 import type {
     ChatConnectionDto,
     ChatProjectChannelDto,
@@ -44,7 +44,7 @@ import type {
     ConfluenceSpaceMappingDto,
     GitLabInstanceDto,
     GitLabRepoMappingDto,
-} from '@/types/m7';
+} from '@/types/enterprise-integrations';
 import {
     BLUEPRINT_CATEGORIES,
     type GroupDto,
@@ -132,7 +132,7 @@ export default function ProjectSettings({
     );
     const [savingBg, setSavingBg] = useState(false);
 
-    // M7 Project Integration States
+    // Project Enterprise Integration States
     const [confInstanceId, setConfInstanceId] = useState(
         confluenceInstances[0]?.id ? String(confluenceInstances[0].id) : '',
     );
@@ -251,7 +251,7 @@ export default function ProjectSettings({
     };
 
     const templateForm = useForm({
-        name: t('m5Extra.projectTemplateDefault', { name: project.name }),
+        name: t('ui.projectTemplateDefault', { name: project.name }),
         description: project.description ?? '',
         category: 'custom',
     });
@@ -548,7 +548,7 @@ export default function ProjectSettings({
                                 </div>
 
                                 <div className="space-y-1">
-                                    <Label>{t('m2.workflows.schemeLabel')}</Label>
+                                    <Label>{t('agile.workflows.schemeLabel')}</Label>
                                     <Select
                                         disabled={!canAdminister}
                                         value={settingsForm.data.workflow_scheme_id}
@@ -661,8 +661,8 @@ export default function ProjectSettings({
                                         {canAdminister && (
                                             <button
                                                 type="button"
-                                                aria-label={t('m5Extra.removeCategory')}
-                                                title={t('m5Extra.removeCategory')}
+                                                aria-label={t('ui.removeCategory')}
+                                                title={t('ui.removeCategory')}
                                                 onClick={() =>
                                                     router.delete(`/organizations/project-categories/${c.id}`)
                                                 }
@@ -728,8 +728,8 @@ export default function ProjectSettings({
                                         {canAdminister && !it.is_system && (
                                             <button
                                                 type="button"
-                                                aria-label={t('m5Extra.removeIssueType')}
-                                                title={t('m5Extra.removeIssueType')}
+                                                aria-label={t('ui.removeIssueType')}
+                                                title={t('ui.removeIssueType')}
                                                 onClick={() => router.delete(`/organizations/issue-types/${it.id}`)}
                                                 className="text-[var(--text-muted)] hover:text-[var(--danger-fg)] cursor-pointer"
                                             >
@@ -838,8 +838,8 @@ export default function ProjectSettings({
                                                 type="button"
                                                 size="icon"
                                                 variant="ghost"
-                                                aria-label={t('m5Extra.removeRoleAssignment')}
-                                                title={t('m5Extra.removeRoleAssignment')}
+                                                aria-label={t('ui.removeRoleAssignment')}
+                                                title={t('ui.removeRoleAssignment')}
                                                 onClick={() =>
                                                     router.delete(`/projects/${project.id}/roles`, {
                                                         data: { assignment_id: a.id },
@@ -872,23 +872,27 @@ export default function ProjectSettings({
                     </CardContent>
                 </Card>
 
-                {/* M7 Enterprise Project Integrations */}
-                <div className="grid gap-6 lg:grid-cols-2" data-testid="project-m7-integrations">
+                {/* Enterprise Project Integrations */}
+                <div className="grid gap-6 lg:grid-cols-2" data-testid="project-enterprise-integrations">
                     {/* Confluence Space Mapping */}
                     <Card>
                         <CardHeader>
                             <CardTitle className="flex items-center gap-2 text-base">
                                 <BookOpen className="h-4 w-4 text-[var(--accent-fg)]" />
-                                <span>{t('m7.confluence.spaceMappingsTitle')}</span>
+                                <span>{t('enterpriseIntegrations.confluence.spaceMappingsTitle')}</span>
                             </CardTitle>
-                            <CardDescription>{t('m7.confluence.spaceMappingsDesc')}</CardDescription>
+                            <CardDescription>
+                                {t('enterpriseIntegrations.confluence.spaceMappingsDesc')}
+                            </CardDescription>
                         </CardHeader>
                         <CardContent className="space-y-3">
                             {canAdminister && confluenceInstances.length > 0 && (
                                 <form onSubmit={addConfluenceMapping} className="grid gap-2 sm:grid-cols-3">
                                     <Select value={confInstanceId} onValueChange={setConfInstanceId}>
                                         <SelectTrigger className="h-8 text-xs">
-                                            <SelectValue placeholder={t('m7.confluence.instanceLabel')} />
+                                            <SelectValue
+                                                placeholder={t('enterpriseIntegrations.confluence.instanceLabel')}
+                                            />
                                         </SelectTrigger>
                                         <SelectContent>
                                             {confluenceInstances.map((inst) => (
@@ -901,7 +905,7 @@ export default function ProjectSettings({
                                     <Input
                                         value={confSpaceKey}
                                         onChange={(e) => setConfSpaceKey(e.target.value)}
-                                        placeholder={t('m7.confluence.spaceKey')}
+                                        placeholder={t('enterpriseIntegrations.confluence.spaceKey')}
                                         className="h-8 text-xs"
                                         required
                                     />
@@ -909,7 +913,7 @@ export default function ProjectSettings({
                                         <Input
                                             value={confSpaceName}
                                             onChange={(e) => setConfSpaceName(e.target.value)}
-                                            placeholder={t('m7.confluence.spaceName')}
+                                            placeholder={t('enterpriseIntegrations.confluence.spaceName')}
                                             className="h-8 text-xs"
                                         />
                                         <Button type="submit" size="sm" className="h-8 shrink-0 text-xs">
@@ -919,7 +923,9 @@ export default function ProjectSettings({
                                 </form>
                             )}
                             {confluenceSpaceMappings.length === 0 ? (
-                                <p className="text-xs text-[var(--text-muted)]">{t('m7.confluence.noSpaceMappings')}</p>
+                                <p className="text-xs text-[var(--text-muted)]">
+                                    {t('enterpriseIntegrations.confluence.noSpaceMappings')}
+                                </p>
                             ) : (
                                 <div className="divide-y divide-[var(--border-subtle)] text-xs">
                                     {confluenceSpaceMappings.map((m) => (
@@ -958,9 +964,9 @@ export default function ProjectSettings({
                         <CardHeader>
                             <CardTitle className="flex items-center gap-2 text-base">
                                 <GitBranch className="h-4 w-4 text-[var(--accent-fg)]" />
-                                <span>{t('m7.gitlab.repoMappingsTitle')}</span>
+                                <span>{t('enterpriseIntegrations.gitlab.repoMappingsTitle')}</span>
                             </CardTitle>
-                            <CardDescription>{t('m7.gitlab.repoMappingsDesc')}</CardDescription>
+                            <CardDescription>{t('enterpriseIntegrations.gitlab.repoMappingsDesc')}</CardDescription>
                         </CardHeader>
                         <CardContent className="space-y-3">
                             {canAdminister && gitlabInstances.length > 0 && (
@@ -968,7 +974,9 @@ export default function ProjectSettings({
                                     <div className="grid gap-2 sm:grid-cols-2">
                                         <Select value={glInstanceId} onValueChange={setGlInstanceId}>
                                             <SelectTrigger className="h-8 text-xs">
-                                                <SelectValue placeholder={t('m7.gitlab.instanceLabel')} />
+                                                <SelectValue
+                                                    placeholder={t('enterpriseIntegrations.gitlab.instanceLabel')}
+                                                />
                                             </SelectTrigger>
                                             <SelectContent>
                                                 {gitlabInstances.map((inst) => (
@@ -981,20 +989,20 @@ export default function ProjectSettings({
                                         <Input
                                             value={glRepoPath}
                                             onChange={(e) => setGlRepoPath(e.target.value)}
-                                            placeholder={t('m7.gitlab.pathWithNamespace')}
+                                            placeholder={t('enterpriseIntegrations.gitlab.pathWithNamespace')}
                                             className="h-8 text-xs"
                                             required
                                         />
                                         <Input
                                             value={glProjectId}
                                             onChange={(e) => setGlProjectId(e.target.value)}
-                                            placeholder={t('m7.gitlab.gitlabProjectId')}
+                                            placeholder={t('enterpriseIntegrations.gitlab.gitlabProjectId')}
                                             className="h-8 text-xs"
                                         />
                                         <Input
                                             value={glDefaultBranch}
                                             onChange={(e) => setGlDefaultBranch(e.target.value)}
-                                            placeholder={t('m7.gitlab.defaultBranch')}
+                                            placeholder={t('enterpriseIntegrations.gitlab.defaultBranch')}
                                             className="h-8 text-xs"
                                         />
                                     </div>
@@ -1002,25 +1010,27 @@ export default function ProjectSettings({
                                         <div className="flex flex-wrap items-center gap-4 text-xs">
                                             <label className="flex items-center gap-1.5">
                                                 <Switch checked={glSmartCommits} onCheckedChange={setGlSmartCommits} />
-                                                <span>{t('m7.gitlab.smartCommitsEnabled')}</span>
+                                                <span>{t('enterpriseIntegrations.gitlab.smartCommitsEnabled')}</span>
                                             </label>
                                             <label className="flex items-center gap-1.5">
                                                 <Switch
                                                     checked={glBidirectional}
                                                     onCheckedChange={setGlBidirectional}
                                                 />
-                                                <span>{t('m7.gitlab.bidirectionalSync')}</span>
+                                                <span>{t('enterpriseIntegrations.gitlab.bidirectionalSync')}</span>
                                             </label>
                                         </div>
                                         <Button type="submit" size="sm" className="h-8 text-xs">
                                             <Plus className="mr-1 h-3.5 w-3.5" />
-                                            {t('m7.gitlab.addRepoMapping')}
+                                            {t('enterpriseIntegrations.gitlab.addRepoMapping')}
                                         </Button>
                                     </div>
                                 </form>
                             )}
                             {gitlabRepoMappings.length === 0 ? (
-                                <p className="text-xs text-[var(--text-muted)]">{t('m7.gitlab.noRepoMappings')}</p>
+                                <p className="text-xs text-[var(--text-muted)]">
+                                    {t('enterpriseIntegrations.gitlab.noRepoMappings')}
+                                </p>
                             ) : (
                                 <div className="divide-y divide-[var(--border-subtle)] text-xs">
                                     {gitlabRepoMappings.map((rm) => (
@@ -1041,8 +1051,10 @@ export default function ProjectSettings({
                                                         className="text-[10px]"
                                                     >
                                                         {rm.remote_webhook_id
-                                                            ? t('m7.gitlab.webhookActive', { id: rm.remote_webhook_id })
-                                                            : t('m7.gitlab.webhookNone')}
+                                                            ? t('enterpriseIntegrations.gitlab.webhookActive', {
+                                                                  id: rm.remote_webhook_id,
+                                                              })
+                                                            : t('enterpriseIntegrations.gitlab.webhookNone')}
                                                     </Badge>
                                                 </div>
                                             </div>
@@ -1059,7 +1071,7 @@ export default function ProjectSettings({
                                                                 )
                                                             }
                                                         />
-                                                        <span>{t('m7.gitlab.syncShort')}</span>
+                                                        <span>{t('enterpriseIntegrations.gitlab.syncShort')}</span>
                                                     </label>
                                                     {rm.remote_webhook_id ? (
                                                         <Button
@@ -1075,7 +1087,7 @@ export default function ProjectSettings({
                                                             }
                                                         >
                                                             <Webhook className="mr-1 h-3 w-3" />
-                                                            {t('m7.gitlab.removeWebhook')}
+                                                            {t('enterpriseIntegrations.gitlab.removeWebhook')}
                                                         </Button>
                                                     ) : (
                                                         <Button
@@ -1092,7 +1104,7 @@ export default function ProjectSettings({
                                                             }
                                                         >
                                                             <Webhook className="mr-1 h-3 w-3" />
-                                                            {t('m7.gitlab.registerWebhook')}
+                                                            {t('enterpriseIntegrations.gitlab.registerWebhook')}
                                                         </Button>
                                                     )}
                                                     <Button
@@ -1123,16 +1135,18 @@ export default function ProjectSettings({
                         <CardHeader>
                             <CardTitle className="flex items-center gap-2 text-base">
                                 <MessageSquare className="h-4 w-4 text-[var(--accent-fg)]" />
-                                <span>{t('m7.chatops.projectChannelsTitle')}</span>
+                                <span>{t('enterpriseIntegrations.chatops.projectChannelsTitle')}</span>
                             </CardTitle>
-                            <CardDescription>{t('m7.chatops.projectChannelsDesc')}</CardDescription>
+                            <CardDescription>{t('enterpriseIntegrations.chatops.projectChannelsDesc')}</CardDescription>
                         </CardHeader>
                         <CardContent className="space-y-3">
                             {canAdminister && chatConnections.length > 0 && (
                                 <form onSubmit={addChatChannel} className="grid gap-2 sm:grid-cols-3">
                                     <Select value={chatConnId} onValueChange={setChatConnId}>
                                         <SelectTrigger className="h-8 text-xs">
-                                            <SelectValue placeholder={t('m7.chatops.connectionLabel')} />
+                                            <SelectValue
+                                                placeholder={t('enterpriseIntegrations.chatops.connectionLabel')}
+                                            />
                                         </SelectTrigger>
                                         <SelectContent>
                                             {chatConnections.map((c) => (
@@ -1145,7 +1159,7 @@ export default function ProjectSettings({
                                     <Input
                                         value={chatChannelId}
                                         onChange={(e) => setChatChannelId(e.target.value)}
-                                        placeholder={t('m7.chatops.channelId')}
+                                        placeholder={t('enterpriseIntegrations.chatops.channelId')}
                                         className="h-8 text-xs"
                                         required
                                     />
@@ -1153,7 +1167,7 @@ export default function ProjectSettings({
                                         <Input
                                             value={chatChannelName}
                                             onChange={(e) => setChatChannelName(e.target.value)}
-                                            placeholder={t('m7.chatops.channelName')}
+                                            placeholder={t('enterpriseIntegrations.chatops.channelName')}
                                             className="h-8 text-xs"
                                         />
                                         <Button type="submit" size="sm" className="h-8 shrink-0 text-xs">
@@ -1163,7 +1177,9 @@ export default function ProjectSettings({
                                 </form>
                             )}
                             {chatProjectChannels.length === 0 ? (
-                                <p className="text-xs text-[var(--text-muted)]">{t('m7.chatops.noChannels')}</p>
+                                <p className="text-xs text-[var(--text-muted)]">
+                                    {t('enterpriseIntegrations.chatops.noChannels')}
+                                </p>
                             ) : (
                                 <div className="divide-y divide-[var(--border-subtle)] text-xs">
                                     {chatProjectChannels.map((ch) => (
@@ -1202,9 +1218,9 @@ export default function ProjectSettings({
                         <CardHeader>
                             <CardTitle className="flex items-center gap-2 text-base">
                                 <Activity className="h-4 w-4 text-[var(--accent-fg)]" />
-                                <span>{t('m7.ciAlerts.title')}</span>
+                                <span>{t('enterpriseIntegrations.ciAlerts.title')}</span>
                             </CardTitle>
-                            <CardDescription>{t('m7.ciAlerts.subtitle')}</CardDescription>
+                            <CardDescription>{t('enterpriseIntegrations.ciAlerts.subtitle')}</CardDescription>
                         </CardHeader>
                         <CardContent className="space-y-3">
                             {canAdminister && (
@@ -1221,8 +1237,12 @@ export default function ProjectSettings({
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            <SelectItem value="alert">{t('m7.ciAlerts.kindAlert')}</SelectItem>
-                                            <SelectItem value="ci">{t('m7.ciAlerts.kindCi')}</SelectItem>
+                                            <SelectItem value="alert">
+                                                {t('enterpriseIntegrations.ciAlerts.kindAlert')}
+                                            </SelectItem>
+                                            <SelectItem value="ci">
+                                                {t('enterpriseIntegrations.ciAlerts.kindCi')}
+                                            </SelectItem>
                                         </SelectContent>
                                     </Select>
                                     <Select value={recProvider} onValueChange={setRecProvider}>
@@ -1235,14 +1255,14 @@ export default function ProjectSettings({
                                                     <SelectItem value="jenkins">Jenkins</SelectItem>
                                                     <SelectItem value="github_actions">GitHub Actions</SelectItem>
                                                     <SelectItem value="gitlab_ci">GitLab CI</SelectItem>
-                                                    <SelectItem value="generic">Generic CI</SelectItem>
+                                                    <SelectItem value="generic">{t('ui.genericCi')}</SelectItem>
                                                 </>
                                             ) : (
                                                 <>
                                                     <SelectItem value="sentry">Sentry</SelectItem>
                                                     <SelectItem value="prometheus">Prometheus</SelectItem>
                                                     <SelectItem value="grafana">Grafana</SelectItem>
-                                                    <SelectItem value="generic">Generic Alert</SelectItem>
+                                                    <SelectItem value="generic">{t('ui.genericAlert')}</SelectItem>
                                                 </>
                                             )}
                                         </SelectContent>
@@ -1251,7 +1271,7 @@ export default function ProjectSettings({
                                         <Input
                                             value={recName}
                                             onChange={(e) => setRecName(e.target.value)}
-                                            placeholder={t('m7.ciAlerts.name')}
+                                            placeholder={t('enterpriseIntegrations.ciAlerts.name')}
                                             className="h-8 text-xs"
                                             required
                                         />
@@ -1262,7 +1282,9 @@ export default function ProjectSettings({
                                 </form>
                             )}
                             {ciAlertReceivers.length === 0 ? (
-                                <p className="text-xs text-[var(--text-muted)]">{t('m7.ciAlerts.empty')}</p>
+                                <p className="text-xs text-[var(--text-muted)]">
+                                    {t('enterpriseIntegrations.ciAlerts.empty')}
+                                </p>
                             ) : (
                                 <div className="divide-y divide-[var(--border-subtle)] text-xs">
                                     {ciAlertReceivers.map((rec) => (

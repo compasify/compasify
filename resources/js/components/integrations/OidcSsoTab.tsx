@@ -25,7 +25,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { slugify } from '@/lib/utils';
 import { buildJsonHeaders } from '@/lib/http';
-import type { OidcDiscoveryReport, OidcPreset, OidcProviderDto } from '@/types/m6';
+import type { OidcDiscoveryReport, OidcPreset, OidcProviderDto } from '@/types/integrations';
 
 const PRESET_TEMPLATES: Record<
     OidcPreset,
@@ -152,12 +152,12 @@ export function OidcSsoTab({ providers }: { providers: OidcProviderDto[] }) {
         try {
             const gm = JSON.parse(groupMappingText.trim() || '{}') as unknown;
             if (!gm || typeof gm !== 'object' || Array.isArray(gm)) {
-                setFormError(t('m6.oidc.errGroupMappingNotObject'));
+                setFormError(t('integrations.oidc.errGroupMappingNotObject'));
                 return;
             }
             parsedGroupMapping = gm as Record<string, string>;
         } catch {
-            setFormError(t('m6.oidc.errGroupMappingInvalidJson'));
+            setFormError(t('integrations.oidc.errGroupMappingInvalidJson'));
             return;
         }
 
@@ -227,12 +227,12 @@ export function OidcSsoTab({ providers }: { providers: OidcProviderDto[] }) {
             if (res.ok && data) {
                 setReports((prev) => ({ ...prev, [p.id]: data }));
                 if (data.ok) {
-                    toast.success(`${p.name}: ${t('m6.oidc.discoveryOk')}`);
+                    toast.success(`${p.name}: ${t('integrations.oidc.discoveryOk')}`);
                 } else {
-                    toast.error(`${p.name}: ${data.error || t('m6.oidc.discoveryFailed')}`);
+                    toast.error(`${p.name}: ${data.error || t('integrations.oidc.discoveryFailed')}`);
                 }
             } else {
-                toast.error(t('m6.oidc.discoveryFailed'));
+                toast.error(t('integrations.oidc.discoveryFailed'));
             }
         } finally {
             setBusyId(null);
@@ -267,21 +267,23 @@ export function OidcSsoTab({ providers }: { providers: OidcProviderDto[] }) {
         <div className="space-y-4" data-testid="hub-oidc-panel">
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <h2 className="text-base font-semibold text-[var(--text-primary)]">{t('m6.oidc.title')}</h2>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">{t('m6.oidc.subtitle')}</p>
+                    <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                        {t('integrations.oidc.title')}
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">{t('integrations.oidc.subtitle')}</p>
                 </div>
                 <Button type="button" onClick={openCreate} data-testid="add-oidc-btn">
                     <Plus className="mr-1.5 h-4 w-4" />
-                    {t('m6.oidc.addProvider')}
+                    {t('integrations.oidc.addProvider')}
                 </Button>
             </div>
 
             {providers.length === 0 ? (
                 <EmptyState
                     variant="generic"
-                    title={t('m6.oidc.title')}
-                    description={t('m6.oidc.empty')}
-                    actionLabel={t('m6.oidc.addProvider')}
+                    title={t('integrations.oidc.title')}
+                    description={t('integrations.oidc.empty')}
+                    actionLabel={t('integrations.oidc.addProvider')}
                     onAction={openCreate}
                 />
             ) : (
@@ -312,7 +314,7 @@ export function OidcSsoTab({ providers }: { providers: OidcProviderDto[] }) {
                                                 {p.issuer_url}
                                             </p>
                                             <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--text-muted)]">
-                                                <span>{t('m6.oidc.callbackUrl')}:</span>
+                                                <span>{t('integrations.oidc.callbackUrl')}:</span>
                                                 <code className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
                                                     {callbackPath}
                                                 </code>
@@ -342,7 +344,7 @@ export function OidcSsoTab({ providers }: { providers: OidcProviderDto[] }) {
                                                 data-testid={`test-discovery-btn-${p.id}`}
                                             >
                                                 <Play className="mr-1 h-3.5 w-3.5" />
-                                                {t('m6.oidc.testDiscovery')}
+                                                {t('integrations.oidc.testDiscovery')}
                                             </Button>
                                             <Button
                                                 type="button"
@@ -384,12 +386,13 @@ export function OidcSsoTab({ providers }: { providers: OidcProviderDto[] }) {
                                                         )}
                                                         <span>
                                                             {report.ok
-                                                                ? t('m6.oidc.discoveryOk')
-                                                                : report.error || t('m6.oidc.discoveryFailed')}
+                                                                ? t('integrations.oidc.discoveryOk')
+                                                                : report.error ||
+                                                                  t('integrations.oidc.discoveryFailed')}
                                                         </span>
                                                         {typeof jwksCount === 'number' && (
                                                             <Badge variant="outline" className="ml-auto text-[10px]">
-                                                                {t('m6.oidc.jwksKeys')}: {jwksCount}
+                                                                {t('integrations.oidc.jwksKeys')}: {jwksCount}
                                                             </Badge>
                                                         )}
                                                     </div>
@@ -419,30 +422,40 @@ export function OidcSsoTab({ providers }: { providers: OidcProviderDto[] }) {
                     className="max-w-2xl"
                     header={
                         <DialogHeader>
-                            <DialogTitle>{editing ? t('m6.oidc.editProvider') : t('m6.oidc.addProvider')}</DialogTitle>
-                            <DialogDescription>{t('m6.oidc.subtitle')}</DialogDescription>
+                            <DialogTitle>
+                                {editing ? t('integrations.oidc.editProvider') : t('integrations.oidc.addProvider')}
+                            </DialogTitle>
+                            <DialogDescription>{t('integrations.oidc.subtitle')}</DialogDescription>
                         </DialogHeader>
                     }
                 >
                     <form onSubmit={submitForm} className="space-y-4">
                         <div className="grid gap-3 sm:grid-cols-3">
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.oidc.preset')}</Label>
+                                <Label className="text-xs">{t('integrations.oidc.preset')}</Label>
                                 <Select value={preset} onValueChange={(v) => applyPreset(v as OidcPreset)}>
                                     <SelectTrigger>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="keycloak">{t('m6.oidc.presets.keycloak')}</SelectItem>
-                                        <SelectItem value="authentik">{t('m6.oidc.presets.authentik')}</SelectItem>
-                                        <SelectItem value="entra_id">{t('m6.oidc.presets.entra_id')}</SelectItem>
-                                        <SelectItem value="okta">{t('m6.oidc.presets.okta')}</SelectItem>
-                                        <SelectItem value="generic">{t('m6.oidc.presets.generic')}</SelectItem>
+                                        <SelectItem value="keycloak">
+                                            {t('integrations.oidc.presets.keycloak')}
+                                        </SelectItem>
+                                        <SelectItem value="authentik">
+                                            {t('integrations.oidc.presets.authentik')}
+                                        </SelectItem>
+                                        <SelectItem value="entra_id">
+                                            {t('integrations.oidc.presets.entra_id')}
+                                        </SelectItem>
+                                        <SelectItem value="okta">{t('integrations.oidc.presets.okta')}</SelectItem>
+                                        <SelectItem value="generic">
+                                            {t('integrations.oidc.presets.generic')}
+                                        </SelectItem>
                                     </SelectContent>
                                 </Select>
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.oidc.name')}</Label>
+                                <Label className="text-xs">{t('integrations.oidc.name')}</Label>
                                 <Input
                                     value={name}
                                     onChange={(e) => {
@@ -457,7 +470,7 @@ export function OidcSsoTab({ providers }: { providers: OidcProviderDto[] }) {
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.oidc.slug')}</Label>
+                                <Label className="text-xs">{t('integrations.oidc.slug')}</Label>
                                 <Input
                                     value={slug}
                                     onChange={(e) => setSlug(e.target.value)}
@@ -470,7 +483,7 @@ export function OidcSsoTab({ providers }: { providers: OidcProviderDto[] }) {
 
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.oidc.issuerUrl')}</Label>
+                                <Label className="text-xs">{t('integrations.oidc.issuerUrl')}</Label>
                                 <Input
                                     value={issuerUrl}
                                     onChange={(e) => setIssuerUrl(e.target.value)}
@@ -479,7 +492,7 @@ export function OidcSsoTab({ providers }: { providers: OidcProviderDto[] }) {
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.oidc.discoveryUrl')}</Label>
+                                <Label className="text-xs">{t('integrations.oidc.discoveryUrl')}</Label>
                                 <Input
                                     value={discoveryUrl}
                                     onChange={(e) => setDiscoveryUrl(e.target.value)}
@@ -487,11 +500,11 @@ export function OidcSsoTab({ providers }: { providers: OidcProviderDto[] }) {
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.oidc.clientId')}</Label>
+                                <Label className="text-xs">{t('integrations.oidc.clientId')}</Label>
                                 <Input value={clientId} onChange={(e) => setClientId(e.target.value)} required />
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.oidc.clientSecret')}</Label>
+                                <Label className="text-xs">{t('integrations.oidc.clientSecret')}</Label>
                                 <Input
                                     type="password"
                                     autoComplete="new-password"
@@ -499,23 +512,23 @@ export function OidcSsoTab({ providers }: { providers: OidcProviderDto[] }) {
                                     onChange={(e) => setClientSecret(e.target.value)}
                                     placeholder={
                                         editing
-                                            ? t('m6.marketplace.secretsUnchangedPlaceholder')
-                                            : t('m6.oidc.clientSecretPlaceholder')
+                                            ? t('integrations.marketplace.secretsUnchangedPlaceholder')
+                                            : t('integrations.oidc.clientSecretPlaceholder')
                                     }
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.oidc.scopes')}</Label>
+                                <Label className="text-xs">{t('integrations.oidc.scopes')}</Label>
                                 <Input value={scopesText} onChange={(e) => setScopesText(e.target.value)} />
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.oidc.groupClaim')}</Label>
+                                <Label className="text-xs">{t('integrations.oidc.groupClaim')}</Label>
                                 <Input value={groupClaim} onChange={(e) => setGroupClaim(e.target.value)} />
                             </div>
                         </div>
 
                         <div className="space-y-1">
-                            <Label className="text-xs">{t('m6.oidc.groupMapping')}</Label>
+                            <Label className="text-xs">{t('integrations.oidc.groupMapping')}</Label>
                             <Textarea
                                 rows={3}
                                 value={groupMappingText}
@@ -527,7 +540,7 @@ export function OidcSsoTab({ providers }: { providers: OidcProviderDto[] }) {
 
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.marketplace.ssrfAllowlist')}</Label>
+                                <Label className="text-xs">{t('integrations.marketplace.ssrfAllowlist')}</Label>
                                 <Textarea
                                     rows={2}
                                     value={ssrfAllowlistText}
@@ -536,7 +549,7 @@ export function OidcSsoTab({ providers }: { providers: OidcProviderDto[] }) {
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label className="text-xs">{t('m6.marketplace.customCaPem')}</Label>
+                                <Label className="text-xs">{t('integrations.marketplace.customCaPem')}</Label>
                                 <Textarea
                                     rows={2}
                                     value={customCaPem}
@@ -548,11 +561,11 @@ export function OidcSsoTab({ providers }: { providers: OidcProviderDto[] }) {
 
                         <div className="grid gap-2 rounded-md border border-[var(--border-subtle)] p-3 sm:grid-cols-3">
                             <label className="flex items-center justify-between gap-2 text-xs">
-                                <span>{t('m6.oidc.autoProvision')}</span>
+                                <span>{t('integrations.oidc.autoProvision')}</span>
                                 <Switch checked={autoProvision} onCheckedChange={setAutoProvision} />
                             </label>
                             <label className="flex items-center justify-between gap-2 text-xs">
-                                <span>{t('m6.marketplace.allowInsecureTls')}</span>
+                                <span>{t('integrations.marketplace.allowInsecureTls')}</span>
                                 <Switch checked={allowInsecureTls} onCheckedChange={setAllowInsecureTls} />
                             </label>
                             <label className="flex items-center justify-between gap-2 text-xs">
@@ -578,9 +591,9 @@ export function OidcSsoTab({ providers }: { providers: OidcProviderDto[] }) {
             <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>{t('m6.oidc.deleteTitle')}</AlertDialogTitle>
+                        <AlertDialogTitle>{t('integrations.oidc.deleteTitle')}</AlertDialogTitle>
                         <AlertDialogDescription>
-                            {t('m6.oidc.deleteDesc', { name: deleteTarget?.name ?? '' })}
+                            {t('integrations.oidc.deleteDesc', { name: deleteTarget?.name ?? '' })}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

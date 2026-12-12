@@ -87,12 +87,12 @@ export default function ProjectReleases({
 
     return (
         <ProjectLayout project={project} tabs>
-            <Head title={`${project.key} · ${t('m2.releases.title')}`} />
+            <Head title={`${project.key} · ${t('agile.releases.title')}`} />
             <div className="space-y-5">
                 <div className="flex items-center justify-between gap-3">
                     <div>
                         <h1 className="text-2xl font-bold tracking-tight" data-testid="releases-title">
-                            {t('m2.releases.title')}
+                            {t('agile.releases.title')}
                         </h1>
                         <p className="text-sm text-[var(--text-muted)]">
                             {project.name} ({project.key})
@@ -101,7 +101,7 @@ export default function ProjectReleases({
                     {canAdminister && (
                         <Button type="button" size="sm" onClick={() => setOpen(true)} data-testid="create-version-btn">
                             <Plus className="h-4 w-4" />
-                            <span>{t('m2.releases.createVersion')}</span>
+                            <span>{t('agile.releases.createVersion')}</span>
                         </Button>
                     )}
                 </div>
@@ -109,24 +109,24 @@ export default function ProjectReleases({
                 {versions.length === 0 ? (
                     <EmptyState
                         variant="generic"
-                        title={t('m2.releases.noVersions')}
-                        description={t('m2.releases.title')}
-                        actionLabel={canAdminister ? t('m2.releases.createVersion') : undefined}
+                        title={t('agile.releases.noVersions')}
+                        description={t('agile.releases.title')}
+                        actionLabel={canAdminister ? t('agile.releases.createVersion') : undefined}
                         onAction={canAdminister ? () => setOpen(true) : undefined}
                     />
                 ) : (
                     <Card className="overflow-hidden">
                         <CardHeader className="py-3 px-4 border-b border-[var(--border-default)]">
-                            <CardTitle className="text-sm">{t('m2.releases.title')}</CardTitle>
+                            <CardTitle className="text-sm">{t('agile.releases.title')}</CardTitle>
                         </CardHeader>
                         <div className="overflow-x-auto">
                             <table className="w-full text-left text-sm">
                                 <thead className="border-b border-[var(--border-default)] bg-[var(--bg-surface)] text-xs font-semibold uppercase text-[var(--text-muted)]">
                                     <tr>
-                                        <th className="px-4 py-2.5">{t('m2.releases.versionName')}</th>
+                                        <th className="px-4 py-2.5">{t('agile.releases.versionName')}</th>
                                         <th className="px-4 py-2.5">{t('issues.status')}</th>
-                                        <th className="px-4 py-2.5">{t('m2.releases.progress')}</th>
-                                        <th className="px-4 py-2.5">{t('m2.releases.releaseDate')}</th>
+                                        <th className="px-4 py-2.5">{t('agile.releases.progress')}</th>
+                                        <th className="px-4 py-2.5">{t('agile.releases.releaseDate')}</th>
                                         <th className="px-4 py-2.5 text-right">{t('common.actions')}</th>
                                     </tr>
                                 </thead>
@@ -163,10 +163,10 @@ export default function ProjectReleases({
                                                         }
                                                     >
                                                         {v.status === 'released'
-                                                            ? t('m2.releases.statusReleased')
+                                                            ? t('agile.releases.statusReleased')
                                                             : v.status === 'archived'
-                                                              ? t('m2.releases.statusArchived')
-                                                              : t('m2.releases.statusUnreleased')}
+                                                              ? t('agile.releases.statusArchived')
+                                                              : t('agile.releases.statusUnreleased')}
                                                     </Badge>
                                                 </td>
                                                 <td className="px-4 py-3 min-w-[180px]">
@@ -181,7 +181,7 @@ export default function ProjectReleases({
                                                         />
                                                     </div>
                                                     <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                                                        {t('m5Extra.releaseDoneCount', {
+                                                        {t('ui.releaseDoneCount', {
                                                             done: v.done_count,
                                                             total: v.total_count,
                                                         })}
@@ -202,7 +202,7 @@ export default function ProjectReleases({
                                                                     className="h-7 gap-1 text-xs"
                                                                 >
                                                                     <CheckCircle2 className="h-3.5 w-3.5" />
-                                                                    <span>{t('m2.releases.markReleased')}</span>
+                                                                    <span>{t('agile.releases.markReleased')}</span>
                                                                 </Button>
                                                             ) : (
                                                                 <Button
@@ -212,7 +212,7 @@ export default function ProjectReleases({
                                                                     onClick={() => setStatus(v.id, 'unreleased')}
                                                                     className="h-7 text-xs"
                                                                 >
-                                                                    {t('m2.releases.markUnreleased')}
+                                                                    {t('agile.releases.markUnreleased')}
                                                                 </Button>
                                                             )}
                                                             {v.status !== 'archived' && (
@@ -222,7 +222,7 @@ export default function ProjectReleases({
                                                                     variant="ghost"
                                                                     onClick={() => setStatus(v.id, 'archived')}
                                                                     className="h-7 w-7"
-                                                                    title={t('m2.releases.archive')}
+                                                                    title={t('agile.releases.archive')}
                                                                 >
                                                                     <Archive className="h-3.5 w-3.5" />
                                                                 </Button>
@@ -253,11 +253,11 @@ export default function ProjectReleases({
             <Dialog open={open} onOpenChange={setOpen}>
                 <DialogContent className="max-w-md" data-testid="create-version-modal">
                     <DialogHeader>
-                        <DialogTitle>{t('m2.releases.createVersion')}</DialogTitle>
+                        <DialogTitle>{t('agile.releases.createVersion')}</DialogTitle>
                     </DialogHeader>
                     <form onSubmit={submitCreate} className="space-y-4">
                         <div className="space-y-1">
-                            <Label>{t('m2.releases.versionName')}</Label>
+                            <Label>{t('agile.releases.versionName')}</Label>
                             <Input
                                 value={form.data.name}
                                 onChange={(e) => form.setData('name', e.target.value)}
@@ -268,7 +268,7 @@ export default function ProjectReleases({
                         </div>
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-1">
-                                <Label>{t('m2.releases.startDate')}</Label>
+                                <Label>{t('agile.releases.startDate')}</Label>
                                 <Input
                                     type="date"
                                     value={form.data.start_date}
@@ -276,7 +276,7 @@ export default function ProjectReleases({
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m2.releases.releaseDate')}</Label>
+                                <Label>{t('agile.releases.releaseDate')}</Label>
                                 <Input
                                     type="date"
                                     value={form.data.release_date}
@@ -307,8 +307,8 @@ export default function ProjectReleases({
             <AlertDialog open={deleteVersionId !== null} onOpenChange={(o) => !o && setDeleteVersionId(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>{t('m5Extra.releasesDeleteTitle')}</AlertDialogTitle>
-                        <AlertDialogDescription>{t('m5Extra.releasesDeleteDesc')}</AlertDialogDescription>
+                        <AlertDialogTitle>{t('ui.releasesDeleteTitle')}</AlertDialogTitle>
+                        <AlertDialogDescription>{t('ui.releasesDeleteDesc')}</AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                         <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>

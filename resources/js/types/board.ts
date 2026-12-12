@@ -9,8 +9,8 @@ import type {
     StatusDto,
     VersionDto,
 } from './issue';
-import type { CustomFieldDto } from './m3';
-import type { IssueDevLinkDto } from './m4';
+import type { CustomFieldDto } from './search';
+import type { IssueDevLinkDto } from './automation';
 import type { Project, TeamDto } from './org';
 
 export type BoardType = 'scrum' | 'kanban';

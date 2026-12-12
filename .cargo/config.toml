@@ -2,3 +2,9 @@ include = [{ path = "config.local.toml", optional = true }]
 
 [env]
 RUST_MIN_STACK = "8388608"
+
+# Reduce debug data and avoid per-test incremental caches. The Windows
+# linker can still emit a PDB for each integration test executable.
+[profile.test]
+debug = false
+incremental = false

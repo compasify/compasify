@@ -11,7 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
-import type { ChatConnectionDto, ChatUserLinkDto } from '@/types/m7';
+import type { ChatConnectionDto, ChatUserLinkDto } from '@/types/enterprise-integrations';
 
 interface PendingChatLink {
     token: string;
@@ -84,14 +84,16 @@ export default function ProfileChatLink({
 
     return (
         <AppShell>
-            <Head title={t('m7.chatops.chatLinkTitle')} />
+            <Head title={t('enterpriseIntegrations.chatops.chatLinkTitle')} />
             <div className="mx-auto max-w-3xl space-y-6" data-testid="profile-chat-link-page">
                 <div>
                     <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
                         <MessageSquare className="h-5 w-5 text-[var(--accent-fg)]" />
-                        <span>{t('m7.chatops.chatLinkTitle')}</span>
+                        <span>{t('enterpriseIntegrations.chatops.chatLinkTitle')}</span>
                     </h1>
-                    <p className="text-sm text-[var(--text-muted)]">{t('m7.chatops.chatLinkSubtitle')}</p>
+                    <p className="text-sm text-[var(--text-muted)]">
+                        {t('enterpriseIntegrations.chatops.chatLinkSubtitle')}
+                    </p>
                 </div>
 
                 {pendingLink && (
@@ -117,7 +119,7 @@ export default function ProfileChatLink({
                                 data-testid="confirm-chat-link-btn"
                             >
                                 <CheckCircle2 className="mr-1.5 h-4 w-4" />
-                                {t('m7.chatops.confirmLinkButton')}
+                                {t('enterpriseIntegrations.chatops.confirmLinkButton')}
                             </Button>
                         </CardContent>
                     </Card>
@@ -126,12 +128,16 @@ export default function ProfileChatLink({
                 {canManualLink && chatConnections.length > 0 && !pendingLink && (
                     <Card>
                         <CardHeader>
-                            <CardTitle className="text-base">{t('m7.chatops.confirmLinkButton')}</CardTitle>
+                            <CardTitle className="text-base">
+                                {t('enterpriseIntegrations.chatops.confirmLinkButton')}
+                            </CardTitle>
                         </CardHeader>
                         <CardContent>
                             <form onSubmit={submitManual} className="grid gap-3 sm:grid-cols-4">
                                 <div className="space-y-1">
-                                    <Label className="text-xs">{t('m7.chatops.connectionLabel')}</Label>
+                                    <Label className="text-xs">
+                                        {t('enterpriseIntegrations.chatops.connectionLabel')}
+                                    </Label>
                                     <Select value={connectionId} onValueChange={setConnectionId}>
                                         <SelectTrigger>
                                             <SelectValue />
@@ -146,7 +152,7 @@ export default function ProfileChatLink({
                                     </Select>
                                 </div>
                                 <div className="space-y-1">
-                                    <Label className="text-xs">{t('m7.chatops.workspaceId')}</Label>
+                                    <Label className="text-xs">{t('enterpriseIntegrations.chatops.workspaceId')}</Label>
                                     <Input
                                         value={externalWorkspaceId}
                                         onChange={(e) => setExternalWorkspaceId(e.target.value)}
@@ -154,7 +160,9 @@ export default function ProfileChatLink({
                                     />
                                 </div>
                                 <div className="space-y-1">
-                                    <Label className="text-xs">{t('m7.chatops.externalUserId')}</Label>
+                                    <Label className="text-xs">
+                                        {t('enterpriseIntegrations.chatops.externalUserId')}
+                                    </Label>
                                     <Input
                                         value={externalUserId}
                                         onChange={(e) => setExternalUserId(e.target.value)}
@@ -164,7 +172,7 @@ export default function ProfileChatLink({
                                 </div>
                                 <div className="flex items-end">
                                     <Button type="submit" disabled={submitting} className="w-full">
-                                        {t('m7.chatops.confirmLinkButton')}
+                                        {t('enterpriseIntegrations.chatops.confirmLinkButton')}
                                     </Button>
                                 </div>
                             </form>
@@ -175,15 +183,15 @@ export default function ProfileChatLink({
                 <Card>
                     <CardHeader>
                         <CardTitle className="text-base">
-                            {t('m7.chatops.chatLinkTitle')} ({chatUserLinks.length})
+                            {t('enterpriseIntegrations.chatops.chatLinkTitle')} ({chatUserLinks.length})
                         </CardTitle>
                     </CardHeader>
                     <CardContent>
                         {chatUserLinks.length === 0 ? (
                             <EmptyState
                                 variant="generic"
-                                title={t('m7.chatops.chatLinkTitle')}
-                                description={t('m7.chatops.noUserLinks')}
+                                title={t('enterpriseIntegrations.chatops.chatLinkTitle')}
+                                description={t('enterpriseIntegrations.chatops.noUserLinks')}
                             />
                         ) : (
                             <div className="divide-y divide-[var(--border-subtle)] text-xs">
@@ -218,7 +226,7 @@ export default function ProfileChatLink({
                                             }
                                         >
                                             <Trash2 className="mr-1 h-3.5 w-3.5" />
-                                            {t('m7.chatops.unlinkAccount')}
+                                            {t('enterpriseIntegrations.chatops.unlinkAccount')}
                                         </Button>
                                     </div>
                                 ))}

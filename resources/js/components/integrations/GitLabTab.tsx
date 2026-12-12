@@ -43,7 +43,7 @@ import type {
     GitLabGroupDto,
     GitLabInstanceDto,
     GitLabProjectDto,
-} from '@/types/m7';
+} from '@/types/enterprise-integrations';
 
 export function GitLabTab({
     instances,
@@ -117,7 +117,7 @@ export function GitLabTab({
 
     const loadEnvDefaults = () => {
         if (!envDefaults || !envDefaults.configured) {
-            toast.info(t('m7.gitlab.envNotConfigured'));
+            toast.info(t('enterpriseIntegrations.gitlab.envNotConfigured'));
             return;
         }
         if (envDefaults.base_url) setBaseUrl(envDefaults.base_url);
@@ -128,7 +128,7 @@ export function GitLabTab({
             setSsrfAllowlistText(envDefaults.ssrf_allowlist.join('\n'));
         }
         setUseEnvDefaults(true);
-        toast.success(t('m7.gitlab.envDefaultsLoaded'));
+        toast.success(t('enterpriseIntegrations.gitlab.envDefaultsLoaded'));
     };
 
     const submitForm = (e: React.FormEvent) => {
@@ -202,16 +202,19 @@ export function GitLabTab({
             if (res.ok && data && 'reachable' in data) {
                 setReports((prev) => ({ ...prev, [inst.id]: data }));
                 if (data.reachable && data.authenticated) {
-                    toast.success(`${inst.name}: ${t('m7.gitlab.connectionOk')}`);
+                    toast.success(`${inst.name}: ${t('enterpriseIntegrations.gitlab.connectionOk')}`);
                 } else {
-                    toast.error(`${inst.name}: ${data.message || t('m7.gitlab.connectionFailed')}`);
+                    toast.error(`${inst.name}: ${data.message || t('enterpriseIntegrations.gitlab.connectionFailed')}`);
                 }
             } else {
-                const msg = data && 'message' in data && data.message ? data.message : t('m7.gitlab.connectionFailed');
+                const msg =
+                    data && 'message' in data && data.message
+                        ? data.message
+                        : t('enterpriseIntegrations.gitlab.connectionFailed');
                 toast.error(msg);
             }
         } catch {
-            toast.error(t('m7.gitlab.connectionFailed'));
+            toast.error(t('enterpriseIntegrations.gitlab.connectionFailed'));
         } finally {
             setBusyId(null);
         }
@@ -225,7 +228,7 @@ export function GitLabTab({
                 fetch(`/admin/gitlab-instances/${inst.id}/projects`, { headers: { Accept: 'application/json' } }),
             ]);
             if (!gRes.ok || !pRes.ok) {
-                toast.error(t('m7.gitlab.connectionFailed'));
+                toast.error(t('enterpriseIntegrations.gitlab.connectionFailed'));
                 return;
             }
             const gData = (await gRes.json().catch(() => [])) as GitLabGroupDto[] | { groups?: GitLabGroupDto[] };
@@ -234,7 +237,7 @@ export function GitLabTab({
             const projects = Array.isArray(pData) ? pData : (pData.projects ?? []);
             setBrowseData((prev) => ({ ...prev, [inst.id]: { groups, projects } }));
         } catch {
-            toast.error(t('m7.gitlab.connectionFailed'));
+            toast.error(t('enterpriseIntegrations.gitlab.connectionFailed'));
         } finally {
             setBusyId(null);
         }
@@ -256,21 +259,25 @@ export function GitLabTab({
         <div className="space-y-4" data-testid="hub-gitlab-panel">
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <h2 className="text-base font-semibold text-[var(--text-primary)]">{t('m7.gitlab.title')}</h2>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">{t('m7.gitlab.subtitle')}</p>
+                    <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                        {t('enterpriseIntegrations.gitlab.title')}
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                        {t('enterpriseIntegrations.gitlab.subtitle')}
+                    </p>
                 </div>
                 <Button type="button" onClick={openCreate} data-testid="add-gitlab-instance-btn">
                     <Plus className="mr-1.5 h-4 w-4" />
-                    {t('m7.gitlab.addInstance')}
+                    {t('enterpriseIntegrations.gitlab.addInstance')}
                 </Button>
             </div>
 
             {instances.length === 0 ? (
                 <EmptyState
                     variant="generic"
-                    title={t('m7.gitlab.title')}
-                    description={t('m7.gitlab.empty')}
-                    actionLabel={t('m7.gitlab.addInstance')}
+                    title={t('enterpriseIntegrations.gitlab.title')}
+                    description={t('enterpriseIntegrations.gitlab.empty')}
+                    actionLabel={t('enterpriseIntegrations.gitlab.addInstance')}
                     onAction={openCreate}
                 />
             ) : (
@@ -296,8 +303,8 @@ export function GitLabTab({
                                                         className="text-[10px]"
                                                     >
                                                         {inst.oauth_connected
-                                                            ? t('m7.gitlab.oauthConnected')
-                                                            : t('m7.gitlab.oauthPending')}
+                                                            ? t('enterpriseIntegrations.gitlab.oauthConnected')
+                                                            : t('enterpriseIntegrations.gitlab.oauthPending')}
                                                     </Badge>
                                                 )}
                                                 <Badge
@@ -312,7 +319,8 @@ export function GitLabTab({
                                             </div>
                                             {inst.webhook_url && (
                                                 <div className="text-[11px] font-mono text-[var(--text-muted)]">
-                                                    {t('m7.gitlab.webhookLabel')}: {inst.webhook_url}
+                                                    {t('enterpriseIntegrations.gitlab.webhookLabel')}:{' '}
+                                                    {inst.webhook_url}
                                                 </div>
                                             )}
                                         </div>
@@ -325,7 +333,7 @@ export function GitLabTab({
                                                         data-testid={`gitlab-oauth-authorize-${inst.id}`}
                                                     >
                                                         <KeyRound className="mr-1 h-3.5 w-3.5" />
-                                                        {t('m7.gitlab.oauthAuthorize')}
+                                                        {t('enterpriseIntegrations.gitlab.oauthAuthorize')}
                                                     </a>
                                                 </Button>
                                             )}
@@ -338,7 +346,7 @@ export function GitLabTab({
                                                 data-testid={`test-gitlab-btn-${inst.id}`}
                                             >
                                                 <Play className="mr-1 h-3.5 w-3.5" />
-                                                {t('m7.gitlab.testConnection')}
+                                                {t('enterpriseIntegrations.gitlab.testConnection')}
                                             </Button>
                                             <Button
                                                 type="button"
@@ -349,7 +357,7 @@ export function GitLabTab({
                                                 data-testid={`browse-gitlab-repos-btn-${inst.id}`}
                                             >
                                                 <FolderGit2 className="mr-1 h-3.5 w-3.5" />
-                                                {t('m7.gitlab.browseProjects')}
+                                                {t('enterpriseIntegrations.gitlab.browseProjects')}
                                             </Button>
                                             <Button
                                                 type="button"
@@ -403,7 +411,8 @@ export function GitLabTab({
                                             <div className="grid gap-3 md:grid-cols-2">
                                                 <div className="space-y-1.5">
                                                     <span className="font-semibold text-[var(--text-secondary)]">
-                                                        {t('m7.gitlab.groupsTitle')} ({repos.groups.length})
+                                                        {t('enterpriseIntegrations.gitlab.groupsTitle')} (
+                                                        {repos.groups.length})
                                                     </span>
                                                     <div className="flex flex-wrap gap-1.5">
                                                         {repos.groups.map((g) => (
@@ -422,7 +431,8 @@ export function GitLabTab({
                                                 </div>
                                                 <div className="space-y-1.5">
                                                     <span className="font-semibold text-[var(--text-secondary)]">
-                                                        {t('m7.gitlab.projectsTitle')} ({repos.projects.length})
+                                                        {t('enterpriseIntegrations.gitlab.projectsTitle')} (
+                                                        {repos.projects.length})
                                                     </span>
                                                     <div className="flex flex-wrap gap-1.5">
                                                         {repos.projects.map((p) => (
@@ -460,9 +470,11 @@ export function GitLabTab({
                     header={
                         <DialogHeader>
                             <DialogTitle>
-                                {editing ? t('m7.gitlab.editInstance') : t('m7.gitlab.addInstance')}
+                                {editing
+                                    ? t('enterpriseIntegrations.gitlab.editInstance')
+                                    : t('enterpriseIntegrations.gitlab.addInstance')}
                             </DialogTitle>
-                            <DialogDescription>{t('m7.gitlab.subtitle')}</DialogDescription>
+                            <DialogDescription>{t('enterpriseIntegrations.gitlab.subtitle')}</DialogDescription>
                         </DialogHeader>
                     }
                 >
@@ -475,7 +487,7 @@ export function GitLabTab({
                             data-testid="load-gitlab-env-defaults-btn"
                         >
                             <Download className="mr-1.5 h-3.5 w-3.5" />
-                            {t('m7.gitlab.loadEnvDefaults')}
+                            {t('enterpriseIntegrations.gitlab.loadEnvDefaults')}
                         </Button>
                     </div>
 
@@ -487,11 +499,11 @@ export function GitLabTab({
                         )}
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-1">
-                                <Label>{t('m7.gitlab.name')}</Label>
+                                <Label>{t('enterpriseIntegrations.gitlab.name')}</Label>
                                 <Input value={name} onChange={(e) => setName(e.target.value)} required />
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m7.gitlab.baseUrl')}</Label>
+                                <Label>{t('enterpriseIntegrations.gitlab.baseUrl')}</Label>
                                 <Input
                                     value={baseUrl}
                                     onChange={(e) => setBaseUrl(e.target.value)}
@@ -500,19 +512,23 @@ export function GitLabTab({
                                 />
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m7.gitlab.authMode')}</Label>
+                                <Label>{t('enterpriseIntegrations.gitlab.authMode')}</Label>
                                 <Select value={authMode} onValueChange={(v) => setAuthMode(v as GitLabAuthMode)}>
                                     <SelectTrigger>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="pat">{t('m7.gitlab.authPat')}</SelectItem>
-                                        <SelectItem value="oauth">{t('m7.gitlab.authOauth')}</SelectItem>
+                                        <SelectItem value="pat">
+                                            {t('enterpriseIntegrations.gitlab.authPat')}
+                                        </SelectItem>
+                                        <SelectItem value="oauth">
+                                            {t('enterpriseIntegrations.gitlab.authOauth')}
+                                        </SelectItem>
                                     </SelectContent>
                                 </Select>
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m7.gitlab.webhookSecret')}</Label>
+                                <Label>{t('enterpriseIntegrations.gitlab.webhookSecret')}</Label>
                                 <Input
                                     type="password"
                                     value={webhookSecret}
@@ -520,21 +536,21 @@ export function GitLabTab({
                                     placeholder={
                                         editing?.has_webhook_secret ||
                                         (useEnvDefaults && envDefaults?.has_webhook_secret)
-                                            ? t('m7.gitlab.webhookSecretSavedHint')
+                                            ? t('enterpriseIntegrations.gitlab.webhookSecretSavedHint')
                                             : 'glwh-...'
                                     }
                                 />
                             </div>
                             {authMode === 'pat' ? (
                                 <div className="space-y-1 sm:col-span-2">
-                                    <Label>{t('m7.gitlab.token')}</Label>
+                                    <Label>{t('enterpriseIntegrations.gitlab.token')}</Label>
                                     <Input
                                         type="password"
                                         value={token}
                                         onChange={(e) => setToken(e.target.value)}
                                         placeholder={
                                             editing?.has_token || (useEnvDefaults && envDefaults?.has_token)
-                                                ? t('m7.gitlab.tokenSavedHint')
+                                                ? t('enterpriseIntegrations.gitlab.tokenSavedHint')
                                                 : 'glpat-...'
                                         }
                                     />
@@ -542,21 +558,21 @@ export function GitLabTab({
                             ) : (
                                 <>
                                     <div className="space-y-1">
-                                        <Label>{t('m7.gitlab.oauthClientId')}</Label>
+                                        <Label>{t('enterpriseIntegrations.gitlab.oauthClientId')}</Label>
                                         <Input
                                             value={oauthClientId}
                                             onChange={(e) => setOauthClientId(e.target.value)}
                                         />
                                     </div>
                                     <div className="space-y-1">
-                                        <Label>{t('m7.gitlab.oauthClientSecret')}</Label>
+                                        <Label>{t('enterpriseIntegrations.gitlab.oauthClientSecret')}</Label>
                                         <Input
                                             type="password"
                                             value={oauthClientSecret}
                                             onChange={(e) => setOauthClientSecret(e.target.value)}
                                             placeholder={
                                                 editing?.has_oauth_client_secret
-                                                    ? t('m7.gitlab.tokenSavedHint')
+                                                    ? t('enterpriseIntegrations.gitlab.tokenSavedHint')
                                                     : 'gloas-...'
                                             }
                                         />
@@ -566,7 +582,7 @@ export function GitLabTab({
                         </div>
 
                         <div className="space-y-1">
-                            <Label>{t('m7.gitlab.ssrfAllowlist')}</Label>
+                            <Label>{t('enterpriseIntegrations.gitlab.ssrfAllowlist')}</Label>
                             <Textarea
                                 rows={2}
                                 value={ssrfAllowlistText}
@@ -577,7 +593,7 @@ export function GitLabTab({
                         </div>
 
                         <div className="space-y-1">
-                            <Label>{t('m7.gitlab.customCaPem')}</Label>
+                            <Label>{t('enterpriseIntegrations.gitlab.customCaPem')}</Label>
                             <Textarea
                                 rows={3}
                                 value={customCaPem}
@@ -590,7 +606,7 @@ export function GitLabTab({
                         <div className="flex flex-wrap items-center gap-6">
                             <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
                                 <Switch checked={allowInsecureTls} onCheckedChange={setAllowInsecureTls} />
-                                <span>{t('m7.gitlab.allowInsecureTls')}</span>
+                                <span>{t('enterpriseIntegrations.gitlab.allowInsecureTls')}</span>
                             </label>
                             <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
                                 <Switch checked={isActive} onCheckedChange={setIsActive} />
@@ -613,9 +629,9 @@ export function GitLabTab({
             <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>{t('m7.gitlab.deleteTitle')}</AlertDialogTitle>
+                        <AlertDialogTitle>{t('enterpriseIntegrations.gitlab.deleteTitle')}</AlertDialogTitle>
                         <AlertDialogDescription>
-                            {t('m7.gitlab.deleteDesc', { name: deleteTarget?.name ?? '' })}
+                            {t('enterpriseIntegrations.gitlab.deleteDesc', { name: deleteTarget?.name ?? '' })}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

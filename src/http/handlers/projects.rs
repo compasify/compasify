@@ -737,7 +737,27 @@ pub async fn destroy(
     let project_key = project.key.clone();
     let project_name = project.name.clone();
 
-    project.delete().await?;
+    let parent_goal_ids: Vec<u64> = crate::models::Goal::query()
+        .filter(crate::models::Goal::project_id.eq(project_id))
+        .get()
+        .await?
+        .into_iter()
+        .filter_map(|g| g.parent_goal_id)
+        .collect();
+
+    let affected_goal_ids = laravel::db::transaction(async |_| {
+        let mut goal_ids = crate::actions::goals::rollup::cleanup_links_for_project(project_id, &issue_ids).await?;
+        for pgid in parent_goal_ids {
+            if !goal_ids.contains(&pgid) {
+                goal_ids.push(pgid);
+            }
+        }
+        project.delete().await?;
+        Ok(goal_ids)
+    })
+    .await?;
+
+    crate::actions::goals::rollup::recalculate_goal_ids(&affected_goal_ids).await?;
 
     for (disk_name, path) in attachment_files {
         if let Ok(disk) = storage::disk(&disk_name) {

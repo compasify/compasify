@@ -26,7 +26,7 @@ use crate::services::audit_logger::AuditLogger;
 use crate::services::enterprise_integrations::{
     ChatOpsService, ConfluenceService, GitLabService, MailIngestService, SmartLinkService, alert_incident_to_dto,
     chat_connection_to_dto, chat_project_channel_to_dto, chat_user_link_to_dto, ci_alert_receiver_to_dto,
-    confluence_instance_to_dto, confluence_space_mapping_to_dto, decrypt_m7_secret, encrypt_m7_secret,
+    confluence_instance_to_dto, confluence_space_mapping_to_dto, decrypt_enterprise_secret, encrypt_enterprise_secret,
     gitlab_instance_to_dto, gitlab_repo_mapping_to_dto, mail_ingest_config_to_dto,
 };
 use crate::services::issue_security::IssueSecurityService;
@@ -168,7 +168,7 @@ pub async fn store_confluence_instance(
     let raw_token = opt_trimmed(form.token.as_deref())
         .or_else(|| if use_env { env.token.clone() } else { None })
         .unwrap_or_default();
-    let token_ciphertext = encrypt_m7_secret(org.id, "confluence_token", &raw_token)?;
+    let token_ciphertext = encrypt_enterprise_secret(org.id, "confluence_token", &raw_token)?;
     let custom_ca_pem =
         opt_trimmed(form.custom_ca_pem.as_deref()).or_else(|| if use_env { env.custom_ca_pem.clone() } else { None });
     let allow_insecure_tls = form.allow_insecure_tls.unwrap_or(use_env && env.allow_insecure_tls);
@@ -251,11 +251,11 @@ pub async fn update_confluence_instance(
         }
     };
     let token_ciphertext = match form.token {
-        Sometimes::Present(Some(t)) if !t.trim().is_empty() => encrypt_m7_secret(org.id, "confluence_token", &t)?,
+        Sometimes::Present(Some(t)) if !t.trim().is_empty() => encrypt_enterprise_secret(org.id, "confluence_token", &t)?,
         Sometimes::Present(None) => None,
         _ => {
             if use_env && let Some(ref et) = env.token {
-                encrypt_m7_secret(org.id, "confluence_token", et)?
+                encrypt_enterprise_secret(org.id, "confluence_token", et)?
             } else {
                 instance.token_ciphertext.clone()
             }
@@ -440,14 +440,14 @@ pub async fn store_gitlab_instance(
     let raw_token = opt_trimmed(form.token.as_deref())
         .or_else(|| if use_env { env.token.clone() } else { None })
         .unwrap_or_default();
-    let token_ciphertext = encrypt_m7_secret(org.id, "gitlab_token", &raw_token)?;
+    let token_ciphertext = encrypt_enterprise_secret(org.id, "gitlab_token", &raw_token)?;
     let raw_wh_secret = opt_trimmed(form.webhook_secret.as_deref())
         .or_else(|| if use_env { env.webhook_secret.clone() } else { None })
         .unwrap_or_else(|| generate_random_urlsafe_token(24));
-    let webhook_secret_ciphertext = encrypt_m7_secret(org.id, "gitlab_webhook_secret", &raw_wh_secret)?;
+    let webhook_secret_ciphertext = encrypt_enterprise_secret(org.id, "gitlab_webhook_secret", &raw_wh_secret)?;
     let oauth_client_id = opt_trimmed(form.oauth_client_id.as_deref());
     let raw_oauth_secret = opt_trimmed(form.oauth_client_secret.as_deref()).unwrap_or_default();
-    let oauth_client_secret_ciphertext = encrypt_m7_secret(org.id, "gitlab_oauth_client_secret", &raw_oauth_secret)?;
+    let oauth_client_secret_ciphertext = encrypt_enterprise_secret(org.id, "gitlab_oauth_client_secret", &raw_oauth_secret)?;
     let custom_ca_pem =
         opt_trimmed(form.custom_ca_pem.as_deref()).or_else(|| if use_env { env.custom_ca_pem.clone() } else { None });
     let allow_insecure_tls = form.allow_insecure_tls.unwrap_or(use_env && env.allow_insecure_tls);
@@ -523,22 +523,22 @@ pub async fn update_gitlab_instance(
         _ => instance.auth_mode.clone(),
     };
     let token_ciphertext = match form.token {
-        Sometimes::Present(Some(t)) if !t.trim().is_empty() => encrypt_m7_secret(org.id, "gitlab_token", &t)?,
+        Sometimes::Present(Some(t)) if !t.trim().is_empty() => encrypt_enterprise_secret(org.id, "gitlab_token", &t)?,
         Sometimes::Present(None) => None,
         _ => {
             if use_env && let Some(ref t) = env.token {
-                encrypt_m7_secret(org.id, "gitlab_token", t)?
+                encrypt_enterprise_secret(org.id, "gitlab_token", t)?
             } else {
                 instance.token_ciphertext.clone()
             }
         }
     };
     let webhook_secret_ciphertext = match form.webhook_secret {
-        Sometimes::Present(Some(s)) if !s.trim().is_empty() => encrypt_m7_secret(org.id, "gitlab_webhook_secret", &s)?,
+        Sometimes::Present(Some(s)) if !s.trim().is_empty() => encrypt_enterprise_secret(org.id, "gitlab_webhook_secret", &s)?,
         Sometimes::Present(None) => None,
         _ => {
             if use_env && let Some(ref s) = env.webhook_secret {
-                encrypt_m7_secret(org.id, "gitlab_webhook_secret", s)?
+                encrypt_enterprise_secret(org.id, "gitlab_webhook_secret", s)?
             } else {
                 instance.webhook_secret_ciphertext.clone()
             }
@@ -550,7 +550,7 @@ pub async fn update_gitlab_instance(
     };
     let oauth_client_secret_ciphertext = match form.oauth_client_secret {
         Sometimes::Present(Some(s)) if !s.trim().is_empty() => {
-            encrypt_m7_secret(org.id, "gitlab_oauth_client_secret", &s)?
+            encrypt_enterprise_secret(org.id, "gitlab_oauth_client_secret", &s)?
         }
         Sometimes::Present(None) => None,
         _ => instance.oauth_client_secret_ciphertext.clone(),
@@ -734,7 +734,7 @@ pub async fn gitlab_oauth_callback(
         .filter(|s| !s.is_empty())
         .or_abort(400)?;
     let client_id = instance.oauth_client_id.clone().unwrap_or_default();
-    let client_secret = decrypt_m7_secret(
+    let client_secret = decrypt_enterprise_secret(
         org.id,
         "gitlab_oauth_client_secret",
         instance.oauth_client_secret_ciphertext.as_deref(),
@@ -771,9 +771,9 @@ pub async fn gitlab_oauth_callback(
         .await
         .map_err(|err| laravel::Error::msg(err.to_string()))?;
 
-    let access_ct = encrypt_m7_secret(org.id, "gitlab_oauth_access_token", &tok.access_token)?;
+    let access_ct = encrypt_enterprise_secret(org.id, "gitlab_oauth_access_token", &tok.access_token)?;
     let refresh_ct = match tok.refresh_token {
-        Some(ref rt) if !rt.trim().is_empty() => encrypt_m7_secret(org.id, "gitlab_oauth_refresh_token", rt)?,
+        Some(ref rt) if !rt.trim().is_empty() => encrypt_enterprise_secret(org.id, "gitlab_oauth_refresh_token", rt)?,
         _ => instance.oauth_refresh_token_ciphertext.clone(),
     };
     let expires_at = tok
@@ -867,15 +867,15 @@ pub async fn store_chat_connection(
     }
 
     let webhook_url_ciphertext = webhook_url_raw
-        .map(|u| encrypt_m7_secret(org.id, "chat_webhook_url", &u))
+        .map(|u| encrypt_enterprise_secret(org.id, "chat_webhook_url", &u))
         .transpose()?
         .flatten();
     let bot_token_ciphertext = opt_trimmed(form.bot_token.as_deref())
-        .map(|t| encrypt_m7_secret(org.id, "chat_bot_token", &t))
+        .map(|t| encrypt_enterprise_secret(org.id, "chat_bot_token", &t))
         .transpose()?
         .flatten();
     let signing_secret_ciphertext = opt_trimmed(form.signing_secret.as_deref())
-        .map(|s| encrypt_m7_secret(org.id, "chat_signing_secret", &s))
+        .map(|s| encrypt_enterprise_secret(org.id, "chat_signing_secret", &s))
         .transpose()?
         .flatten();
     let public_key_hex = opt_trimmed(form.public_key_hex.as_deref());
@@ -933,19 +933,19 @@ pub async fn update_chat_connection(
     let webhook_url_ciphertext = match form.webhook_url {
         Sometimes::Present(Some(u)) if !u.trim().is_empty() => {
             validate_http_url_with_allowlist(u.trim(), &next_allowlist, "webhook_url")?;
-            encrypt_m7_secret(org.id, "chat_webhook_url", u.trim())?
+            encrypt_enterprise_secret(org.id, "chat_webhook_url", u.trim())?
         }
         Sometimes::Present(None) => None,
         _ => conn.webhook_url_ciphertext.clone(),
     };
     let bot_token_ciphertext = match form.bot_token {
-        Sometimes::Present(Some(t)) if !t.trim().is_empty() => encrypt_m7_secret(org.id, "chat_bot_token", t.trim())?,
+        Sometimes::Present(Some(t)) if !t.trim().is_empty() => encrypt_enterprise_secret(org.id, "chat_bot_token", t.trim())?,
         Sometimes::Present(None) => None,
         _ => conn.bot_token_ciphertext.clone(),
     };
     let signing_secret_ciphertext = match form.signing_secret {
         Sometimes::Present(Some(s)) if !s.trim().is_empty() => {
-            encrypt_m7_secret(org.id, "chat_signing_secret", s.trim())?
+            encrypt_enterprise_secret(org.id, "chat_signing_secret", s.trim())?
         }
         Sometimes::Present(None) => None,
         _ => conn.signing_secret_ciphertext.clone(),
@@ -1124,7 +1124,7 @@ pub async fn store_mail_ingest(
     let imap_host = opt_trimmed(form.imap_host.as_deref());
     let imap_username = opt_trimmed(form.imap_username.as_deref());
     let imap_password_ciphertext = opt_trimmed(form.imap_password.as_deref())
-        .map(|p| encrypt_m7_secret(org.id, "mail_imap_password", &p))
+        .map(|p| encrypt_enterprise_secret(org.id, "mail_imap_password", &p))
         .transpose()?
         .flatten();
     let imap_tls_mode = opt_trimmed(form.imap_tls_mode.as_deref()).unwrap_or_else(|| "imaps".to_owned());
@@ -1133,7 +1133,7 @@ pub async fn store_mail_ingest(
     let allowlist = normalize_allowlist(form.ssrf_allowlist);
     let webhook_token = opt_trimmed(form.webhook_token.as_deref()).unwrap_or_else(|| generate_random_urlsafe_token(24));
     let webhook_secret_ciphertext = opt_trimmed(form.webhook_secret.as_deref())
-        .map(|s| encrypt_m7_secret(org.id, "mail_webhook_secret", &s))
+        .map(|s| encrypt_enterprise_secret(org.id, "mail_webhook_secret", &s))
         .transpose()?
         .flatten();
     let poll_cron = opt_trimmed(form.poll_cron.as_deref()).unwrap_or_else(|| "*/5 * * * *".to_owned());
@@ -1221,7 +1221,7 @@ pub async fn update_mail_ingest(
     };
     let imap_password_ciphertext = match form.imap_password {
         Sometimes::Present(Some(p)) if !p.trim().is_empty() => {
-            encrypt_m7_secret(org.id, "mail_imap_password", p.trim())?
+            encrypt_enterprise_secret(org.id, "mail_imap_password", p.trim())?
         }
         Sometimes::Present(None) => None,
         _ => cfg.imap_password_ciphertext.clone(),
@@ -1244,7 +1244,7 @@ pub async fn update_mail_ingest(
     };
     let webhook_secret_ciphertext = match form.webhook_secret {
         Sometimes::Present(Some(s)) if !s.trim().is_empty() => {
-            encrypt_m7_secret(org.id, "mail_webhook_secret", s.trim())?
+            encrypt_enterprise_secret(org.id, "mail_webhook_secret", s.trim())?
         }
         Sometimes::Present(None) => None,
         _ => cfg.webhook_secret_ciphertext.clone(),
@@ -1403,7 +1403,7 @@ pub async fn store_ci_alert_receiver(
     let endpoint_token =
         opt_trimmed(form.endpoint_token.as_deref()).unwrap_or_else(|| generate_random_urlsafe_token(24));
     let secret_ciphertext = opt_trimmed(form.secret.as_deref())
-        .map(|s| encrypt_m7_secret(org.id, "ci_alert_secret", &s))
+        .map(|s| encrypt_enterprise_secret(org.id, "ci_alert_secret", &s))
         .transpose()?
         .flatten();
 
@@ -1464,7 +1464,7 @@ pub async fn update_ci_alert_receiver(
         _ => rec.provider.clone(),
     };
     let secret_ciphertext = match form.secret {
-        Sometimes::Present(Some(s)) if !s.trim().is_empty() => encrypt_m7_secret(org.id, "ci_alert_secret", s.trim())?,
+        Sometimes::Present(Some(s)) if !s.trim().is_empty() => encrypt_enterprise_secret(org.id, "ci_alert_secret", s.trim())?,
         Sometimes::Present(None) => None,
         _ => rec.secret_ciphertext.clone(),
     };
@@ -1555,7 +1555,7 @@ pub async fn store_project_ci_alert_receiver(
     let endpoint_token =
         opt_trimmed(form.endpoint_token.as_deref()).unwrap_or_else(|| generate_random_urlsafe_token(24));
     let secret_ciphertext = opt_trimmed(form.secret.as_deref())
-        .map(|s| encrypt_m7_secret(project.organization_id, "ci_alert_secret", &s))
+        .map(|s| encrypt_enterprise_secret(project.organization_id, "ci_alert_secret", &s))
         .transpose()?
         .flatten();
 

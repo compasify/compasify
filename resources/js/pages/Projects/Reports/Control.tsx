@@ -33,7 +33,7 @@ export default function ControlReportPage({ project, report }: { project: Projec
     const option = useMemo<EChartsOption>(
         () => ({
             tooltip: { trigger: 'axis' },
-            legend: { data: [t('m2.reports.cycleTime'), t('m2.reports.rollingAvg')], bottom: 0 },
+            legend: { data: [t('agile.reports.cycleTime'), t('agile.reports.rollingAvg')], bottom: 0 },
             grid: { left: 48, right: 24, top: 24, bottom: 48 },
             xAxis: {
                 type: 'category',
@@ -42,14 +42,14 @@ export default function ControlReportPage({ project, report }: { project: Projec
             yAxis: { type: 'value', min: 0 },
             series: [
                 {
-                    name: t('m2.reports.cycleTime'),
+                    name: t('agile.reports.cycleTime'),
                     type: 'scatter',
                     symbolSize: 10,
                     data: report.points.map((p) => p.cycle_time_days),
                     itemStyle: { color: '#0C66E4' },
                 },
                 {
-                    name: t('m2.reports.rollingAvg'),
+                    name: t('agile.reports.rollingAvg'),
                     type: 'line',
                     smooth: true,
                     data: report.points.map((p) => p.rolling_avg_days),
@@ -63,7 +63,7 @@ export default function ControlReportPage({ project, report }: { project: Projec
 
     return (
         <ProjectLayout project={project}>
-            <Head title={`${project.key} · ${t('m2.reports.controlTitle')}`} />
+            <Head title={`${project.key} · ${t('agile.reports.controlTitle')}`} />
             <div className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -72,19 +72,19 @@ export default function ControlReportPage({ project, report }: { project: Projec
                             className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)] hover:underline"
                         >
                             <ArrowLeft className="h-3.5 w-3.5" />
-                            <span>{t('m2.reports.title')}</span>
+                            <span>{t('agile.reports.title')}</span>
                         </Link>
                         <h1 className="text-2xl font-bold tracking-tight" data-testid="control-title">
-                            {t('m2.reports.controlTitle')}
+                            {t('agile.reports.controlTitle')}
                         </h1>
                     </div>
 
                     <div className="flex items-center gap-2">
                         <Badge variant="primary">
-                            {t('m2.reports.meanCycle')}: {report.mean_cycle_days}d
+                            {t('agile.reports.meanCycle')}: {report.mean_cycle_days}d
                         </Badge>
                         <Badge variant="outline">
-                            {t('m2.reports.medianCycle')}: {report.median_cycle_days}d
+                            {t('agile.reports.medianCycle')}: {report.median_cycle_days}d
                         </Badge>
                         <Select
                             value={String(report.days)}
@@ -100,9 +100,9 @@ export default function ControlReportPage({ project, report }: { project: Projec
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="30">{t('m5Extra.days30')}</SelectItem>
-                                <SelectItem value="90">{t('m5Extra.days90')}</SelectItem>
-                                <SelectItem value="180">{t('m5Extra.days180')}</SelectItem>
+                                <SelectItem value="30">{t('ui.days30')}</SelectItem>
+                                <SelectItem value="90">{t('ui.days90')}</SelectItem>
+                                <SelectItem value="180">{t('ui.days180')}</SelectItem>
                             </SelectContent>
                         </Select>
                     </div>
@@ -117,15 +117,15 @@ export default function ControlReportPage({ project, report }: { project: Projec
                 {report.points.length > 0 && (
                     <Card className="overflow-hidden">
                         <CardHeader className="py-3 px-4 border-b border-[var(--border-default)]">
-                            <CardTitle className="text-sm">{t('m5Extra.completedIssuesLabel')}</CardTitle>
+                            <CardTitle className="text-sm">{t('ui.completedIssuesLabel')}</CardTitle>
                         </CardHeader>
                         <table className="w-full text-left text-xs">
                             <thead className="bg-[var(--bg-surface)] text-[var(--text-muted)] uppercase">
                                 <tr>
-                                    <th className="px-4 py-2">{t('m5Extra.colIssue')}</th>
+                                    <th className="px-4 py-2">{t('ui.colIssue')}</th>
                                     <th className="px-4 py-2">{t('globalCreate.summaryLabel')}</th>
-                                    <th className="px-4 py-2 text-right">{t('m2.reports.cycleTime')}</th>
-                                    <th className="px-4 py-2 text-right">{t('m2.reports.leadTime')}</th>
+                                    <th className="px-4 py-2 text-right">{t('agile.reports.cycleTime')}</th>
+                                    <th className="px-4 py-2 text-right">{t('agile.reports.leadTime')}</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-[var(--border-subtle)]">

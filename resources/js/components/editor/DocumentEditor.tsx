@@ -302,22 +302,22 @@ export function DocumentEditor({
             return item ? [item] : [];
         };
         return [
-            ...pick('m5Extra.cmdHeading1'),
-            ...pick('m5Extra.cmdHeading2'),
+            ...pick('ui.cmdHeading1'),
+            ...pick('ui.cmdHeading2'),
             {
                 id: 'heading3',
                 titleKey: 'docs.editor.cmdHeading3',
                 descriptionKey: 'docs.editor.cmdHeading3Desc',
                 command: (editor, range) => editor.chain().focus().deleteRange(range).setHeading({ level: 3 }).run(),
             },
-            ...pick('m5Extra.cmdBulletList'),
+            ...pick('ui.cmdBulletList'),
             {
                 id: 'orderedList',
-                titleKey: 'm5Extra.cmdOrderedList',
+                titleKey: 'ui.cmdOrderedList',
                 descriptionKey: 'docs.editor.cmdOrderedListDesc',
                 command: (editor, range) => editor.chain().focus().deleteRange(range).toggleOrderedList().run(),
             },
-            ...pick('m5Extra.cmdChecklist'),
+            ...pick('ui.cmdChecklist'),
             {
                 id: 'callout',
                 titleKey: 'docs.editor.cmdCallout',
@@ -350,10 +350,10 @@ export function DocumentEditor({
                         })
                         .run(),
             },
-            ...pick('m5Extra.cmdCodeBlock'),
-            ...pick('m5Extra.cmdTable'),
-            ...pick('m5Extra.cmdBlockquote'),
-            ...pick('m5Extra.cmdDivider'),
+            ...pick('ui.cmdCodeBlock'),
+            ...pick('ui.cmdTable'),
+            ...pick('ui.cmdBlockquote'),
+            ...pick('ui.cmdDivider'),
             {
                 id: 'toc',
                 titleKey: 'docs.editor.cmdToc',
@@ -363,7 +363,7 @@ export function DocumentEditor({
             },
             {
                 id: 'image',
-                titleKey: 'm5Extra.cmdUploadImage',
+                titleKey: 'ui.cmdUploadImage',
                 descriptionKey: 'docs.editor.cmdImageDesc',
                 command: (editor, range) => {
                     editor.chain().focus().deleteRange(range).run();
@@ -577,14 +577,14 @@ export function DocumentEditor({
                 >
                     <ToolbarButton
                         active={state.h1}
-                        label={t('m5Extra.cmdHeading1')}
+                        label={t('ui.cmdHeading1')}
                         onClick={() => chain().toggleHeading({ level: 1 }).run()}
                     >
                         <Heading1 className="h-3.5 w-3.5" />
                     </ToolbarButton>
                     <ToolbarButton
                         active={state.h2}
-                        label={t('m5Extra.cmdHeading2')}
+                        label={t('ui.cmdHeading2')}
                         onClick={() => chain().toggleHeading({ level: 2 }).run()}
                     >
                         <Heading2 className="h-3.5 w-3.5" />
@@ -599,21 +599,21 @@ export function DocumentEditor({
                     <Separator orientation="vertical" className="mx-0.5 h-5" />
                     <ToolbarButton
                         active={state.bold}
-                        label={t('m5Extra.toolbarBold')}
+                        label={t('ui.toolbarBold')}
                         onClick={() => chain().toggleBold().run()}
                     >
                         <Bold className="h-3.5 w-3.5" />
                     </ToolbarButton>
                     <ToolbarButton
                         active={state.italic}
-                        label={t('m5Extra.toolbarItalic')}
+                        label={t('ui.toolbarItalic')}
                         onClick={() => chain().toggleItalic().run()}
                     >
                         <Italic className="h-3.5 w-3.5" />
                     </ToolbarButton>
                     <ToolbarButton
                         active={state.strike}
-                        label={t('m5Extra.toolbarStrike')}
+                        label={t('ui.toolbarStrike')}
                         onClick={() => chain().toggleStrike().run()}
                     >
                         <Strikethrough className="h-3.5 w-3.5" />
@@ -628,28 +628,28 @@ export function DocumentEditor({
                     <Separator orientation="vertical" className="mx-0.5 h-5" />
                     <ToolbarButton
                         active={state.bulletList}
-                        label={t('m5Extra.cmdBulletList')}
+                        label={t('ui.cmdBulletList')}
                         onClick={() => chain().toggleBulletList().run()}
                     >
                         <List className="h-3.5 w-3.5" />
                     </ToolbarButton>
                     <ToolbarButton
                         active={state.orderedList}
-                        label={t('m5Extra.cmdOrderedList')}
+                        label={t('ui.cmdOrderedList')}
                         onClick={() => chain().toggleOrderedList().run()}
                     >
                         <ListOrdered className="h-3.5 w-3.5" />
                     </ToolbarButton>
                     <ToolbarButton
                         active={state.taskList}
-                        label={t('m5Extra.cmdChecklist')}
+                        label={t('ui.cmdChecklist')}
                         onClick={() => chain().toggleTaskList().run()}
                     >
                         <CheckSquare className="h-3.5 w-3.5" />
                     </ToolbarButton>
                     <ToolbarButton
                         active={state.blockquote}
-                        label={t('m5Extra.cmdBlockquote')}
+                        label={t('ui.cmdBlockquote')}
                         onClick={() => chain().toggleBlockquote().run()}
                     >
                         <Quote className="h-3.5 w-3.5" />
@@ -689,14 +689,14 @@ export function DocumentEditor({
                     </ToolbarButton>
                     <ToolbarButton
                         active={state.codeBlock}
-                        label={t('m5Extra.cmdCodeBlock')}
+                        label={t('ui.cmdCodeBlock')}
                         onClick={() => chain().toggleCodeBlock().run()}
                     >
                         <Code2 className="h-3.5 w-3.5" />
                     </ToolbarButton>
                     <ToolbarButton
                         active={state.table}
-                        label={t('m5Extra.cmdTable')}
+                        label={t('ui.cmdTable')}
                         onClick={() => chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
                     >
                         <TableIcon className="h-3.5 w-3.5" />
@@ -708,11 +708,11 @@ export function DocumentEditor({
                     >
                         <ListTree className="h-3.5 w-3.5" />
                     </ToolbarButton>
-                    <ToolbarButton label={t('m5Extra.cmdDivider')} onClick={() => chain().setHorizontalRule().run()}>
+                    <ToolbarButton label={t('ui.cmdDivider')} onClick={() => chain().setHorizontalRule().run()}>
                         <Minus className="h-3.5 w-3.5" />
                     </ToolbarButton>
                     <Separator orientation="vertical" className="mx-0.5 h-5" />
-                    <ToolbarButton label={t('m5Extra.cmdUploadImage')} onClick={() => imageInputRef.current?.click()}>
+                    <ToolbarButton label={t('ui.cmdUploadImage')} onClick={() => imageInputRef.current?.click()}>
                         <ImagePlus className="h-3.5 w-3.5" />
                     </ToolbarButton>
                     <ToolbarButton label={t('docs.editor.cmdFile')} onClick={() => fileInputRef.current?.click()}>
@@ -819,21 +819,21 @@ export function DocumentEditor({
                         <>
                             <ToolbarButton
                                 active={editor.isActive('bold')}
-                                label={t('m5Extra.toolbarBold')}
+                                label={t('ui.toolbarBold')}
                                 onClick={() => chain().toggleBold().run()}
                             >
                                 <Bold className="h-3.5 w-3.5" />
                             </ToolbarButton>
                             <ToolbarButton
                                 active={editor.isActive('italic')}
-                                label={t('m5Extra.toolbarItalic')}
+                                label={t('ui.toolbarItalic')}
                                 onClick={() => chain().toggleItalic().run()}
                             >
                                 <Italic className="h-3.5 w-3.5" />
                             </ToolbarButton>
                             <ToolbarButton
                                 active={editor.isActive('strike')}
-                                label={t('m5Extra.toolbarStrike')}
+                                label={t('ui.toolbarStrike')}
                                 onClick={() => chain().toggleStrike().run()}
                             >
                                 <Strikethrough className="h-3.5 w-3.5" />

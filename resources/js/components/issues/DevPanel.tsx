@@ -21,8 +21,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
-import type { IssueDevLinkDto } from '@/types/m4';
-import type { DevDeploymentDto, DevPipelineDto, GitLabRepoMappingDto } from '@/types/m7';
+import type { IssueDevLinkDto } from '@/types/automation';
+import type { DevDeploymentDto, DevPipelineDto, GitLabRepoMappingDto } from '@/types/enterprise-integrations';
 
 function statusBadgeVariant(status: string): 'success' | 'danger' | 'warning' | 'default' | 'outline' {
     const s = status.toLowerCase();
@@ -137,7 +137,7 @@ export function DevPanel({
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
                     <GitBranch className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
-                    <span>{t('m4.devPanel.title')}</span>
+                    <span>{t('platform.devPanel.title')}</span>
                 </span>
                 <div className="flex items-center gap-1">
                     {showGitLabActions && (
@@ -157,7 +157,7 @@ export function DevPanel({
                                 className="h-6 px-1.5 text-[11px] text-[var(--accent-fg)]"
                             >
                                 <Plus className="mr-0.5 h-3 w-3" />
-                                {t('m7.gitlab.createBranch')}
+                                {t('enterpriseIntegrations.gitlab.createBranch')}
                             </Button>
                             <Button
                                 type="button"
@@ -190,13 +190,13 @@ export function DevPanel({
             </div>
 
             {totalCount === 0 ? (
-                <p className="text-xs text-[var(--text-muted)]">{t('m4.devPanel.empty')}</p>
+                <p className="text-xs text-[var(--text-muted)]">{t('platform.devPanel.empty')}</p>
             ) : (
                 <div className="space-y-2.5 text-xs">
                     {prs.length > 0 && (
                         <div className="space-y-1">
                             <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('m4.devPanel.pullRequests')} ({prs.length})
+                                {t('platform.devPanel.pullRequests')} ({prs.length})
                             </span>
                             {prs.slice(0, compact ? 2 : 8).map((pr) => {
                                 const meta = pr.metadata ?? {};
@@ -223,19 +223,19 @@ export function DevPanel({
                                         <span className="flex shrink-0 items-center gap-1">
                                             {isDraft && (
                                                 <Badge variant="outline" className="text-[9px]">
-                                                    {t('m7.gitlab.mrDraftBadge')}
+                                                    {t('enterpriseIntegrations.gitlab.mrDraftBadge')}
                                                 </Badge>
                                             )}
                                             {hasConflicts && (
                                                 <Badge variant="danger" className="text-[9px]">
                                                     <AlertTriangle className="mr-0.5 h-2.5 w-2.5" />
-                                                    {t('m7.gitlab.mrConflictsBadge')}
+                                                    {t('enterpriseIntegrations.gitlab.mrConflictsBadge')}
                                                 </Badge>
                                             )}
                                             {approvalsCount !== null && approvalsReq !== null && approvalsReq > 0 && (
                                                 <Badge variant="outline" className="text-[9px]">
                                                     <CheckCircle2 className="mr-0.5 h-2.5 w-2.5" />
-                                                    {t('m7.gitlab.mrApprovals', {
+                                                    {t('enterpriseIntegrations.gitlab.mrApprovals', {
                                                         count: approvalsCount,
                                                         required: approvalsReq,
                                                     })}
@@ -255,7 +255,7 @@ export function DevPanel({
                     {branches.length > 0 && (
                         <div className="space-y-1">
                             <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('m4.devPanel.branches')} ({branches.length})
+                                {t('platform.devPanel.branches')} ({branches.length})
                             </span>
                             {branches.slice(0, compact ? 2 : 6).map((b) => (
                                 <a
@@ -280,7 +280,7 @@ export function DevPanel({
                     {commits.length > 0 && !compact && (
                         <div className="space-y-1">
                             <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('m4.devPanel.commits')} ({commits.length})
+                                {t('platform.devPanel.commits')} ({commits.length})
                             </span>
                             {commits.slice(0, 6).map((c) => (
                                 <a
@@ -305,7 +305,7 @@ export function DevPanel({
                     {(ciRuns.length > 0 || pipelines.length > 0) && (
                         <div className="space-y-1">
                             <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('m4.devPanel.ciStatus')} ({ciRuns.length + pipelines.length})
+                                {t('platform.devPanel.ciStatus')} ({ciRuns.length + pipelines.length})
                             </span>
                             {pipelines.slice(0, compact ? 2 : 5).map((pl) => (
                                 <a
@@ -349,7 +349,7 @@ export function DevPanel({
                     {deployments.length > 0 && !compact && (
                         <div className="space-y-1">
                             <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('m7.gitlab.deploymentsTitle')} ({deployments.length})
+                                {t('enterpriseIntegrations.gitlab.deploymentsTitle')} ({deployments.length})
                             </span>
                             {deployments.slice(0, 5).map((dep) => (
                                 <a
@@ -378,7 +378,7 @@ export function DevPanel({
 
             {!compact && issueKey && gitlabMappings.length > 0 && (
                 <p className="rounded bg-[var(--bg-subtle)] px-2 py-1 font-mono text-[10px] text-[var(--text-muted)]">
-                    {t('m7.gitlab.smartCommitHint', { key: issueKey })}
+                    {t('enterpriseIntegrations.gitlab.smartCommitHint', { key: issueKey })}
                 </p>
             )}
 
@@ -386,7 +386,7 @@ export function DevPanel({
             <Dialog open={branchModalOpen} onOpenChange={setBranchModalOpen}>
                 <DialogContent className="max-w-md">
                     <DialogHeader>
-                        <DialogTitle>{t('m7.gitlab.createBranchTitle')}</DialogTitle>
+                        <DialogTitle>{t('enterpriseIntegrations.gitlab.createBranchTitle')}</DialogTitle>
                     </DialogHeader>
                     <form onSubmit={submitCreateBranch} className="space-y-3">
                         {branchError && (
@@ -395,7 +395,7 @@ export function DevPanel({
                             </div>
                         )}
                         <div className="space-y-1">
-                            <Label>{t('m7.gitlab.repoLabel')}</Label>
+                            <Label>{t('enterpriseIntegrations.gitlab.repoLabel')}</Label>
                             <Select value={activeMappingId} onValueChange={setSelectedMappingId}>
                                 <SelectTrigger>
                                     <SelectValue />
@@ -410,11 +410,11 @@ export function DevPanel({
                             </Select>
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('m7.gitlab.branchName')}</Label>
+                            <Label>{t('enterpriseIntegrations.gitlab.branchName')}</Label>
                             <Input value={branchName} onChange={(e) => setBranchName(e.target.value)} required />
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('m7.gitlab.sourceBranch')}</Label>
+                            <Label>{t('enterpriseIntegrations.gitlab.sourceBranch')}</Label>
                             <Input value={sourceBranch} onChange={(e) => setSourceBranch(e.target.value)} required />
                         </div>
                         <div className="flex justify-end gap-2">
@@ -422,7 +422,7 @@ export function DevPanel({
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit" disabled={submitting} data-testid="submit-create-branch-btn">
-                                {submitting ? t('common.creating') : t('m7.gitlab.createBranch')}
+                                {submitting ? t('common.creating') : t('enterpriseIntegrations.gitlab.createBranch')}
                             </Button>
                         </div>
                     </form>
@@ -433,7 +433,7 @@ export function DevPanel({
             <Dialog open={mrModalOpen} onOpenChange={setMrModalOpen}>
                 <DialogContent className="max-w-md">
                     <DialogHeader>
-                        <DialogTitle>{t('m7.gitlab.createMrTitle')}</DialogTitle>
+                        <DialogTitle>{t('enterpriseIntegrations.gitlab.createMrTitle')}</DialogTitle>
                     </DialogHeader>
                     <form onSubmit={submitCreateMr} className="space-y-3">
                         {mrError && (
@@ -442,7 +442,7 @@ export function DevPanel({
                             </div>
                         )}
                         <div className="space-y-1">
-                            <Label>{t('m7.gitlab.repoLabel')}</Label>
+                            <Label>{t('enterpriseIntegrations.gitlab.repoLabel')}</Label>
                             <Select value={activeMappingId} onValueChange={setSelectedMappingId}>
                                 <SelectTrigger>
                                     <SelectValue />
@@ -458,11 +458,11 @@ export function DevPanel({
                         </div>
                         <div className="grid gap-2 sm:grid-cols-2">
                             <div className="space-y-1">
-                                <Label>{t('m7.gitlab.sourceBranch')}</Label>
+                                <Label>{t('enterpriseIntegrations.gitlab.sourceBranch')}</Label>
                                 <Input value={branchName} onChange={(e) => setBranchName(e.target.value)} required />
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m7.gitlab.targetBranch')}</Label>
+                                <Label>{t('enterpriseIntegrations.gitlab.targetBranch')}</Label>
                                 <Input
                                     value={targetBranch}
                                     onChange={(e) => setTargetBranch(e.target.value)}
@@ -471,11 +471,11 @@ export function DevPanel({
                             </div>
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('m7.gitlab.mrTitle')}</Label>
+                            <Label>{t('enterpriseIntegrations.gitlab.mrTitle')}</Label>
                             <Input value={mrTitle} onChange={(e) => setMrTitle(e.target.value)} required />
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('m7.gitlab.mrDescription')}</Label>
+                            <Label>{t('enterpriseIntegrations.gitlab.mrDescription')}</Label>
                             <Textarea
                                 rows={3}
                                 value={mrDescription}
@@ -484,14 +484,14 @@ export function DevPanel({
                         </div>
                         <label className="flex items-center gap-2 text-xs">
                             <Switch checked={mrDraft} onCheckedChange={setMrDraft} />
-                            <span>{t('m7.gitlab.mrDraft')}</span>
+                            <span>{t('enterpriseIntegrations.gitlab.mrDraft')}</span>
                         </label>
                         <div className="flex justify-end gap-2">
                             <Button type="button" variant="ghost" onClick={() => setMrModalOpen(false)}>
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit" disabled={submitting} data-testid="submit-create-mr-btn">
-                                {submitting ? t('common.creating') : t('m7.gitlab.createMr')}
+                                {submitting ? t('common.creating') : t('enterpriseIntegrations.gitlab.createMr')}
                             </Button>
                         </div>
                     </form>

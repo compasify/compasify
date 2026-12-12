@@ -29,7 +29,7 @@ export default function CfdReportPage({
         () => ({
             tooltip: { trigger: 'axis' },
             legend: {
-                data: [t('m5Extra.statusDone'), t('m5Extra.statusInProgress'), t('m5Extra.statusToDo')],
+                data: [t('ui.statusDone'), t('ui.statusInProgress'), t('ui.statusToDo')],
                 bottom: 0,
             },
             grid: { left: 48, right: 24, top: 24, bottom: 48 },
@@ -37,7 +37,7 @@ export default function CfdReportPage({
             yAxis: { type: 'value', min: 0 },
             series: [
                 {
-                    name: t('m5Extra.statusDone'),
+                    name: t('ui.statusDone'),
                     type: 'line',
                     stack: 'total',
                     areaStyle: {},
@@ -45,7 +45,7 @@ export default function CfdReportPage({
                     itemStyle: { color: '#1F845A' },
                 },
                 {
-                    name: t('m5Extra.statusInProgress'),
+                    name: t('ui.statusInProgress'),
                     type: 'line',
                     stack: 'total',
                     areaStyle: {},
@@ -53,7 +53,7 @@ export default function CfdReportPage({
                     itemStyle: { color: '#0C66E4' },
                 },
                 {
-                    name: t('m5Extra.statusToDo'),
+                    name: t('ui.statusToDo'),
                     type: 'line',
                     stack: 'total',
                     areaStyle: {},
@@ -67,7 +67,7 @@ export default function CfdReportPage({
 
     return (
         <ProjectLayout project={project}>
-            <Head title={`${project.key} · ${t('m2.reports.cfdTitle')}`} />
+            <Head title={`${project.key} · ${t('agile.reports.cfdTitle')}`} />
             <div className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -76,10 +76,10 @@ export default function CfdReportPage({
                             className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)] hover:underline"
                         >
                             <ArrowLeft className="h-3.5 w-3.5" />
-                            <span>{t('m2.reports.title')}</span>
+                            <span>{t('agile.reports.title')}</span>
                         </Link>
                         <h1 className="text-2xl font-bold tracking-tight" data-testid="cfd-title">
-                            {t('m2.reports.cfdTitle')}
+                            {t('agile.reports.cfdTitle')}
                         </h1>
                     </div>
 
@@ -93,10 +93,10 @@ export default function CfdReportPage({
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                            <SelectItem value="14">{t('m5Extra.days14')}</SelectItem>
-                            <SelectItem value="30">{t('m5Extra.days30')}</SelectItem>
-                            <SelectItem value="60">{t('m5Extra.days60')}</SelectItem>
-                            <SelectItem value="90">{t('m5Extra.days90')}</SelectItem>
+                            <SelectItem value="14">{t('ui.days14')}</SelectItem>
+                            <SelectItem value="30">{t('ui.days30')}</SelectItem>
+                            <SelectItem value="60">{t('ui.days60')}</SelectItem>
+                            <SelectItem value="90">{t('ui.days90')}</SelectItem>
                         </SelectContent>
                     </Select>
                 </div>

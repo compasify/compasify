@@ -489,7 +489,7 @@ async fn create_issue_with_options_inner(
     })
     .await?;
 
-    let _ = broadcast::event(IssueCreated {
+    let created = IssueCreated {
         issue_id: issue.id,
         organization_id: issue.organization_id,
         project_id: issue.project_id,
@@ -499,9 +499,14 @@ async fn create_issue_with_options_inner(
         mentioned_user_ids,
         mentioned_team_ids,
         automation_depth: params.automation_depth,
+    };
+    db::after_commit(async move || {
+        let _ = broadcast::event(created).to_others().await;
+        Ok(())
     })
-    .to_others()
-    .await;
+    .await?;
+
+    crate::actions::goals::rollup::recalculate_for_issue(&issue).await?;
 
     Ok(issue)
 }

@@ -1,51 +1,80 @@
 import { Link } from '@inertiajs/react';
+import { useEcho } from '@laravel/echo-react';
 import { mergeAttributes, Node, type NodeViewProps, NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react';
 import { Lock } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { IssueTypeIcon } from '@/components/icons/JiraIcons';
 import { useTranslation } from '@/i18n';
 import type { DocIssuePreview } from '@/types/docs';
 import { useDocEditorContext } from './DocEditorContext';
 
-const fallbackCache = new Map<string, DocIssuePreview>();
+const pendingPreviews = new Map<string, Promise<DocIssuePreview | null>>();
 
-async function fetchIssuePreview(key: string): Promise<DocIssuePreview> {
-    const cached = fallbackCache.get(key);
-    if (cached) return cached;
-    try {
-        const res = await fetch(`/issues/preview/${encodeURIComponent(key)}`, {
-            headers: { Accept: 'application/json' },
-        });
-        if (res.ok) {
-            const data = (await res.json()) as Omit<DocIssuePreview, 'restricted'>;
-            const preview = { ...data, restricted: false } as DocIssuePreview;
-            fallbackCache.set(key, preview);
-            return preview;
-        }
-    } catch {
-        // fall through to restricted rendering
-    }
-    const restricted: DocIssuePreview = { key, restricted: true };
-    fallbackCache.set(key, restricted);
-    return restricted;
+function fetchIssuePreview(key: string, pageId: number | null) {
+    const url = `/issues/preview/${encodeURIComponent(key)}${pageId === null ? '' : `?page_id=${pageId}`}`;
+    const pending = pendingPreviews.get(url);
+    if (pending) return pending;
+    const request = fetch(url, {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+    })
+        .then(async (response): Promise<DocIssuePreview | null> => {
+            if ([401, 403, 404].includes(response.status)) return { key, restricted: true };
+            if (!response.ok) return null;
+            return { ...(await response.json()), restricted: false };
+        })
+        .catch(() => null)
+        .finally(() => pendingPreviews.delete(url));
+    pendingPreviews.set(url, request);
+    return request;
 }
 
-export function useIssuePreview(issueKey: string, previews: Record<string, DocIssuePreview>) {
-    const provided = previews[issueKey];
-    const [fetched, setFetched] = useState<DocIssuePreview | null>(() => fallbackCache.get(issueKey) ?? null);
+function IssuePreviewSubscription({ id, refresh }: { id: number; refresh: () => void }) {
+    useEcho(`issues.${id}`, 'IssueUpdated', refresh, [refresh]);
+    return null;
+}
+
+export function LiveIssueEmbed({ issueKey }: { issueKey: string }) {
+    const { pageId } = useDocEditorContext();
+    return <LiveIssueEmbedCard key={`${pageId}:${issueKey}`} issueKey={issueKey} pageId={pageId} />;
+}
+
+function LiveIssueEmbedCard({ issueKey, pageId }: { issueKey: string; pageId: number | null }) {
+    const { issuePreviews } = useDocEditorContext();
+    const [fetched, setFetched] = useState<DocIssuePreview | null>(null);
+    const [revision, setRevision] = useState(0);
+    const refresh = useCallback(() => setRevision((value) => value + 1), []);
 
     useEffect(() => {
-        if (provided || !issueKey) return;
+        if (!issueKey) return;
         let active = true;
-        void fetchIssuePreview(issueKey).then((p) => {
-            if (active) setFetched(p);
+        void fetchIssuePreview(issueKey, pageId).then((p) => {
+            if (active && p) setFetched(p);
         });
         return () => {
             active = false;
         };
-    }, [issueKey, provided]);
+    }, [issueKey, pageId, revision]);
 
-    return provided ?? fetched;
+    useEffect(() => {
+        // Recheck permissions and recover missed events after a disconnect.
+        const timer = window.setInterval(() => {
+            if (!document.hidden) refresh();
+        }, 30_000);
+        window.addEventListener('focus', refresh);
+        return () => {
+            window.clearInterval(timer);
+            window.removeEventListener('focus', refresh);
+        };
+    }, [refresh]);
+
+    const preview = fetched ?? issuePreviews[issueKey] ?? null;
+    return (
+        <>
+            {preview && !preview.restricted && <IssuePreviewSubscription id={preview.id} refresh={refresh} />}
+            <IssueEmbedCard issueKey={issueKey} preview={preview} />
+        </>
+    );
 }
 
 export function IssueEmbedCard({ issueKey, preview }: { issueKey: string; preview: DocIssuePreview | null }) {
@@ -102,12 +131,10 @@ export function IssueEmbedCard({ issueKey, preview }: { issueKey: string; previe
 }
 
 function IssueEmbedView({ node }: NodeViewProps) {
-    const { issuePreviews } = useDocEditorContext();
     const issueKey = String(node.attrs.issue_key ?? '');
-    const preview = useIssuePreview(issueKey, issuePreviews);
     return (
         <NodeViewWrapper as="span" className="doc-issue-embed" contentEditable={false}>
-            <IssueEmbedCard issueKey={issueKey} preview={preview} />
+            <LiveIssueEmbed issueKey={issueKey} />
         </NodeViewWrapper>
     );
 }

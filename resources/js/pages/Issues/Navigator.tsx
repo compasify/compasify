@@ -32,7 +32,7 @@ import type {
     NavigatorMetadataDto,
     PaginatedResult,
     SavedFilterDto,
-} from '@/types/m3';
+} from '@/types/search';
 
 interface NavigatorProps extends SharedPageProps {
     organization: Organization;
@@ -143,7 +143,7 @@ export default function IssuesNavigator() {
                         type="checkbox"
                         checked={results.data.length > 0 && results.data.every((item) => selectedIds.includes(item.id))}
                         onChange={toggleAllOnPage}
-                        aria-label="Select all"
+                        aria-label={t('ui.selectAllIssues')}
                     />
                 ),
                 cell: ({ row }) => (
@@ -151,13 +151,13 @@ export default function IssuesNavigator() {
                         type="checkbox"
                         checked={selectedIds.includes(row.original.id)}
                         onChange={() => toggleRow(row.original.id)}
-                        aria-label={`Select ${row.original.key}`}
+                        aria-label={t('ui.selectIssue', { key: row.original.key })}
                     />
                 ),
             },
             {
                 accessorKey: 'key',
-                header: t('m5Extra.colKey'),
+                header: t('ui.colKey'),
                 cell: ({ row }) => (
                     <div className="flex items-center gap-1.5">
                         <IssueTypeIcon
@@ -174,7 +174,7 @@ export default function IssuesNavigator() {
                             {row.original.key}
                         </Link>
                         {row.original.security_level_id && (
-                            <span title={row.original.security_level_name ?? 'Restricted'}>
+                            <span title={row.original.security_level_name ?? t('ui.restrictedIssue')}>
                                 <Lock className="h-3 w-3 text-amber-500" />
                             </span>
                         )}
@@ -244,10 +244,10 @@ export default function IssuesNavigator() {
             {
                 id: 'assignee',
                 header: t('issues.assignee'),
-                accessorFn: (row) => row.assignee?.name ?? t('m3.bulk.unassigned'),
+                accessorFn: (row) => row.assignee?.name ?? t('search.bulk.unassigned'),
                 cell: ({ row }) => (
                     <span className="text-xs text-[var(--text-secondary)]">
-                        {row.original.assignee?.name ?? t('m3.bulk.unassigned')}
+                        {row.original.assignee?.name ?? t('search.bulk.unassigned')}
                     </span>
                 ),
             },
@@ -279,8 +279,8 @@ export default function IssuesNavigator() {
                 cell: ({ row }) => (
                     <span className="text-xs text-[var(--text-secondary)]">
                         {formatCustomFieldDisplay(cf, row.original.custom_fields?.[`cf_${cf.id}`], metadata.users, {
-                            yes: t('m5Extra.yes'),
-                            no: t('m5Extra.no'),
+                            yes: t('ui.yes'),
+                            no: t('ui.no'),
                         })}
                     </span>
                 ),
@@ -376,13 +376,13 @@ export default function IssuesNavigator() {
                 message?: string;
             };
             if (!res.ok) {
-                setBulkFeedback(body.error ?? body.message ?? `Bulk operation failed (${res.status})`);
+                setBulkFeedback(body.error ?? body.message ?? t('ui.bulkOperationFailed', { status: res.status }));
                 return;
             }
             const okCount = body.succeeded_ids?.length ?? 0;
             const failCount = body.failed?.length ?? 0;
             setBulkFeedback(
-                t('m3.bulk.resultSummary')
+                t('search.bulk.resultSummary')
                     .replace('{ok}', String(okCount))
                     .replace('{total}', String(body.requested ?? selectedIds.length))
                     .replace('{failed}', String(failCount)),
@@ -403,14 +403,16 @@ export default function IssuesNavigator() {
 
     return (
         <AppShell>
-            <Head title={t('m3.navigator.title')} />
+            <Head title={t('search.navigator.title')} />
 
             <div className="mx-auto max-w-[1440px] space-y-4 px-4 py-6 sm:px-6">
                 {/* Header */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                        <h1 className="text-xl font-semibold text-[var(--text-primary)]">{t('m3.navigator.title')}</h1>
-                        <p className="text-xs text-[var(--text-muted)]">{t('m3.navigator.subtitle')}</p>
+                        <h1 className="text-xl font-semibold text-[var(--text-primary)]">
+                            {t('search.navigator.title')}
+                        </h1>
+                        <p className="text-xs text-[var(--text-muted)]">{t('search.navigator.subtitle')}</p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -431,7 +433,7 @@ export default function IssuesNavigator() {
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="__none__">{t('m3.filters.title')}...</SelectItem>
+                                    <SelectItem value="__none__">{t('search.filters.title')}...</SelectItem>
                                     {savedFilters.map((f) => (
                                         <SelectItem key={f.id} value={String(f.id)}>
                                             {f.name}
@@ -448,7 +450,7 @@ export default function IssuesNavigator() {
                             className="h-8 gap-1.5 text-xs"
                         >
                             <BookmarkPlus className="h-3.5 w-3.5" />
-                            {t('m3.navigator.saveFilter')}
+                            {t('search.navigator.saveFilter')}
                         </Button>
 
                         <a
@@ -456,14 +458,14 @@ export default function IssuesNavigator() {
                             className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                         >
                             <Download className="h-3.5 w-3.5" />
-                            {t('m3.navigator.exportCsv')}
+                            {t('search.navigator.exportCsv')}
                         </a>
                         <a
                             href={exportHref('json')}
                             className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                         >
                             <Download className="h-3.5 w-3.5" />
-                            {t('m3.navigator.exportJson')}
+                            {t('search.navigator.exportJson')}
                         </a>
 
                         {/* Columns picker */}
@@ -475,7 +477,7 @@ export default function IssuesNavigator() {
                                 className="h-8 gap-1.5 text-xs"
                             >
                                 <Columns className="h-3.5 w-3.5" />
-                                {t('m3.navigator.columns')}
+                                {t('search.navigator.columns')}
                             </Button>
                             {showColumnsMenu && (
                                 <div className="absolute right-0 top-full z-40 mt-1 w-52 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 shadow-lg">
@@ -513,7 +515,7 @@ export default function IssuesNavigator() {
                                 }`}
                             >
                                 <LayoutList className="h-3.5 w-3.5" />
-                                {t('m3.navigator.viewList')}
+                                {t('search.navigator.viewList')}
                             </button>
                             <button
                                 type="button"
@@ -525,7 +527,7 @@ export default function IssuesNavigator() {
                                 }`}
                             >
                                 <PanelRight className="h-3.5 w-3.5" />
-                                {t('m3.navigator.viewSplit')}
+                                {t('search.navigator.viewSplit')}
                             </button>
                         </div>
                     </div>
@@ -543,12 +545,12 @@ export default function IssuesNavigator() {
 
                 {/* Status / Bulk Action Bar */}
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
-                    <span>{t('m3.navigator.totalResults').replace('{count}', String(results.total))}</span>
+                    <span>{t('search.navigator.totalResults').replace('{count}', String(results.total))}</span>
 
                     {selectedIds.length > 0 && (
                         <div className="flex items-center gap-2 rounded-lg border border-[var(--accent-fg)]/30 bg-[var(--accent-subtle)] px-3 py-1.5 text-[var(--accent-fg)]">
                             <span className="font-medium">
-                                {t('m3.navigator.selectedCount').replace('{count}', String(selectedIds.length))}
+                                {t('search.navigator.selectedCount').replace('{count}', String(selectedIds.length))}
                             </span>
                             <Button
                                 size="sm"
@@ -559,7 +561,7 @@ export default function IssuesNavigator() {
                                 className="h-7 gap-1 text-xs"
                             >
                                 <SlidersHorizontal className="h-3 w-3" />
-                                {t('m3.bulk.title')}
+                                {t('search.bulk.title')}
                             </Button>
                         </div>
                     )}
@@ -698,7 +700,7 @@ export default function IssuesNavigator() {
                                             className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                                         >
                                             <ExternalLink className="h-3.5 w-3.5" />
-                                            {t('m3.navigator.openFullIssue')}
+                                            {t('search.navigator.openFullIssue')}
                                         </Link>
                                     </div>
 
@@ -737,7 +739,7 @@ export default function IssuesNavigator() {
                                         <div>
                                             <div className="text-[var(--text-muted)]">{t('issues.assignee')}</div>
                                             <div className="mt-0.5 font-medium">
-                                                {activeSplitIssue.assignee?.name ?? t('m3.bulk.unassigned')}
+                                                {activeSplitIssue.assignee?.name ?? t('search.bulk.unassigned')}
                                             </div>
                                         </div>
                                         <div>
@@ -752,7 +754,7 @@ export default function IssuesNavigator() {
                                         </div>
                                         <div>
                                             <div className="text-[var(--text-muted)]">
-                                                {t('m2.reports.selectSprint')}
+                                                {t('agile.reports.selectSprint')}
                                             </div>
                                             <div className="mt-0.5 font-medium">
                                                 {activeSplitIssue.sprint?.name ?? '—'}
@@ -774,8 +776,8 @@ export default function IssuesNavigator() {
                                                             <div className="text-[var(--text-muted)]">{cf.name}</div>
                                                             <div className="mt-0.5 font-medium">
                                                                 {formatCustomFieldDisplay(cf, val, metadata.users, {
-                                                                    yes: t('m5Extra.yes'),
-                                                                    no: t('m5Extra.no'),
+                                                                    yes: t('ui.yes'),
+                                                                    no: t('ui.no'),
                                                                 })}
                                                             </div>
                                                         </div>
@@ -787,7 +789,7 @@ export default function IssuesNavigator() {
                                 </div>
                             ) : (
                                 <p className="py-12 text-center text-xs text-[var(--text-muted)]">
-                                    {t('m3.navigator.selectIssuePrompt')}
+                                    {t('search.navigator.selectIssuePrompt')}
                                 </p>
                             )}
                         </div>
@@ -799,23 +801,23 @@ export default function IssuesNavigator() {
             <Dialog open={saveOpen} onOpenChange={setSaveOpen}>
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>{t('m3.navigator.saveFilter')}</DialogTitle>
+                        <DialogTitle>{t('search.navigator.saveFilter')}</DialogTitle>
                     </DialogHeader>
                     <div className="space-y-3 text-xs">
                         <div>
-                            <label className="mb-1 block font-medium">{t('m3.filters.name')}</label>
+                            <label className="mb-1 block font-medium">{t('search.filters.name')}</label>
                             <Input value={filterName} onChange={(e) => setFilterName(e.target.value)} />
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium">{t('m3.filters.description')}</label>
+                            <label className="mb-1 block font-medium">{t('search.filters.description')}</label>
                             <Input value={filterDesc} onChange={(e) => setFilterDesc(e.target.value)} />
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium">{t('m3.filters.jql')}</label>
+                            <label className="mb-1 block font-medium">{t('search.filters.jql')}</label>
                             <Input value={jql} onChange={(e) => setJql(e.target.value)} className="font-mono" />
                         </div>
                         <div>
-                            <label className="mb-1 block font-medium">{t('m3.filters.sharing')}</label>
+                            <label className="mb-1 block font-medium">{t('search.filters.sharing')}</label>
                             <Select
                                 value={filterScope}
                                 onValueChange={(v) => setFilterScope(v as 'private' | 'organization')}
@@ -824,8 +826,8 @@ export default function IssuesNavigator() {
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="private">{t('m3.filters.sharePrivate')}</SelectItem>
-                                    <SelectItem value="organization">{t('m3.filters.shareOrg')}</SelectItem>
+                                    <SelectItem value="private">{t('search.filters.sharePrivate')}</SelectItem>
+                                    <SelectItem value="organization">{t('search.filters.shareOrg')}</SelectItem>
                                 </SelectContent>
                             </Select>
                         </div>
@@ -834,7 +836,7 @@ export default function IssuesNavigator() {
                                 {t('common.cancel')}
                             </Button>
                             <Button size="sm" onClick={handleSaveFilter}>
-                                {t('m3.navigator.saveFilter')}
+                                {t('search.navigator.saveFilter')}
                             </Button>
                         </div>
                     </div>
@@ -847,28 +849,28 @@ export default function IssuesNavigator() {
                     <DialogHeader>
                         <DialogTitle className="flex items-center gap-2">
                             <Sparkles className="h-4 w-4 text-[var(--accent-fg)]" />
-                            {t('m3.bulk.title')}
+                            {t('search.bulk.title')}
                         </DialogTitle>
                     </DialogHeader>
 
                     <div className="space-y-3 text-xs">
                         <p className="text-[var(--text-muted)]">
-                            {t('m3.bulk.subtitle').replace('{count}', String(selectedIds.length))}
+                            {t('search.bulk.subtitle').replace('{count}', String(selectedIds.length))}
                         </p>
 
                         <div>
-                            <label className="mb-1 block font-medium">{t('m3.bulk.operation')}</label>
+                            <label className="mb-1 block font-medium">{t('search.bulk.operation')}</label>
                             <Select value={bulkOp} onValueChange={(v) => setBulkOp(v as BulkOp)}>
                                 <SelectTrigger className="h-9 text-xs">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="edit">{t('m3.bulk.opEdit')}</SelectItem>
-                                    <SelectItem value="transition">{t('m3.bulk.opTransition')}</SelectItem>
-                                    <SelectItem value="move">{t('m3.bulk.opMove')}</SelectItem>
-                                    <SelectItem value="watch">{t('m3.bulk.opWatch')}</SelectItem>
-                                    <SelectItem value="unwatch">{t('m3.bulk.opUnwatch')}</SelectItem>
-                                    <SelectItem value="delete">{t('m3.bulk.opDelete')}</SelectItem>
+                                    <SelectItem value="edit">{t('search.bulk.opEdit')}</SelectItem>
+                                    <SelectItem value="transition">{t('search.bulk.opTransition')}</SelectItem>
+                                    <SelectItem value="move">{t('search.bulk.opMove')}</SelectItem>
+                                    <SelectItem value="watch">{t('search.bulk.opWatch')}</SelectItem>
+                                    <SelectItem value="unwatch">{t('search.bulk.opUnwatch')}</SelectItem>
+                                    <SelectItem value="delete">{t('search.bulk.opDelete')}</SelectItem>
                                 </SelectContent>
                             </Select>
                         </div>
@@ -876,7 +878,7 @@ export default function IssuesNavigator() {
                         {bulkOp === 'edit' && (
                             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                                 <div>
-                                    <label className="mb-1 block font-medium">{t('m3.bulk.setPriority')}</label>
+                                    <label className="mb-1 block font-medium">{t('search.bulk.setPriority')}</label>
                                     <Select
                                         value={bulkPriorityId || '__unchanged__'}
                                         onValueChange={(v) => setBulkPriorityId(v === '__unchanged__' ? '' : v)}
@@ -885,7 +887,9 @@ export default function IssuesNavigator() {
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            <SelectItem value="__unchanged__">{t('m3.bulk.leaveUnchanged')}</SelectItem>
+                                            <SelectItem value="__unchanged__">
+                                                {t('search.bulk.leaveUnchanged')}
+                                            </SelectItem>
                                             {metadata.priorities.map((p) => (
                                                 <SelectItem key={p.id} value={String(p.id)}>
                                                     {p.name}
@@ -896,7 +900,7 @@ export default function IssuesNavigator() {
                                 </div>
 
                                 <div>
-                                    <label className="mb-1 block font-medium">{t('m3.bulk.setAssignee')}</label>
+                                    <label className="mb-1 block font-medium">{t('search.bulk.setAssignee')}</label>
                                     <Select
                                         value={bulkAssigneeId || '__unchanged__'}
                                         onValueChange={(v) => setBulkAssigneeId(v === '__unchanged__' ? '' : v)}
@@ -905,8 +909,12 @@ export default function IssuesNavigator() {
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            <SelectItem value="__unchanged__">{t('m3.bulk.leaveUnchanged')}</SelectItem>
-                                            <SelectItem value="__unassigned__">{t('m3.bulk.unassigned')}</SelectItem>
+                                            <SelectItem value="__unchanged__">
+                                                {t('search.bulk.leaveUnchanged')}
+                                            </SelectItem>
+                                            <SelectItem value="__unassigned__">
+                                                {t('search.bulk.unassigned')}
+                                            </SelectItem>
                                             {metadata.users.map((u) => (
                                                 <SelectItem key={u.id} value={String(u.id)}>
                                                     {u.name}
@@ -917,19 +925,21 @@ export default function IssuesNavigator() {
                                 </div>
 
                                 <div>
-                                    <label className="mb-1 block font-medium">{t('m3.bulk.setStoryPoints')}</label>
+                                    <label className="mb-1 block font-medium">{t('search.bulk.setStoryPoints')}</label>
                                     <Input
                                         type="number"
                                         step="any"
                                         value={bulkStoryPoints}
                                         onChange={(e) => setBulkStoryPoints(e.target.value)}
-                                        placeholder={t('m3.bulk.leaveUnchanged')}
+                                        placeholder={t('search.bulk.leaveUnchanged')}
                                         className="h-8 text-xs"
                                     />
                                 </div>
 
                                 <div>
-                                    <label className="mb-1 block font-medium">{t('m3.bulk.setSecurityLevel')}</label>
+                                    <label className="mb-1 block font-medium">
+                                        {t('search.bulk.setSecurityLevel')}
+                                    </label>
                                     <Select
                                         value={bulkSecurityId || '__unchanged__'}
                                         onValueChange={(v) => setBulkSecurityId(v === '__unchanged__' ? '' : v)}
@@ -938,8 +948,12 @@ export default function IssuesNavigator() {
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            <SelectItem value="__unchanged__">{t('m3.bulk.leaveUnchanged')}</SelectItem>
-                                            <SelectItem value="__clear__">{t('m3.bulk.clearSecurityLevel')}</SelectItem>
+                                            <SelectItem value="__unchanged__">
+                                                {t('search.bulk.leaveUnchanged')}
+                                            </SelectItem>
+                                            <SelectItem value="__clear__">
+                                                {t('search.bulk.clearSecurityLevel')}
+                                            </SelectItem>
                                             {metadata.securityLevels.map((lv) => (
                                                 <SelectItem key={lv.id} value={String(lv.id)}>
                                                     {lv.name}
@@ -950,7 +964,7 @@ export default function IssuesNavigator() {
                                 </div>
 
                                 <div className="sm:col-span-2">
-                                    <label className="mb-1 block font-medium">{t('m3.bulk.setLabels')}</label>
+                                    <label className="mb-1 block font-medium">{t('search.bulk.setLabels')}</label>
                                     <Input
                                         value={bulkLabels}
                                         onChange={(e) => setBulkLabels(e.target.value)}
@@ -964,7 +978,7 @@ export default function IssuesNavigator() {
                         {bulkOp === 'transition' && (
                             <div className="space-y-2.5">
                                 <div>
-                                    <label className="mb-1 block font-medium">{t('m3.bulk.targetStatus')}</label>
+                                    <label className="mb-1 block font-medium">{t('search.bulk.targetStatus')}</label>
                                     <Select
                                         value={bulkToStatusId || '__none__'}
                                         onValueChange={(v) => setBulkToStatusId(v === '__none__' ? '' : v)}
@@ -983,7 +997,7 @@ export default function IssuesNavigator() {
                                     </Select>
                                 </div>
                                 <div>
-                                    <label className="mb-1 block font-medium">{t('m3.bulk.setResolution')}</label>
+                                    <label className="mb-1 block font-medium">{t('search.bulk.setResolution')}</label>
                                     <Select
                                         value={bulkResolutionId || '__none__'}
                                         onValueChange={(v) => setBulkResolutionId(v === '__none__' ? '' : v)}
@@ -1007,7 +1021,7 @@ export default function IssuesNavigator() {
                         {bulkOp === 'move' && (
                             <div className="space-y-2.5">
                                 <div>
-                                    <label className="mb-1 block font-medium">{t('m3.bulk.targetProject')}</label>
+                                    <label className="mb-1 block font-medium">{t('search.bulk.targetProject')}</label>
                                     <Select
                                         value={bulkTargetProjectId || '__none__'}
                                         onValueChange={(v) => setBulkTargetProjectId(v === '__none__' ? '' : v)}
@@ -1016,7 +1030,7 @@ export default function IssuesNavigator() {
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            <SelectItem value="__none__">{t('m5Extra.selectProject')}</SelectItem>
+                                            <SelectItem value="__none__">{t('ui.selectProject')}</SelectItem>
                                             {metadata.projects.map((p) => (
                                                 <SelectItem key={p.id} value={String(p.id)}>
                                                     {p.key} — {p.name}
@@ -1026,7 +1040,7 @@ export default function IssuesNavigator() {
                                     </Select>
                                 </div>
                                 <div>
-                                    <label className="mb-1 block font-medium">{t('m3.bulk.targetIssueType')}</label>
+                                    <label className="mb-1 block font-medium">{t('search.bulk.targetIssueType')}</label>
                                     <Select
                                         value={bulkTargetTypeId || '__unchanged__'}
                                         onValueChange={(v) => setBulkTargetTypeId(v === '__unchanged__' ? '' : v)}
@@ -1035,7 +1049,9 @@ export default function IssuesNavigator() {
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
-                                            <SelectItem value="__unchanged__">{t('m3.bulk.leaveUnchanged')}</SelectItem>
+                                            <SelectItem value="__unchanged__">
+                                                {t('search.bulk.leaveUnchanged')}
+                                            </SelectItem>
                                             {metadata.issueTypes.map((it) => (
                                                 <SelectItem key={it.id} value={String(it.id)}>
                                                     {it.name}
@@ -1046,7 +1062,7 @@ export default function IssuesNavigator() {
                                 </div>
                                 {distinctSelectedStatuses.length > 0 && (
                                     <div className="space-y-1.5 rounded-lg bg-[var(--bg-subtle)] p-2.5">
-                                        <div className="font-medium">{t('m3.bulk.statusMapping')}</div>
+                                        <div className="font-medium">{t('search.bulk.statusMapping')}</div>
                                         {distinctSelectedStatuses.map((src) => (
                                             <div key={src.id} className="flex items-center justify-between gap-2">
                                                 <span className="truncate">{src.name} →</span>
@@ -1064,7 +1080,7 @@ export default function IssuesNavigator() {
                                                     </SelectTrigger>
                                                     <SelectContent>
                                                         <SelectItem value="__unchanged__">
-                                                            {t('m3.bulk.leaveUnchanged')}
+                                                            {t('search.bulk.leaveUnchanged')}
                                                         </SelectItem>
                                                         {metadata.statuses.map((st) => (
                                                             <SelectItem key={st.id} value={String(st.id)}>
@@ -1082,7 +1098,7 @@ export default function IssuesNavigator() {
 
                         {bulkOp === 'delete' && (
                             <p className="rounded-lg bg-rose-500/10 p-2.5 text-rose-600 dark:text-rose-400">
-                                {t('m3.bulk.deleteConfirm')}
+                                {t('search.bulk.deleteConfirm')}
                             </p>
                         )}
 
@@ -1102,7 +1118,7 @@ export default function IssuesNavigator() {
                                 disabled={bulkBusy || (bulkOp === 'move' && !bulkTargetProjectId)}
                                 onClick={handleExecuteBulk}
                             >
-                                {bulkBusy ? t('m3.bulk.running') : t('m3.bulk.runAction')}
+                                {bulkBusy ? t('search.bulk.running') : t('search.bulk.runAction')}
                             </Button>
                         </div>
                     </div>

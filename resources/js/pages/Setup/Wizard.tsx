@@ -448,7 +448,7 @@ export default function SetupWizard({
                                     {logoPreview ? (
                                         <img
                                             src={logoPreview}
-                                            alt={orgName || 'Organization logo'}
+                                            alt={orgName || t('setup.orgLogoLabel')}
                                             className="h-full w-full object-cover"
                                         />
                                     ) : (

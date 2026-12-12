@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import type { AvailableTransitionDto, BoardMetadata } from '@/types/board';
-import type { CustomFieldDto } from '@/types/m3';
+import type { CustomFieldDto } from '@/types/search';
 
 export interface TransitionSubmitPayload {
     transition_id: number;
@@ -119,7 +119,7 @@ export function TransitionScreenModal({
             <DialogContent className="max-w-md" data-testid="transition-screen-modal">
                 <DialogHeader>
                     <DialogTitle>
-                        {issueKey} · {t('m2.workflows.transitionModalTitle', { name: transition.name })}
+                        {issueKey} · {t('agile.workflows.transitionModalTitle', { name: transition.name })}
                     </DialogTitle>
                 </DialogHeader>
                 <form onSubmit={handleSubmit} className="space-y-4">
@@ -165,7 +165,7 @@ export function TransitionScreenModal({
                                     </Label>
                                     <Select value={val} onValueChange={(v) => setField('resolution_id', v)}>
                                         <SelectTrigger data-testid="transition-field-resolution_id">
-                                            <SelectValue placeholder={t('m5Extra.selectResolution')} />
+                                            <SelectValue placeholder={t('ui.selectResolution')} />
                                         </SelectTrigger>
                                         <SelectContent>
                                             {metadata.resolutions.map((r) => (
@@ -188,7 +188,7 @@ export function TransitionScreenModal({
                                     </Label>
                                     <Select value={val} onValueChange={(v) => setField('assignee_id', v)}>
                                         <SelectTrigger data-testid="transition-field-assignee_id">
-                                            <SelectValue placeholder={t('m5Extra.selectAssignee')} />
+                                            <SelectValue placeholder={t('ui.selectAssignee')} />
                                         </SelectTrigger>
                                         <SelectContent>
                                             {metadata.users.map((u) => (
@@ -211,7 +211,7 @@ export function TransitionScreenModal({
                                     </Label>
                                     <Select value={val} onValueChange={(v) => setField('priority_id', v)}>
                                         <SelectTrigger data-testid="transition-field-priority_id">
-                                            <SelectValue placeholder={t('m5Extra.selectPriority')} />
+                                            <SelectValue placeholder={t('ui.selectPriority')} />
                                         </SelectTrigger>
                                         <SelectContent>
                                             {metadata.priorities.map((p) => (
@@ -234,7 +234,7 @@ export function TransitionScreenModal({
                                     </Label>
                                     <Select value={val} onValueChange={(v) => setField('team_id', v)}>
                                         <SelectTrigger>
-                                            <SelectValue placeholder={t('m5Extra.selectTeamPlaceholder')} />
+                                            <SelectValue placeholder={t('ui.selectTeamPlaceholder')} />
                                         </SelectTrigger>
                                         <SelectContent>
                                             {metadata.teams.map((tm) => (
@@ -303,7 +303,7 @@ export function TransitionScreenModal({
 
                     <div className="space-y-1">
                         <Label htmlFor="transition-comment">
-                            {t('m2.workflows.transitionCommentLabel')}
+                            {t('agile.workflows.transitionCommentLabel')}
                             {transition.requires_comment ? ' *' : ''}
                         </Label>
                         <Textarea
@@ -322,7 +322,7 @@ export function TransitionScreenModal({
                             {t('common.cancel')}
                         </Button>
                         <Button type="submit" disabled={submitting} data-testid="transition-submit-btn">
-                            {submitting ? t('common.saving') : t('m2.workflows.transitionSubmit')}
+                            {submitting ? t('common.saving') : t('agile.workflows.transitionSubmit')}
                         </Button>
                     </div>
                 </form>

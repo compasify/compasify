@@ -2,6 +2,7 @@ import { Command as CommandPrimitive } from 'cmdk';
 import { Search } from 'lucide-react';
 import * as React from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 export const Command = React.forwardRef<
@@ -20,8 +21,8 @@ export const Command = React.forwardRef<
 Command.displayName = CommandPrimitive.displayName;
 
 export function CommandDialog({
-    title = 'Command Palette',
-    description = 'Search and run commands',
+    title,
+    description,
     children,
     shouldFilter = true,
     className,
@@ -32,12 +33,13 @@ export function CommandDialog({
     shouldFilter?: boolean;
     className?: string;
 }) {
+    const { t } = useTranslation();
     return (
         <Dialog {...props}>
             <DialogContent className={cn('max-w-xl overflow-hidden p-0', className)}>
                 <DialogHeader className="sr-only">
-                    <DialogTitle>{title}</DialogTitle>
-                    <DialogDescription>{description}</DialogDescription>
+                    <DialogTitle>{title ?? t('commandPalette.title')}</DialogTitle>
+                    <DialogDescription>{description ?? t('ui.commandDialogDescription')}</DialogDescription>
                 </DialogHeader>
                 <Command
                     shouldFilter={shouldFilter}

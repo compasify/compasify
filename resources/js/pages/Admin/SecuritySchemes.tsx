@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { AppShell } from '@/layouts/AppShell';
 import { useTranslation } from '@/i18n';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
-import type { IssueSecuritySchemeDto, SecurityMemberType } from '@/types/m3';
+import type { IssueSecuritySchemeDto, SecurityMemberType } from '@/types/search';
 import type { GroupDto, Organization, ProjectRole } from '@/types/org';
 
 interface SecuritySchemesPageProps extends SharedPageProps {
@@ -113,20 +113,20 @@ export default function AdminSecuritySchemes() {
 
     return (
         <AppShell>
-            <Head title={t('m3.admin.securitySchemesTitle')} />
+            <Head title={t('search.admin.securitySchemesTitle')} />
 
             <div className="mx-auto max-w-5xl space-y-5 px-4 py-6 sm:px-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                         <h1 className="text-xl font-semibold text-[var(--text-primary)]">
-                            {t('m3.admin.securitySchemesTitle')}
+                            {t('search.admin.securitySchemesTitle')}
                         </h1>
-                        <p className="text-xs text-[var(--text-muted)]">{t('m3.admin.securitySchemesSubtitle')}</p>
+                        <p className="text-xs text-[var(--text-muted)]">{t('search.admin.securitySchemesSubtitle')}</p>
                     </div>
                     {canManage && (
                         <Button size="sm" onClick={openCreate} className="gap-1.5 text-xs">
                             <Plus className="h-3.5 w-3.5" />
-                            {t('m3.admin.newSecurityScheme')}
+                            {t('search.admin.newSecurityScheme')}
                         </Button>
                     )}
                 </div>
@@ -135,9 +135,9 @@ export default function AdminSecuritySchemes() {
                     {schemes.length === 0 ? (
                         <EmptyState
                             variant="generic"
-                            title={t('m5Extra.noSecuritySchemes')}
-                            description={t('m3.admin.securitySchemesSubtitle')}
-                            actionLabel={canManage ? t('m3.admin.newSecurityScheme') : undefined}
+                            title={t('ui.noSecuritySchemes')}
+                            description={t('search.admin.securitySchemesSubtitle')}
+                            actionLabel={canManage ? t('search.admin.newSecurityScheme') : undefined}
                             onAction={canManage ? openCreate : undefined}
                         />
                     ) : (
@@ -192,7 +192,7 @@ export default function AdminSecuritySchemes() {
                                                 <span className="font-semibold">{lv.name}</span>
                                                 {lv.is_default && (
                                                     <span className="ml-2 rounded bg-[var(--accent-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-fg)]">
-                                                        {t('m3.admin.defaultLevel')}
+                                                        {t('search.admin.defaultLevel')}
                                                     </span>
                                                 )}
                                             </div>
@@ -201,7 +201,7 @@ export default function AdminSecuritySchemes() {
                                                     .map((m) =>
                                                         m.member_id ? `${m.member_type}:${m.member_id}` : m.member_type,
                                                     )
-                                                    .join(', ') || t('m5Extra.noMembers')}
+                                                    .join(', ') || t('ui.noMembers')}
                                             </div>
                                         </div>
                                     ))}
@@ -218,7 +218,7 @@ export default function AdminSecuritySchemes() {
                     header={
                         <DialogHeader>
                             <DialogTitle>
-                                {editing ? `${t('common.edit')}: ${editing.name}` : t('m3.admin.newSecurityScheme')}
+                                {editing ? `${t('common.edit')}: ${editing.name}` : t('search.admin.newSecurityScheme')}
                             </DialogTitle>
                         </DialogHeader>
                     }
@@ -235,10 +235,10 @@ export default function AdminSecuritySchemes() {
 
                         <div className="space-y-2.5 pt-2">
                             <div className="flex items-center justify-between">
-                                <span className="font-semibold">{t('m5Extra.securityLevels')}</span>
+                                <span className="font-semibold">{t('ui.securityLevels')}</span>
                                 <Button size="sm" variant="outline" onClick={addLevel} className="h-7 gap-1 text-xs">
                                     <Plus className="h-3 w-3" />
-                                    {t('m3.admin.addLevel')}
+                                    {t('search.admin.addLevel')}
                                 </Button>
                             </div>
 
@@ -254,7 +254,7 @@ export default function AdminSecuritySchemes() {
                                                     ),
                                                 )
                                             }
-                                            placeholder={t('m5Extra.levelNamePlaceholder')}
+                                            placeholder={t('ui.levelNamePlaceholder')}
                                             className="h-8 text-xs"
                                         />
                                         <label className="inline-flex shrink-0 items-center gap-1">
@@ -269,7 +269,7 @@ export default function AdminSecuritySchemes() {
                                                     )
                                                 }
                                             />
-                                            <span>{t('m3.admin.defaultLevel')}</span>
+                                            <span>{t('search.admin.defaultLevel')}</span>
                                         </label>
                                         <Button
                                             size="sm"
@@ -406,7 +406,7 @@ export default function AdminSecuritySchemes() {
                                             onClick={() => addMember(li)}
                                             className="h-6 px-2 text-[11px]"
                                         >
-                                            + {t('m3.admin.addMember')}
+                                            + {t('search.admin.addMember')}
                                         </Button>
                                     </div>
                                 </div>

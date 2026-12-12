@@ -56,11 +56,11 @@ import { extractHeadings } from '@/lib/docsApi';
 import { buildUploadHeaders } from '@/lib/http';
 import { normalizeTone } from './extensions/CalloutNode';
 import { useDocEditorContext } from './extensions/DocEditorContext';
-import { IssueEmbedCard, useIssuePreview } from './extensions/IssueEmbedNode';
+import { LiveIssueEmbed } from './extensions/IssueEmbedNode';
 import { MediaEmbedBlock } from './extensions/MediaEmbedNode';
 import { PageEmbedCard } from './extensions/PageEmbedNode';
 import type { IssuePreviewDto, MentionSearchResponse } from '@/types/issue';
-import type { SmartLinkMetadataDto } from '@/types/m7';
+import type { SmartLinkMetadataDto } from '@/types/enterprise-integrations';
 
 export const lowlight = createLowlight(common);
 
@@ -81,44 +81,44 @@ export type SlashItem = {
 
 export const SLASH_ITEMS: SlashItem[] = [
     {
-        titleKey: 'm5Extra.cmdHeading1',
-        descriptionKey: 'm5Extra.cmdHeading1Desc',
+        titleKey: 'ui.cmdHeading1',
+        descriptionKey: 'ui.cmdHeading1Desc',
         command: (editor, range) => editor.chain().focus().deleteRange(range).setHeading({ level: 1 }).run(),
     },
     {
-        titleKey: 'm5Extra.cmdHeading2',
-        descriptionKey: 'm5Extra.cmdHeading2Desc',
+        titleKey: 'ui.cmdHeading2',
+        descriptionKey: 'ui.cmdHeading2Desc',
         command: (editor, range) => editor.chain().focus().deleteRange(range).setHeading({ level: 2 }).run(),
     },
     {
-        titleKey: 'm5Extra.cmdBulletList',
-        descriptionKey: 'm5Extra.cmdBulletListDesc',
+        titleKey: 'ui.cmdBulletList',
+        descriptionKey: 'ui.cmdBulletListDesc',
         command: (editor, range) => editor.chain().focus().deleteRange(range).toggleBulletList().run(),
     },
     {
-        titleKey: 'm5Extra.cmdChecklist',
-        descriptionKey: 'm5Extra.cmdChecklistDesc',
+        titleKey: 'ui.cmdChecklist',
+        descriptionKey: 'ui.cmdChecklistDesc',
         command: (editor, range) => editor.chain().focus().deleteRange(range).toggleTaskList().run(),
     },
     {
-        titleKey: 'm5Extra.cmdCodeBlock',
-        descriptionKey: 'm5Extra.cmdCodeBlockDesc',
+        titleKey: 'ui.cmdCodeBlock',
+        descriptionKey: 'ui.cmdCodeBlockDesc',
         command: (editor, range) => editor.chain().focus().deleteRange(range).toggleCodeBlock().run(),
     },
     {
-        titleKey: 'm5Extra.cmdTable',
-        descriptionKey: 'm5Extra.cmdTableDesc',
+        titleKey: 'ui.cmdTable',
+        descriptionKey: 'ui.cmdTableDesc',
         command: (editor, range) =>
             editor.chain().focus().deleteRange(range).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
     },
     {
-        titleKey: 'm5Extra.cmdBlockquote',
-        descriptionKey: 'm5Extra.cmdBlockquoteDesc',
+        titleKey: 'ui.cmdBlockquote',
+        descriptionKey: 'ui.cmdBlockquoteDesc',
         command: (editor, range) => editor.chain().focus().deleteRange(range).toggleBlockquote().run(),
     },
     {
-        titleKey: 'm5Extra.cmdDivider',
-        descriptionKey: 'm5Extra.cmdDividerDesc',
+        titleKey: 'ui.cmdDivider',
+        descriptionKey: 'ui.cmdDividerDesc',
         command: (editor, range) => editor.chain().focus().deleteRange(range).setHorizontalRule().run(),
     },
 ];
@@ -170,7 +170,7 @@ const MentionSuggestionList = forwardRef<PopupRef, SuggestionProps<MentionChoice
             className="z-50 w-72 overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-lg"
         >
             {props.items.length === 0 ? (
-                <div className="px-2.5 py-2 text-xs text-[var(--text-muted)]">{t('m5Extra.noMatchingTeammates')}</div>
+                <div className="px-2.5 py-2 text-xs text-[var(--text-muted)]">{t('ui.noMatchingTeammates')}</div>
             ) : (
                 props.items.map((item, idx) => (
                     <button
@@ -243,7 +243,7 @@ const SlashSuggestionList = forwardRef<PopupRef, SuggestionProps<SlashItem>>((pr
             className="z-50 max-h-80 w-64 overflow-y-auto rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-lg"
         >
             {props.items.length === 0 ? (
-                <div className="px-2.5 py-2 text-xs text-[var(--text-muted)]">{t('m5Extra.noMatchingCommand')}</div>
+                <div className="px-2.5 py-2 text-xs text-[var(--text-muted)]">{t('ui.noMatchingCommand')}</div>
             ) : (
                 props.items.map((item, idx) => (
                     <button
@@ -448,7 +448,7 @@ function SmartLinkCard({
         providerLabel && !(kind === 'generic' && providerLabel === 'Web Link')
             ? providerLabel
             : kind === 'generic'
-              ? t('m7.smartLinks.webLink')
+              ? t('enterpriseIntegrations.smartLinks.webLink')
               : kind;
 
     return (
@@ -737,85 +737,85 @@ export function TipTapEditor({
             <div className="flex flex-wrap items-center gap-0.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1">
                 {toolbarBtn(
                     editor.isActive('heading', { level: 1 }),
-                    t('m5Extra.cmdHeading1'),
+                    t('ui.cmdHeading1'),
                     () => editor.chain().focus().toggleHeading({ level: 1 }).run(),
                     <Heading1 className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('heading', { level: 2 }),
-                    t('m5Extra.cmdHeading2'),
+                    t('ui.cmdHeading2'),
                     () => editor.chain().focus().toggleHeading({ level: 2 }).run(),
                     <Heading2 className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('bold'),
-                    t('m5Extra.toolbarBold'),
+                    t('ui.toolbarBold'),
                     () => editor.chain().focus().toggleBold().run(),
                     <Bold className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('italic'),
-                    t('m5Extra.toolbarItalic'),
+                    t('ui.toolbarItalic'),
                     () => editor.chain().focus().toggleItalic().run(),
                     <Italic className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('strike'),
-                    t('m5Extra.toolbarStrike'),
+                    t('ui.toolbarStrike'),
                     () => editor.chain().focus().toggleStrike().run(),
                     <Strikethrough className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('bulletList'),
-                    t('m5Extra.cmdBulletList'),
+                    t('ui.cmdBulletList'),
                     () => editor.chain().focus().toggleBulletList().run(),
                     <List className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('orderedList'),
-                    t('m5Extra.cmdOrderedList'),
+                    t('ui.cmdOrderedList'),
                     () => editor.chain().focus().toggleOrderedList().run(),
                     <ListOrdered className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('taskList'),
-                    t('m5Extra.cmdChecklist'),
+                    t('ui.cmdChecklist'),
                     () => editor.chain().focus().toggleTaskList().run(),
                     <CheckSquare className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('blockquote'),
-                    t('m5Extra.cmdBlockquote'),
+                    t('ui.cmdBlockquote'),
                     () => editor.chain().focus().toggleBlockquote().run(),
                     <Quote className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('codeBlock'),
-                    t('m5Extra.cmdCodeBlock'),
+                    t('ui.cmdCodeBlock'),
                     () => editor.chain().focus().toggleCodeBlock().run(),
                     <Code2 className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     editor.isActive('table'),
-                    t('m5Extra.cmdTable'),
+                    t('ui.cmdTable'),
                     () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
                     <TableIcon className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     false,
-                    t('m5Extra.cmdDivider'),
+                    t('ui.cmdDivider'),
                     () => editor.chain().focus().setHorizontalRule().run(),
                     <Minus className="h-3.5 w-3.5" />,
                 )}
                 {toolbarBtn(
                     false,
-                    t('m5Extra.cmdUploadImage'),
+                    t('ui.cmdUploadImage'),
                     () => fileInputRef.current?.click(),
                     <ImagePlus className="h-3.5 w-3.5" />,
                 )}
                 <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleImagePick} />
                 <span className="ml-auto hidden pr-1 text-[10px] text-[var(--text-muted)] sm:inline">
-                    {t('m5Extra.editorHint')}
+                    {t('ui.editorHint')}
                 </span>
             </div>
             <EditorContent editor={editor} />
@@ -915,12 +915,6 @@ function renderTextWithIssueKeys(text: string): React.ReactNode[] {
         parts.push(text.slice(lastIndex));
     }
     return parts;
-}
-
-function RenderedIssueEmbed({ issueKey }: { issueKey: string }) {
-    const { issuePreviews } = useDocEditorContext();
-    const preview = useIssuePreview(issueKey, issuePreviews);
-    return <IssueEmbedCard issueKey={issueKey} preview={preview} />;
 }
 
 function RenderedPageEmbed({ pageId, title }: { pageId: number; title: string }) {
@@ -1130,7 +1124,7 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
             return <RenderedToc key={idx} />;
         case 'issueEmbed': {
             const key = typeof node.attrs?.issue_key === 'string' ? node.attrs.issue_key : '';
-            return key ? <RenderedIssueEmbed key={idx} issueKey={key} /> : null;
+            return key ? <LiveIssueEmbed key={idx} issueKey={key} /> : null;
         }
         case 'pageEmbed': {
             const pageId = Number(node.attrs?.page_id);

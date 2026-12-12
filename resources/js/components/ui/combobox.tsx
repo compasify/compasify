@@ -3,6 +3,7 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 export interface ComboboxOption {
@@ -28,14 +29,15 @@ export function Combobox({
     options,
     value,
     onValueChange,
-    placeholder = 'Select...',
-    searchPlaceholder = 'Search...',
-    emptyText = 'No results found.',
+    placeholder,
+    searchPlaceholder,
+    emptyText,
     className,
     disabled = false,
     'data-testid': testId,
     'aria-label': ariaLabel,
 }: ComboboxProps) {
+    const { t } = useTranslation();
     const [open, setOpen] = React.useState(false);
     const selected = options.find((opt) => opt.value === value);
 
@@ -56,15 +58,15 @@ export function Combobox({
                         className,
                     )}
                 >
-                    <span className="truncate">{selected ? selected.label : placeholder}</span>
+                    <span className="truncate">{selected?.label ?? placeholder ?? t('common.selectPlaceholder')}</span>
                     <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 text-[var(--text-muted)] opacity-70" />
                 </Button>
             </PopoverTrigger>
             <PopoverContent align="start" className="w-[--radix-popover-trigger-width] min-w-[200px] p-0">
                 <Command>
-                    <CommandInput placeholder={searchPlaceholder} />
+                    <CommandInput placeholder={searchPlaceholder ?? t('common.searchInput')} />
                     <CommandList>
-                        <CommandEmpty>{emptyText}</CommandEmpty>
+                        <CommandEmpty>{emptyText ?? t('common.noResults')}</CommandEmpty>
                         <CommandGroup>
                             {options.map((opt) => (
                                 <CommandItem

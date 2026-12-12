@@ -37,7 +37,11 @@ export default function CreatedVsResolvedReportPage({
         () => ({
             tooltip: { trigger: 'axis' },
             legend: {
-                data: [t('m2.reports.createdSeries'), t('m2.reports.resolvedSeries'), t('m2.reports.unresolvedSeries')],
+                data: [
+                    t('agile.reports.createdSeries'),
+                    t('agile.reports.resolvedSeries'),
+                    t('agile.reports.unresolvedSeries'),
+                ],
                 bottom: 0,
             },
             grid: { left: 48, right: 48, top: 24, bottom: 48 },
@@ -48,19 +52,19 @@ export default function CreatedVsResolvedReportPage({
             ],
             series: [
                 {
-                    name: t('m2.reports.createdSeries'),
+                    name: t('agile.reports.createdSeries'),
                     type: 'line',
                     data: report.series.map((p) => p.created),
                     itemStyle: { color: '#C9372C' },
                 },
                 {
-                    name: t('m2.reports.resolvedSeries'),
+                    name: t('agile.reports.resolvedSeries'),
                     type: 'line',
                     data: report.series.map((p) => p.resolved),
                     itemStyle: { color: '#1F845A' },
                 },
                 {
-                    name: t('m2.reports.unresolvedSeries'),
+                    name: t('agile.reports.unresolvedSeries'),
                     type: 'bar',
                     yAxisIndex: 1,
                     data: report.series.map((p) => p.cumulative_unresolved),
@@ -73,7 +77,7 @@ export default function CreatedVsResolvedReportPage({
 
     return (
         <ProjectLayout project={project}>
-            <Head title={`${project.key} · ${t('m2.reports.createdResolvedTitle')}`} />
+            <Head title={`${project.key} · ${t('agile.reports.createdResolvedTitle')}`} />
             <div className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -82,19 +86,19 @@ export default function CreatedVsResolvedReportPage({
                             className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)] hover:underline"
                         >
                             <ArrowLeft className="h-3.5 w-3.5" />
-                            <span>{t('m2.reports.title')}</span>
+                            <span>{t('agile.reports.title')}</span>
                         </Link>
                         <h1 className="text-2xl font-bold tracking-tight" data-testid="created-resolved-title">
-                            {t('m2.reports.createdResolvedTitle')}
+                            {t('agile.reports.createdResolvedTitle')}
                         </h1>
                     </div>
 
                     <div className="flex items-center gap-2">
                         <Badge variant="danger">
-                            {t('m2.reports.createdSeries')}: {report.total_created}
+                            {t('agile.reports.createdSeries')}: {report.total_created}
                         </Badge>
                         <Badge variant="success">
-                            {t('m2.reports.resolvedSeries')}: {report.total_resolved}
+                            {t('agile.reports.resolvedSeries')}: {report.total_resolved}
                         </Badge>
                         <Select
                             value={String(report.days)}
@@ -110,10 +114,10 @@ export default function CreatedVsResolvedReportPage({
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="14">{t('m5Extra.days14')}</SelectItem>
-                                <SelectItem value="30">{t('m5Extra.days30')}</SelectItem>
-                                <SelectItem value="60">{t('m5Extra.days60')}</SelectItem>
-                                <SelectItem value="90">{t('m5Extra.days90')}</SelectItem>
+                                <SelectItem value="14">{t('ui.days14')}</SelectItem>
+                                <SelectItem value="30">{t('ui.days30')}</SelectItem>
+                                <SelectItem value="60">{t('ui.days60')}</SelectItem>
+                                <SelectItem value="90">{t('ui.days90')}</SelectItem>
                             </SelectContent>
                         </Select>
                     </div>

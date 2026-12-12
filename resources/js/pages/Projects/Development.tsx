@@ -8,8 +8,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
-import type { DevLinkKind, IssueDevLinkDto } from '@/types/m4';
-import type { GitLabRepoMappingDto } from '@/types/m7';
+import type { DevLinkKind, IssueDevLinkDto } from '@/types/automation';
+import type { GitLabRepoMappingDto } from '@/types/enterprise-integrations';
 import type { Project } from '@/types/org';
 
 type KindFilter = 'all' | DevLinkKind;

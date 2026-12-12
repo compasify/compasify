@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { useTranslation } from '@/i18n';
 import { AuthLayout } from '@/layouts/AuthLayout';
-import type { OauthConsentAppDto } from '@/types/m6';
+import type { OauthConsentAppDto } from '@/types/integrations';
 
 export default function OAuthConsent({
     app,
@@ -60,17 +60,17 @@ export default function OAuthConsent({
     const scopeLabel = (scope: string): string => {
         switch (scope) {
             case 'read:user':
-                return t('m6.oauth.scopes.read:user');
+                return t('integrations.oauth.scopes.read:user');
             case 'read:projects':
-                return t('m6.oauth.scopes.read:projects');
+                return t('integrations.oauth.scopes.read:projects');
             case 'write:projects':
-                return t('m6.oauth.scopes.write:projects');
+                return t('integrations.oauth.scopes.write:projects');
             case 'read:issues':
-                return t('m6.oauth.scopes.read:issues');
+                return t('integrations.oauth.scopes.read:issues');
             case 'write:issues':
-                return t('m6.oauth.scopes.write:issues');
+                return t('integrations.oauth.scopes.write:issues');
             case 'offline_access':
-                return t('m6.oauth.scopes.offline_access');
+                return t('integrations.oauth.scopes.offline_access');
             default:
                 return scope;
         }

@@ -14,7 +14,7 @@ import { useTranslation } from '@/i18n';
 import { defaultIssueType, issueTypesForProject } from '@/lib/project-issue-types';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
 import type { IssueTypeDto, PriorityDto } from '@/types/issue';
-import type { CustomFieldDto, IssueSecurityLevelDto } from '@/types/m3';
+import type { CustomFieldDto, IssueSecurityLevelDto } from '@/types/search';
 import type { Project, TeamDto } from '@/types/org';
 
 interface CreateMetaResponse {
@@ -186,7 +186,7 @@ export function GlobalCreateModal({ open, onOpenChange }: { open: boolean; onOpe
                 },
                 onError: (errors) => {
                     const first = Object.values(errors)[0];
-                    setIssueError(typeof first === 'string' ? first : 'Could not create issue.');
+                    setIssueError(typeof first === 'string' ? first : t('ui.issueCreateFailed'));
                 },
                 onFinish: () => setSubmittingIssue(false),
             },
@@ -230,7 +230,9 @@ export function GlobalCreateModal({ open, onOpenChange }: { open: boolean; onOpe
                             </div>
                         ) : !meta || meta.projects.length === 0 ? (
                             <div className="rounded-md border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] p-5 text-center space-y-3">
-                                <p className="text-sm text-[var(--text-secondary)]">{t('globalCreate.issueM1Hint')}</p>
+                                <p className="text-sm text-[var(--text-secondary)]">
+                                    {t('globalCreate.issueProjectRequiredHint')}
+                                </p>
                                 {canCreateProject && (
                                     <Button type="button" variant="outline" size="sm" onClick={() => setTab('project')}>
                                         {t('projects.createProject')}
@@ -457,13 +459,15 @@ export function GlobalCreateModal({ open, onOpenChange }: { open: boolean; onOpe
 
                                 {projectSecurityLevels.length > 0 && (
                                     <div className="space-y-1">
-                                        <Label>{t('m3.admin.securityLevel')}</Label>
+                                        <Label>{t('search.admin.securityLevel')}</Label>
                                         <Select value={securityLevelId} onValueChange={setSecurityLevelId}>
                                             <SelectTrigger>
                                                 <SelectValue />
                                             </SelectTrigger>
                                             <SelectContent>
-                                                <SelectItem value="none">{t('m3.admin.noSecurityLevel')}</SelectItem>
+                                                <SelectItem value="none">
+                                                    {t('search.admin.noSecurityLevel')}
+                                                </SelectItem>
                                                 {projectSecurityLevels.map((lv) => (
                                                     <SelectItem key={lv.id} value={String(lv.id)}>
                                                         {lv.name}

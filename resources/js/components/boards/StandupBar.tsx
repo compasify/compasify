@@ -68,7 +68,7 @@ export function StandupBar({
         if (unassignedCount > 0) {
             entries.push({
                 id: 'none',
-                name: t('m2.board.unassigned'),
+                name: t('agile.board.unassigned'),
                 user: null,
                 count: unassignedCount,
             });
@@ -133,17 +133,17 @@ export function StandupBar({
                 <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-fg)]">
                         <Users className="h-4 w-4" />
-                        {t('m2.board.standupTitle')}
+                        {t('agile.board.standupTitle')}
                     </span>
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
                         <Badge variant="outline" className="text-[11px]">
-                            {t('m2.board.categoryToDo')}: {statusCounts.toDo}
+                            {t('agile.board.categoryToDo')}: {statusCounts.toDo}
                         </Badge>
                         <Badge variant="outline" className="text-[11px]">
-                            {t('m2.board.categoryInProgress')}: {statusCounts.inProgress}
+                            {t('agile.board.categoryInProgress')}: {statusCounts.inProgress}
                         </Badge>
                         <Badge variant="outline" className="text-[11px]">
-                            {t('m2.board.categoryDone')}: {statusCounts.done}
+                            {t('agile.board.categoryDone')}: {statusCounts.done}
                         </Badge>
                         {statusCounts.flagged > 0 && (
                             <Badge variant="warning" className="gap-1 text-[11px]">
@@ -177,7 +177,7 @@ export function StandupBar({
                         data-testid="standup-timer-toggle"
                     >
                         {running ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-                        {running ? t('m2.board.standupPauseTimer') : t('m2.board.standupStartTimer')}
+                        {running ? t('agile.board.standupPauseTimer') : t('agile.board.standupStartTimer')}
                     </Button>
                     <Button
                         type="button"
@@ -188,7 +188,7 @@ export function StandupBar({
                             setRunning(false);
                             setSecondsLeft(DEFAULT_SECONDS);
                         }}
-                        title={t('m2.board.standupResetTimer')}
+                        title={t('agile.board.standupResetTimer')}
                     >
                         <RotateCcw className="h-3 w-3" />
                     </Button>
@@ -205,7 +205,7 @@ export function StandupBar({
                         data-testid="standup-prev-btn"
                     >
                         <ChevronLeft className="h-3.5 w-3.5" />
-                        {t('m2.board.standupPrev')}
+                        {t('agile.board.standupPrev')}
                     </Button>
                     <Button
                         type="button"
@@ -216,7 +216,7 @@ export function StandupBar({
                         onClick={() => stepSpeaker(1)}
                         data-testid="standup-next-btn"
                     >
-                        {t('m2.board.standupNext')}
+                        {t('agile.board.standupNext')}
                         <ChevronRight className="h-3.5 w-3.5" />
                     </Button>
                     <Button
@@ -228,7 +228,7 @@ export function StandupBar({
                         data-testid="standup-exit-btn"
                     >
                         <X className="h-3.5 w-3.5" />
-                        {t('m2.board.standupExit')}
+                        {t('agile.board.standupExit')}
                     </Button>
                 </div>
             </div>
@@ -243,7 +243,7 @@ export function StandupBar({
                             : 'border-[var(--border-default)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                     }`}
                 >
-                    <span>{t('m2.board.standupAllSpeakers')}</span>
+                    <span>{t('agile.board.standupAllSpeakers')}</span>
                     <span className="text-[11px] opacity-75">{issues.length}</span>
                 </button>
                 {speakers.map((sp) => {

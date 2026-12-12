@@ -45,7 +45,7 @@ export function WorklogModal({
                 },
                 onError: (errors) => {
                     const first = Object.values(errors)[0];
-                    setError(typeof first === 'string' ? first : 'Invalid worklog input.');
+                    setError(typeof first === 'string' ? first : t('ui.invalidWorklog'));
                 },
                 onFinish: () => setSubmitting(false),
             },

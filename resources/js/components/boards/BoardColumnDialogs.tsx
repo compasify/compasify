@@ -21,9 +21,9 @@ import type { BoardColumnDto, BoardIssueDto } from '@/types/board';
 export type StatusCategoryValue = 'to_do' | 'in_progress' | 'done';
 
 const CATEGORY_LABELS: Record<StatusCategoryValue, TranslationKey> = {
-    to_do: 'm2.board.categoryToDo',
-    in_progress: 'm2.board.categoryInProgress',
-    done: 'm2.board.categoryDone',
+    to_do: 'agile.board.categoryToDo',
+    in_progress: 'agile.board.categoryInProgress',
+    done: 'agile.board.categoryDone',
 };
 
 export function AddColumnButton({
@@ -66,8 +66,8 @@ export function AddColumnButton({
             <PopoverTrigger asChild>
                 <button
                     type="button"
-                    title={t('m2.board.addColumn')}
-                    aria-label={t('m2.board.addColumn')}
+                    title={t('agile.board.addColumn')}
+                    aria-label={t('agile.board.addColumn')}
                     data-testid="board-add-column-btn"
                     className="flex h-10 w-10 items-center justify-center rounded-md bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] data-[state=open]:bg-[var(--accent-subtle)] data-[state=open]:text-[var(--accent-fg)] cursor-pointer"
                 >
@@ -76,9 +76,9 @@ export function AddColumnButton({
             </PopoverTrigger>
             <PopoverContent align="end" className="w-72" data-testid="board-add-column-popover">
                 <form onSubmit={submit} className="space-y-3">
-                    <p className="text-sm font-semibold text-[var(--text-primary)]">{t('m2.board.addColumn')}</p>
+                    <p className="text-sm font-semibold text-[var(--text-primary)]">{t('agile.board.addColumn')}</p>
                     <div className="space-y-1">
-                        <Label htmlFor="new-column-name">{t('m2.board.columnName')}</Label>
+                        <Label htmlFor="new-column-name">{t('agile.board.columnName')}</Label>
                         <Input
                             id="new-column-name"
                             value={name}
@@ -87,12 +87,12 @@ export function AddColumnButton({
                                 setName(e.target.value);
                                 setError(null);
                             }}
-                            placeholder={t('m2.board.columnNamePlaceholder')}
+                            placeholder={t('agile.board.columnNamePlaceholder')}
                             data-testid="board-add-column-name"
                         />
                     </div>
                     <div className="space-y-1">
-                        <Label>{t('m2.board.statusCategory')}</Label>
+                        <Label>{t('agile.board.statusCategory')}</Label>
                         <Select value={category} onValueChange={(v) => setCategory(v as StatusCategoryValue)}>
                             <SelectTrigger className="h-8">
                                 <SelectValue />
@@ -105,7 +105,7 @@ export function AddColumnButton({
                                 ))}
                             </SelectContent>
                         </Select>
-                        <p className="text-[11px] text-[var(--text-muted)]">{t('m2.board.addColumnHint')}</p>
+                        <p className="text-[11px] text-[var(--text-muted)]">{t('agile.board.addColumnHint')}</p>
                     </div>
                     {error && <p className="text-xs text-[var(--danger-fg)]">{error}</p>}
                     <div className="flex justify-end gap-2">
@@ -118,7 +118,7 @@ export function AddColumnButton({
                             disabled={!name.trim() || saving}
                             data-testid="board-add-column-submit"
                         >
-                            {t('m2.board.addColumnSubmit')}
+                            {t('agile.board.addColumnSubmit')}
                         </Button>
                     </div>
                 </form>
@@ -149,16 +149,18 @@ export function DeleteColumnDialog({
         <AlertDialog open={column !== null} onOpenChange={onOpenChange}>
             <AlertDialogContent data-testid="column-delete-modal">
                 <AlertDialogHeader>
-                    <AlertDialogTitle>{t('m2.board.deleteColumnTitle', { name: column?.name ?? '' })}</AlertDialogTitle>
+                    <AlertDialogTitle>
+                        {t('agile.board.deleteColumnTitle', { name: column?.name ?? '' })}
+                    </AlertDialogTitle>
                     <AlertDialogDescription>
                         {issueCount > 0
-                            ? t('m2.board.deleteColumnMoveHint', { count: issueCount })
-                            : t('m2.board.deleteColumnEmptyHint')}
+                            ? t('agile.board.deleteColumnMoveHint', { count: issueCount })
+                            : t('agile.board.deleteColumnEmptyHint')}
                     </AlertDialogDescription>
                 </AlertDialogHeader>
                 {issueCount > 0 && targets.length > 0 && (
                     <div className="space-y-1">
-                        <Label>{t('m2.board.moveWorkTo')}</Label>
+                        <Label>{t('agile.board.moveWorkTo')}</Label>
                         <Select value={target} onValueChange={setMoveTo}>
                             <SelectTrigger className="h-8" data-testid="column-delete-target">
                                 <SelectValue />
@@ -179,7 +181,7 @@ export function DeleteColumnDialog({
                         data-testid="column-delete-confirm"
                         onClick={() => onConfirm(issueCount > 0 && target ? Number(target) : null)}
                     >
-                        {t('m2.board.deleteColumn')}
+                        {t('agile.board.deleteColumn')}
                     </AlertDialogAction>
                 </AlertDialogFooter>
             </AlertDialogContent>
@@ -201,13 +203,13 @@ export function DeleteIssueDialog({
         <AlertDialog open={issue !== null} onOpenChange={onOpenChange}>
             <AlertDialogContent data-testid="issue-delete-modal">
                 <AlertDialogHeader>
-                    <AlertDialogTitle>{t('m2.board.deleteIssueTitle', { key: issue?.key ?? '' })}</AlertDialogTitle>
-                    <AlertDialogDescription>{t('m2.board.deleteIssueDescription')}</AlertDialogDescription>
+                    <AlertDialogTitle>{t('agile.board.deleteIssueTitle', { key: issue?.key ?? '' })}</AlertDialogTitle>
+                    <AlertDialogDescription>{t('agile.board.deleteIssueDescription')}</AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                     <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
                     <AlertDialogAction data-testid="issue-delete-confirm" onClick={onConfirm}>
-                        {t('m2.board.deleteIssue')}
+                        {t('agile.board.deleteIssue')}
                     </AlertDialogAction>
                 </AlertDialogFooter>
             </AlertDialogContent>

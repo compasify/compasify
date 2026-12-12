@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
-import type { AutomationRuleDto, AutomationRuleRunDto, AutomationRunStatus } from '@/types/m4';
+import type { AutomationRuleDto, AutomationRuleRunDto, AutomationRunStatus } from '@/types/automation';
 import type { Project } from '@/types/org';
 
 function Wrapper({ project, children }: { project: Project | null; children: ReactNode }) {
@@ -39,16 +39,16 @@ export default function AutomationAuditLog({
     runs: AutomationRuleRunDto[];
     ruleNames?: Record<string, string>;
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const basePath = project ? `/projects/${project.id}/automation` : '/admin/automation';
 
     const pageTitle = rule
-        ? `${rule.name} · ${t('m4.automation.auditLog')}`
+        ? `${rule.name} · ${t('platform.automation.auditLog')}`
         : `${project?.name ?? ''} · ${t('projects.automationAudit.title')}`;
 
     const headingTitle = rule ? rule.name : t('projects.automationAudit.title');
     const headingSubtitle = rule
-        ? t('m4.automation.auditLog')
+        ? t('platform.automation.auditLog')
         : t('projects.automationAudit.subtitle', { name: project?.name ?? '' });
 
     return (
@@ -60,7 +60,7 @@ export default function AutomationAuditLog({
                         <Button variant="outline" size="sm" asChild>
                             <Link href={basePath}>
                                 <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
-                                {rule ? t('m4.automation.title') : t('projects.automationAudit.backToRules')}
+                                {rule ? t('platform.automation.title') : t('projects.automationAudit.backToRules')}
                             </Link>
                         </Button>
                         <div>
@@ -76,7 +76,7 @@ export default function AutomationAuditLog({
                 {runs.length === 0 ? (
                     <Card>
                         <CardContent className="py-10 text-center text-sm text-[var(--text-muted)]">
-                            {rule ? t('m4.automation.noRuns') : t('projects.automationAudit.noRuns')}
+                            {rule ? t('platform.automation.noRuns') : t('projects.automationAudit.noRuns')}
                         </CardContent>
                     </Card>
                 ) : (
@@ -89,21 +89,27 @@ export default function AutomationAuditLog({
                                     <CardHeader className="pb-2">
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                             <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
-                                                <span>Run #{run.id}</span>
+                                                <span>{t('ui.automationRunNumber', { id: run.id })}</span>
                                                 {!rule && (
                                                     <Badge variant="outline" className="text-[11px]">
                                                         {resolvedRuleName}
                                                     </Badge>
                                                 )}
-                                                <Badge variant={runBadgeVariant(run.status)}>{run.status}</Badge>
+                                                <Badge variant={runBadgeVariant(run.status)}>
+                                                    {t(`ui.automationRunStatus.${run.status}`)}
+                                                </Badge>
                                                 {run.trigger_issue_id && (
                                                     <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                                                        issue #{run.trigger_issue_id}
+                                                        {t('ui.automationIssueNumber', {
+                                                            id: run.trigger_issue_id,
+                                                        })}
                                                     </span>
                                                 )}
                                                 {run.workflow_run_id && (
                                                     <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                                                        workflow:{run.workflow_run_id.slice(0, 8)}
+                                                        {t('ui.automationWorkflow', {
+                                                            name: run.workflow_run_id.slice(0, 8),
+                                                        })}
                                                     </span>
                                                 )}
                                             </CardTitle>
@@ -112,8 +118,8 @@ export default function AutomationAuditLog({
                                                     <Clock className="h-3 w-3" />
                                                     {run.duration_ms ?? 0}ms
                                                 </span>
-                                                <span>Attempts: {run.attempts}</span>
-                                                <span>{new Date(run.started_at).toLocaleString()}</span>
+                                                <span>{t('ui.automationAttempts', { count: run.attempts })}</span>
+                                                <span>{new Date(run.started_at).toLocaleString(locale)}</span>
                                             </div>
                                         </div>
                                     </CardHeader>

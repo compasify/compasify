@@ -75,17 +75,17 @@ export default function WorkflowSchemesPage({
                         className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)] hover:underline"
                     >
                         <ArrowLeft className="h-3.5 w-3.5" />
-                        <span>{t('m2.workflows.title')}</span>
+                        <span>{t('agile.workflows.title')}</span>
                     </Link>
                     <h1 className="text-2xl font-bold tracking-tight" data-testid="workflow-schemes-title">
-                        {t('m2.workflows.schemesTitle')}
+                        {t('agile.workflows.schemesTitle')}
                     </h1>
                 </div>
 
                 {canManage && (
                     <Button type="button" size="sm" onClick={() => setOpen(true)} data-testid="create-wf-scheme-btn">
                         <Plus className="h-4 w-4" />
-                        <span>{t('m2.workflows.createScheme')}</span>
+                        <span>{t('agile.workflows.createScheme')}</span>
                     </Button>
                 )}
             </div>
@@ -98,7 +98,7 @@ export default function WorkflowSchemesPage({
                             <CardHeader className="flex flex-row items-center justify-between py-3 px-4 border-b border-[var(--border-default)]">
                                 <div className="flex items-center gap-2">
                                     <CardTitle className="text-base">{scheme.name}</CardTitle>
-                                    {scheme.is_default && <Badge variant="primary">{t('m5Extra.defaultLabel')}</Badge>}
+                                    {scheme.is_default && <Badge variant="primary">{t('ui.defaultLabel')}</Badge>}
                                 </div>
                                 {canManage && !scheme.is_default && (
                                     <Button
@@ -116,7 +116,7 @@ export default function WorkflowSchemesPage({
                             </CardHeader>
                             <CardContent className="p-4 space-y-3 text-xs">
                                 <div className="grid gap-3 sm:grid-cols-2 items-center">
-                                    <span className="font-semibold">{t('m2.workflows.defaultAllTypes')}</span>
+                                    <span className="font-semibold">{t('agile.workflows.defaultAllTypes')}</span>
                                     <Select
                                         disabled={!canManage}
                                         value={String(defaultEntry?.workflow_id ?? workflows[0]?.id ?? '')}
@@ -176,7 +176,7 @@ export default function WorkflowSchemesPage({
             <Dialog open={open} onOpenChange={setOpen}>
                 <DialogContent className="max-w-sm">
                     <DialogHeader>
-                        <DialogTitle>{t('m2.workflows.createScheme')}</DialogTitle>
+                        <DialogTitle>{t('agile.workflows.createScheme')}</DialogTitle>
                     </DialogHeader>
                     <form onSubmit={submitCreate} className="space-y-3">
                         <div className="space-y-1">
@@ -184,7 +184,7 @@ export default function WorkflowSchemesPage({
                             <Input value={name} onChange={(e) => setName(e.target.value)} required />
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('m2.workflows.defaultAllTypes')}</Label>
+                            <Label>{t('agile.workflows.defaultAllTypes')}</Label>
                             <Select value={defaultWfId} onValueChange={setDefaultWfId}>
                                 <SelectTrigger>
                                     <SelectValue />
@@ -213,7 +213,7 @@ export default function WorkflowSchemesPage({
     if (project) {
         return (
             <ProjectLayout project={project}>
-                <Head title={`${project.key} · ${t('m2.workflows.schemesTitle')}`} />
+                <Head title={`${project.key} · ${t('agile.workflows.schemesTitle')}`} />
                 {content}
             </ProjectLayout>
         );
@@ -221,7 +221,7 @@ export default function WorkflowSchemesPage({
 
     return (
         <AppShell>
-            <Head title={t('m2.workflows.schemesTitle')} />
+            <Head title={t('agile.workflows.schemesTitle')} />
             {content}
         </AppShell>
     );

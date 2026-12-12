@@ -32,7 +32,7 @@ export default function VelocityReportPage({ project, report }: { project: Proje
     const option = useMemo<EChartsOption>(
         () => ({
             tooltip: { trigger: 'axis' },
-            legend: { data: [t('m2.reports.committed'), t('m2.reports.completed')], bottom: 0 },
+            legend: { data: [t('agile.reports.committed'), t('agile.reports.completed')], bottom: 0 },
             grid: { left: 48, right: 24, top: 24, bottom: 48 },
             xAxis: {
                 type: 'category',
@@ -41,13 +41,13 @@ export default function VelocityReportPage({ project, report }: { project: Proje
             yAxis: { type: 'value', min: 0 },
             series: [
                 {
-                    name: t('m2.reports.committed'),
+                    name: t('agile.reports.committed'),
                     type: 'bar',
                     data: report.sprints.map((s) => s.committed_points),
                     itemStyle: { color: '#8C9BAB' },
                 },
                 {
-                    name: t('m2.reports.completed'),
+                    name: t('agile.reports.completed'),
                     type: 'bar',
                     data: report.sprints.map((s) => s.completed_points),
                     itemStyle: { color: '#1F845A' },
@@ -59,7 +59,7 @@ export default function VelocityReportPage({ project, report }: { project: Proje
 
     return (
         <ProjectLayout project={project}>
-            <Head title={`${project.key} · ${t('m2.reports.velocityTitle')}`} />
+            <Head title={`${project.key} · ${t('agile.reports.velocityTitle')}`} />
             <div className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -68,14 +68,14 @@ export default function VelocityReportPage({ project, report }: { project: Proje
                             className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)] hover:underline"
                         >
                             <ArrowLeft className="h-3.5 w-3.5" />
-                            <span>{t('m2.reports.title')}</span>
+                            <span>{t('agile.reports.title')}</span>
                         </Link>
                         <h1 className="text-2xl font-bold tracking-tight" data-testid="velocity-title">
-                            {t('m2.reports.velocityTitle')}
+                            {t('agile.reports.velocityTitle')}
                         </h1>
                     </div>
                     <Badge variant="primary">
-                        {t('m2.reports.averageVelocity')}: {report.average_velocity_points} {t('m5Extra.ptsSuffix')}
+                        {t('agile.reports.averageVelocity')}: {report.average_velocity_points} {t('ui.ptsSuffix')}
                     </Badge>
                 </div>
 
@@ -87,15 +87,15 @@ export default function VelocityReportPage({ project, report }: { project: Proje
 
                 <Card className="overflow-hidden">
                     <CardHeader className="py-3 px-4 border-b border-[var(--border-default)]">
-                        <CardTitle className="text-sm">{t('m5Extra.sprintBreakdown')}</CardTitle>
+                        <CardTitle className="text-sm">{t('ui.sprintBreakdown')}</CardTitle>
                     </CardHeader>
                     <table className="w-full text-left text-xs">
                         <thead className="bg-[var(--bg-surface)] text-[var(--text-muted)] uppercase">
                             <tr>
-                                <th className="px-4 py-2">{t('m5Extra.colSprint')}</th>
-                                <th className="px-4 py-2">{t('m5Extra.colState')}</th>
-                                <th className="px-4 py-2 text-right">{t('m2.reports.committed')}</th>
-                                <th className="px-4 py-2 text-right">{t('m2.reports.completed')}</th>
+                                <th className="px-4 py-2">{t('ui.colSprint')}</th>
+                                <th className="px-4 py-2">{t('ui.colState')}</th>
+                                <th className="px-4 py-2 text-right">{t('agile.reports.committed')}</th>
+                                <th className="px-4 py-2 text-right">{t('agile.reports.completed')}</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-[var(--border-subtle)]">
@@ -108,10 +108,10 @@ export default function VelocityReportPage({ project, report }: { project: Proje
                                         </Badge>
                                     </td>
                                     <td className="px-4 py-2 text-right font-mono">
-                                        {s.committed_points} {t('m5Extra.ptsSuffix')} ({s.committed_count})
+                                        {s.committed_points} {t('ui.ptsSuffix')} ({s.committed_count})
                                     </td>
                                     <td className="px-4 py-2 text-right font-mono">
-                                        {s.completed_points} {t('m5Extra.ptsSuffix')} ({s.completed_count})
+                                        {s.completed_points} {t('ui.ptsSuffix')} ({s.completed_count})
                                     </td>
                                 </tr>
                             ))}

@@ -90,6 +90,14 @@ export function TopNav({
                                 {t('nav.yourWork')}
                             </Link>
                             <Link
+                                href="/my-tasks"
+                                onClick={() => setMobileOpen(false)}
+                                data-testid="mobile-nav-my-tasks"
+                                className={mobileLinkClass(isActive('/my-tasks'))}
+                            >
+                                {t('nav.myTasks')}
+                            </Link>
+                            <Link
                                 href="/projects"
                                 onClick={() => setMobileOpen(false)}
                                 className={mobileLinkClass(isActive('/projects'))}
@@ -131,6 +139,14 @@ export function TopNav({
                                 className={mobileLinkClass(isActive('/dashboards'))}
                             >
                                 {t('nav.dashboards')}
+                            </Link>
+                            <Link
+                                href="/goals"
+                                onClick={() => setMobileOpen(false)}
+                                data-testid="mobile-nav-goals"
+                                className={mobileLinkClass(isActive('/goals'))}
+                            >
+                                {t('nav.goals')}
                             </Link>
 
                             {navProjects.length > 0 && (
@@ -202,6 +218,10 @@ export function TopNav({
                 <nav className="hidden min-w-0 items-center gap-0.5 lg:flex">
                     <Link href="/your-work" className={navLinkClass(isActive('/your-work') || url === '/')}>
                         {t('nav.yourWork')}
+                    </Link>
+
+                    <Link href="/my-tasks" data-testid="nav-my-tasks" className={navLinkClass(isActive('/my-tasks'))}>
+                        {t('nav.myTasks')}
                     </Link>
 
                     <DropdownMenu>
@@ -283,6 +303,14 @@ export function TopNav({
                         {t('nav.dashboards')}
                     </Link>
 
+                    <Link
+                        href="/goals"
+                        data-testid="nav-goals"
+                        className={`hidden xl:inline ${navLinkClass(isActive('/goals'))}`}
+                    >
+                        {t('nav.goals')}
+                    </Link>
+
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <button
@@ -302,6 +330,9 @@ export function TopNav({
                             </DropdownMenuItem>
                             <DropdownMenuItem asChild>
                                 <Link href="/dashboards">{t('nav.dashboards')}</Link>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem asChild>
+                                <Link href="/goals">{t('nav.goals')}</Link>
                             </DropdownMenuItem>
                         </DropdownMenuContent>
                     </DropdownMenu>

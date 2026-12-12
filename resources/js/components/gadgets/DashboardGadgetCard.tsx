@@ -6,7 +6,7 @@ import { EChart } from '@/components/charts/EChart';
 import { IssueTypeIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
-import type { DashboardGadgetDto, NavigatorIssueDto } from '@/types/m3';
+import type { DashboardGadgetDto, NavigatorIssueDto } from '@/types/search';
 
 function textOr(v: unknown, fallback = ''): string {
     if (typeof v === 'string') return v;
@@ -85,15 +85,15 @@ export function DashboardGadgetCard({ gadget, canEdit, onConfigure, onDelete }: 
                 const total = typeof data.total === 'number' ? data.total : items.length;
                 return (
                     <div>
-                        <IssueMiniList items={items} emptyText={t('m3.navigator.noResults')} />
+                        <IssueMiniList items={items} emptyText={t('search.navigator.noResults')} />
                         <div className="mt-2 flex items-center justify-between border-t border-[var(--border-subtle)] pt-2 text-[11px] text-[var(--text-muted)]">
-                            <span>{t('m3.navigator.totalResults').replace('{count}', String(total))}</span>
+                            <span>{t('search.navigator.totalResults').replace('{count}', String(total))}</span>
                             {typeof data.jql === 'string' && (
                                 <Link
                                     href={`/issues?jql=${encodeURIComponent(data.jql)}`}
                                     className="text-[var(--accent-fg)] hover:underline"
                                 >
-                                    {t('m3.filters.openInNavigator')} →
+                                    {t('search.filters.openInNavigator')} →
                                 </Link>
                             )}
                         </div>
@@ -106,7 +106,7 @@ export function DashboardGadgetCard({ gadget, canEdit, onConfigure, onDelete }: 
                 if (slices.length === 0) {
                     return (
                         <p className="py-6 text-center text-xs text-[var(--text-muted)]">
-                            {t('m3.navigator.noResults')}
+                            {t('search.navigator.noResults')}
                         </p>
                     );
                 }
@@ -137,7 +137,7 @@ export function DashboardGadgetCard({ gadget, canEdit, onConfigure, onDelete }: 
                 if (xLabels.length === 0 || yLabels.length === 0) {
                     return (
                         <p className="py-6 text-center text-xs text-[var(--text-muted)]">
-                            {t('m3.navigator.noResults')}
+                            {t('search.navigator.noResults')}
                         </p>
                     );
                 }
@@ -221,7 +221,7 @@ export function DashboardGadgetCard({ gadget, canEdit, onConfigure, onDelete }: 
                 if (!sprint) {
                     return (
                         <p className="py-6 text-center text-xs text-[var(--text-muted)]">
-                            {t('m3.navigator.noResults')}
+                            {t('search.navigator.noResults')}
                         </p>
                     );
                 }
@@ -239,17 +239,15 @@ export function DashboardGadgetCard({ gadget, canEdit, onConfigure, onDelete }: 
                         </div>
                         <div className="grid grid-cols-3 gap-2 text-center text-xs">
                             <div className="rounded-lg bg-[var(--bg-subtle)] p-2">
-                                <div className="text-[11px] text-[var(--text-muted)]">{t('m5Extra.statusToDo')}</div>
+                                <div className="text-[11px] text-[var(--text-muted)]">{t('ui.statusToDo')}</div>
                                 <div className="text-base font-semibold">{textOr(data.todo_count, '0')}</div>
                             </div>
                             <div className="rounded-lg bg-[var(--bg-subtle)] p-2">
-                                <div className="text-[11px] text-[var(--text-muted)]">
-                                    {t('m5Extra.statusInProgress')}
-                                </div>
+                                <div className="text-[11px] text-[var(--text-muted)]">{t('ui.statusInProgress')}</div>
                                 <div className="text-base font-semibold">{textOr(data.in_progress_count, '0')}</div>
                             </div>
                             <div className="rounded-lg bg-[var(--bg-subtle)] p-2">
-                                <div className="text-[11px] text-[var(--text-muted)]">{t('m5Extra.statusDone')}</div>
+                                <div className="text-[11px] text-[var(--text-muted)]">{t('ui.statusDone')}</div>
                                 <div className="text-base font-semibold">{textOr(data.done_count, '0')}</div>
                             </div>
                         </div>
@@ -258,7 +256,7 @@ export function DashboardGadgetCard({ gadget, canEdit, onConfigure, onDelete }: 
                                 {t('issues.storyPoints')}: {textOr(data.completed_points, '0')} /{' '}
                                 {textOr(data.total_points, '0')}
                             </span>
-                            <span>{t('m3.navigator.totalResults', { count: textOr(data.total_issues, '0') })}</span>
+                            <span>{t('search.navigator.totalResults', { count: textOr(data.total_issues, '0') })}</span>
                         </div>
                     </div>
                 );
@@ -271,7 +269,7 @@ export function DashboardGadgetCard({ gadget, canEdit, onConfigure, onDelete }: 
                 if (series.length === 0) {
                     return (
                         <p className="py-6 text-center text-xs text-[var(--text-muted)]">
-                            {t('m3.navigator.noResults')}
+                            {t('search.navigator.noResults')}
                         </p>
                     );
                 }
@@ -320,7 +318,7 @@ export function DashboardGadgetCard({ gadget, canEdit, onConfigure, onDelete }: 
                 if (acts.length === 0) {
                     return (
                         <p className="py-6 text-center text-xs text-[var(--text-muted)]">
-                            {t('m3.navigator.noResults')}
+                            {t('search.navigator.noResults')}
                         </p>
                     );
                 }
@@ -371,8 +369,8 @@ export function DashboardGadgetCard({ gadget, canEdit, onConfigure, onDelete }: 
                             {...attributes}
                             {...listeners}
                             className="cursor-grab text-[var(--text-muted)] hover:text-[var(--text-primary)] active:cursor-grabbing"
-                            aria-label={t('m5Extra.dragGadget')}
-                            title={t('m5Extra.dragGadget')}
+                            aria-label={t('ui.dragGadget')}
+                            title={t('ui.dragGadget')}
                         >
                             <GripVertical className="h-4 w-4" />
                         </button>
@@ -386,7 +384,7 @@ export function DashboardGadgetCard({ gadget, canEdit, onConfigure, onDelete }: 
                             variant="ghost"
                             onClick={() => onConfigure(gadget)}
                             className="h-7 w-7 p-0"
-                            title={t('m3.dashboards.configureGadget')}
+                            title={t('search.dashboards.configureGadget')}
                         >
                             <Settings2 className="h-3.5 w-3.5" />
                         </Button>
@@ -395,7 +393,7 @@ export function DashboardGadgetCard({ gadget, canEdit, onConfigure, onDelete }: 
                             variant="ghost"
                             onClick={() => onDelete(gadget)}
                             className="h-7 w-7 p-0 text-rose-500 hover:text-rose-600"
-                            title={t('m3.dashboards.removeGadget')}
+                            title={t('search.dashboards.removeGadget')}
                         >
                             <Trash2 className="h-3.5 w-3.5" />
                         </Button>

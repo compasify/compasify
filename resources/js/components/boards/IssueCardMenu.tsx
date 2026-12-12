@@ -75,7 +75,7 @@ export function IssueCardMenu({
                 <DropdownMenuTrigger asChild>
                     <button
                         type="button"
-                        aria-label={t('m2.board.cardActions')}
+                        aria-label={t('agile.board.cardActions')}
                         data-testid={`board-card-menu-${issue.key}`}
                         className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] data-[state=open]:bg-[var(--accent-subtle)] data-[state=open]:text-[var(--accent-fg)] cursor-pointer"
                     >
@@ -92,12 +92,12 @@ export function IssueCardMenu({
                 >
                     <DropdownMenuItem onSelect={() => onAction({ type: 'open' })}>
                         <PanelRightOpen className="h-4 w-4 text-[var(--text-muted)]" />
-                        {t('m2.board.openIssue')}
+                        {t('agile.board.openIssue')}
                     </DropdownMenuItem>
                     <DropdownMenuItem asChild>
                         <a href={`/browse/${issue.key}`}>
                             <ExternalLink className="h-4 w-4 text-[var(--text-muted)]" />
-                            {t('m2.board.openInNewTab')}
+                            {t('agile.board.openInNewTab')}
                         </a>
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
@@ -113,7 +113,7 @@ export function IssueCardMenu({
                                 ) : (
                                     <Flag className="h-4 w-4 text-[var(--text-muted)]" />
                                 )}
-                                {issue.is_flagged ? t('m2.board.removeFlag') : t('m2.board.addFlag')}
+                                {issue.is_flagged ? t('agile.board.removeFlag') : t('agile.board.addFlag')}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                                 onSelect={() => {
@@ -122,17 +122,17 @@ export function IssueCardMenu({
                                 }}
                             >
                                 <Pencil className="h-4 w-4 text-[var(--text-muted)]" />
-                                {t('m2.board.editSummary')}
+                                {t('agile.board.editSummary')}
                             </DropdownMenuItem>
                         </>
                     )}
 
                     {permissions.canTransition && (
                         <DropdownMenuSub>
-                            <DropdownMenuSubTrigger>{t('m2.board.changeStatus')}</DropdownMenuSubTrigger>
+                            <DropdownMenuSubTrigger>{t('agile.board.changeStatus')}</DropdownMenuSubTrigger>
                             <DropdownMenuSubContent>
                                 {transitions.length === 0 ? (
-                                    <DropdownMenuItem disabled>{t('m2.board.noTransitions')}</DropdownMenuItem>
+                                    <DropdownMenuItem disabled>{t('agile.board.noTransitions')}</DropdownMenuItem>
                                 ) : (
                                     transitions.map((tr) => (
                                         <DropdownMenuItem
@@ -158,7 +158,7 @@ export function IssueCardMenu({
 
                     {permissions.canAssign && (
                         <DropdownMenuSub>
-                            <DropdownMenuSubTrigger>{t('m2.board.assignee')}</DropdownMenuSubTrigger>
+                            <DropdownMenuSubTrigger>{t('agile.board.assignee')}</DropdownMenuSubTrigger>
                             <DropdownMenuSubContent className="w-56">
                                 {currentUserId !== null && issue.assignee_id !== currentUserId && (
                                     <>
@@ -166,7 +166,7 @@ export function IssueCardMenu({
                                             onSelect={() => onAction({ type: 'assign', userId: currentUserId })}
                                         >
                                             <UserRound className="h-4 w-4 text-[var(--text-muted)]" />
-                                            {t('m2.board.assignToMe')}
+                                            {t('agile.board.assignToMe')}
                                         </DropdownMenuItem>
                                         <DropdownMenuSeparator />
                                     </>
@@ -178,7 +178,7 @@ export function IssueCardMenu({
                                     }
                                 >
                                     <DropdownMenuRadioItem value="none">
-                                        {t('m2.board.unassigned')}
+                                        {t('agile.board.unassigned')}
                                     </DropdownMenuRadioItem>
                                     {metadata.users.map((u) => (
                                         <DropdownMenuRadioItem key={u.id} value={String(u.id)}>
@@ -192,7 +192,7 @@ export function IssueCardMenu({
 
                     {permissions.canEdit && (
                         <DropdownMenuSub>
-                            <DropdownMenuSubTrigger>{t('m2.board.priority')}</DropdownMenuSubTrigger>
+                            <DropdownMenuSubTrigger>{t('agile.board.priority')}</DropdownMenuSubTrigger>
                             <DropdownMenuSubContent>
                                 <DropdownMenuRadioGroup
                                     value={String(issue.priority_id)}
@@ -214,11 +214,11 @@ export function IssueCardMenu({
                             <DropdownMenuSeparator />
                             <DropdownMenuItem onSelect={() => onAction({ type: 'move', where: 'top' })}>
                                 <ArrowUpToLine className="h-4 w-4 text-[var(--text-muted)]" />
-                                {t('m2.board.moveToTop')}
+                                {t('agile.board.moveToTop')}
                             </DropdownMenuItem>
                             <DropdownMenuItem onSelect={() => onAction({ type: 'move', where: 'bottom' })}>
                                 <ArrowDownToLine className="h-4 w-4 text-[var(--text-muted)]" />
-                                {t('m2.board.moveToBottom')}
+                                {t('agile.board.moveToBottom')}
                             </DropdownMenuItem>
                         </>
                     )}
@@ -226,11 +226,11 @@ export function IssueCardMenu({
                     <DropdownMenuSeparator />
                     <DropdownMenuItem onSelect={() => onAction({ type: 'copyLink' })}>
                         <Link2 className="h-4 w-4 text-[var(--text-muted)]" />
-                        {t('m2.board.copyLink')}
+                        {t('agile.board.copyLink')}
                     </DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => onAction({ type: 'copyKey' })}>
                         <Copy className="h-4 w-4 text-[var(--text-muted)]" />
-                        {t('m2.board.copyKey')}
+                        {t('agile.board.copyKey')}
                     </DropdownMenuItem>
                     {permissions.canDelete && (
                         <>
@@ -241,7 +241,7 @@ export function IssueCardMenu({
                                 data-testid={`board-card-delete-${issue.key}`}
                             >
                                 <Trash2 className="h-4 w-4" />
-                                {t('m2.board.deleteIssue')}
+                                {t('agile.board.deleteIssue')}
                             </DropdownMenuItem>
                         </>
                     )}

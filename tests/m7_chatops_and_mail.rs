@@ -7,6 +7,7 @@ use app::console::dispatch_due_mail_polls;
 use app::events::IssueCommented;
 use app::jobs::PollMailIngestJob;
 use app::listeners::automation_triggers::dispatch_single_automation_rule;
+use app::mail::IssueNotificationMail;
 use app::models::{
     Attachment, AutomationRule, AutomationRuleRun, AutomationRunStatus, ChatUserLink, Comment, EmailMessageThread,
     IntegrationDeliveryLog, Issue, IssueSecurityLevel, IssueSecurityLevelMember, IssueSecurityScheme, IssueType,
@@ -647,33 +648,6 @@ async fn email_ingest_webhook_threading_advisory_lock_poll_job_and_scheduler(app
     })
     .await?;
 
-    // Trigger outbound notification listener -> inserts outbound Message-ID into email_message_threads
-    let cmt = create!(Comment {
-        issue_id: issue.id,
-        author_id: sender.id,
-        body_json: tiptap::plain_text_to_doc("Investigating now."),
-        body_text: "Investigating now.".to_owned(),
-    })
-    .await?;
-    IssueCommented {
-        issue_id: issue.id,
-        comment_id: cmt.id,
-        organization_id: org.id,
-        project_id: project.id,
-        actor_id: sender.id,
-        issue_key: issue.key.clone(),
-        excerpt: "Investigating now.".to_owned(),
-        mentioned_user_ids: vec![],
-        mentioned_team_ids: vec![],
-        automation_depth: 0,
-    }
-    .dispatch()
-    .await?;
-
-    let outbound_thread = EmailMessageThread::first_where(EmailMessageThread::issue_id.eq(issue.id))
-        .await?
-        .expect("outbound Message-ID registered in email_message_threads");
-
     // 1. Spawn local mock plain IMAP server + create MailIngestConfig
     let raw_eml = concat!(
         "From: Customer <customer@acme.test>\r\n",
@@ -712,6 +686,40 @@ async fn email_ingest_webhook_threading_advisory_lock_poll_job_and_scheduler(app
         .json();
     let cfg_id = mail_dto["id"].as_u64().unwrap();
     let webhook_token = mail_dto["webhook_token"].as_str().unwrap().to_owned();
+
+    let mail = laravel::mail::fake();
+    let cmt = create!(Comment {
+        issue_id: issue.id,
+        author_id: sender.id,
+        body_json: tiptap::plain_text_to_doc("Investigating now."),
+        body_text: "Investigating now.".to_owned(),
+    })
+    .await?;
+    IssueCommented {
+        issue_id: issue.id,
+        comment_id: cmt.id,
+        organization_id: org.id,
+        project_id: project.id,
+        actor_id: sender.id,
+        issue_key: issue.key.clone(),
+        excerpt: "Investigating now.".to_owned(),
+        mentioned_user_ids: vec![],
+        mentioned_team_ids: vec![],
+        automation_depth: 0,
+    }
+    .dispatch()
+    .await?;
+    mail.assert_sent_where::<IssueNotificationMail>(|sent| {
+        sent.has_to(&owner.email)
+            && sent
+                .reply_to()
+                .iter()
+                .any(|address| address.email() == "support@compasify.local")
+            && sent.subject().contains(&format!("[{}]", issue.key))
+    });
+    let outbound_thread = EmailMessageThread::first_where(EmailMessageThread::issue_id.eq(issue.id))
+        .await?
+        .expect("outbound Message-ID registered in email_message_threads");
 
     // 2. Test IMAP connection & poll via HTTP endpoint
     let imap_test: Value = app

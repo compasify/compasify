@@ -22,7 +22,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
-import type { AlertIncidentDto, CiAlertReceiverDto, CiAlertReceiverKind } from '@/types/m7';
+import type { AlertIncidentDto, CiAlertReceiverDto, CiAlertReceiverKind } from '@/types/enterprise-integrations';
 import type { Project } from '@/types/org';
 
 const CI_PROVIDERS = [
@@ -162,8 +162,12 @@ export function CiAlertsTab({
             <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                        <h2 className="text-base font-semibold text-[var(--text-primary)]">{t('m7.ciAlerts.title')}</h2>
-                        <p className="mt-0.5 text-xs text-[var(--text-muted)]">{t('m7.ciAlerts.subtitle')}</p>
+                        <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                            {t('enterpriseIntegrations.ciAlerts.title')}
+                        </h2>
+                        <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                            {t('enterpriseIntegrations.ciAlerts.subtitle')}
+                        </p>
                     </div>
                     <Button
                         type="button"
@@ -172,16 +176,16 @@ export function CiAlertsTab({
                         data-testid="add-ci-alert-receiver-btn"
                     >
                         <Plus className="mr-1.5 h-4 w-4" />
-                        {t('m7.ciAlerts.addReceiver')}
+                        {t('enterpriseIntegrations.ciAlerts.addReceiver')}
                     </Button>
                 </div>
 
                 {receivers.length === 0 ? (
                     <EmptyState
                         variant="generic"
-                        title={t('m7.ciAlerts.title')}
-                        description={t('m7.ciAlerts.empty')}
-                        actionLabel={projects.length > 0 ? t('m7.ciAlerts.addReceiver') : undefined}
+                        title={t('enterpriseIntegrations.ciAlerts.title')}
+                        description={t('enterpriseIntegrations.ciAlerts.empty')}
+                        actionLabel={projects.length > 0 ? t('enterpriseIntegrations.ciAlerts.addReceiver') : undefined}
                         onAction={projects.length > 0 ? openCreate : undefined}
                     />
                 ) : (
@@ -213,7 +217,9 @@ export function CiAlertsTab({
                                             </Badge>
                                         </div>
                                         <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
-                                            <span className="font-medium">{t('m7.ciAlerts.endpointUrl')}:</span>
+                                            <span className="font-medium">
+                                                {t('enterpriseIntegrations.ciAlerts.endpointUrl')}:
+                                            </span>
                                             <code className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
                                                 {rec.webhook_url}
                                             </code>
@@ -266,7 +272,7 @@ export function CiAlertsTab({
                         <CardTitle className="flex items-center gap-2 text-sm">
                             <AlertTriangle className="h-4 w-4 text-[var(--warning-fg)]" />
                             <span>
-                                {t('m7.ciAlerts.incidentsTitle')} ({incidents.length})
+                                {t('enterpriseIntegrations.ciAlerts.incidentsTitle')} ({incidents.length})
                             </span>
                         </CardTitle>
                     </CardHeader>
@@ -291,8 +297,10 @@ export function CiAlertsTab({
                                         <span className="font-semibold text-[var(--text-primary)]">{inc.title}</span>
                                     </div>
                                     <p className="text-[11px] text-[var(--text-muted)]">
-                                        {t('m7.ciAlerts.occurrences', { count: inc.occurrence_count })} ·{' '}
-                                        {new Date(inc.last_seen_at).toLocaleString()}
+                                        {t('enterpriseIntegrations.ciAlerts.occurrences', {
+                                            count: inc.occurrence_count,
+                                        })}{' '}
+                                        · {new Date(inc.last_seen_at).toLocaleString()}
                                     </p>
                                 </div>
                                 <div className="flex items-center gap-2">
@@ -325,9 +333,11 @@ export function CiAlertsTab({
                 <DialogContent className="max-w-md">
                     <DialogHeader>
                         <DialogTitle>
-                            {editing ? t('m7.ciAlerts.editReceiver') : t('m7.ciAlerts.addReceiver')}
+                            {editing
+                                ? t('enterpriseIntegrations.ciAlerts.editReceiver')
+                                : t('enterpriseIntegrations.ciAlerts.addReceiver')}
                         </DialogTitle>
-                        <DialogDescription>{t('m7.ciAlerts.subtitle')}</DialogDescription>
+                        <DialogDescription>{t('enterpriseIntegrations.ciAlerts.subtitle')}</DialogDescription>
                     </DialogHeader>
                     <form onSubmit={submitForm} className="space-y-4">
                         {formError && (
@@ -336,7 +346,7 @@ export function CiAlertsTab({
                             </div>
                         )}
                         <div className="space-y-1">
-                            <Label>{t('m7.ciAlerts.projectLabel')}</Label>
+                            <Label>{t('enterpriseIntegrations.ciAlerts.projectLabel')}</Label>
                             <Select value={projectId} onValueChange={setProjectId}>
                                 <SelectTrigger>
                                     <SelectValue />
@@ -352,7 +362,7 @@ export function CiAlertsTab({
                         </div>
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-1">
-                                <Label>{t('m7.ciAlerts.kind')}</Label>
+                                <Label>{t('enterpriseIntegrations.ciAlerts.kind')}</Label>
                                 <Select
                                     value={kind}
                                     onValueChange={(v) => {
@@ -365,13 +375,17 @@ export function CiAlertsTab({
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="alert">{t('m7.ciAlerts.kindAlert')}</SelectItem>
-                                        <SelectItem value="ci">{t('m7.ciAlerts.kindCi')}</SelectItem>
+                                        <SelectItem value="alert">
+                                            {t('enterpriseIntegrations.ciAlerts.kindAlert')}
+                                        </SelectItem>
+                                        <SelectItem value="ci">
+                                            {t('enterpriseIntegrations.ciAlerts.kindCi')}
+                                        </SelectItem>
                                     </SelectContent>
                                 </Select>
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m7.ciAlerts.provider')}</Label>
+                                <Label>{t('enterpriseIntegrations.ciAlerts.provider')}</Label>
                                 <Select value={provider} onValueChange={setProvider}>
                                     <SelectTrigger>
                                         <SelectValue />
@@ -387,7 +401,7 @@ export function CiAlertsTab({
                             </div>
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('m7.ciAlerts.name')}</Label>
+                            <Label>{t('enterpriseIntegrations.ciAlerts.name')}</Label>
                             <Input
                                 value={name}
                                 onChange={(e) => setName(e.target.value)}
@@ -396,12 +410,16 @@ export function CiAlertsTab({
                             />
                         </div>
                         <div className="space-y-1">
-                            <Label>{t('m7.ciAlerts.secret')}</Label>
+                            <Label>{t('enterpriseIntegrations.ciAlerts.secret')}</Label>
                             <Input
                                 type="password"
                                 value={secret}
                                 onChange={(e) => setSecret(e.target.value)}
-                                placeholder={editing?.has_secret ? t('m7.chatops.secretSavedHint') : '••••••••'}
+                                placeholder={
+                                    editing?.has_secret
+                                        ? t('enterpriseIntegrations.chatops.secretSavedHint')
+                                        : '••••••••'
+                                }
                             />
                         </div>
                         <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
@@ -423,9 +441,9 @@ export function CiAlertsTab({
             <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>{t('m7.ciAlerts.deleteTitle')}</AlertDialogTitle>
+                        <AlertDialogTitle>{t('enterpriseIntegrations.ciAlerts.deleteTitle')}</AlertDialogTitle>
                         <AlertDialogDescription>
-                            {t('m7.ciAlerts.deleteDesc', { name: deleteTarget?.name ?? '' })}
+                            {t('enterpriseIntegrations.ciAlerts.deleteDesc', { name: deleteTarget?.name ?? '' })}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

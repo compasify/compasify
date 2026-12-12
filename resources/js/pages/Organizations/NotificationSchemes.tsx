@@ -157,7 +157,9 @@ export default function NotificationSchemesPage({
                                         <CardTitle className="flex items-center gap-2 text-base">
                                             <Bell className="h-4 w-4 text-[var(--accent-fg)]" />
                                             <span>{scheme.name}</span>
-                                            {scheme.is_default && <Badge variant="primary">Default</Badge>}
+                                            {scheme.is_default && (
+                                                <Badge variant="primary">{t('ui.defaultLabel')}</Badge>
+                                            )}
                                         </CardTitle>
                                         {scheme.description && <CardDescription>{scheme.description}</CardDescription>}
                                     </div>

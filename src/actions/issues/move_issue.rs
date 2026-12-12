@@ -149,5 +149,11 @@ async fn move_issue_inner(
     .to_others()
     .await;
 
+    crate::actions::goals::rollup::recalculate_for_issue_ids_and_projects(
+        &[moved.id],
+        &[old_project_id, moved.project_id],
+    )
+    .await?;
+
     Ok(moved)
 }

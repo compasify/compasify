@@ -221,10 +221,10 @@ export default function ProjectBoard({
                         succeeded = true;
                     },
                     onError: (errors) => {
-                        toast.error(Object.values(errors)[0] ?? t('m2.board.updateFailed'));
+                        toast.error(Object.values(errors)[0] ?? t('agile.board.updateFailed'));
                     },
                     onNetworkError: () => {
-                        toast.error(t('m2.board.requestFailed'));
+                        toast.error(t('agile.board.requestFailed'));
                         return false;
                     },
                     // Also fires for cancelled, network and non-validation server failures.
@@ -296,7 +296,7 @@ export default function ProjectBoard({
 
     return (
         <ProjectLayout project={project} wide tabs>
-            <Head title={`${project.key} · ${t('m2.board.title')}`} />
+            <Head title={`${project.key} · ${t('agile.board.title')}`} />
             <div className="flex min-h-[calc(100vh-10rem)]">
                 <div className="min-w-0 flex-1 space-y-3">
                     <BoardToolbar
@@ -340,7 +340,7 @@ export default function ProjectBoard({
                                             {activeSprint.name}
                                             {sprintDaysLeft !== null &&
                                                 sprintDaysLeft >= 0 &&
-                                                ` · ${t('m2.board.daysLeft', { count: sprintDaysLeft })}`}
+                                                ` · ${t('agile.board.daysLeft', { count: sprintDaysLeft })}`}
                                         </span>
                                     </span>
                                 )}
@@ -352,13 +352,13 @@ export default function ProjectBoard({
                                         onClick={() => setCompleteOpen(true)}
                                         data-testid="board-complete-sprint-btn"
                                     >
-                                        {t('m2.board.completeSprint')}
+                                        {t('agile.board.completeSprint')}
                                     </Button>
                                 )}
                                 {viewers.length > 1 && (
                                     <div
                                         className="mr-1 flex items-center -space-x-1.5"
-                                        title={t('m2.board.liveViewers')}
+                                        title={t('agile.board.liveViewers')}
                                     >
                                         {viewers.slice(0, 4).map((m) => (
                                             <Avatar
@@ -376,8 +376,8 @@ export default function ProjectBoard({
                                 )}
                                 <button
                                     type="button"
-                                    title={t('m2.board.insights')}
-                                    aria-label={t('m2.board.insights')}
+                                    title={t('agile.board.insights')}
+                                    aria-label={t('agile.board.insights')}
                                     aria-pressed={panel === 'insights'}
                                     onClick={() => togglePanel('insights')}
                                     data-testid="board-insights-btn"
@@ -391,8 +391,8 @@ export default function ProjectBoard({
                                 </button>
                                 <button
                                     type="button"
-                                    title={t('m2.board.viewSettings')}
-                                    aria-label={t('m2.board.viewSettings')}
+                                    title={t('agile.board.viewSettings')}
+                                    aria-label={t('agile.board.viewSettings')}
                                     aria-pressed={panel === 'view'}
                                     onClick={() => togglePanel('view')}
                                     data-testid="board-view-settings-btn"
@@ -408,8 +408,8 @@ export default function ProjectBoard({
                                     <DropdownMenuTrigger asChild>
                                         <button
                                             type="button"
-                                            aria-label={t('m2.board.moreActions')}
-                                            title={t('m2.board.moreActions')}
+                                            aria-label={t('agile.board.moreActions')}
+                                            title={t('agile.board.moreActions')}
                                             data-testid="board-more-btn"
                                             className={`${iconToggle} border-[var(--border-default)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] data-[state=open]:bg-[var(--accent-subtle)] data-[state=open]:text-[var(--accent-fg)]`}
                                         >
@@ -428,24 +428,24 @@ export default function ProjectBoard({
                                             }}
                                         >
                                             <Users className="h-4 w-4 text-[var(--text-muted)]" />
-                                            {t('m2.board.standupMode')}
+                                            {t('agile.board.standupMode')}
                                         </DropdownMenuItem>
                                         <DropdownMenuItem asChild>
                                             <Link href={`/projects/${project.id}/board/settings`}>
                                                 <Settings2 className="h-4 w-4 text-[var(--text-muted)]" />
-                                                {t('m2.board.configureColumns')}
+                                                {t('agile.board.configureColumns')}
                                             </Link>
                                         </DropdownMenuItem>
                                         <DropdownMenuItem asChild>
                                             <Link href={`/projects/${project.id}/board/settings`}>
                                                 <SlidersHorizontal className="h-4 w-4 text-[var(--text-muted)]" />
-                                                {t('m2.board.manageQuickFilters')}
+                                                {t('agile.board.manageQuickFilters')}
                                             </Link>
                                         </DropdownMenuItem>
                                         <DropdownMenuItem asChild>
                                             <Link href={`/organizations/workflows?project_id=${project.id}`}>
                                                 <Workflow className="h-4 w-4 text-[var(--text-muted)]" />
-                                                {t('m2.board.manageWorkflows')}
+                                                {t('agile.board.manageWorkflows')}
                                             </Link>
                                         </DropdownMenuItem>
                                     </DropdownMenuContent>
@@ -469,17 +469,17 @@ export default function ProjectBoard({
                     {filtering && (
                         <p className="text-xs text-[var(--text-muted)]" data-testid="board-filter-summary">
                             {visibleCount === 0
-                                ? t('m2.board.noMatches')
-                                : t('m2.board.showingCount', { shown: visibleCount, total: issues.length })}
+                                ? t('agile.board.noMatches')
+                                : t('agile.board.showingCount', { shown: visibleCount, total: issues.length })}
                         </p>
                     )}
 
                     {board.board_type === 'scrum' && !activeSprint ? (
                         <EmptyState
                             variant="board"
-                            title={t('m2.board.noActiveSprintTitle')}
-                            description={t('m2.board.noActiveSprintDesc')}
-                            actionLabel={t('m2.board.goToBacklog')}
+                            title={t('agile.board.noActiveSprintTitle')}
+                            description={t('agile.board.noActiveSprintDesc')}
+                            actionLabel={t('agile.board.goToBacklog')}
                             actionHref={`/projects/${project.id}/backlog`}
                         />
                     ) : issues.length === 0 && activeQuickFilterIds.length === 0 && !searchQuery && !jqlQuery.trim() ? (
@@ -522,7 +522,7 @@ export default function ProjectBoard({
             <Sheet open={panel !== null && !isLargeScreen} onOpenChange={(open) => !open && setPanel(null)}>
                 <SheetContent side="right" className="flex flex-col gap-0 p-4" aria-describedby={undefined}>
                     <SheetTitle className="sr-only">
-                        {panel === 'insights' ? t('m2.board.insights') : t('m2.board.viewSettings')}
+                        {panel === 'insights' ? t('agile.board.insights') : t('agile.board.viewSettings')}
                     </SheetTitle>
                     {panel && (
                         <BoardSidePanel
@@ -569,7 +569,7 @@ export default function ProjectBoard({
                 <DialogContent className="max-w-md" data-testid="complete-sprint-modal">
                     <DialogHeader>
                         <DialogTitle>
-                            {t('m2.backlog.completeSprint')}: {activeSprint?.name}
+                            {t('agile.backlog.completeSprint')}: {activeSprint?.name}
                         </DialogTitle>
                     </DialogHeader>
                     <form onSubmit={submitCompleteSprint} className="space-y-4">
@@ -578,27 +578,27 @@ export default function ProjectBoard({
                                 className="text-xs text-[var(--text-secondary)]"
                                 data-testid="complete-sprint-filtered-note"
                             >
-                                {t('m2.board.completeSprintWholeNote')}
+                                {t('agile.board.completeSprintWholeNote')}
                             </p>
                         )}
                         <div className="space-y-1 text-xs text-[var(--text-secondary)]">
                             <p data-testid="complete-sprint-done-count">
-                                {t('m2.backlog.completedCount', { count: sprintDoneCount })}
+                                {t('agile.backlog.completedCount', { count: sprintDoneCount })}
                             </p>
                             <p data-testid="complete-sprint-incomplete-count">
-                                {t('m2.backlog.incompleteCount', { count: sprintIncompleteCount })}
+                                {t('agile.backlog.incompleteCount', { count: sprintIncompleteCount })}
                             </p>
                         </div>
 
                         {sprintIncompleteCount > 0 && (
                             <div className="space-y-1">
-                                <Label>{t('m2.backlog.moveIncompleteTo')}</Label>
+                                <Label>{t('agile.backlog.moveIncompleteTo')}</Label>
                                 <Select value={targetSprintId} onValueChange={setTargetSprintId}>
                                     <SelectTrigger data-testid="complete-target-sprint-select">
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="backlog">{t('m2.backlog.newBacklogTarget')}</SelectItem>
+                                        <SelectItem value="backlog">{t('agile.backlog.newBacklogTarget')}</SelectItem>
                                         {futureSprints.map((sp) => (
                                             <SelectItem key={sp.id} value={String(sp.id)}>
                                                 {sp.name}
@@ -614,7 +614,7 @@ export default function ProjectBoard({
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit" disabled={completing} data-testid="complete-sprint-submit">
-                                {completing ? t('common.saving') : t('m2.backlog.completeSprint')}
+                                {completing ? t('common.saving') : t('agile.backlog.completeSprint')}
                             </Button>
                         </div>
                     </form>
@@ -647,7 +647,7 @@ export default function ProjectBoard({
                             <Input
                                 value={quickSummary}
                                 onChange={(e) => setQuickSummary(e.target.value)}
-                                placeholder={t('m2.backlog.quickCreatePlaceholder')}
+                                placeholder={t('agile.backlog.quickCreatePlaceholder')}
                                 required
                             />
                         </div>

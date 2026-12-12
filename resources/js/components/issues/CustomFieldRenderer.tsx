@@ -5,7 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useTranslation } from '@/i18n';
 import { en } from '@/i18n/en';
 import type { UserSummary } from '@/types/auth';
-import type { CustomFieldDto } from '@/types/m3';
+import type { CustomFieldDto } from '@/types/search';
 
 function primitiveStr(v: unknown): string {
     if (typeof v === 'string') return v;
@@ -40,7 +40,7 @@ export function formatCustomFieldDisplay(
     }
     if (typeof value === 'boolean') {
         if (boolLabels) return value ? boolLabels.yes : boolLabels.no;
-        return value ? en.m5Extra.yes : en.m5Extra.no;
+        return value ? en.ui.yes : en.ui.no;
     }
     return primitiveStr(value) || '—';
 }
@@ -238,7 +238,7 @@ export function CustomFieldInput({ field, value, onChange, users = [], disabled 
                     disabled={disabled}
                     value={primitiveStr(value) || '__none__'}
                     onValueChange={(val) => onChange(val === '__none__' ? null : Number(val))}
-                    placeholder={t('m5Extra.selectUser')}
+                    placeholder={t('ui.selectUser')}
                     searchPlaceholder={t('common.search')}
                     emptyText={t('common.noResults')}
                     className="h-8 text-xs"
@@ -327,7 +327,7 @@ export function CustomFieldInput({ field, value, onChange, users = [], disabled 
                                 }
                             }}
                             onBlur={addTag}
-                            placeholder={t('m5Extra.addTagPlaceholder')}
+                            placeholder={t('ui.addTagPlaceholder')}
                             className="h-7 text-xs"
                         />
                     )}

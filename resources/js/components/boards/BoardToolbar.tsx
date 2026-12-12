@@ -19,7 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { type TranslationKey, useTranslation } from '@/i18n';
 import type { UserSummary } from '@/types/auth';
 import type { BoardIssueDto, BoardMetadata, BoardQuickFilterDto } from '@/types/board';
-import type { JqlSuggestion } from '@/types/m3';
+import type { JqlSuggestion } from '@/types/search';
 import {
     type BlockedFilter,
     type BoardFilters,
@@ -35,17 +35,17 @@ import {
 } from './boardView';
 
 const GROUP_LABELS: Record<BoardGroupBy, TranslationKey> = {
-    none: 'm2.board.swimlaneNone',
-    assignee: 'm2.board.swimlaneAssignee',
-    epic: 'm2.board.swimlaneEpic',
-    priority: 'm2.board.swimlanePriority',
-    stories: 'm2.board.swimlaneStories',
-    issue_type: 'm2.board.swimlaneIssueType',
-    labels: 'm2.board.swimlaneLabels',
-    subtask: 'm2.board.swimlaneSubtask',
-    team: 'm2.board.swimlaneTeam',
-    project: 'm2.board.swimlaneProject',
-    query: 'm2.board.swimlaneQuery',
+    none: 'agile.board.swimlaneNone',
+    assignee: 'agile.board.swimlaneAssignee',
+    epic: 'agile.board.swimlaneEpic',
+    priority: 'agile.board.swimlanePriority',
+    stories: 'agile.board.swimlaneStories',
+    issue_type: 'agile.board.swimlaneIssueType',
+    labels: 'agile.board.swimlaneLabels',
+    subtask: 'agile.board.swimlaneSubtask',
+    team: 'agile.board.swimlaneTeam',
+    project: 'agile.board.swimlaneProject',
+    query: 'agile.board.swimlaneQuery',
 };
 
 const toolbarButton =
@@ -125,8 +125,8 @@ export function BoardToolbar({
                 <input
                     value={filters.text}
                     onChange={(e) => onFiltersChange({ ...filters, text: e.target.value })}
-                    placeholder={t('m2.board.searchPlaceholder')}
-                    aria-label={t('m2.board.searchPlaceholder')}
+                    placeholder={t('agile.board.searchPlaceholder')}
+                    aria-label={t('agile.board.searchPlaceholder')}
                     data-testid="board-search-input"
                     className="h-7 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] pr-7 pl-7 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)] focus:border-[var(--focus-ring)] focus:outline-none focus:ring-1 focus:ring-[var(--focus-ring)]"
                 />
@@ -143,7 +143,7 @@ export function BoardToolbar({
             </div>
 
             {(assignees.length > 0 || hasUnassigned) && (
-                <fieldset className="flex items-center pl-1.5" aria-label={t('m2.board.filterByAssignee')}>
+                <fieldset className="flex items-center pl-1.5" aria-label={t('agile.board.filterByAssignee')}>
                     {visibleAssignees.map((u) => (
                         <AssigneeToggle
                             key={u.id}
@@ -184,7 +184,7 @@ export function BoardToolbar({
                     )}
                     {hasUnassigned && (
                         <AssigneeToggle
-                            label={t('m2.board.unassigned')}
+                            label={t('agile.board.unassigned')}
                             active={filters.assigneeIds.includes('none')}
                             onToggle={() => toggleAssignee('none')}
                         >
@@ -214,7 +214,7 @@ export function BoardToolbar({
                     className={`${toolbarButton} ${activeCount > 0 ? activeButton : idleButton}`}
                 >
                     <ListFilter className="h-3.5 w-3.5" />
-                    {t('m2.board.filter')}
+                    {t('agile.board.filter')}
                     {activeCount > 0 && (
                         <span className="rounded-full bg-[var(--accent-primary)] px-1.5 text-[11px] leading-4 text-white">
                             {activeCount}
@@ -232,12 +232,12 @@ export function BoardToolbar({
                     >
                         <Layers className="h-3.5 w-3.5" />
                         {groupBy === 'none'
-                            ? t('m2.board.group')
-                            : `${t('m2.board.group')}: ${t(GROUP_LABELS[groupBy])}`}
+                            ? t('agile.board.group')
+                            : `${t('agile.board.group')}: ${t(GROUP_LABELS[groupBy])}`}
                     </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="w-52">
-                    <DropdownMenuLabel>{t('m2.board.groupBy')}</DropdownMenuLabel>
+                    <DropdownMenuLabel>{t('agile.board.groupBy')}</DropdownMenuLabel>
                     <DropdownMenuRadioGroup value={groupBy} onValueChange={(v) => onGroupByChange(v as BoardGroupBy)}>
                         {groupOptions.map((opt) => (
                             <DropdownMenuRadioItem key={opt} value={opt} data-testid={`board-group-${opt}`}>
@@ -280,7 +280,7 @@ export function BoardToolbar({
                     className="h-7 rounded-md px-2 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                     data-testid="board-clear-filters"
                 >
-                    {t('m2.board.clearFilters')}
+                    {t('agile.board.clearFilters')}
                 </button>
             )}
 
@@ -346,7 +346,7 @@ function FilterSection({ title, children, empty }: { title: string; children: Re
         <div className="min-w-0">
             <h4 className="px-2 pb-1 text-xs font-semibold text-[var(--text-muted)]">{title}</h4>
             {empty ? (
-                <p className="px-2 py-1 text-xs text-[var(--text-muted)]">{t('m2.board.noFilterOptions')}</p>
+                <p className="px-2 py-1 text-xs text-[var(--text-muted)]">{t('agile.board.noFilterOptions')}</p>
             ) : (
                 <div className="max-h-48 overflow-y-auto">{children}</div>
             )}
@@ -517,9 +517,9 @@ function FilterPopover({
                     <div className="inline-flex rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] p-0.5">
                         {(
                             [
-                                ['basic', 'm2.board.filterModeBasic'],
-                                ['advanced', 'm2.board.filterModeAdvanced'],
-                                ['jql', 'm2.board.filterModeJql'],
+                                ['basic', 'agile.board.filterModeBasic'],
+                                ['advanced', 'agile.board.filterModeAdvanced'],
+                                ['jql', 'agile.board.filterModeJql'],
                             ] as [FilterMode, TranslationKey][]
                         ).map(([m, labelKey]) => (
                             <button
@@ -542,7 +542,7 @@ function FilterPopover({
                 {mode === 'basic' && (
                     <div className="grid min-h-0 grid-cols-2 gap-x-3 gap-y-4 overflow-y-auto overscroll-contain p-3 md:grid-cols-5">
                         <FilterSection
-                            title={t('m2.board.filterAssignee')}
+                            title={t('agile.board.filterAssignee')}
                             empty={assignees.length === 0 && !hasUnassigned}
                         >
                             {assignees.map((u) => (
@@ -569,12 +569,12 @@ function FilterPopover({
                                 >
                                     <UserRound className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
                                     <span className="truncate text-[var(--text-secondary)]">
-                                        {t('m2.board.unassigned')}
+                                        {t('agile.board.unassigned')}
                                     </span>
                                 </OptionRow>
                             )}
                         </FilterSection>
-                        <FilterSection title={t('m2.board.filterWorkType')} empty={types.length === 0}>
+                        <FilterSection title={t('agile.board.filterWorkType')} empty={types.length === 0}>
                             {types.map((it) => (
                                 <OptionRow
                                     key={it.id}
@@ -588,7 +588,7 @@ function FilterPopover({
                                 </OptionRow>
                             ))}
                         </FilterSection>
-                        <FilterSection title={t('m2.board.filterPriority')} empty={metadata.priorities.length === 0}>
+                        <FilterSection title={t('agile.board.filterPriority')} empty={metadata.priorities.length === 0}>
                             {metadata.priorities.map((p) => (
                                 <OptionRow
                                     key={p.id}
@@ -605,7 +605,7 @@ function FilterPopover({
                                 </OptionRow>
                             ))}
                         </FilterSection>
-                        <FilterSection title={t('m2.board.filterLabels')} empty={labels.length === 0}>
+                        <FilterSection title={t('agile.board.filterLabels')} empty={labels.length === 0}>
                             {labels.map(([id, name]) => (
                                 <OptionRow
                                     key={id}
@@ -618,7 +618,7 @@ function FilterPopover({
                                 </OptionRow>
                             ))}
                         </FilterSection>
-                        <FilterSection title={t('m2.board.filterEpic')} empty={epics.length === 0 && !hasNoEpic}>
+                        <FilterSection title={t('agile.board.filterEpic')} empty={epics.length === 0 && !hasNoEpic}>
                             {epics.map(([id, epic]) => (
                                 <OptionRow
                                     key={id}
@@ -644,7 +644,7 @@ function FilterPopover({
                                     }
                                 >
                                     <span className="truncate text-[var(--text-secondary)]">
-                                        {t('m2.board.noEpicLane')}
+                                        {t('agile.board.noEpicLane')}
                                     </span>
                                 </OptionRow>
                             )}
@@ -654,7 +654,7 @@ function FilterPopover({
 
                 {mode === 'advanced' && (
                     <div className="grid min-h-0 gap-4 overflow-y-auto overscroll-contain p-3 md:grid-cols-3">
-                        <FilterSection title={t('m2.board.filterStatus')} empty={metadata.statuses.length === 0}>
+                        <FilterSection title={t('agile.board.filterStatus')} empty={metadata.statuses.length === 0}>
                             {metadata.statuses.map((st) => (
                                 <OptionRow
                                     key={st.id}
@@ -672,7 +672,7 @@ function FilterPopover({
                         </FilterSection>
 
                         <FilterSection
-                            title={t('m2.board.filterTeam')}
+                            title={t('agile.board.filterTeam')}
                             empty={metadata.teams.length === 0 && !hasNoTeam}
                         >
                             {metadata.teams.map((tm) => (
@@ -698,7 +698,7 @@ function FilterPopover({
                                     }
                                 >
                                     <span className="truncate text-[var(--text-secondary)]">
-                                        {t('m2.board.noTeamLane')}
+                                        {t('agile.board.noTeamLane')}
                                     </span>
                                 </OptionRow>
                             )}
@@ -707,7 +707,7 @@ function FilterPopover({
                         <div className="space-y-2.5">
                             <div className="space-y-1">
                                 <Label className="text-xs text-[var(--text-muted)]">
-                                    {t('m2.board.filterFlagged')}
+                                    {t('agile.board.filterFlagged')}
                                 </Label>
                                 <Select
                                     value={filters.flagged}
@@ -717,10 +717,10 @@ function FilterPopover({
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="any">{t('m2.board.filterFlaggedAny')}</SelectItem>
-                                        <SelectItem value="flagged">{t('m2.board.filterFlaggedOnly')}</SelectItem>
+                                        <SelectItem value="any">{t('agile.board.filterFlaggedAny')}</SelectItem>
+                                        <SelectItem value="flagged">{t('agile.board.filterFlaggedOnly')}</SelectItem>
                                         <SelectItem value="unflagged">
-                                            {t('m2.board.filterFlaggedUnflagged')}
+                                            {t('agile.board.filterFlaggedUnflagged')}
                                         </SelectItem>
                                     </SelectContent>
                                 </Select>
@@ -728,7 +728,7 @@ function FilterPopover({
 
                             <div className="space-y-1">
                                 <Label className="text-xs text-[var(--text-muted)]">
-                                    {t('m2.board.filterBlocked')}
+                                    {t('agile.board.filterBlocked')}
                                 </Label>
                                 <Select
                                     value={filters.blocked}
@@ -738,10 +738,10 @@ function FilterPopover({
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="any">{t('m2.board.filterBlockedAny')}</SelectItem>
-                                        <SelectItem value="blocked">{t('m2.board.filterBlockedOnly')}</SelectItem>
+                                        <SelectItem value="any">{t('agile.board.filterBlockedAny')}</SelectItem>
+                                        <SelectItem value="blocked">{t('agile.board.filterBlockedOnly')}</SelectItem>
                                         <SelectItem value="unblocked">
-                                            {t('m2.board.filterBlockedUnblocked')}
+                                            {t('agile.board.filterBlockedUnblocked')}
                                         </SelectItem>
                                     </SelectContent>
                                 </Select>
@@ -749,7 +749,7 @@ function FilterPopover({
 
                             <div className="space-y-1">
                                 <Label className="text-xs text-[var(--text-muted)]">
-                                    {t('m2.board.filterSubtasks')}
+                                    {t('agile.board.filterSubtasks')}
                                 </Label>
                                 <Select
                                     value={filters.subtasks}
@@ -761,15 +761,17 @@ function FilterPopover({
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="any">{t('m2.board.filterSubtasksAny')}</SelectItem>
-                                        <SelectItem value="has_subtasks">{t('m2.board.filterSubtasksHas')}</SelectItem>
-                                        <SelectItem value="is_subtask">{t('m2.board.filterSubtasksIs')}</SelectItem>
+                                        <SelectItem value="any">{t('agile.board.filterSubtasksAny')}</SelectItem>
+                                        <SelectItem value="has_subtasks">
+                                            {t('agile.board.filterSubtasksHas')}
+                                        </SelectItem>
+                                        <SelectItem value="is_subtask">{t('agile.board.filterSubtasksIs')}</SelectItem>
                                     </SelectContent>
                                 </Select>
                             </div>
 
                             <div className="space-y-1">
-                                <Label className="text-xs text-[var(--text-muted)]">{t('m2.board.filterDue')}</Label>
+                                <Label className="text-xs text-[var(--text-muted)]">{t('agile.board.filterDue')}</Label>
                                 <Select
                                     value={filters.due}
                                     onValueChange={(v) => onFiltersChange({ ...filters, due: v as DueFilter })}
@@ -778,10 +780,10 @@ function FilterPopover({
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="any">{t('m2.board.filterDueAny')}</SelectItem>
-                                        <SelectItem value="overdue">{t('m2.board.filterDueOverdue')}</SelectItem>
-                                        <SelectItem value="due_soon">{t('m2.board.filterDueSoon')}</SelectItem>
-                                        <SelectItem value="no_due_date">{t('m2.board.filterDueNone')}</SelectItem>
+                                        <SelectItem value="any">{t('agile.board.filterDueAny')}</SelectItem>
+                                        <SelectItem value="overdue">{t('agile.board.filterDueOverdue')}</SelectItem>
+                                        <SelectItem value="due_soon">{t('agile.board.filterDueSoon')}</SelectItem>
+                                        <SelectItem value="no_due_date">{t('agile.board.filterDueNone')}</SelectItem>
                                     </SelectContent>
                                 </Select>
                             </div>
@@ -804,7 +806,7 @@ function FilterPopover({
                                             setShowSuggestions(true);
                                         }}
                                         onKeyDown={handleJqlKeyDown}
-                                        placeholder={t('m2.board.jqlPlaceholder')}
+                                        placeholder={t('agile.board.jqlPlaceholder')}
                                         spellCheck={false}
                                         autoComplete="off"
                                         data-testid="board-filter-jql-input"
@@ -814,8 +816,8 @@ function FilterPopover({
                                         <span
                                             title={
                                                 isValid
-                                                    ? t('m2.board.jqlValid')
-                                                    : (liveError ?? t('m2.board.jqlInvalid'))
+                                                    ? t('agile.board.jqlValid')
+                                                    : (liveError ?? t('agile.board.jqlInvalid'))
                                             }
                                             className={`absolute top-1/2 right-2.5 -translate-y-1/2 ${
                                                 isValid ? 'text-emerald-500' : 'text-[var(--danger-fg)]'
@@ -836,7 +838,7 @@ function FilterPopover({
                                     data-testid="board-filter-jql-apply"
                                     onClick={() => onApplyJql?.(draftJql.trim())}
                                 >
-                                    {t('m2.board.jqlApply')}
+                                    {t('agile.board.jqlApply')}
                                 </Button>
                                 {(draftJql.trim() || jqlQuery.trim()) && (
                                     <Button
@@ -850,7 +852,7 @@ function FilterPopover({
                                             onApplyJql?.('');
                                         }}
                                     >
-                                        {t('m2.board.jqlClear')}
+                                        {t('agile.board.jqlClear')}
                                     </Button>
                                 )}
                             </div>
@@ -906,7 +908,7 @@ function FilterPopover({
                         }}
                         className="rounded px-2 py-1 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                     >
-                        {t('m2.board.clearFilters')}
+                        {t('agile.board.clearFilters')}
                     </button>
                 </div>
             </PopoverContent>

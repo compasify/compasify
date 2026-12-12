@@ -24,7 +24,12 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
-import type { ImapConnectionReportDto, MailIngestConfigDto, MailIngestMode, MailTlsMode } from '@/types/m7';
+import type {
+    ImapConnectionReportDto,
+    MailIngestConfigDto,
+    MailIngestMode,
+    MailTlsMode,
+} from '@/types/enterprise-integrations';
 import type { Project } from '@/types/org';
 
 export function MailIngestTab({ configs, projects }: { configs: MailIngestConfigDto[]; projects: Project[] }) {
@@ -202,7 +207,7 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
             } | null;
             if (res.ok) {
                 toast.success(
-                    `${t('m7.mail.pollSucceeded')} (${data?.created_issues ?? 0} / ${data?.created_comments ?? 0})`,
+                    `${t('enterpriseIntegrations.mail.pollSucceeded')} (${data?.created_issues ?? 0} / ${data?.created_comments ?? 0})`,
                 );
                 router.reload({ only: ['mailIngestConfigs'] });
             } else {
@@ -241,8 +246,12 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
         <div className="space-y-4" data-testid="hub-mail-panel">
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <h2 className="text-base font-semibold text-[var(--text-primary)]">{t('m7.mail.title')}</h2>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">{t('m7.mail.subtitle')}</p>
+                    <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                        {t('enterpriseIntegrations.mail.title')}
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                        {t('enterpriseIntegrations.mail.subtitle')}
+                    </p>
                 </div>
                 <Button
                     type="button"
@@ -251,16 +260,16 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                     data-testid="add-mail-ingest-btn"
                 >
                     <Plus className="mr-1.5 h-4 w-4" />
-                    {t('m7.mail.addConfig')}
+                    {t('enterpriseIntegrations.mail.addConfig')}
                 </Button>
             </div>
 
             {configs.length === 0 ? (
                 <EmptyState
                     variant="generic"
-                    title={t('m7.mail.title')}
-                    description={t('m7.mail.empty')}
-                    actionLabel={projects.length > 0 ? t('m7.mail.addConfig') : undefined}
+                    title={t('enterpriseIntegrations.mail.title')}
+                    description={t('enterpriseIntegrations.mail.empty')}
+                    actionLabel={projects.length > 0 ? t('enterpriseIntegrations.mail.addConfig') : undefined}
                     onAction={projects.length > 0 ? openCreate : undefined}
                 />
             ) : (
@@ -303,10 +312,10 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                                                 )}
                                             </div>
                                             <p className="text-[11px] text-[var(--text-muted)]">
-                                                {t('m7.mail.lastPolled')}:{' '}
+                                                {t('enterpriseIntegrations.mail.lastPolled')}:{' '}
                                                 {cfg.last_polled_at
                                                     ? new Date(cfg.last_polled_at).toLocaleString()
-                                                    : t('m7.mail.neverPolled')}
+                                                    : t('enterpriseIntegrations.mail.neverPolled')}
                                                 {cfg.last_poll_status ? ` (${cfg.last_poll_status})` : ''}
                                             </p>
                                         </div>
@@ -323,7 +332,7 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                                                         data-testid={`test-mail-btn-${cfg.id}`}
                                                     >
                                                         <Play className="mr-1 h-3.5 w-3.5" />
-                                                        {t('m7.mail.testConnection')}
+                                                        {t('enterpriseIntegrations.mail.testConnection')}
                                                     </Button>
                                                     <Button
                                                         type="button"
@@ -333,7 +342,7 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                                                         data-testid={`poll-mail-btn-${cfg.id}`}
                                                     >
                                                         <RefreshCw className="mr-1 h-3.5 w-3.5" />
-                                                        {t('m7.mail.pollNow')}
+                                                        {t('enterpriseIntegrations.mail.pollNow')}
                                                     </Button>
                                                 </>
                                             )}
@@ -362,7 +371,9 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
 
                                 <CardContent className="space-y-2 border-t border-[var(--border-subtle)] pt-3 text-xs">
                                     <div className="flex flex-wrap items-center gap-2 text-[var(--text-muted)]">
-                                        <span className="font-medium">{t('m7.mail.webhookUrl')}:</span>
+                                        <span className="font-medium">
+                                            {t('enterpriseIntegrations.mail.webhookUrl')}:
+                                        </span>
                                         <code className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">
                                             {cfg.webhook_url}
                                         </code>
@@ -413,8 +424,12 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                     className="max-w-xl"
                     header={
                         <DialogHeader>
-                            <DialogTitle>{editing ? t('m7.mail.editConfig') : t('m7.mail.addConfig')}</DialogTitle>
-                            <DialogDescription>{t('m7.mail.subtitle')}</DialogDescription>
+                            <DialogTitle>
+                                {editing
+                                    ? t('enterpriseIntegrations.mail.editConfig')
+                                    : t('enterpriseIntegrations.mail.addConfig')}
+                            </DialogTitle>
+                            <DialogDescription>{t('enterpriseIntegrations.mail.subtitle')}</DialogDescription>
                         </DialogHeader>
                     }
                 >
@@ -426,7 +441,7 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                         )}
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-1">
-                                <Label>{t('m7.mail.projectLabel')}</Label>
+                                <Label>{t('enterpriseIntegrations.mail.projectLabel')}</Label>
                                 <Select value={projectId} onValueChange={setProjectId}>
                                     <SelectTrigger>
                                         <SelectValue />
@@ -441,24 +456,30 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                                 </Select>
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m7.mail.mode')}</Label>
+                                <Label>{t('enterpriseIntegrations.mail.mode')}</Label>
                                 <Select value={mode} onValueChange={(v) => setMode(v as MailIngestMode)}>
                                     <SelectTrigger>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="imap">{t('m7.mail.modeImap')}</SelectItem>
-                                        <SelectItem value="webhook">{t('m7.mail.modeWebhook')}</SelectItem>
-                                        <SelectItem value="both">{t('m7.mail.modeBoth')}</SelectItem>
+                                        <SelectItem value="imap">
+                                            {t('enterpriseIntegrations.mail.modeImap')}
+                                        </SelectItem>
+                                        <SelectItem value="webhook">
+                                            {t('enterpriseIntegrations.mail.modeWebhook')}
+                                        </SelectItem>
+                                        <SelectItem value="both">
+                                            {t('enterpriseIntegrations.mail.modeBoth')}
+                                        </SelectItem>
                                     </SelectContent>
                                 </Select>
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m7.mail.name')}</Label>
+                                <Label>{t('enterpriseIntegrations.mail.name')}</Label>
                                 <Input value={name} onChange={(e) => setName(e.target.value)} required />
                             </div>
                             <div className="space-y-1">
-                                <Label>{t('m7.mail.ingestAddress')}</Label>
+                                <Label>{t('enterpriseIntegrations.mail.ingestAddress')}</Label>
                                 <Input
                                     type="email"
                                     value={ingestAddress}
@@ -471,7 +492,7 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                             {(mode === 'imap' || mode === 'both') && (
                                 <>
                                     <div className="space-y-1">
-                                        <Label>{t('m7.mail.imapHost')}</Label>
+                                        <Label>{t('enterpriseIntegrations.mail.imapHost')}</Label>
                                         <Input
                                             value={imapHost}
                                             onChange={(e) => setImapHost(e.target.value)}
@@ -480,7 +501,7 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                                     </div>
                                     <div className="grid grid-cols-2 gap-2">
                                         <div className="space-y-1">
-                                            <Label>{t('m7.mail.imapPort')}</Label>
+                                            <Label>{t('enterpriseIntegrations.mail.imapPort')}</Label>
                                             <Input
                                                 type="number"
                                                 value={imapPort}
@@ -488,7 +509,7 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                                             />
                                         </div>
                                         <div className="space-y-1">
-                                            <Label>{t('m7.mail.imapTlsMode')}</Label>
+                                            <Label>{t('enterpriseIntegrations.mail.imapTlsMode')}</Label>
                                             <Select
                                                 value={imapTlsMode}
                                                 onValueChange={(v) => setImapTlsMode(v as MailTlsMode)}
@@ -498,39 +519,41 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                                                 </SelectTrigger>
                                                 <SelectContent>
                                                     <SelectItem value="implicit_tls">
-                                                        {t('m7.mail.tlsImplicit')}
+                                                        {t('enterpriseIntegrations.mail.tlsImplicit')}
                                                     </SelectItem>
                                                     <SelectItem value="start_tls">
-                                                        {t('m7.mail.tlsStartTls')}
+                                                        {t('enterpriseIntegrations.mail.tlsStartTls')}
                                                     </SelectItem>
-                                                    <SelectItem value="plain">{t('m7.mail.tlsPlain')}</SelectItem>
+                                                    <SelectItem value="plain">
+                                                        {t('enterpriseIntegrations.mail.tlsPlain')}
+                                                    </SelectItem>
                                                 </SelectContent>
                                             </Select>
                                         </div>
                                     </div>
                                     <div className="space-y-1">
-                                        <Label>{t('m7.mail.imapUsername')}</Label>
+                                        <Label>{t('enterpriseIntegrations.mail.imapUsername')}</Label>
                                         <Input value={imapUsername} onChange={(e) => setImapUsername(e.target.value)} />
                                     </div>
                                     <div className="space-y-1">
-                                        <Label>{t('m7.mail.imapPassword')}</Label>
+                                        <Label>{t('enterpriseIntegrations.mail.imapPassword')}</Label>
                                         <Input
                                             type="password"
                                             value={imapPassword}
                                             onChange={(e) => setImapPassword(e.target.value)}
                                             placeholder={
                                                 editing?.has_imap_password
-                                                    ? t('m7.chatops.secretSavedHint')
+                                                    ? t('enterpriseIntegrations.chatops.secretSavedHint')
                                                     : '••••••••'
                                             }
                                         />
                                     </div>
                                     <div className="space-y-1">
-                                        <Label>{t('m7.mail.imapMailbox')}</Label>
+                                        <Label>{t('enterpriseIntegrations.mail.imapMailbox')}</Label>
                                         <Input value={imapMailbox} onChange={(e) => setImapMailbox(e.target.value)} />
                                     </div>
                                     <div className="space-y-1">
-                                        <Label>{t('m7.mail.pollCron')}</Label>
+                                        <Label>{t('enterpriseIntegrations.mail.pollCron')}</Label>
                                         <Input
                                             value={pollCron}
                                             onChange={(e) => setPollCron(e.target.value)}
@@ -541,20 +564,22 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                             )}
 
                             <div className="space-y-1 sm:col-span-2">
-                                <Label>{t('m7.mail.webhookSecret')}</Label>
+                                <Label>{t('enterpriseIntegrations.mail.webhookSecret')}</Label>
                                 <Input
                                     type="password"
                                     value={webhookSecret}
                                     onChange={(e) => setWebhookSecret(e.target.value)}
                                     placeholder={
-                                        editing?.has_webhook_secret ? t('m7.chatops.secretSavedHint') : 'whsec-...'
+                                        editing?.has_webhook_secret
+                                            ? t('enterpriseIntegrations.chatops.secretSavedHint')
+                                            : 'whsec-...'
                                     }
                                 />
                             </div>
                         </div>
 
                         <div className="space-y-1">
-                            <Label>{t('m7.confluence.ssrfAllowlist')}</Label>
+                            <Label>{t('enterpriseIntegrations.confluence.ssrfAllowlist')}</Label>
                             <Textarea
                                 rows={2}
                                 value={ssrfAllowlistText}
@@ -564,7 +589,7 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                         </div>
 
                         <div className="space-y-1">
-                            <Label>{t('m7.confluence.customCaPem')}</Label>
+                            <Label>{t('enterpriseIntegrations.confluence.customCaPem')}</Label>
                             <Textarea
                                 rows={2}
                                 value={customCaPem}
@@ -576,7 +601,7 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
                         <div className="flex flex-wrap items-center gap-6">
                             <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
                                 <Switch checked={allowInsecureTls} onCheckedChange={setAllowInsecureTls} />
-                                <span>{t('m7.confluence.allowInsecureTls')}</span>
+                                <span>{t('enterpriseIntegrations.confluence.allowInsecureTls')}</span>
                             </label>
                             <label className="flex items-center gap-2 text-xs text-[var(--text-primary)]">
                                 <Switch checked={isActive} onCheckedChange={setIsActive} />
@@ -599,9 +624,9 @@ export function MailIngestTab({ configs, projects }: { configs: MailIngestConfig
             <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>{t('m7.mail.deleteTitle')}</AlertDialogTitle>
+                        <AlertDialogTitle>{t('enterpriseIntegrations.mail.deleteTitle')}</AlertDialogTitle>
                         <AlertDialogDescription>
-                            {t('m7.mail.deleteDesc', { name: deleteTarget?.name ?? '' })}
+                            {t('enterpriseIntegrations.mail.deleteDesc', { name: deleteTarget?.name ?? '' })}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

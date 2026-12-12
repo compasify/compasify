@@ -82,7 +82,7 @@ export function IssueSlideOver({
             if (res.status === 422 && body.requires_screen && !transitionOpen && pendingTransition) {
                 setTransitionOpen(true);
             }
-            setTransitionErr(body.message || body.error || 'Transition failed.');
+            setTransitionErr(body.message || body.error || t('ui.transitionFailed'));
         } finally {
             setSubmittingTransition(false);
         }
@@ -92,7 +92,7 @@ export function IssueSlideOver({
         const tr = issue.available_transitions.find((tr) => String(tr.id) === transitionIdStr);
         if (!tr) return;
         if (!tr.allowed) {
-            setTransitionErr(tr.denial_reason || 'Transition not allowed.');
+            setTransitionErr(tr.denial_reason || t('ui.transitionNotAllowed'));
             return;
         }
         setPendingTransition(tr);
@@ -291,7 +291,7 @@ export function IssueSlideOver({
                         {sprints.length > 0 && (
                             <div className="space-y-1">
                                 <Label className="text-xs text-[var(--text-muted)]">
-                                    {t('m2.reports.selectSprint')}
+                                    {t('agile.reports.selectSprint')}
                                 </Label>
                                 <Select
                                     disabled={!permissions.canManageSprints}
@@ -302,7 +302,7 @@ export function IssueSlideOver({
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="backlog">{t('m2.backlog.backlogSection')}</SelectItem>
+                                        <SelectItem value="backlog">{t('agile.backlog.backlogSection')}</SelectItem>
                                         {sprints.map((s) => (
                                             <SelectItem key={s.id} value={String(s.id)}>
                                                 {s.name}
@@ -431,7 +431,7 @@ export function IssueSlideOver({
                             href={`/browse/${issue.key}`}
                             className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-fg)] hover:underline"
                         >
-                            <span>{t('m3.navigator.openFullIssue')}</span>
+                            <span>{t('search.navigator.openFullIssue')}</span>
                             <ExternalLink className="h-3 w-3" />
                         </Link>
                     </div>

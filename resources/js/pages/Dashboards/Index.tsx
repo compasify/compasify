@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import type { SharedPageProps } from '@/types/auth';
-import type { DashboardLayout, DashboardShareScope, DashboardSummaryDto } from '@/types/m3';
+import type { DashboardLayout, DashboardShareScope, DashboardSummaryDto } from '@/types/search';
 import type { GroupDto, Organization, TeamDto } from '@/types/org';
 
 interface DashboardsIndexProps extends SharedPageProps {
@@ -59,17 +59,19 @@ export default function DashboardsIndex() {
 
     return (
         <AppShell>
-            <Head title={t('m3.dashboards.title')} />
+            <Head title={t('search.dashboards.title')} />
 
             <div className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                        <h1 className="text-xl font-semibold text-[var(--text-primary)]">{t('m3.dashboards.title')}</h1>
-                        <p className="text-xs text-[var(--text-muted)]">{t('m3.dashboards.subtitle')}</p>
+                        <h1 className="text-xl font-semibold text-[var(--text-primary)]">
+                            {t('search.dashboards.title')}
+                        </h1>
+                        <p className="text-xs text-[var(--text-muted)]">{t('search.dashboards.subtitle')}</p>
                     </div>
                     <Button size="sm" onClick={() => setCreateOpen(true)} className="gap-1.5 text-xs">
                         <Plus className="h-3.5 w-3.5" />
-                        {t('m3.dashboards.newDashboard')}
+                        {t('search.dashboards.newDashboard')}
                     </Button>
                 </div>
 
@@ -133,7 +135,7 @@ export default function DashboardsIndex() {
             <Dialog open={createOpen} onOpenChange={setCreateOpen}>
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>{t('m3.dashboards.newDashboard')}</DialogTitle>
+                        <DialogTitle>{t('search.dashboards.newDashboard')}</DialogTitle>
                     </DialogHeader>
                     <div className="space-y-3 text-xs">
                         <div>
@@ -146,22 +148,22 @@ export default function DashboardsIndex() {
                         </div>
                         <div className="grid grid-cols-2 gap-2">
                             <div>
-                                <label className="mb-1 block font-medium">{t('m3.dashboards.columnsCount')}</label>
+                                <label className="mb-1 block font-medium">{t('search.dashboards.columnsCount')}</label>
                                 <Select value={layout} onValueChange={(v) => setLayout(v as DashboardLayout)}>
                                     <SelectTrigger className="h-9 text-xs">
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="1_col">{t('m3.dashboards.col1')}</SelectItem>
-                                        <SelectItem value="2_col">{t('m3.dashboards.col2')}</SelectItem>
-                                        <SelectItem value="2_col_left">{t('m5Extra.wideLeft')}</SelectItem>
-                                        <SelectItem value="2_col_right">{t('m5Extra.wideRight')}</SelectItem>
-                                        <SelectItem value="3_col">{t('m3.dashboards.col3')}</SelectItem>
+                                        <SelectItem value="1_col">{t('search.dashboards.col1')}</SelectItem>
+                                        <SelectItem value="2_col">{t('search.dashboards.col2')}</SelectItem>
+                                        <SelectItem value="2_col_left">{t('ui.wideLeft')}</SelectItem>
+                                        <SelectItem value="2_col_right">{t('ui.wideRight')}</SelectItem>
+                                        <SelectItem value="3_col">{t('search.dashboards.col3')}</SelectItem>
                                     </SelectContent>
                                 </Select>
                             </div>
                             <div>
-                                <label className="mb-1 block font-medium">{t('m3.filters.sharing')}</label>
+                                <label className="mb-1 block font-medium">{t('search.filters.sharing')}</label>
                                 <Select
                                     value={shareScope}
                                     onValueChange={(v) => {
@@ -173,10 +175,10 @@ export default function DashboardsIndex() {
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        <SelectItem value="private">{t('m3.dashboards.private')}</SelectItem>
-                                        <SelectItem value="team">{t('m3.filters.shareTeam')}</SelectItem>
-                                        <SelectItem value="group">{t('m3.filters.shareGroup')}</SelectItem>
-                                        <SelectItem value="organization">{t('m3.filters.shareOrg')}</SelectItem>
+                                        <SelectItem value="private">{t('search.dashboards.private')}</SelectItem>
+                                        <SelectItem value="team">{t('search.filters.shareTeam')}</SelectItem>
+                                        <SelectItem value="group">{t('search.filters.shareGroup')}</SelectItem>
+                                        <SelectItem value="organization">{t('search.filters.shareOrg')}</SelectItem>
                                     </SelectContent>
                                 </Select>
                             </div>
@@ -187,7 +189,7 @@ export default function DashboardsIndex() {
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="__none__">{t('m5Extra.selectTeam')}</SelectItem>
+                                    <SelectItem value="__none__">{t('ui.selectTeam')}</SelectItem>
                                     {teams.map((tm) => (
                                         <SelectItem key={tm.id} value={String(tm.id)}>
                                             {tm.name}
@@ -202,7 +204,7 @@ export default function DashboardsIndex() {
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="__none__">{t('m5Extra.selectGroup')}</SelectItem>
+                                    <SelectItem value="__none__">{t('ui.selectGroup')}</SelectItem>
                                     {groups.map((g) => (
                                         <SelectItem key={g.id} value={String(g.id)}>
                                             {g.name}
@@ -216,7 +218,7 @@ export default function DashboardsIndex() {
                                 {t('common.cancel')}
                             </Button>
                             <Button size="sm" onClick={handleCreate}>
-                                {t('m3.dashboards.newDashboard')}
+                                {t('search.dashboards.newDashboard')}
                             </Button>
                         </div>
                     </div>

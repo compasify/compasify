@@ -214,6 +214,39 @@ pub async fn dispatch_notifications(
     let url = format!("/browse/{}", issue.key);
     let full_url = format!("{}{}", laravel::config().app.url.trim_end_matches('/'), url);
     let has_email_recipient = recipient_channels.values().any(|(_, email)| *email);
+    let mut reply_to = None;
+    if has_email_recipient {
+        use crate::models::MailIngestConfig;
+        use laravel::validation::Validate;
+
+        #[derive(Validate)]
+        struct ReplyAddress {
+            #[validate(required, email)]
+            address: String,
+        }
+
+        let addresses = MailIngestConfig::query()
+            .filter(
+                MailIngestConfig::organization_id.eq(issue.organization_id)
+                    & MailIngestConfig::project_id.eq(issue.project_id)
+                    & MailIngestConfig::is_active.eq(true),
+            )
+            .order_by(MailIngestConfig::id.asc())
+            .pluck(MailIngestConfig::ingest_address)
+            .await?;
+        for address in addresses {
+            let candidate = ReplyAddress {
+                address: address.trim().to_owned(),
+            };
+            if candidate.validate().await.is_ok() {
+                reply_to = Some(candidate.address);
+                break;
+            }
+        }
+    }
+    let email_subject = IssueNotificationMail::subject_for(&issue.key, &title, reply_to.is_some());
+    let thread_subject: String = email_subject.chars().take(480).collect();
+    let thread_subject = thread_subject.as_str();
     let outbound_message_id = if has_email_recipient {
         let mid_raw = format!(
             "compasify-issue-{}-{}@compasify.local",
@@ -222,14 +255,10 @@ pub async fn dispatch_notifications(
         );
         let oid = issue.organization_id as i64;
         let iid = issue.id as i64;
-        let subj: String = format!("[Compasify] {}: {}", issue.key, title)
-            .chars()
-            .take(480)
-            .collect();
         let now: Timestamp = laravel::now().into();
         let _ = db::query!(
             "INSERT INTO email_message_threads (organization_id, issue_id, message_id, subject, sender_email, created_at)
-             VALUES ({oid}, {iid}, {mid_raw}, {subj}, NULL, {now})
+             VALUES ({oid}, {iid}, {mid_raw}, {thread_subject}, NULL, {now})
              ON CONFLICT (organization_id, message_id) DO NOTHING"
         )
         .insert()
@@ -291,20 +320,17 @@ pub async fn dispatch_notifications(
                 body: body.clone(),
                 issue_url: full_url.clone(),
                 message_id: outbound_message_id.clone(),
+                reply_to: reply_to.clone(),
             };
             let sent = mail::to(&recipient).send(mail_item).await?;
             if let Some(provider_mid) = sent.id().map(str::trim).filter(|s| !s.is_empty()) {
                 let norm_mid = provider_mid.trim_start_matches('<').trim_end_matches('>').to_owned();
                 let oid = issue.organization_id as i64;
                 let iid = issue.id as i64;
-                let subj: String = format!("[Compasify] {}: {}", issue.key, title)
-                    .chars()
-                    .take(480)
-                    .collect();
                 let now: Timestamp = laravel::now().into();
                 let _ = db::query!(
                     "INSERT INTO email_message_threads (organization_id, issue_id, message_id, subject, sender_email, created_at)
-                     VALUES ({oid}, {iid}, {norm_mid}, {subj}, NULL, {now})
+                     VALUES ({oid}, {iid}, {norm_mid}, {thread_subject}, NULL, {now})
                      ON CONFLICT (organization_id, message_id) DO NOTHING"
                 )
                 .insert()
@@ -312,7 +338,7 @@ pub async fn dispatch_notifications(
             }
             dev_mailbox::record(
                 &recipient.email,
-                format!("[Compasify] {}: {}", issue.key, title),
+                email_subject.clone(),
                 "issue_notification",
                 Some(full_url.clone()),
                 None,

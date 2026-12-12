@@ -10,7 +10,7 @@ import { AppShell } from '@/layouts/AppShell';
 import { useTranslation } from '@/i18n';
 import type { SharedPageProps } from '@/types/auth';
 import type { IssueTypeDto } from '@/types/issue';
-import type { CustomFieldDto, CustomFieldType } from '@/types/m3';
+import type { CustomFieldDto, CustomFieldType } from '@/types/search';
 import type { Organization, Project } from '@/types/org';
 
 interface CustomFieldsPageProps extends SharedPageProps {
@@ -123,20 +123,20 @@ export default function AdminCustomFields() {
 
     return (
         <AppShell>
-            <Head title={t('m3.admin.customFieldsTitle')} />
+            <Head title={t('search.admin.customFieldsTitle')} />
 
             <div className="mx-auto max-w-5xl space-y-5 px-4 py-6 sm:px-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                         <h1 className="text-xl font-semibold text-[var(--text-primary)]">
-                            {t('m3.admin.customFieldsTitle')}
+                            {t('search.admin.customFieldsTitle')}
                         </h1>
-                        <p className="text-xs text-[var(--text-muted)]">{t('m3.admin.customFieldsSubtitle')}</p>
+                        <p className="text-xs text-[var(--text-muted)]">{t('search.admin.customFieldsSubtitle')}</p>
                     </div>
                     {canManage && (
                         <Button size="sm" onClick={openCreate} className="gap-1.5 text-xs">
                             <Plus className="h-3.5 w-3.5" />
-                            {t('m3.admin.newCustomField')}
+                            {t('search.admin.newCustomField')}
                         </Button>
                     )}
                 </div>
@@ -145,9 +145,9 @@ export default function AdminCustomFields() {
                     {customFields.length === 0 ? (
                         <EmptyState
                             variant="generic"
-                            title={t('m5Extra.noCustomFields')}
-                            description={t('m3.admin.customFieldsSubtitle')}
-                            actionLabel={canManage ? t('m3.admin.newCustomField') : undefined}
+                            title={t('ui.noCustomFields')}
+                            description={t('search.admin.customFieldsSubtitle')}
+                            actionLabel={canManage ? t('search.admin.newCustomField') : undefined}
                             onAction={canManage ? openCreate : undefined}
                             className="border-0"
                         />
@@ -171,8 +171,8 @@ export default function AdminCustomFields() {
                                         <p className="text-xs text-[var(--text-secondary)]">{cf.description}</p>
                                     )}
                                     <div className="text-[11px] text-[var(--text-muted)]">
-                                        {t('m5Extra.contextsCount', { count: cf.contexts?.length ?? 0 })}
-                                        {cf.contexts?.some((c) => c.is_required) && ` · ${t('m5Extra.requiredBadge')}`}
+                                        {t('ui.contextsCount', { count: cf.contexts?.length ?? 0 })}
+                                        {cf.contexts?.some((c) => c.is_required) && ` · ${t('ui.requiredBadge')}`}
                                     </div>
                                 </div>
 
@@ -210,18 +210,18 @@ export default function AdminCustomFields() {
                 <DialogContent className="max-w-lg">
                     <DialogHeader>
                         <DialogTitle>
-                            {editing ? `${t('common.edit')}: ${editing.name}` : t('m3.admin.newCustomField')}
+                            {editing ? `${t('common.edit')}: ${editing.name}` : t('search.admin.newCustomField')}
                         </DialogTitle>
                     </DialogHeader>
                     <div className="space-y-3 text-xs">
                         <div className="grid grid-cols-2 gap-2">
                             <div>
-                                <label className="mb-1 block font-medium">{t('m3.admin.fieldName')}</label>
+                                <label className="mb-1 block font-medium">{t('search.admin.fieldName')}</label>
                                 <Input value={name} onChange={(e) => setName(e.target.value)} />
                             </div>
                             {!editing && (
                                 <div>
-                                    <label className="mb-1 block font-medium">{t('m3.admin.fieldKey')}</label>
+                                    <label className="mb-1 block font-medium">{t('search.admin.fieldKey')}</label>
                                     <Input
                                         value={fieldKey}
                                         onChange={(e) => setFieldKey(e.target.value)}
@@ -234,7 +234,7 @@ export default function AdminCustomFields() {
 
                         {!editing && (
                             <div>
-                                <label className="mb-1 block font-medium">{t('m3.admin.fieldType')}</label>
+                                <label className="mb-1 block font-medium">{t('search.admin.fieldType')}</label>
                                 <Select value={fieldType} onValueChange={(val) => setFieldType(val as CustomFieldType)}>
                                     <SelectTrigger className="h-9 text-xs">
                                         <SelectValue />
@@ -260,18 +260,18 @@ export default function AdminCustomFields() {
                             fieldType === 'checkbox' ||
                             fieldType === 'radio') && (
                             <div>
-                                <label className="mb-1 block font-medium">{t('m3.admin.optionsLabel')}</label>
+                                <label className="mb-1 block font-medium">{t('search.admin.optionsLabel')}</label>
                                 <Input
                                     value={optionsCsv}
                                     onChange={(e) => setOptionsCsv(e.target.value)}
-                                    placeholder="Low, Medium, High, Critical"
+                                    placeholder={t('ui.customFieldOptionsExample')}
                                 />
                             </div>
                         )}
 
                         <div className="space-y-2 rounded-lg bg-[var(--bg-subtle)] p-3">
                             <div className="font-semibold">
-                                {t('m3.admin.contexts')} {t('m5Extra.emptyMeansGlobal')}
+                                {t('search.admin.contexts')} {t('ui.emptyMeansGlobal')}
                             </div>
                             <div className="flex flex-wrap gap-1.5">
                                 {projects.map((p) => {
@@ -327,7 +327,7 @@ export default function AdminCustomFields() {
                                     checked={ctxRequired}
                                     onChange={(e) => setCtxRequired(e.target.checked)}
                                 />
-                                <span>{t('m3.admin.required')}</span>
+                                <span>{t('search.admin.required')}</span>
                             </label>
                         </div>
 
