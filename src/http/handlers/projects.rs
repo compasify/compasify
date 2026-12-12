@@ -1,6 +1,7 @@
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
+use laravel::storage;
 use laravel::validation::{Sometimes, invalid};
 use serde::Serialize;
 use serde_json::Value;
@@ -9,10 +10,11 @@ use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defa
 use crate::actions::projects::create::{CreateProjectParams, create_project};
 use crate::actions::projects::from_template::{CreateProjectFromTemplateParams, create_project_from_template};
 use crate::models::{
-    ChatConnection, ChatProjectChannel, CiAlertReceiver, ConfluenceInstance, ConfluenceSpaceMapping, DefaultAssignee,
-    FieldScreenScheme, GitLabInstance, GitLabRepoMapping, Group, IssueSecurityScheme, IssueType, NotificationScheme,
-    OrganizationMember, OrganizationPolicy, PermissionScheme, Project, ProjectAccessLevel, ProjectCategory,
-    ProjectPolicy, ProjectRole, ProjectRoleAssignment, ProjectTemplate, SubjectType, User, WorkflowScheme,
+    Attachment, ChatConnection, ChatProjectChannel, CiAlertReceiver, ConfluenceInstance, ConfluenceSpaceMapping,
+    DefaultAssignee, FieldScreenScheme, GitLabInstance, GitLabRepoMapping, Group, Issue, IssueSecurityScheme,
+    IssueType, NotificationScheme, OrganizationMember, OrganizationPolicy, PermissionScheme, Project,
+    ProjectAccessLevel, ProjectCategory, ProjectPolicy, ProjectRole, ProjectRoleAssignment, ProjectTemplate,
+    SubjectType, User, WorkflowScheme,
 };
 use crate::services::audit_logger::AuditLogger;
 use crate::services::enterprise_integrations::{
@@ -32,6 +34,8 @@ pub struct ProjectListItem {
     pub blueprint_key: Option<String>,
     pub access_level: ProjectAccessLevel,
     pub enabled_views: Value,
+    pub background: Option<String>,
+    pub view_config: Value,
     pub avatar_color: String,
     pub lead_name: Option<String>,
     pub category_name: Option<String>,
@@ -103,6 +107,45 @@ pub struct UpdateProjectSettingsInput {
     pub field_screen_scheme_id: Sometimes<Option<u64>>,
     pub issue_security_scheme_id: Sometimes<Option<u64>>,
     pub issue_type_ids: Sometimes<Option<Vec<u64>>>,
+    pub background: Sometimes<Option<String>>,
+}
+
+#[laravel::query]
+pub struct DestroyProjectQuery {
+    pub confirm_key: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct DestroyProjectInput {
+    pub confirm_key: Option<String>,
+}
+
+const VALID_BACKGROUND_PRESETS: &[&str] = &["ocean", "emerald", "sunset", "violet", "slate", "graphite", "grid"];
+
+fn is_valid_hex_color(s: &str) -> bool {
+    let Some(hex) = s.strip_prefix('#') else {
+        return false;
+    };
+    (hex.len() == 3 || hex.len() == 6) && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn normalize_project_background(raw: Option<String>) -> laravel::Result<Option<String>> {
+    let Some(val) = raw else {
+        return Ok(None);
+    };
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if VALID_BACKGROUND_PRESETS.contains(&lower.as_str()) {
+        return Ok(Some(lower));
+    }
+    if is_valid_hex_color(trimmed) {
+        return Ok(Some(trimmed.to_owned()));
+    }
+    invalid!(background => "Invalid project background preset or hex color.");
 }
 
 pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Page> {
@@ -128,6 +171,8 @@ pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Res
             blueprint_key: p.blueprint_key,
             access_level: p.access_level,
             enabled_views: p.enabled_views,
+            background: p.background,
+            view_config: p.view_config,
             avatar_color: p.avatar_color,
             lead_name: p.lead.as_ref().map(|l| l.name.clone()),
             category_name: p.category.as_ref().map(|c| c.name.clone()),
@@ -618,6 +663,13 @@ pub async fn update(
         };
         update!(project { issue_type_ids }).await?;
     }
+    if let Sometimes::Present(background) = input.background {
+        let normalized = normalize_project_background(background)?;
+        update!(project {
+            background: normalized.as_deref(),
+        })
+        .await?;
+    }
 
     let _ = AuditLogger::record(
         project.organization_id,
@@ -634,4 +686,82 @@ pub async fn update(
 
     inertia::flash("toast", "Project settings saved.")?;
     Ok(Redirect::back())
+}
+
+pub async fn destroy(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    Query(query): Query<DestroyProjectQuery>,
+    request: Request,
+) -> laravel::Result<Response> {
+    user.authorize(ProjectPolicy::administer, &project).await?;
+
+    let body_confirm_key = if request.content().is_some_and(|b| !b.is_empty()) {
+        request.parse::<DestroyProjectInput>().ok().and_then(|i| i.confirm_key)
+    } else {
+        None
+    };
+
+    let confirm_key = query
+        .confirm_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| body_confirm_key.as_deref().map(str::trim).filter(|s| !s.is_empty()));
+
+    let Some(provided_key) = confirm_key else {
+        invalid!(confirm_key => "Please enter the project key to confirm permanent deletion.");
+    };
+    if !provided_key.eq_ignore_ascii_case(&project.key) {
+        invalid!(confirm_key => "Confirmation key does not match the project key.");
+    }
+
+    let issue_ids: Vec<u64> = Issue::query()
+        .filter(Issue::project_id.eq(project.id))
+        .pluck(Issue::id)
+        .await?;
+    let attachment_files: Vec<(String, String)> = if issue_ids.is_empty() {
+        Vec::new()
+    } else {
+        Attachment::query()
+            .filter(Attachment::issue_id.is_in(&issue_ids))
+            .get()
+            .await?
+            .into_iter()
+            .map(|a| (a.storage_disk, a.storage_path))
+            .collect()
+    };
+
+    let org_id = project.organization_id;
+    let project_id = project.id;
+    let project_key = project.key.clone();
+    let project_name = project.name.clone();
+
+    project.delete().await?;
+
+    for (disk_name, path) in attachment_files {
+        if let Ok(disk) = storage::disk(&disk_name) {
+            let _ = disk.delete(&path).await;
+        }
+    }
+
+    let _ = AuditLogger::record_from_request(
+        &request,
+        org_id,
+        user.id,
+        "projects",
+        "project.deleted",
+        Some("Project"),
+        Some(project_id),
+        format!("Permanently deleted project {project_name} ({project_key})"),
+        serde_json::json!({ "key": project_key, "name": project_name }),
+    )
+    .await;
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(serde_json::json!({ "deleted": true })).into_response());
+    }
+
+    inertia::flash("toast", format!("Project {project_key} deleted."))?;
+    Ok(Redirect::to("/projects").into_response())
 }

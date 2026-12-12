@@ -68,7 +68,9 @@ pub async fn start_sprint(
             .await?;
 
         let sprint_issues = Issue::query()
-            .filter(Issue::project_id.eq(sprint.project_id) & Issue::sprint_id.eq(sprint.id))
+            .filter(
+                Issue::project_id.eq(sprint.project_id) & Issue::sprint_id.eq(sprint.id) & Issue::archived_at.is_null(),
+            )
             .get()
             .await?;
 

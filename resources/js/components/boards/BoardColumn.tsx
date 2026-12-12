@@ -25,8 +25,9 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
-import type { BoardCardLayout, BoardColumnDto, BoardIssueDto } from '@/types/board';
+import type { BoardColumnDto, BoardIssueDto, ExtendedBoardCardLayout } from '@/types/board';
 import type { IssueTypeDto } from '@/types/issue';
+import type { BoardScrollMode } from './boardView';
 import { IssueCard, type IssueCardActions } from './IssueCard';
 
 export type ColumnMenuAction = 'setLimit' | 'moveLeft' | 'moveRight' | 'delete';
@@ -258,9 +259,11 @@ export interface ColumnCreateConfig {
 export function BoardColumn({
     column,
     droppableId,
+    sortableIdPrefix,
     issues,
     totalColumnCount,
     cardLayout,
+    scrollMode = 'board',
     canDrag,
     collapsed,
     detached,
@@ -270,9 +273,11 @@ export function BoardColumn({
 }: {
     column: BoardColumnDto;
     droppableId: string;
+    sortableIdPrefix?: string;
     issues: BoardIssueDto[];
     totalColumnCount: number;
-    cardLayout: BoardCardLayout;
+    cardLayout: ExtendedBoardCardLayout;
+    scrollMode?: BoardScrollMode;
     canDrag: boolean;
     collapsed: boolean;
     detached: boolean;
@@ -294,16 +299,26 @@ export function BoardColumn({
         : exceedsMax
           ? 'bg-[var(--danger-bg)]/60'
           : 'bg-[var(--bg-surface)]';
+    const sortableIdFor = (i: BoardIssueDto) =>
+        sortableIdPrefix ? `${sortableIdPrefix}::issue-${i.id}` : `issue-${i.id}`;
 
     return (
         <div
             data-testid={`board-column-${column.id}`}
-            className={`group/col flex min-w-0 flex-col p-1.5 transition-colors ${detached ? 'rounded-md' : 'rounded-b-md'} ${tone}`}
+            className={`group/col flex min-w-0 flex-col p-1.5 transition-colors ${detached ? 'rounded-md' : 'rounded-b-md'} ${
+                scrollMode === 'column' ? 'min-h-0 max-h-full overflow-hidden' : ''
+            } ${tone}`}
         >
-            <SortableContext items={issues.map((i) => `issue-${i.id}`)} strategy={verticalListSortingStrategy}>
+            <SortableContext items={issues.map(sortableIdFor)} strategy={verticalListSortingStrategy}>
                 <div
                     ref={setNodeRef}
-                    className={`flex flex-1 flex-col ${collapsed ? 'min-h-24 items-center' : 'min-h-16'}`}
+                    className={`flex flex-1 flex-col ${collapsed ? 'min-h-24 items-center' : 'min-h-16'} ${
+                        scrollMode === 'column'
+                            ? detached
+                                ? 'min-h-0 max-h-96 overflow-y-auto pr-0.5'
+                                : 'min-h-0 max-h-[calc(100vh-17rem)] overflow-y-auto pr-0.5'
+                            : ''
+                    }`}
                     style={{ gap: 'var(--density-gap)' }}
                 >
                     {collapsed && !detached && (
@@ -314,7 +329,8 @@ export function BoardColumn({
                     {!collapsed &&
                         issues.map((issue) => (
                             <IssueCard
-                                key={issue.id}
+                                key={sortableIdFor(issue)}
+                                sortableId={sortableIdFor(issue)}
                                 issue={issue}
                                 layout={cardLayout}
                                 disabled={!canDrag}

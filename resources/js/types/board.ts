@@ -1,12 +1,38 @@
 import type { UserSummary } from './auth';
-import type { ComponentDto, IssueTypeDto, LabelDto, PriorityDto, ResolutionDto, StatusDto, VersionDto } from './issue';
+import type {
+    ComponentDto,
+    IssueTypeDto,
+    LabelDto,
+    PriorityDto,
+    ResolutionDto,
+    StatusCategory,
+    StatusDto,
+    VersionDto,
+} from './issue';
 import type { CustomFieldDto } from './m3';
 import type { IssueDevLinkDto } from './m4';
-import type { TeamDto } from './org';
+import type { Project, TeamDto } from './org';
 
 export type BoardType = 'scrum' | 'kanban';
 export type SwimlaneBy = 'none' | 'epic' | 'assignee' | 'stories' | 'priority' | 'query';
+export type BoardSwimlaneBy = SwimlaneBy | 'labels' | 'subtask' | 'team' | 'project' | 'issue_type';
 export type SprintState = 'future' | 'active' | 'closed';
+
+export interface SprintCompletionCountsDto {
+    sprint_id: number;
+    total_count: number;
+    done_count: number;
+    incomplete_count: number;
+}
+
+export interface StatusTimeStatDto {
+    status_id: number;
+    status_name: string;
+    status_category: StatusCategory;
+    total_seconds: number;
+    avg_seconds: number;
+    issue_count: number;
+}
 
 export interface SprintDto {
     id: number;
@@ -31,6 +57,11 @@ export interface BoardCardLayout {
     show_due_date?: boolean;
 }
 
+export interface ExtendedBoardCardLayout extends BoardCardLayout {
+    show_flagged?: boolean;
+    show_development?: boolean;
+}
+
 export interface SwimlaneQueryItem {
     name: string;
     filter_spec: Record<string, unknown>;
@@ -42,9 +73,9 @@ export interface BoardDto {
     project_id: number;
     name: string;
     board_type: BoardType;
-    swimlane_by: SwimlaneBy;
+    swimlane_by: BoardSwimlaneBy;
     swimlane_queries: SwimlaneQueryItem[];
-    card_layout: BoardCardLayout;
+    card_layout: ExtendedBoardCardLayout;
 }
 
 export interface BoardColumnDto {
@@ -108,6 +139,7 @@ export interface EpicBacklogProgressDto {
 
 export interface BoardIssueDto {
     id: number;
+    project_id?: number;
     key: string;
     summary: string;
     description_text: string | null;
@@ -125,11 +157,13 @@ export interface BoardIssueDto {
     story_points: number | null;
     due_date: string | null;
     start_date: string | null;
+    resolved_at?: string | null;
     updated_at: string;
     issue_type: IssueTypeDto;
     status: StatusDto;
     priority: PriorityDto;
     assignee: UserSummary | null;
+    team?: TeamDto | null;
     labels: LabelDto[];
     components: ComponentDto[];
     fix_versions: VersionDto[];
@@ -215,4 +249,23 @@ export interface WorkflowSchemeDto {
     description: string | null;
     is_default: boolean;
     entries: WorkflowSchemeEntryDto[];
+}
+
+export interface BoardPageProps {
+    project: Project;
+    board: BoardDto;
+    columns: BoardColumnDto[];
+    quickFilters: BoardQuickFilterDto[];
+    activeSprint: SprintDto | null;
+    futureSprints: SprintDto[];
+    issues: BoardIssueDto[];
+    querySwimlanes: { name: string; issue_ids: number[] }[];
+    activeQuickFilterIds: number[];
+    searchQuery: string;
+    jqlQuery?: string;
+    jqlError?: string | null;
+    activeSprintCounts?: SprintCompletionCountsDto | null;
+    statusTimeStats?: StatusTimeStatDto[];
+    permissions: BoardPermissions;
+    metadata: BoardMetadata;
 }

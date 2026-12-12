@@ -3,13 +3,22 @@ use laravel::prelude::*;
 use laravel::validation::ValidRequest;
 use serde_json::json;
 
-use crate::actions::sprints::complete::complete_sprint;
+use crate::actions::sprints::complete::{SprintCompletionCountsDto, complete_sprint, sprint_completion_counts};
 use crate::models::{Sprint, SprintPolicy, User};
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct CompleteSprintInput {
     pub target_sprint_id: Option<u64>,
+}
+
+pub async fn summary(
+    Authenticated(user): Authenticated<User>,
+    sprint: Sprint,
+) -> laravel::Result<Json<SprintCompletionCountsDto>> {
+    user.authorize(SprintPolicy::view, &sprint).await?;
+    let counts = sprint_completion_counts(&sprint).await?;
+    Ok(Json(counts))
 }
 
 pub async fn store(

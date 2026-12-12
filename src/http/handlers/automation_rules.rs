@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use laravel::http::Created;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
@@ -185,6 +187,54 @@ pub async fn project_runs(
             "project" => project,
             "rule" => rule,
             "runs" => runs,
+            "isGlobal" => false,
+        },
+    )
+    .into_response())
+}
+
+pub async fn project_audit_log(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    request: Request,
+) -> laravel::Result<Response> {
+    user.authorize(ProjectPolicy::administer, &project).await?;
+
+    let rules = AutomationRule::query()
+        .filter(AutomationRule::organization_id.eq(project.organization_id) & AutomationRule::project_id.eq(project.id))
+        .order_by(AutomationRule::id.desc())
+        .get()
+        .await?;
+
+    let rule_ids: Vec<u64> = rules.iter().map(|r| r.id).collect();
+    let rule_names: HashMap<String, String> = rules.into_iter().map(|r| (r.id.to_string(), r.name)).collect();
+
+    let runs = if rule_ids.is_empty() {
+        Vec::new()
+    } else {
+        AutomationRuleRun::query()
+            .filter(AutomationRuleRun::automation_rule_id.is_in(&rule_ids))
+            .order_by(AutomationRuleRun::id.desc())
+            .limit(200)
+            .get()
+            .await?
+    };
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(json!({
+            "runs": runs,
+            "ruleNames": rule_names,
+        }))
+        .into_response());
+    }
+
+    Ok(inertia::render(
+        "Settings/Automation/AuditLog",
+        props! {
+            "project" => project,
+            "rule" => Option::<AutomationRule>::None,
+            "runs" => runs,
+            "ruleNames" => rule_names,
             "isGlobal" => false,
         },
     )

@@ -22,6 +22,11 @@ pub enum SwimlaneBy {
     Stories,
     Priority,
     Query,
+    Labels,
+    Subtask,
+    Team,
+    Project,
+    IssueType,
 }
 
 #[model]
@@ -121,6 +126,8 @@ impl BoardFactory {
                 "show_labels": true,
                 "show_epic": true,
                 "show_due_date": true,
+                "show_flagged": true,
+                "show_development": true,
             }),
         })
     }

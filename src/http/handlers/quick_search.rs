@@ -89,7 +89,7 @@ pub async fn index(
         Vec::new()
     } else {
         let raw_issues = Issue::query()
-            .filter(Issue::project_id.is_in(&browsable_ids))
+            .filter(Issue::project_id.is_in(&browsable_ids) & Issue::archived_at.is_null())
             .with(Issue::status)
             .order_by(Issue::updated_at.desc())
             .limit(80)

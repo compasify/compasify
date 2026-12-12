@@ -115,7 +115,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
         HashMap::new()
     } else {
         let raw_issues = Issue::query()
-            .filter(Issue::project_id.eq(project.id) & Issue::id.is_in(issue_ids))
+            .filter(Issue::project_id.eq(project.id) & Issue::id.is_in(issue_ids) & Issue::archived_at.is_null())
             .with(Issue::status)
             .get()
             .await?;
@@ -193,7 +193,7 @@ pub async fn show(
         Vec::new()
     } else {
         let raw_issues = Issue::query()
-            .filter(Issue::project_id.eq(project.id) & Issue::id.is_in(issue_ids))
+            .filter(Issue::project_id.eq(project.id) & Issue::id.is_in(issue_ids) & Issue::archived_at.is_null())
             .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
             .order_by(Issue::issue_number.asc())
             .get()
@@ -490,7 +490,7 @@ pub async fn publish_confluence_release_notes(
         Vec::new()
     } else {
         let raw_issues = Issue::query()
-            .filter(Issue::project_id.eq(project.id) & Issue::id.is_in(issue_ids))
+            .filter(Issue::project_id.eq(project.id) & Issue::id.is_in(issue_ids) & Issue::archived_at.is_null())
             .with(Issue::issue_type)
             .with(Issue::status)
             .with(Issue::priority)

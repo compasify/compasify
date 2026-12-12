@@ -70,6 +70,9 @@ pub struct Project {
     pub access_level: ProjectAccessLevel,
     #[default]
     pub enabled_views: Value,
+    pub background: Option<String>,
+    #[default]
+    pub view_config: Value,
     pub lead_id: Option<u64>,
     #[default]
     pub default_assignee: DefaultAssignee,

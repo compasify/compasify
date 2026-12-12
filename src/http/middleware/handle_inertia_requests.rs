@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use laravel::auth::social::Provider;
 use laravel::inertia::{self, Props, props};
@@ -10,7 +10,8 @@ use crate::actions::organizations::bootstrap::find_user_active_organization;
 use crate::config::services::OAuthConfig;
 use crate::models::{
     Board, BoardColumn, Issue, Notification, OrgRole, Organization, OrganizationInvitation, OrganizationMember,
-    OrganizationPolicy, Project, ProjectTemplate, User, WorkflowScheme,
+    OrganizationPolicy, Project, ProjectFavorite, ProjectPolicy, ProjectTeam, ProjectTemplate, TeamMember, User,
+    WorkflowScheme,
 };
 use crate::services::oauth::{self, OAuthMode};
 use crate::services::permissions::PermissionService;
@@ -36,6 +37,25 @@ struct NavProjectProp {
     avatar_color: String,
     blueprint_key: Option<String>,
     enabled_views: Value,
+    is_starred: bool,
+}
+
+#[derive(Serialize)]
+pub struct ProjectTeamMiniDto {
+    pub id: u64,
+    pub name: String,
+    pub handle: String,
+    pub avatar_color: String,
+    pub member_count: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectContextProp {
+    pub project_id: u64,
+    pub is_starred: bool,
+    pub can_administer: bool,
+    pub contributing_teams: Vec<ProjectTeamMiniDto>,
 }
 
 #[derive(Serialize)]
@@ -108,7 +128,15 @@ impl inertia::Middleware for HandleInertiaRequests {
         });
 
         let can_create_project;
-        let (auth_prop, nav_projects, can_access_admin, onboarding, plugin_sidebar_tabs) = if let Some(ref u) = user {
+        let (
+            auth_prop,
+            nav_projects,
+            starred_project_ids,
+            project_context,
+            can_access_admin,
+            onboarding,
+            plugin_sidebar_tabs,
+        ) = if let Some(ref u) = user {
             let active_org = find_user_active_organization(u).await?;
             let memberships = OrganizationMember::query()
                 .filter(OrganizationMember::user_id.eq(u.id))
@@ -154,7 +182,20 @@ impl inertia::Middleware for HandleInertiaRequests {
                 Vec::new()
             };
 
-            let plugin_sidebar_tabs = resolve_project_tabs_for_request(request, u, active_org.as_ref()).await?;
+            let starred_project_ids = ProjectFavorite::user_starred_project_ids(u.id).await?;
+            let starred_set: HashSet<u64> = starred_project_ids.iter().copied().collect();
+
+            let request_project = resolve_project_for_request(request, active_org.as_ref()).await?;
+            let plugin_sidebar_tabs = if let Some(ref proj) = request_project {
+                PluginService::resolve_project_sidebar_tabs(u, proj).await?
+            } else {
+                Vec::new()
+            };
+            let project_context = if let Some(ref proj) = request_project {
+                build_project_context(u, proj, &starred_set).await?
+            } else {
+                None
+            };
 
             let onboarding = if let Some(ref ao) = active_org {
                 Some(build_onboarding_prop(u, ao, &projects, can_create_project).await?)
@@ -165,6 +206,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             let nav_projects: Vec<NavProjectProp> = projects
                 .into_iter()
                 .map(|p| NavProjectProp {
+                    is_starred: starred_set.contains(&p.id),
                     id: p.id,
                     key: p.key,
                     name: p.name,
@@ -188,6 +230,8 @@ impl inertia::Middleware for HandleInertiaRequests {
                     "unreadNotificationsCount": unread_notifications_count,
                 }),
                 nav_projects,
+                starred_project_ids,
+                project_context,
                 can_access_admin,
                 onboarding,
                 plugin_sidebar_tabs,
@@ -202,6 +246,8 @@ impl inertia::Middleware for HandleInertiaRequests {
                     "unreadNotificationsCount": 0,
                 }),
                 Vec::new(),
+                Vec::new(),
+                None,
                 false,
                 None,
                 Vec::new(),
@@ -221,6 +267,8 @@ impl inertia::Middleware for HandleInertiaRequests {
             "oauthProviders" => oauth_providers,
             "auth" => auth_prop,
             "navProjects" => nav_projects,
+            "starredProjectIds" => starred_project_ids,
+            "projectContext" => project_context,
             "pluginSidebarTabs" => plugin_sidebar_tabs,
         })
     }
@@ -234,29 +282,72 @@ impl inertia::Middleware for HandleInertiaRequests {
     }
 }
 
-async fn resolve_project_tabs_for_request(
+async fn resolve_project_for_request(
     request: &Request,
-    user: &User,
     active_org: Option<&Organization>,
-) -> laravel::Result<Vec<integration_sdk::UiSlotPayload>> {
+) -> laravel::Result<Option<Project>> {
     let Some(org) = active_org else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
     let path = request.path();
     let Some(rest) = path.strip_prefix("/projects/") else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
     let Some(id_segment) = rest.split('/').next() else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
     let Ok(project_id) = id_segment.parse::<u64>() else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
-    let Some(project) = Project::first_where(Project::id.eq(project_id) & Project::organization_id.eq(org.id)).await?
-    else {
-        return Ok(Vec::new());
-    };
-    PluginService::resolve_project_sidebar_tabs(user, &project).await
+    Project::first_where(Project::id.eq(project_id) & Project::organization_id.eq(org.id)).await
+}
+
+async fn build_project_context(
+    user: &User,
+    project: &Project,
+    starred_set: &HashSet<u64>,
+) -> laravel::Result<Option<ProjectContextProp>> {
+    if !user.can(ProjectPolicy::browse, project).await? {
+        return Ok(None);
+    }
+
+    let can_administer = user.can(ProjectPolicy::administer, project).await?;
+    let links = ProjectTeam::query()
+        .filter(ProjectTeam::project_id.eq(project.id) & ProjectTeam::organization_id.eq(project.organization_id))
+        .with(ProjectTeam::team)
+        .get()
+        .await?;
+
+    let team_ids: Vec<u64> = links.iter().map(|l| l.team_id).collect();
+    let mut member_counts: HashMap<u64, usize> = HashMap::new();
+    if !team_ids.is_empty() {
+        let member_team_ids: Vec<u64> = TeamMember::query()
+            .filter(TeamMember::team_id.is_in(&team_ids))
+            .pluck(TeamMember::team_id)
+            .await?;
+        for tid in member_team_ids {
+            *member_counts.entry(tid).or_insert(0) += 1;
+        }
+    }
+
+    let mut contributing_teams: Vec<ProjectTeamMiniDto> = links
+        .into_iter()
+        .map(|l| ProjectTeamMiniDto {
+            id: l.team.id,
+            name: l.team.name.clone(),
+            handle: l.team.handle.clone(),
+            avatar_color: l.team.avatar_color.clone(),
+            member_count: member_counts.get(&l.team.id).copied().unwrap_or(0),
+        })
+        .collect();
+    contributing_teams.sort_by(|a, b| a.name.cmp(&b.name));
+
+    Ok(Some(ProjectContextProp {
+        project_id: project.id,
+        is_starred: starred_set.contains(&project.id),
+        can_administer,
+        contributing_teams,
+    }))
 }
 
 async fn build_onboarding_prop(

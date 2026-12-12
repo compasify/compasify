@@ -1,11 +1,22 @@
-import { AlertTriangle, CalendarDays, Clock, X } from 'lucide-react';
+import type { EChartsOption } from 'echarts';
+import { AlertTriangle, CalendarDays, Clock, Flag, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { EChart } from '@/components/charts/EChart';
 import { IssueTypeIcon } from '@/components/icons/JiraIcons';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { useDensity } from '@/hooks/useDensity';
 import { type TranslationKey, useTranslation } from '@/i18n';
-import type { BoardCardLayout, BoardColumnDto, BoardIssueDto } from '@/types/board';
-import { CARD_FIELDS, type CardField, daysSince, daysUntil, formatShortDate } from './boardView';
+import type { BoardColumnDto, BoardIssueDto, ExtendedBoardCardLayout, StatusTimeStatDto } from '@/types/board';
+import {
+    type BoardScrollMode,
+    CARD_FIELDS,
+    type CardField,
+    type ColumnWidthMode,
+    daysSince,
+    daysUntil,
+    formatShortDate,
+} from './boardView';
 
 export type BoardPanel = 'insights' | 'view';
 
@@ -20,7 +31,29 @@ const FIELD_LABELS: Record<CardField, TranslationKey> = {
     show_labels: 'm2.board.fieldLabels',
     show_epic: 'm2.board.fieldEpic',
     show_due_date: 'm2.board.fieldDueDate',
+    show_flagged: 'm2.board.fieldFlagged',
+    show_development: 'm2.board.fieldDevelopment',
 };
+
+function formatDuration(seconds: number): string {
+    if (seconds < 60) return `${Math.max(1, seconds)}s`;
+    if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
+    if (seconds < 86400) return `${(seconds / 3600).toFixed(1).replace(/\.0$/, '')}h`;
+    const days = Math.floor(seconds / 86400);
+    const hours = Math.round((seconds % 86400) / 3600);
+    return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+}
+
+function statusCategoryColor(category: StatusTimeStatDto['status_category']): string {
+    switch (category) {
+        case 'done':
+            return '#22a06b';
+        case 'in_progress':
+            return '#0c66e4';
+        default:
+            return '#626f86';
+    }
+}
 
 export function BoardSidePanel({
     variant = 'inline',
@@ -28,8 +61,15 @@ export function BoardSidePanel({
     onClose,
     issues,
     columns,
+    statusTimeStats = [],
     cardLayout,
     onCardFieldChange,
+    hideDoneDays,
+    onHideDoneDaysChange,
+    columnMode,
+    onColumnModeChange,
+    scrollMode,
+    onScrollModeChange,
     onResetView,
     onSelectIssue,
 }: {
@@ -38,8 +78,15 @@ export function BoardSidePanel({
     onClose: () => void;
     issues: BoardIssueDto[];
     columns: BoardColumnDto[];
-    cardLayout: BoardCardLayout;
+    statusTimeStats?: StatusTimeStatDto[];
+    cardLayout: ExtendedBoardCardLayout;
     onCardFieldChange: (field: CardField, visible: boolean) => void;
+    hideDoneDays: number | null;
+    onHideDoneDaysChange: (days: number | null) => void;
+    columnMode: ColumnWidthMode;
+    onColumnModeChange: (mode: ColumnWidthMode) => void;
+    scrollMode: BoardScrollMode;
+    onScrollModeChange: (mode: BoardScrollMode) => void;
     onResetView: () => void;
     onSelectIssue: (issue: BoardIssueDto) => void;
 }) {
@@ -71,11 +118,22 @@ export function BoardSidePanel({
                 )}
             </div>
             {panel === 'insights' ? (
-                <InsightsContent issues={issues} columns={columns} onSelectIssue={onSelectIssue} />
+                <InsightsContent
+                    issues={issues}
+                    columns={columns}
+                    statusTimeStats={statusTimeStats}
+                    onSelectIssue={onSelectIssue}
+                />
             ) : (
                 <ViewSettingsContent
                     cardLayout={cardLayout}
                     onCardFieldChange={onCardFieldChange}
+                    hideDoneDays={hideDoneDays}
+                    onHideDoneDaysChange={onHideDoneDaysChange}
+                    columnMode={columnMode}
+                    onColumnModeChange={onColumnModeChange}
+                    scrollMode={scrollMode}
+                    onScrollModeChange={onScrollModeChange}
                     onReset={onResetView}
                 />
             )}
@@ -83,22 +141,25 @@ export function BoardSidePanel({
     );
 }
 
-type InsightTab = 'all' | 'due' | 'stuck' | 'blocked';
+type InsightTab = 'all' | 'due' | 'stuck' | 'blocked' | 'flagged';
 
 const TAB_LABELS: Record<InsightTab, TranslationKey> = {
     all: 'm2.board.insightsAll',
     due: 'm2.board.insightsDue',
     stuck: 'm2.board.insightsStuck',
     blocked: 'm2.board.insightsBlocked',
+    flagged: 'm2.board.insightsFlagged',
 };
 
 function InsightsContent({
     issues,
     columns,
+    statusTimeStats,
     onSelectIssue,
 }: {
     issues: BoardIssueDto[];
     columns: BoardColumnDto[];
+    statusTimeStats: StatusTimeStatDto[];
     onSelectIssue: (issue: BoardIssueDto) => void;
 }) {
     const { t, locale } = useTranslation();
@@ -109,8 +170,11 @@ function InsightsContent({
         const due = open.filter((i) => i.due_date && daysUntil(i.due_date) <= DUE_WINDOW_DAYS);
         const stuck = open.filter((i) => daysSince(i.updated_at) >= STUCK_DAYS);
         const blocked = open.filter((i) => i.is_blocked);
-        const all = open.filter((i) => due.includes(i) || stuck.includes(i) || blocked.includes(i));
-        return { all, due, stuck, blocked };
+        const flagged = open.filter((i) => i.is_flagged);
+        const all = open.filter(
+            (i) => due.includes(i) || stuck.includes(i) || blocked.includes(i) || flagged.includes(i),
+        );
+        return { all, due, stuck, blocked, flagged };
     }, [issues]);
 
     const summary: Record<InsightTab, string> = {
@@ -118,6 +182,7 @@ function InsightsContent({
         due: t('m2.board.insightsDueSummary', { count: buckets.due.length }),
         stuck: t('m2.board.insightsStuckSummary', { count: buckets.stuck.length, days: STUCK_DAYS }),
         blocked: t('m2.board.insightsBlockedSummary', { count: buckets.blocked.length }),
+        flagged: t('m2.board.insightsFlaggedSummary', { count: buckets.flagged.length }),
     };
 
     const columnStats = useMemo(
@@ -135,28 +200,75 @@ function InsightsContent({
     const maxCount = Math.max(1, ...columnStats.map((s) => s.count));
     const list = buckets[tab];
 
+    const timeChartOption = useMemo<EChartsOption>(
+        () => ({
+            tooltip: {
+                trigger: 'axis',
+                axisPointer: { type: 'shadow' },
+                formatter: (params: unknown) => {
+                    const arr = Array.isArray(params) ? params : [params];
+                    const item = arr[0] as { dataIndex?: number } | undefined;
+                    const stat = item?.dataIndex !== undefined ? statusTimeStats[item.dataIndex] : undefined;
+                    if (!stat) return '';
+                    return `${stat.status_name}<br/>${t('m2.board.insightsAvgTime', {
+                        time: formatDuration(stat.avg_seconds),
+                    })} · ${t('m2.board.insightsTotalTime', {
+                        time: formatDuration(stat.total_seconds),
+                    })}`;
+                },
+            },
+            grid: { left: 8, right: 16, top: 8, bottom: 20, containLabel: true },
+            xAxis: {
+                type: 'value',
+                axisLabel: { fontSize: 10, formatter: (v: number) => `${v}h` },
+                splitLine: { lineStyle: { opacity: 0.25 } },
+            },
+            yAxis: {
+                type: 'category',
+                inverse: true,
+                data: statusTimeStats.map((s) => s.status_name),
+                axisLabel: { fontSize: 11, width: 88, overflow: 'truncate' },
+            },
+            series: [
+                {
+                    type: 'bar',
+                    barMaxWidth: 16,
+                    data: statusTimeStats.map((s) => ({
+                        value: Number((s.avg_seconds / 3600).toFixed(2)),
+                        itemStyle: {
+                            color: statusCategoryColor(s.status_category),
+                            borderRadius: [0, 3, 3, 0],
+                        },
+                    })),
+                },
+            ],
+        }),
+        [statusTimeStats, t],
+    );
+
     return (
         <div className="min-h-0 flex-1 space-y-6 overflow-y-auto pr-1 pb-6">
             <p className="text-sm text-[var(--text-secondary)]">{t('m2.board.insightsDesc')}</p>
 
             <section className="space-y-3">
                 <h3 className="text-sm font-semibold text-[var(--text-primary)]">{t('m2.board.insightsAttention')}</h3>
-                <div className="flex gap-3 border-b border-[var(--border-default)]" role="tablist">
+                <div className="flex flex-wrap gap-2.5 border-b border-[var(--border-default)]" role="tablist">
                     {(Object.keys(TAB_LABELS) as InsightTab[]).map((key) => (
                         <button
                             key={key}
                             type="button"
                             role="tab"
                             aria-selected={tab === key}
+                            data-testid={`insights-tab-${key}`}
                             onClick={() => setTab(key)}
-                            className={`-mb-px border-b-2 pb-1.5 text-sm font-medium transition-colors cursor-pointer ${
+                            className={`-mb-px border-b-2 pb-1.5 text-xs font-medium transition-colors cursor-pointer ${
                                 tab === key
                                     ? 'border-[var(--accent-primary)] text-[var(--accent-fg)]'
                                     : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                             }`}
                         >
                             {t(TAB_LABELS[key])}
-                            <span className="ml-1 text-xs opacity-70">{buckets[key].length}</span>
+                            <span className="ml-1 text-[11px] opacity-70">{buckets[key].length}</span>
                         </button>
                     ))}
                 </div>
@@ -195,6 +307,12 @@ function InsightsContent({
                                                         : t('m2.board.dueOn', {
                                                               date: formatShortDate(iss.due_date, locale),
                                                           })}
+                                                </Chip>
+                                            )}
+                                            {iss.is_flagged && (tab === 'all' || tab === 'flagged') && (
+                                                <Chip tone="warning">
+                                                    <Flag className="h-3 w-3 fill-current" />
+                                                    {t('m2.board.flagged')}
                                                 </Chip>
                                             )}
                                             {iss.is_blocked && (tab === 'all' || tab === 'blocked') && (
@@ -241,6 +359,37 @@ function InsightsContent({
                     ))}
                 </ul>
             </section>
+
+            <section className="space-y-3" data-testid="insights-time-in-status">
+                <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                    {t('m2.board.insightsTimeInStatus')}
+                </h3>
+                {statusTimeStats.length === 0 ? (
+                    <p className="text-xs text-[var(--text-muted)]">{t('m2.board.insightsTimeInStatusEmpty')}</p>
+                ) : (
+                    <>
+                        <EChart
+                            option={timeChartOption}
+                            height={Math.max(140, statusTimeStats.length * 36 + 32)}
+                            testId="insights-time-in-status-chart"
+                        />
+                        <ul className="space-y-1.5">
+                            {statusTimeStats.map((stat) => (
+                                <li
+                                    key={stat.status_id}
+                                    className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]"
+                                >
+                                    <span className="truncate font-medium">{stat.status_name}</span>
+                                    <span className="shrink-0 text-[var(--text-muted)]">
+                                        {t('m2.board.insightsAvgTime', { time: formatDuration(stat.avg_seconds) })} ·{' '}
+                                        {t('m2.board.insightsTotalTime', { time: formatDuration(stat.total_seconds) })}
+                                    </span>
+                                </li>
+                            ))}
+                        </ul>
+                    </>
+                )}
+            </section>
         </div>
     );
 }
@@ -261,13 +410,27 @@ function Chip({ tone, children }: { tone: 'default' | 'danger' | 'warning'; chil
     );
 }
 
+const HIDE_DONE_OPTIONS = [1, 3, 7, 14, 30];
+
 function ViewSettingsContent({
     cardLayout,
     onCardFieldChange,
+    hideDoneDays,
+    onHideDoneDaysChange,
+    columnMode,
+    onColumnModeChange,
+    scrollMode,
+    onScrollModeChange,
     onReset,
 }: {
-    cardLayout: BoardCardLayout;
+    cardLayout: ExtendedBoardCardLayout;
     onCardFieldChange: (field: CardField, visible: boolean) => void;
+    hideDoneDays: number | null;
+    onHideDoneDaysChange: (days: number | null) => void;
+    columnMode: ColumnWidthMode;
+    onColumnModeChange: (mode: ColumnWidthMode) => void;
+    scrollMode: BoardScrollMode;
+    onScrollModeChange: (mode: BoardScrollMode) => void;
     onReset: () => void;
 }) {
     const { t } = useTranslation();
@@ -293,7 +456,7 @@ function ViewSettingsContent({
                     </label>
                 ))}
             </section>
-            <section className="space-y-1">
+            <section className="space-y-3">
                 <h3 className="pb-1 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                     {t('m2.board.viewSettingsLayout')}
                 </h3>
@@ -304,6 +467,78 @@ function ViewSettingsContent({
                         onCheckedChange={(checked) => setDensity(checked ? 'compact' : 'comfortable')}
                     />
                 </label>
+
+                <div className="space-y-2 rounded-md px-2 py-1.5" data-testid="view-hide-done-days">
+                    <div className="flex items-center justify-between text-sm text-[var(--text-primary)]">
+                        <span>{t('m2.board.hideDoneAfter')}</span>
+                        <Switch
+                            checked={hideDoneDays !== null}
+                            onCheckedChange={(checked) => onHideDoneDaysChange(checked ? 7 : null)}
+                        />
+                    </div>
+                    <Select
+                        value={hideDoneDays !== null ? String(hideDoneDays) : 'off'}
+                        onValueChange={(v) => onHideDoneDaysChange(v === 'off' ? null : Number(v))}
+                    >
+                        <SelectTrigger className="h-8 text-xs">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value="off">{t('m2.board.hideDoneOff')}</SelectItem>
+                            {HIDE_DONE_OPTIONS.map((d) => (
+                                <SelectItem key={d} value={String(d)}>
+                                    {t('m2.board.hideDoneDays', { days: d })}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </div>
+
+                <div className="space-y-1.5 px-2">
+                    <span className="block text-sm text-[var(--text-primary)]">{t('m2.board.columnWidthMode')}</span>
+                    <div
+                        className="grid grid-cols-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] p-0.5"
+                        data-testid="view-column-mode"
+                    >
+                        {(['fixed', 'flexible'] as ColumnWidthMode[]).map((mode) => (
+                            <button
+                                key={mode}
+                                type="button"
+                                onClick={() => onColumnModeChange(mode)}
+                                className={`rounded py-1 text-xs font-medium transition-colors cursor-pointer ${
+                                    columnMode === mode
+                                        ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs'
+                                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                }`}
+                            >
+                                {mode === 'fixed' ? t('m2.board.columnWidthFixed') : t('m2.board.columnWidthFlexible')}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+
+                <div className="space-y-1.5 px-2">
+                    <span className="block text-sm text-[var(--text-primary)]">{t('m2.board.scrollMode')}</span>
+                    <div
+                        className="grid grid-cols-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] p-0.5"
+                        data-testid="view-scroll-mode"
+                    >
+                        {(['board', 'column'] as BoardScrollMode[]).map((mode) => (
+                            <button
+                                key={mode}
+                                type="button"
+                                onClick={() => onScrollModeChange(mode)}
+                                className={`rounded py-1 text-xs font-medium transition-colors cursor-pointer ${
+                                    scrollMode === mode
+                                        ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs'
+                                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                }`}
+                            >
+                                {mode === 'board' ? t('m2.board.scrollModeBoard') : t('m2.board.scrollModeColumn')}
+                            </button>
+                        ))}
+                    </div>
+                </div>
             </section>
             <button
                 type="button"

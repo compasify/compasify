@@ -91,6 +91,7 @@ export interface IssueSummaryDto {
     story_points: number | null;
     parent_id: number | null;
     epic_id: number | null;
+    archived_at?: string | null;
     updated_at: string;
 }
 
@@ -121,6 +122,8 @@ export interface IssueDetailDto {
     start_date: string | null;
     due_date: string | null;
     resolved_at: string | null;
+    archived_at?: string | null;
+    archived_by?: number | null;
     created_at: string;
     updated_at: string;
     project: Project;

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { BoardCardLayout, BoardIssueDto, SwimlaneBy } from '@/types/board';
+import type { BoardIssueDto, BoardSwimlaneBy, ExtendedBoardCardLayout } from '@/types/board';
 
-export type BoardGroupBy = SwimlaneBy | 'issue_type';
+export type BoardGroupBy = BoardSwimlaneBy;
 
-export type CardField = keyof BoardCardLayout;
+export type CardField = keyof ExtendedBoardCardLayout;
 
 export const CARD_FIELDS: CardField[] = [
     'show_key',
@@ -13,7 +13,16 @@ export const CARD_FIELDS: CardField[] = [
     'show_priority',
     'show_story_points',
     'show_assignee',
+    'show_flagged',
+    'show_development',
 ];
+
+export type ColumnWidthMode = 'fixed' | 'flexible';
+export type BoardScrollMode = 'board' | 'column';
+export type FlaggedFilter = 'any' | 'flagged' | 'unflagged';
+export type BlockedFilter = 'any' | 'blocked' | 'unblocked';
+export type SubtasksFilter = 'any' | 'has_subtasks' | 'is_subtask';
+export type DueFilter = 'any' | 'overdue' | 'due_soon' | 'no_due_date';
 
 export interface BoardFilters {
     text: string;
@@ -22,6 +31,12 @@ export interface BoardFilters {
     priorityIds: number[];
     labelIds: number[];
     epicIds: (number | 'none')[];
+    statusIds: number[];
+    teamIds: (number | 'none')[];
+    flagged: FlaggedFilter;
+    blocked: BlockedFilter;
+    subtasks: SubtasksFilter;
+    due: DueFilter;
 }
 
 export const EMPTY_FILTERS: BoardFilters = {
@@ -31,10 +46,28 @@ export const EMPTY_FILTERS: BoardFilters = {
     priorityIds: [],
     labelIds: [],
     epicIds: [],
+    statusIds: [],
+    teamIds: [],
+    flagged: 'any',
+    blocked: 'any',
+    subtasks: 'any',
+    due: 'any',
 };
 
 export function countActiveFilters(f: BoardFilters): number {
-    return f.assigneeIds.length + f.typeIds.length + f.priorityIds.length + f.labelIds.length + f.epicIds.length;
+    return (
+        f.assigneeIds.length +
+        f.typeIds.length +
+        f.priorityIds.length +
+        f.labelIds.length +
+        f.epicIds.length +
+        f.statusIds.length +
+        f.teamIds.length +
+        (f.flagged !== 'any' ? 1 : 0) +
+        (f.blocked !== 'any' ? 1 : 0) +
+        (f.subtasks !== 'any' ? 1 : 0) +
+        (f.due !== 'any' ? 1 : 0)
+    );
 }
 
 export function hasAnyFilter(f: BoardFilters): boolean {
@@ -51,6 +84,26 @@ export function matchesFilters(issue: BoardIssueDto, f: BoardFilters): boolean {
     if (f.priorityIds.length > 0 && !f.priorityIds.includes(issue.priority_id)) return false;
     if (f.labelIds.length > 0 && !issue.labels.some((l) => f.labelIds.includes(l.id))) return false;
     if (f.epicIds.length > 0 && !f.epicIds.includes(issue.epic_id ?? 'none')) return false;
+    if (f.statusIds.length > 0 && !f.statusIds.includes(issue.status_id)) return false;
+    if (f.teamIds.length > 0 && !f.teamIds.includes(issue.team_id ?? 'none')) return false;
+    if (f.flagged === 'flagged' && !issue.is_flagged) return false;
+    if (f.flagged === 'unflagged' && issue.is_flagged) return false;
+    if (f.blocked === 'blocked' && !issue.is_blocked) return false;
+    if (f.blocked === 'unblocked' && issue.is_blocked) return false;
+    if (f.subtasks === 'has_subtasks' && issue.subtask_count <= 0) return false;
+    if (f.subtasks === 'is_subtask' && issue.parent_id === null) return false;
+    if (f.due !== 'any') {
+        const isDone = issue.status.category === 'done';
+        if (f.due === 'no_due_date') {
+            if (issue.due_date !== null) return false;
+        } else if (f.due === 'overdue') {
+            if (isDone || !issue.due_date || daysUntil(issue.due_date) >= 0) return false;
+        } else if (f.due === 'due_soon') {
+            if (isDone || !issue.due_date) return false;
+            const days = daysUntil(issue.due_date);
+            if (days < 0 || days > 7) return false;
+        }
+    }
     return true;
 }
 
@@ -60,9 +113,12 @@ export function toggleValue<T>(list: T[], value: T): T[] {
 
 interface StoredView {
     groupBy?: BoardGroupBy;
-    cardLayout?: BoardCardLayout;
+    cardLayout?: ExtendedBoardCardLayout;
     // Keyed by column name: saving board settings recreates columns with new ids.
     collapsedColumns?: string[];
+    hideDoneDays?: number | null;
+    columnMode?: ColumnWidthMode;
+    scrollMode?: BoardScrollMode;
 }
 
 function readStored(key: string): StoredView {
@@ -74,7 +130,11 @@ function readStored(key: string): StoredView {
     }
 }
 
-export function useBoardViewPrefs(boardId: number, boardGroupBy: SwimlaneBy, boardLayout: BoardCardLayout) {
+export function useBoardViewPrefs(
+    boardId: number,
+    boardGroupBy: BoardSwimlaneBy,
+    boardLayout: ExtendedBoardCardLayout,
+) {
     const storageKey = `compasify:board-view:${boardId}`;
     const [stored, setStored] = useState<StoredView>(() => readStored(storageKey));
 
@@ -85,8 +145,11 @@ export function useBoardViewPrefs(boardId: number, boardGroupBy: SwimlaneBy, boa
 
     const groupBy: BoardGroupBy =
         stored.groupBy === 'query' && boardGroupBy !== 'query' ? boardGroupBy : (stored.groupBy ?? boardGroupBy);
-    const cardLayout: BoardCardLayout = { ...boardLayout, ...stored.cardLayout };
+    const cardLayout: ExtendedBoardCardLayout = { ...boardLayout, ...stored.cardLayout };
     const collapsedColumns = stored.collapsedColumns ?? [];
+    const hideDoneDays: number | null = stored.hideDoneDays ?? null;
+    const columnMode: ColumnWidthMode = stored.columnMode ?? 'fixed';
+    const scrollMode: BoardScrollMode = stored.scrollMode ?? 'board';
 
     const setGroupBy = useCallback((next: BoardGroupBy) => setStored((s) => ({ ...s, groupBy: next })), []);
 
@@ -102,9 +165,29 @@ export function useBoardViewPrefs(boardId: number, boardGroupBy: SwimlaneBy, boa
         [],
     );
 
+    const setHideDoneDays = useCallback((days: number | null) => setStored((s) => ({ ...s, hideDoneDays: days })), []);
+
+    const setColumnMode = useCallback((mode: ColumnWidthMode) => setStored((s) => ({ ...s, columnMode: mode })), []);
+
+    const setScrollMode = useCallback((mode: BoardScrollMode) => setStored((s) => ({ ...s, scrollMode: mode })), []);
+
     const reset = useCallback(() => setStored({}), []);
 
-    return { groupBy, setGroupBy, cardLayout, setCardField, collapsedColumns, toggleColumn, reset };
+    return {
+        groupBy,
+        setGroupBy,
+        cardLayout,
+        setCardField,
+        collapsedColumns,
+        toggleColumn,
+        hideDoneDays,
+        setHideDoneDays,
+        columnMode,
+        setColumnMode,
+        scrollMode,
+        setScrollMode,
+        reset,
+    };
 }
 
 export function parseIsoDate(value: string): Date {

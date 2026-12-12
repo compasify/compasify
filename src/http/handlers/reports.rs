@@ -18,7 +18,10 @@ pub struct ReportQuery {
 pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Page> {
     user.authorize(ProjectPolicy::browse, &project).await?;
 
-    let raw_issues = Issue::query().filter(Issue::project_id.eq(project.id)).get().await?;
+    let raw_issues = Issue::query()
+        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null())
+        .get()
+        .await?;
     let visible_issues =
         IssueSecurityService::filter_visible_issues(&user, project.organization_id, raw_issues).await?;
     let total_issues = visible_issues.len() as u64;

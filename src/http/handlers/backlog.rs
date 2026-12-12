@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::actions::organizations::bootstrap::ensure_organization_metadata_defaults;
+use crate::actions::sprints::complete::{SprintCompletionCountsDto, sprint_completion_counts};
 use crate::actions::sprints::reorder::{ReorderIssueParams, reorder_issue};
 use crate::http::handlers::boards::{EpicSummaryMini, build_board_issue_dtos};
 use crate::models::{
@@ -89,7 +90,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
         .collect();
 
     let raw_all_issues = Issue::query()
-        .filter(Issue::project_id.eq(project.id))
+        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null())
         .with((Issue::issue_type, Issue::status, Issue::priority))
         .order_by(Issue::rank.asc())
         .order_by(Issue::id.asc())
@@ -259,11 +260,17 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
         })
         .collect();
 
+    let mut sprint_counts: HashMap<u64, SprintCompletionCountsDto> = HashMap::new();
+    for sp in &sprints {
+        sprint_counts.insert(sp.id, sprint_completion_counts(sp).await?);
+    }
+
     Ok(inertia::render(
         "Projects/Backlog",
         props! {
             "project" => project,
             "sprints" => sprints,
+            "sprintCounts" => sprint_counts,
             "epics" => epics_progress,
             "issues" => issue_dtos,
             "permissions" => permissions,

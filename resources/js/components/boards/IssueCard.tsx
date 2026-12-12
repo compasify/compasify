@@ -1,13 +1,32 @@
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { AlertTriangle, CalendarDays, Flag, GitBranch, UserRound } from 'lucide-react';
+import {
+    Activity,
+    AlertTriangle,
+    CalendarDays,
+    Flag,
+    GitBranch,
+    GitCommit,
+    GitPullRequest,
+    UserRound,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { IssueTypeIcon, PriorityIcon } from '@/components/icons/JiraIcons';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useTranslation } from '@/i18n';
-import type { BoardCardLayout, BoardIssueDto, BoardMetadata, BoardPermissions } from '@/types/board';
+import type { BoardIssueDto, BoardMetadata, BoardPermissions, ExtendedBoardCardLayout } from '@/types/board';
 import { dueState, formatShortDate, initials } from './boardView';
 import { type CardAction, IssueCardMenu } from './IssueCardMenu';
+
+function isSafeHttpUrl(url: string | null | undefined): url is string {
+    if (!url) return false;
+    const trimmed = url.trim();
+    return (
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('http://') ||
+        (trimmed.startsWith('/') && !trimmed.startsWith('//'))
+    );
+}
 
 export interface IssueCardActions {
     metadata: BoardMetadata;
@@ -19,13 +38,15 @@ export interface IssueCardActions {
 export function IssueCard({
     issue,
     layout,
+    sortableId,
     disabled = false,
     isOverlay = false,
     onSelect,
     actions,
 }: {
     issue: BoardIssueDto;
-    layout: BoardCardLayout;
+    layout: ExtendedBoardCardLayout;
+    sortableId?: string;
     disabled?: boolean;
     isOverlay?: boolean;
     onSelect?: (issue: BoardIssueDto) => void;
@@ -37,7 +58,7 @@ export function IssueCard({
     const [draft, setDraft] = useState(issue.summary);
     const editRef = useRef<HTMLTextAreaElement>(null);
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-        id: `issue-${issue.id}`,
+        id: sortableId ?? `issue-${issue.id}`,
         data: {
             type: 'issue',
             issue,
@@ -80,6 +101,10 @@ export function IssueCard({
     const showLabels = layout.show_labels !== false;
     const showEpic = layout.show_epic !== false;
     const showDueDate = layout.show_due_date !== false;
+    const showFlagged = layout.show_flagged !== false;
+    const showDevelopment = layout.show_development !== false;
+    const isFlaggedVisible = showFlagged && issue.is_flagged;
+    const devLinks = showDevelopment ? (issue.dev_links ?? []) : [];
 
     const isDone = issue.status.category === 'done';
     const due = showDueDate ? dueState(issue.due_date, isDone) : null;
@@ -95,15 +120,15 @@ export function IssueCard({
                 if (!isDragging && !editing && onSelect) onSelect(issue);
             }}
             data-testid={`board-card-${issue.key}`}
-            data-flagged={issue.is_flagged || undefined}
+            data-flagged={isFlaggedVisible || undefined}
             className={`group/card relative rounded-md border text-left transition-[box-shadow,background-color,border-color] cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
-                issue.is_flagged ? 'bg-amber-50 dark:bg-amber-500/10' : 'bg-[var(--bg-elevated)]'
+                isFlaggedVisible ? 'bg-amber-50 dark:bg-amber-500/10' : 'bg-[var(--bg-elevated)]'
             } ${
                 isOverlay
                     ? 'rotate-[1.5deg] border-[var(--accent-primary)] shadow-[var(--shadow-lg)]'
                     : isDragging
                       ? 'border-dashed border-[var(--accent-primary)]/50 bg-[var(--accent-subtle)]/40 opacity-50 shadow-none'
-                      : issue.is_flagged
+                      : isFlaggedVisible
                         ? 'border-amber-300/70 shadow-[var(--shadow-card)] hover:bg-amber-100/70 dark:border-amber-500/30 dark:hover:bg-amber-500/15'
                         : 'border-transparent shadow-[var(--shadow-card)] hover:bg-[var(--bg-surface)]'
             }`}
@@ -210,6 +235,60 @@ export function IssueCard({
                 </div>
             )}
 
+            {devLinks.length > 0 && (
+                <div
+                    className="mt-2 flex flex-wrap gap-1"
+                    data-testid={`board-card-dev-${issue.key}`}
+                    onClick={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => e.stopPropagation()}
+                >
+                    {devLinks.slice(0, 3).map((dl) => {
+                        const Icon =
+                            dl.kind === 'pull_request'
+                                ? GitPullRequest
+                                : dl.kind === 'commit'
+                                  ? GitCommit
+                                  : dl.kind === 'ci_run'
+                                    ? Activity
+                                    : GitBranch;
+                        const content = (
+                            <>
+                                <Icon className="h-2.5 w-2.5 shrink-0" />
+                                <span className="truncate">{dl.branch_name || dl.title}</span>
+                            </>
+                        );
+                        if (isSafeHttpUrl(dl.url)) {
+                            return (
+                                <a
+                                    key={dl.id}
+                                    href={dl.url.trim()}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                    title={`${dl.title} (${dl.status})`}
+                                    className="inline-flex max-w-full items-center gap-1 rounded-sm border border-[var(--border-default)] bg-[var(--bg-surface)] px-1.5 py-px text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-fg)]"
+                                >
+                                    {content}
+                                </a>
+                            );
+                        }
+                        return (
+                            <span
+                                key={dl.id}
+                                title={`${dl.title} (${dl.status})`}
+                                className="inline-flex max-w-full items-center gap-1 rounded-sm border border-[var(--border-default)] bg-[var(--bg-surface)] px-1.5 py-px text-[10px] font-medium text-[var(--text-secondary)]"
+                            >
+                                {content}
+                            </span>
+                        );
+                    })}
+                    {devLinks.length > 3 && (
+                        <span className="text-[10px] text-[var(--text-muted)]">+{devLinks.length - 3}</span>
+                    )}
+                </div>
+            )}
+
             <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
                 <div className="flex min-w-0 items-center gap-1.5">
                     <IssueTypeIcon
@@ -228,7 +307,7 @@ export function IssueCard({
                             {issue.key}
                         </span>
                     )}
-                    {issue.is_flagged && (
+                    {isFlaggedVisible && (
                         <span
                             className="inline-flex items-center rounded-sm bg-amber-500/15 p-0.5 text-amber-700 dark:text-amber-400"
                             title={t('m2.board.flagged')}

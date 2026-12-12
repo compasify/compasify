@@ -32,32 +32,43 @@ export default function AutomationAuditLog({
     project,
     rule,
     runs,
+    ruleNames = {},
 }: {
     project: Project | null;
-    rule: AutomationRuleDto;
+    rule: AutomationRuleDto | null;
     runs: AutomationRuleRunDto[];
+    ruleNames?: Record<string, string>;
 }) {
     const { t } = useTranslation();
     const basePath = project ? `/projects/${project.id}/automation` : '/admin/automation';
 
+    const pageTitle = rule
+        ? `${rule.name} · ${t('m4.automation.auditLog')}`
+        : `${project?.name ?? ''} · ${t('projects.automationAudit.title')}`;
+
+    const headingTitle = rule ? rule.name : t('projects.automationAudit.title');
+    const headingSubtitle = rule
+        ? t('m4.automation.auditLog')
+        : t('projects.automationAudit.subtitle', { name: project?.name ?? '' });
+
     return (
         <Wrapper project={project}>
-            <Head title={`${rule.name} · ${t('m4.automation.auditLog')}`} />
+            <Head title={pageTitle} />
             <div className="space-y-5" data-testid="automation-audit-log">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                         <Button variant="outline" size="sm" asChild>
                             <Link href={basePath}>
                                 <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
-                                {t('m4.automation.title')}
+                                {rule ? t('m4.automation.title') : t('projects.automationAudit.backToRules')}
                             </Link>
                         </Button>
                         <div>
                             <h1 className="flex items-center gap-2 text-xl font-bold text-[var(--text-primary)]">
                                 <History className="h-5 w-5 text-[var(--accent-fg)]" />
-                                <span>{rule.name}</span>
+                                <span>{headingTitle}</span>
                             </h1>
-                            <p className="text-xs text-[var(--text-muted)]">{t('m4.automation.auditLog')}</p>
+                            <p className="text-xs text-[var(--text-muted)]">{headingSubtitle}</p>
                         </div>
                     </div>
                 </div>
@@ -65,63 +76,77 @@ export default function AutomationAuditLog({
                 {runs.length === 0 ? (
                     <Card>
                         <CardContent className="py-10 text-center text-sm text-[var(--text-muted)]">
-                            {t('m4.automation.noRuns')}
+                            {rule ? t('m4.automation.noRuns') : t('projects.automationAudit.noRuns')}
                         </CardContent>
                     </Card>
                 ) : (
                     <div className="space-y-3">
-                        {runs.map((run) => (
-                            <Card key={run.id} data-testid={`automation-run-${run.id}`}>
-                                <CardHeader className="pb-2">
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <CardTitle className="flex items-center gap-2 text-sm">
-                                            <span>Run #{run.id}</span>
-                                            <Badge variant={runBadgeVariant(run.status)}>{run.status}</Badge>
-                                            {run.workflow_run_id && (
-                                                <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                                                    workflow:{run.workflow_run_id.slice(0, 8)}
-                                                </span>
-                                            )}
-                                        </CardTitle>
-                                        <div className="flex items-center gap-3 text-xs text-[var(--text-muted)]">
-                                            <span className="flex items-center gap-1">
-                                                <Clock className="h-3 w-3" />
-                                                {run.duration_ms ?? 0}ms
-                                            </span>
-                                            <span>Attempts: {run.attempts}</span>
-                                            <span>{new Date(run.started_at).toLocaleString()}</span>
-                                        </div>
-                                    </div>
-                                </CardHeader>
-                                <CardContent className="space-y-2 text-xs">
-                                    {run.error_message && (
-                                        <p className="rounded bg-rose-500/10 px-2.5 py-1.5 text-[var(--danger-fg)]">
-                                            {run.error_message}
-                                        </p>
-                                    )}
-                                    {Array.isArray(run.steps_log) && run.steps_log.length > 0 && (
-                                        <div className="space-y-1">
-                                            {run.steps_log.map((s, idx) => (
-                                                <div
-                                                    key={idx}
-                                                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5"
-                                                >
-                                                    <span className="font-mono text-[11px]">
-                                                        {s.step || `step_${idx}`}
-                                                    </span>
-                                                    <span className="flex-1 text-[var(--text-secondary)]">
-                                                        {s.detail}
-                                                    </span>
-                                                    <Badge variant="outline" className="text-[10px]">
-                                                        {s.status}
+                        {runs.map((run) => {
+                            const resolvedRuleName =
+                                rule?.name ?? ruleNames[String(run.automation_rule_id)] ?? `#${run.automation_rule_id}`;
+                            return (
+                                <Card key={run.id} data-testid={`automation-run-${run.id}`}>
+                                    <CardHeader className="pb-2">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
+                                                <span>Run #{run.id}</span>
+                                                {!rule && (
+                                                    <Badge variant="outline" className="text-[11px]">
+                                                        {resolvedRuleName}
                                                     </Badge>
-                                                </div>
-                                            ))}
+                                                )}
+                                                <Badge variant={runBadgeVariant(run.status)}>{run.status}</Badge>
+                                                {run.trigger_issue_id && (
+                                                    <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                                                        issue #{run.trigger_issue_id}
+                                                    </span>
+                                                )}
+                                                {run.workflow_run_id && (
+                                                    <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                                                        workflow:{run.workflow_run_id.slice(0, 8)}
+                                                    </span>
+                                                )}
+                                            </CardTitle>
+                                            <div className="flex items-center gap-3 text-xs text-[var(--text-muted)]">
+                                                <span className="flex items-center gap-1">
+                                                    <Clock className="h-3 w-3" />
+                                                    {run.duration_ms ?? 0}ms
+                                                </span>
+                                                <span>Attempts: {run.attempts}</span>
+                                                <span>{new Date(run.started_at).toLocaleString()}</span>
+                                            </div>
                                         </div>
-                                    )}
-                                </CardContent>
-                            </Card>
-                        ))}
+                                    </CardHeader>
+                                    <CardContent className="space-y-2 text-xs">
+                                        {run.error_message && (
+                                            <p className="rounded bg-rose-500/10 px-2.5 py-1.5 text-[var(--danger-fg)]">
+                                                {run.error_message}
+                                            </p>
+                                        )}
+                                        {Array.isArray(run.steps_log) && run.steps_log.length > 0 && (
+                                            <div className="space-y-1">
+                                                {run.steps_log.map((s, idx) => (
+                                                    <div
+                                                        key={idx}
+                                                        className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5"
+                                                    >
+                                                        <span className="font-mono text-[11px]">
+                                                            {s.step || `step_${idx}`}
+                                                        </span>
+                                                        <span className="flex-1 text-[var(--text-secondary)]">
+                                                            {s.detail}
+                                                        </span>
+                                                        <Badge variant="outline" className="text-[10px]">
+                                                            {s.status}
+                                                        </Badge>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </CardContent>
+                                </Card>
+                            );
+                        })}
                     </div>
                 )}
             </div>

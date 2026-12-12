@@ -1,7 +1,20 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import { useEcho } from '@laravel/echo-react';
-import { ArrowRightLeft, Check, Clock, Copy, FileText, GitBranch, Layers, Plus, Trash2 } from 'lucide-react';
+import {
+    Archive,
+    ArchiveRestore,
+    ArrowRightLeft,
+    Check,
+    Clock,
+    Copy,
+    FileText,
+    GitBranch,
+    Layers,
+    Plus,
+    Trash2,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { TransitionScreenModal, type TransitionSubmitPayload } from '@/components/boards/TransitionScreenModal';
 import { TipTapEditor, TipTapRenderer } from '@/components/editor/TipTapEditor';
 import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
@@ -373,6 +386,24 @@ export function IssueDetailView({
         });
     };
 
+    const archiveIssue = () => {
+        router.post(
+            `/issues/${issue.id}/archive`,
+            {},
+            {
+                preserveScroll: true,
+                onSuccess: () => toast.success(t('issues.archivedSuccess', { key: issue.key })),
+            },
+        );
+    };
+
+    const restoreIssue = () => {
+        router.delete(`/issues/${issue.id}/archive`, {
+            preserveScroll: true,
+            onSuccess: () => toast.success(t('issues.restoredSuccess', { key: issue.key })),
+        });
+    };
+
     const copyKey = () => {
         void navigator.clipboard?.writeText(issue.key);
         setCopied(true);
@@ -449,6 +480,32 @@ export function IssueDetailView({
                         orgUsers={metadata.users}
                     />
                     <PluginIssueActionItems slots={resolvedPluginSlots} />
+                    {permissions.canEdit &&
+                        (issue.archived_at ? (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={restoreIssue}
+                                data-testid="issue-restore-btn"
+                                className="h-8 gap-1.5 text-xs"
+                            >
+                                <ArchiveRestore className="h-3.5 w-3.5" />
+                                <span>{t('issues.restore')}</span>
+                            </Button>
+                        ) : (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={archiveIssue}
+                                data-testid="issue-archive-btn"
+                                className="h-8 gap-1.5 text-xs"
+                            >
+                                <Archive className="h-3.5 w-3.5" />
+                                <span>{t('issues.archive')}</span>
+                            </Button>
+                        ))}
                     {permissions.canEdit && otherProjects.length > 0 && (
                         <Button
                             type="button"
@@ -477,6 +534,42 @@ export function IssueDetailView({
                     )}
                 </div>
             </div>
+
+            {issue.archived_at && (
+                <div
+                    data-testid="issue-archived-banner"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs"
+                >
+                    <div className="flex items-center gap-2.5">
+                        <Archive className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                        <div>
+                            <p className="font-semibold text-[var(--text-primary)]">{t('issues.archivedBanner')}</p>
+                            <p className="text-[11px] text-[var(--text-muted)]">{t('issues.archivedNotice')}</p>
+                        </div>
+                    </div>
+                    <div className="flex items-center gap-3">
+                        <Link
+                            href={`/projects/${issue.project_id}/archived`}
+                            className="font-medium text-[var(--accent-fg)] hover:underline"
+                        >
+                            {t('projects.archivedPage.title')}
+                        </Link>
+                        {permissions.canEdit && (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={restoreIssue}
+                                data-testid="restore-issue-banner-btn"
+                                className="h-7 gap-1 text-xs"
+                            >
+                                <ArchiveRestore className="h-3.5 w-3.5" />
+                                <span>{t('issues.restore')}</span>
+                            </Button>
+                        )}
+                    </div>
+                </div>
+            )}
 
             <div className="grid gap-6 lg:grid-cols-3">
                 {/* Main Left Column */}

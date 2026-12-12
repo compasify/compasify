@@ -1,27 +1,12 @@
 import { Link, usePage } from '@inertiajs/react';
-import {
-    BarChart3,
-    BookOpen,
-    ChevronLeft,
-    ChevronRight,
-    Columns3,
-    FileText,
-    GitFork,
-    Layers,
-    ListTodo,
-    Package,
-    Rocket,
-    Settings,
-    SlidersHorizontal,
-    Tag,
-    Zap,
-} from 'lucide-react';
+import { BookOpen, ChevronLeft, ChevronRight, GitFork, Settings, SlidersHorizontal, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { ProjectAvatar } from '@/components/icons/JiraIcons';
 import { PluginIcon } from '@/components/integrations/PluginUiSlotRenderer';
 import { useTranslation } from '@/i18n';
 import type { SharedPageProps } from '@/types/auth';
 import type { Project } from '@/types/org';
+import { resolveProjectTabs } from './projectViews';
 
 export function ProjectSidebar({ project }: { project: Project }) {
     const { t } = useTranslation();
@@ -29,57 +14,45 @@ export function ProjectSidebar({ project }: { project: Project }) {
     const pluginSidebarTabs = props.pluginSidebarTabs ?? [];
     const [collapsed, setCollapsed] = useState(false);
 
-    const backlogUrl = `/projects/${project.id}/backlog`;
     const boardUrl = `/projects/${project.id}/board`;
-    const issuesUrl = `/projects/${project.id}/issues`;
-    const releasesUrl = `/projects/${project.id}/releases`;
-    const componentsUrl = `/projects/${project.id}/components`;
-    const reportsUrl = `/projects/${project.id}/reports`;
-    const docsUrl = `/projects/${project.id}/docs`;
     const confluenceUrl = `/projects/${project.id}/confluence`;
-    const deploymentsUrl = `/projects/${project.id}/deployments`;
     const settingsUrl = `/projects/${project.id}/settings`;
     const boardSettingsUrl = `/projects/${project.id}/board/settings`;
     const workflowsUrl = `/organizations/workflows?project_id=${project.id}`;
     const automationUrl = `/projects/${project.id}/automation`;
 
-    const effectiveViews =
-        project.enabled_views && project.enabled_views.length > 0
-            ? project.enabled_views
-            : project.template === 'scrum'
-              ? ['backlog', 'board', 'issues', 'releases', 'components', 'reports']
-              : ['board', 'issues', 'releases', 'components', 'reports'];
-
-    const allPlanningItems = [
-        { key: 'backlog', label: t('projects.sidebar.backlog'), icon: ListTodo, href: backlogUrl },
-        { key: 'board', label: t('projects.sidebar.board'), icon: Columns3, href: boardUrl },
-        { key: 'issues', label: t('projects.sidebar.issues'), icon: Layers, href: issuesUrl },
-        { key: 'releases', label: t('projects.sidebar.releases'), icon: Tag, href: releasesUrl },
-        { key: 'components', label: t('projects.sidebar.components'), icon: Package, href: componentsUrl },
-        { key: 'reports', label: t('projects.sidebar.reports'), icon: BarChart3, href: reportsUrl },
-    ];
-
-    const planningItems = allPlanningItems.filter((item) => effectiveViews.includes(item.key));
+    const resolvedTabs = resolveProjectTabs(project, t);
+    const docsTab = resolvedTabs.find((tab) => tab.key === 'docs');
+    const deploymentsTab = resolvedTabs.find((tab) => tab.key === 'deployments');
+    const planningItems = resolvedTabs.filter((tab) => tab.key !== 'docs' && tab.key !== 'deployments');
 
     const deliveryItems = [
-        {
-            label: t('docs.projectDocs'),
-            icon: FileText,
-            href: docsUrl,
-            testId: 'sidebar-link-docs',
-        },
+        ...(docsTab
+            ? [
+                  {
+                      label: docsTab.label,
+                      icon: docsTab.icon,
+                      href: docsTab.href,
+                      testId: 'sidebar-link-docs',
+                  },
+              ]
+            : []),
         {
             label: t('m7.sidebar.confluence'),
             icon: BookOpen,
             href: confluenceUrl,
             testId: 'sidebar-link-confluence',
         },
-        {
-            label: t('m7.sidebar.deployments'),
-            icon: Rocket,
-            href: deploymentsUrl,
-            testId: 'sidebar-link-deployments',
-        },
+        ...(deploymentsTab
+            ? [
+                  {
+                      label: deploymentsTab.label,
+                      icon: deploymentsTab.icon,
+                      href: deploymentsTab.href,
+                      testId: 'sidebar-link-deployments',
+                  },
+              ]
+            : []),
     ];
 
     const settingsItems = [
@@ -124,25 +97,56 @@ export function ProjectSidebar({ project }: { project: Project }) {
             </div>
 
             <div className="flex-1 overflow-y-auto p-1.5 space-y-4 md:p-2.5">
-                <div>
-                    {!collapsed && (
-                        <p className="hidden px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] md:block">
-                            {t('projects.sidebar.planning')}
-                        </p>
-                    )}
-                    <div className="space-y-0.5">
-                        {planningItems.map((item) => {
+                {planningItems.length > 0 && (
+                    <div>
+                        {!collapsed && (
+                            <p className="hidden px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] md:block">
+                                {t('projects.sidebar.planning')}
+                            </p>
+                        )}
+                        <div className="space-y-0.5">
+                            {planningItems.map((item) => {
+                                const Icon = item.icon;
+                                const active =
+                                    item.href === boardUrl
+                                        ? url === boardUrl || url.startsWith(`${boardUrl}?`)
+                                        : url.startsWith(item.href);
+                                return (
+                                    <Link
+                                        key={item.key}
+                                        href={item.href}
+                                        title={item.label}
+                                        aria-label={item.label}
+                                        data-testid={`sidebar-link-${item.key}`}
+                                        className={`flex items-center justify-center gap-2.5 rounded-md px-2 py-2 text-sm font-medium transition-colors md:justify-start md:px-2.5 ${
+                                            active
+                                                ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                                        }`}
+                                    >
+                                        <Icon className="h-4 w-4 shrink-0" />
+                                        {!collapsed && (
+                                            <span className="hidden flex-1 truncate md:inline">{item.label}</span>
+                                        )}
+                                    </Link>
+                                );
+                            })}
+                        </div>
+                    </div>
+                )}
+
+                {deliveryItems.length > 0 && (
+                    <div className="border-t border-[var(--border-default)] pt-3 space-y-0.5">
+                        {deliveryItems.map((item) => {
                             const Icon = item.icon;
-                            const active =
-                                item.href === boardUrl
-                                    ? url === boardUrl || url.startsWith(`${boardUrl}?`)
-                                    : url.startsWith(item.href);
+                            const active = url.startsWith(item.href);
                             return (
                                 <Link
                                     key={item.href}
                                     href={item.href}
                                     title={item.label}
                                     aria-label={item.label}
+                                    data-testid={item.testId}
                                     className={`flex items-center justify-center gap-2.5 rounded-md px-2 py-2 text-sm font-medium transition-colors md:justify-start md:px-2.5 ${
                                         active
                                             ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
@@ -150,38 +154,12 @@ export function ProjectSidebar({ project }: { project: Project }) {
                                     }`}
                                 >
                                     <Icon className="h-4 w-4 shrink-0" />
-                                    {!collapsed && (
-                                        <span className="hidden flex-1 truncate md:inline">{item.label}</span>
-                                    )}
+                                    {!collapsed && <span className="hidden truncate md:inline">{item.label}</span>}
                                 </Link>
                             );
                         })}
                     </div>
-                </div>
-
-                <div className="border-t border-[var(--border-default)] pt-3 space-y-0.5">
-                    {deliveryItems.map((item) => {
-                        const Icon = item.icon;
-                        const active = url.startsWith(item.href);
-                        return (
-                            <Link
-                                key={item.href}
-                                href={item.href}
-                                title={item.label}
-                                aria-label={item.label}
-                                data-testid={item.testId}
-                                className={`flex items-center justify-center gap-2.5 rounded-md px-2 py-2 text-sm font-medium transition-colors md:justify-start md:px-2.5 ${
-                                    active
-                                        ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
-                                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                                }`}
-                            >
-                                <Icon className="h-4 w-4 shrink-0" />
-                                {!collapsed && <span className="hidden truncate md:inline">{item.label}</span>}
-                            </Link>
-                        );
-                    })}
-                </div>
+                )}
 
                 <div className="border-t border-[var(--border-default)] pt-3 space-y-0.5">
                     {settingsItems.map((item) => {

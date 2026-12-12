@@ -47,6 +47,8 @@ pub struct Issue {
     pub security_level_id: Option<u64>,
     #[default]
     pub is_flagged: bool,
+    pub archived_at: Option<Timestamp>,
+    pub archived_by: Option<u64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

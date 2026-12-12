@@ -548,7 +548,7 @@ pub async fn compute_gadget_data(user: &User, org_id: u64, gadget: &DashboardGad
                 };
 
                 let raw_issues = Issue::query()
-                    .filter(Issue::sprint_id.eq(sprint.id))
+                    .filter(Issue::sprint_id.eq(sprint.id) & Issue::archived_at.is_null())
                     .with(Issue::status)
                     .get()
                     .await?;
@@ -605,7 +605,7 @@ pub async fn compute_gadget_data(user: &User, org_id: u64, gadget: &DashboardGad
                     return Ok(json!({ "activities": [] }));
                 }
                 let raw_issues = Issue::query()
-                    .filter(Issue::project_id.is_in(&browsable_ids))
+                    .filter(Issue::project_id.is_in(&browsable_ids) & Issue::archived_at.is_null())
                     .order_by(Issue::updated_at.desc())
                     .limit(200)
                     .get()
@@ -744,7 +744,7 @@ async fn compute_visible_burndown(
         .await?;
 
     let raw_current_issues = Issue::query()
-        .filter(Issue::project_id.eq(project.id) & Issue::sprint_id.eq(sprint.id))
+        .filter(Issue::project_id.eq(project.id) & Issue::sprint_id.eq(sprint.id) & Issue::archived_at.is_null())
         .get()
         .await?;
 
@@ -757,7 +757,10 @@ async fn compute_visible_burndown(
     let visible_issues = if raw_issue_vec.is_empty() {
         Vec::new()
     } else {
-        let loaded = Issue::find_many(raw_issue_vec).await?;
+        let loaded = Issue::query()
+            .filter(Issue::id.is_in(raw_issue_vec) & Issue::archived_at.is_null())
+            .get()
+            .await?;
         IssueSecurityService::filter_visible_issues(user, project.organization_id, loaded).await?
     };
 

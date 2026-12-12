@@ -1,6 +1,6 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useEchoPresence } from '@laravel/echo-react';
-import { CalendarClock, ChartLine, Ellipsis, Settings2, SlidersHorizontal, Workflow } from 'lucide-react';
+import { CalendarClock, ChartLine, Ellipsis, Settings2, SlidersHorizontal, Users, Workflow } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { BoardSidePanel, type BoardPanel } from '@/components/boards/BoardSidePanel';
@@ -9,8 +9,8 @@ import {
     type BoardFilters,
     type BoardGroupBy,
     EMPTY_FILTERS,
-    formatShortDate,
     daysUntil,
+    formatShortDate,
     hasAnyFilter,
     initials,
     matchesFilters,
@@ -18,6 +18,7 @@ import {
 } from '@/components/boards/boardView';
 import { IssueSlideOver } from '@/components/boards/IssueSlideOver';
 import { KanbanBoard } from '@/components/boards/KanbanBoard';
+import { StandupBar, type StandupSpeakerId } from '@/components/boards/StandupBar';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -42,12 +43,25 @@ import type {
     BoardMetadata,
     BoardPermissions,
     BoardQuickFilterDto,
+    SprintCompletionCountsDto,
     SprintDto,
+    StatusTimeStatDto,
 } from '@/types/board';
 import type { PresenceMember } from '@/types/issue';
 import type { Project } from '@/types/org';
 
-const GROUP_OPTIONS: BoardGroupBy[] = ['none', 'assignee', 'epic', 'priority', 'stories', 'issue_type'];
+const GROUP_OPTIONS: BoardGroupBy[] = [
+    'none',
+    'assignee',
+    'epic',
+    'priority',
+    'stories',
+    'issue_type',
+    'labels',
+    'subtask',
+    'team',
+    'project',
+];
 
 function useIsLargeScreen(): boolean {
     const [matches, setMatches] = useState(true);
@@ -75,6 +89,10 @@ export default function ProjectBoard({
     querySwimlanes,
     activeQuickFilterIds,
     searchQuery,
+    jqlQuery = '',
+    jqlError = null,
+    activeSprintCounts = null,
+    statusTimeStats = [],
     permissions,
     metadata,
 }: {
@@ -88,6 +106,10 @@ export default function ProjectBoard({
     querySwimlanes: { name: string; issue_ids: number[] }[];
     activeQuickFilterIds: number[];
     searchQuery: string;
+    jqlQuery?: string;
+    jqlError?: string | null;
+    activeSprintCounts?: SprintCompletionCountsDto | null;
+    statusTimeStats?: StatusTimeStatDto[];
     permissions: BoardPermissions;
     metadata: BoardMetadata;
 }) {
@@ -96,6 +118,8 @@ export default function ProjectBoard({
     const view = useBoardViewPrefs(board.id, board.swimlane_by, board.card_layout);
     const [filters, setFilters] = useState<BoardFilters>({ ...EMPTY_FILTERS, text: searchQuery });
     const [panel, setPanel] = useState<BoardPanel | null>(null);
+    const [standupActive, setStandupActive] = useState(false);
+    const [standupSpeaker, setStandupSpeaker] = useState<StandupSpeakerId>('all');
     const isLargeScreen = useIsLargeScreen();
     const [selectedIssueId, setSelectedIssueId] = useState<number | null>(null);
     const [completeOpen, setCompleteOpen] = useState(false);
@@ -139,9 +163,10 @@ export default function ProjectBoard({
         [issues, selectedIssueId],
     );
 
-    const applyServerFilters = (nextQfIds: number[]) => {
+    const applyServerFilters = (nextQfIds: number[], nextJql: string = jqlQuery) => {
         const params: Record<string, string> = {};
         if (nextQfIds.length > 0) params.qf = nextQfIds.join(',');
+        if (nextJql.trim() !== '') params.jql = nextJql.trim();
         router.get(`/projects/${project.id}/board`, params, {
             preserveState: true,
             preserveScroll: true,
@@ -162,7 +187,9 @@ export default function ProjectBoard({
 
     const clearAll = () => {
         setFilters(EMPTY_FILTERS);
-        if (activeQuickFilterIds.length > 0 || searchQuery) applyServerFilters([]);
+        if (activeQuickFilterIds.length > 0 || searchQuery || jqlQuery.trim() !== '') {
+            applyServerFilters([], '');
+        }
     };
 
     const submitCompleteSprint = (e: React.FormEvent) => {
@@ -222,10 +249,19 @@ export default function ProjectBoard({
     );
     const doneCount = issues.filter((i) => doneStatusIds.has(i.status_id)).length;
     const incompleteCount = issues.length - doneCount;
-    // Quick filters and ?q= are applied on the server, so `issues` is then only part of the sprint.
-    const serverFiltered = activeQuickFilterIds.length > 0 || searchQuery.trim() !== '';
-    const visibleCount = useMemo(() => issues.filter((i) => matchesFilters(i, filters)).length, [issues, filters]);
-    const filtering = hasAnyFilter(filters);
+    const sprintDoneCount = activeSprintCounts?.done_count ?? doneCount;
+    const sprintIncompleteCount = activeSprintCounts?.incomplete_count ?? incompleteCount;
+    // Quick filters, ?q=, and ?jql= are applied on the server, so `issues` is then only part of the sprint.
+    const serverFiltered = activeQuickFilterIds.length > 0 || searchQuery.trim() !== '' || jqlQuery.trim() !== '';
+    const effectiveFilters = useMemo<BoardFilters>(() => {
+        if (!standupActive || standupSpeaker === 'all') return filters;
+        return { ...filters, assigneeIds: [standupSpeaker] };
+    }, [filters, standupActive, standupSpeaker]);
+    const visibleCount = useMemo(
+        () => issues.filter((i) => matchesFilters(i, effectiveFilters)).length,
+        [issues, effectiveFilters],
+    );
+    const filtering = hasAnyFilter(effectiveFilters) || jqlQuery.trim() !== '';
 
     const groupOptions: BoardGroupBy[] = board.swimlane_by === 'query' ? [...GROUP_OPTIONS, 'query'] : GROUP_OPTIONS;
     const sprintDaysLeft = activeSprint?.end_date ? daysUntil(activeSprint.end_date) : null;
@@ -236,6 +272,8 @@ export default function ProjectBoard({
     const boardElement = (
         <KanbanBoard
             projectId={project.id}
+            projectKey={project.key}
+            projectName={project.name}
             columns={columns}
             initialIssues={issues}
             querySwimlanes={querySwimlanes}
@@ -243,7 +281,10 @@ export default function ProjectBoard({
             permissions={permissions}
             groupBy={view.groupBy}
             cardLayout={view.cardLayout}
-            filters={filters}
+            hideDoneDays={view.hideDoneDays}
+            columnMode={view.columnMode}
+            scrollMode={view.scrollMode}
+            filters={effectiveFilters}
             collapsedColumns={view.collapsedColumns}
             currentUserId={currentUserId}
             onToggleColumn={view.toggleColumn}
@@ -263,6 +304,9 @@ export default function ProjectBoard({
                         metadata={metadata}
                         filters={filters}
                         onFiltersChange={changeFilters}
+                        jqlQuery={jqlQuery}
+                        jqlError={jqlError}
+                        onApplyJql={(nextJql) => applyServerFilters(activeQuickFilterIds, nextJql)}
                         groupBy={view.groupBy}
                         groupOptions={groupOptions}
                         onGroupByChange={view.setGroupBy}
@@ -373,6 +417,19 @@ export default function ProjectBoard({
                                         </button>
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent align="end" className="w-56">
+                                        <DropdownMenuItem
+                                            data-testid="board-more-standup"
+                                            onSelect={() => {
+                                                setStandupActive((prev) => {
+                                                    const next = !prev;
+                                                    if (!next) setStandupSpeaker('all');
+                                                    return next;
+                                                });
+                                            }}
+                                        >
+                                            <Users className="h-4 w-4 text-[var(--text-muted)]" />
+                                            {t('m2.board.standupMode')}
+                                        </DropdownMenuItem>
                                         <DropdownMenuItem asChild>
                                             <Link href={`/projects/${project.id}/board/settings`}>
                                                 <Settings2 className="h-4 w-4 text-[var(--text-muted)]" />
@@ -397,6 +454,18 @@ export default function ProjectBoard({
                         }
                     />
 
+                    {standupActive && (
+                        <StandupBar
+                            issues={issues}
+                            activeSpeaker={standupSpeaker}
+                            onSelectSpeaker={setStandupSpeaker}
+                            onExit={() => {
+                                setStandupActive(false);
+                                setStandupSpeaker('all');
+                            }}
+                        />
+                    )}
+
                     {filtering && (
                         <p className="text-xs text-[var(--text-muted)]" data-testid="board-filter-summary">
                             {visibleCount === 0
@@ -413,7 +482,7 @@ export default function ProjectBoard({
                             actionLabel={t('m2.board.goToBacklog')}
                             actionHref={`/projects/${project.id}/backlog`}
                         />
-                    ) : issues.length === 0 && activeQuickFilterIds.length === 0 && !searchQuery ? (
+                    ) : issues.length === 0 && activeQuickFilterIds.length === 0 && !searchQuery && !jqlQuery.trim() ? (
                         <div className="space-y-4">
                             {boardElement}
                             <EmptyState
@@ -434,8 +503,15 @@ export default function ProjectBoard({
                             onClose={() => setPanel(null)}
                             issues={issues}
                             columns={columns}
+                            statusTimeStats={statusTimeStats}
                             cardLayout={view.cardLayout}
                             onCardFieldChange={view.setCardField}
+                            hideDoneDays={view.hideDoneDays}
+                            onHideDoneDaysChange={view.setHideDoneDays}
+                            columnMode={view.columnMode}
+                            onColumnModeChange={view.setColumnMode}
+                            scrollMode={view.scrollMode}
+                            onScrollModeChange={view.setScrollMode}
                             onResetView={view.reset}
                             onSelectIssue={(iss) => setSelectedIssueId(iss.id)}
                         />
@@ -455,8 +531,15 @@ export default function ProjectBoard({
                             onClose={() => setPanel(null)}
                             issues={issues}
                             columns={columns}
+                            statusTimeStats={statusTimeStats}
                             cardLayout={view.cardLayout}
                             onCardFieldChange={view.setCardField}
+                            hideDoneDays={view.hideDoneDays}
+                            onHideDoneDaysChange={view.setHideDoneDays}
+                            columnMode={view.columnMode}
+                            onColumnModeChange={view.setColumnMode}
+                            scrollMode={view.scrollMode}
+                            onScrollModeChange={view.setScrollMode}
                             onResetView={view.reset}
                             onSelectIssue={(iss) => {
                                 setPanel(null);
@@ -475,7 +558,11 @@ export default function ProjectBoard({
                 metadata={metadata}
                 sprints={activeSprint ? [activeSprint, ...futureSprints] : futureSprints}
                 permissions={permissions}
-                onUpdated={() => router.reload({ only: ['issues', 'querySwimlanes'] })}
+                onUpdated={() =>
+                    router.reload({
+                        only: ['issues', 'querySwimlanes', 'activeSprintCounts', 'statusTimeStats'],
+                    })
+                }
             />
 
             <Dialog open={completeOpen} onOpenChange={setCompleteOpen}>
@@ -486,21 +573,24 @@ export default function ProjectBoard({
                         </DialogTitle>
                     </DialogHeader>
                     <form onSubmit={submitCompleteSprint} className="space-y-4">
-                        {serverFiltered ? (
+                        {(serverFiltered || filtering) && (
                             <p
                                 className="text-xs text-[var(--text-secondary)]"
                                 data-testid="complete-sprint-filtered-note"
                             >
-                                {t('m2.board.completeSprintFilteredNote')}
+                                {t('m2.board.completeSprintWholeNote')}
                             </p>
-                        ) : (
-                            <div className="space-y-1 text-xs text-[var(--text-secondary)]">
-                                <p>{t('m2.backlog.completedCount', { count: doneCount })}</p>
-                                <p>{t('m2.backlog.incompleteCount', { count: incompleteCount })}</p>
-                            </div>
                         )}
+                        <div className="space-y-1 text-xs text-[var(--text-secondary)]">
+                            <p data-testid="complete-sprint-done-count">
+                                {t('m2.backlog.completedCount', { count: sprintDoneCount })}
+                            </p>
+                            <p data-testid="complete-sprint-incomplete-count">
+                                {t('m2.backlog.incompleteCount', { count: sprintIncompleteCount })}
+                            </p>
+                        </div>
 
-                        {(serverFiltered || incompleteCount > 0) && (
+                        {sprintIncompleteCount > 0 && (
                             <div className="space-y-1">
                                 <Label>{t('m2.backlog.moveIncompleteTo')}</Label>
                                 <Select value={targetSprintId} onValueChange={setTargetSprintId}>

@@ -5,8 +5,10 @@ import {
     ArchiveRestore,
     BookmarkPlus,
     BookOpen,
+    Check,
     GitBranch,
     MessageSquare,
+    Palette,
     Plus,
     Shield,
     Tag,
@@ -17,6 +19,8 @@ import {
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { IssueTypeIcon, ProjectAvatar } from '@/components/icons/JiraIcons';
+import { DeleteProjectDialog } from '@/components/shell/ProjectTabs';
+import { isValidHexColor, PROJECT_BACKGROUND_PRESETS } from '@/components/shell/projectViews';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -122,6 +126,11 @@ export default function ProjectSettings({
     const [typeName, setTypeName] = useState('');
     const [typeLevel, setTypeLevel] = useState('1');
     const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
+    const [deleteProjectOpen, setDeleteProjectOpen] = useState(false);
+    const [customBgHex, setCustomBgHex] = useState(
+        project.background && project.background.startsWith('#') ? project.background : '#0C66E4',
+    );
+    const [savingBg, setSavingBg] = useState(false);
 
     // M7 Project Integration States
     const [confInstanceId, setConfInstanceId] = useState(
@@ -305,6 +314,30 @@ export default function ProjectSettings({
         } else {
             router.post(`/projects/${project.id}/archive`, {}, { preserveScroll: true });
         }
+    };
+
+    const applyBackground = (background: string | null) => {
+        if (!canAdminister || savingBg) return;
+        setSavingBg(true);
+        router.patch(
+            `/projects/${project.id}/settings`,
+            { background },
+            {
+                preserveScroll: true,
+                onSuccess: () => toast.success(t('projects.background.saved')),
+                onError: showInertiaError,
+                onFinish: () => setSavingBg(false),
+            },
+        );
+    };
+
+    const submitCustomBackground = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!isValidHexColor(customBgHex)) {
+            toast.error(t('projects.background.invalidHex'));
+            return;
+        }
+        applyBackground(customBgHex.trim());
     };
 
     const addCategory = (e: React.FormEvent) => {
@@ -1271,7 +1304,118 @@ export default function ProjectSettings({
                         </CardContent>
                     </Card>
                 </div>
+
+                {/* Project Background */}
+                <Card data-testid="project-settings-background-card">
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-base">
+                            <Palette className="h-4 w-4 text-[var(--accent-fg)]" />
+                            <span>{t('projects.background.title')}</span>
+                        </CardTitle>
+                        <CardDescription>{t('projects.background.desc')}</CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-8">
+                            <button
+                                type="button"
+                                disabled={!canAdminister || savingBg}
+                                onClick={() => applyBackground(null)}
+                                data-testid="settings-bg-preset-none"
+                                className={`flex flex-col items-center gap-1.5 rounded-lg border p-2 text-xs transition-colors ${
+                                    !project.background
+                                        ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]/50'
+                                        : 'border-[var(--border-default)] hover:bg-[var(--bg-hover)]'
+                                } ${canAdminister ? 'cursor-pointer' : 'opacity-60'}`}
+                            >
+                                <span className="h-7 w-full rounded border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)]" />
+                                <span className="truncate w-full text-center text-[11px]">
+                                    {t('projects.background.none')}
+                                </span>
+                            </button>
+
+                            {PROJECT_BACKGROUND_PRESETS.map((preset) => {
+                                const selected = project.background === preset.key;
+                                return (
+                                    <button
+                                        key={preset.key}
+                                        type="button"
+                                        disabled={!canAdminister || savingBg}
+                                        onClick={() => applyBackground(preset.key)}
+                                        data-testid={`settings-bg-preset-${preset.key}`}
+                                        className={`flex flex-col items-center gap-1.5 rounded-lg border p-2 text-xs transition-colors ${
+                                            selected
+                                                ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]/50'
+                                                : 'border-[var(--border-default)] hover:bg-[var(--bg-hover)]'
+                                        } ${canAdminister ? 'cursor-pointer' : 'opacity-60'}`}
+                                    >
+                                        <span
+                                            className="relative flex h-7 w-full items-center justify-center rounded border border-black/10"
+                                            style={{ background: preset.swatch }}
+                                        >
+                                            {selected && <Check className="h-3.5 w-3.5 text-white drop-shadow" />}
+                                        </span>
+                                        <span className="truncate w-full text-center text-[11px]">
+                                            {t(preset.labelKey)}
+                                        </span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        {canAdminister && (
+                            <form onSubmit={submitCustomBackground} className="flex max-w-sm items-end gap-2">
+                                <div className="flex-1 space-y-1">
+                                    <Label htmlFor="settings-bg-hex">{t('projects.background.customHex')}</Label>
+                                    <Input
+                                        id="settings-bg-hex"
+                                        value={customBgHex}
+                                        onChange={(e) => setCustomBgHex(e.target.value)}
+                                        placeholder={t('projects.background.customHexPlaceholder')}
+                                        className="h-8 font-mono text-xs"
+                                        data-testid="settings-bg-hex-input"
+                                    />
+                                </div>
+                                <Button
+                                    type="submit"
+                                    size="sm"
+                                    className="h-8"
+                                    disabled={savingBg}
+                                    data-testid="settings-bg-hex-submit"
+                                >
+                                    {t('projects.background.applyCustom')}
+                                </Button>
+                            </form>
+                        )}
+                    </CardContent>
+                </Card>
+
+                {/* Danger Zone: Permanent Deletion */}
+                {canAdminister && (
+                    <Card className="border-[var(--danger-fg)]/40" data-testid="project-danger-zone">
+                        <CardHeader>
+                            <CardTitle className="flex items-center gap-2 text-base text-[var(--danger-fg)]">
+                                <Trash2 className="h-4 w-4" />
+                                <span>{t('projects.deleteDialog.cardTitle')}</span>
+                            </CardTitle>
+                            <CardDescription>{t('projects.deleteDialog.cardDesc')}</CardDescription>
+                        </CardHeader>
+                        <CardContent>
+                            <Button
+                                type="button"
+                                variant="destructive"
+                                size="sm"
+                                onClick={() => setDeleteProjectOpen(true)}
+                                data-testid="settings-delete-project-btn"
+                            >
+                                <Trash2 className="h-4 w-4" />
+                                <span>{t('projects.deleteDialog.submit')}</span>
+                            </Button>
+                        </CardContent>
+                    </Card>
+                )}
             </div>
+
+            <DeleteProjectDialog project={project} open={deleteProjectOpen} onOpenChange={setDeleteProjectOpen} />
 
             <Dialog open={saveTemplateOpen} onOpenChange={setSaveTemplateOpen}>
                 <DialogContent data-testid="save-template-dialog">

@@ -1,4 +1,4 @@
-import type { OrgRole, ProjectTemplate } from './auth';
+import type { OrgRole, ProjectTemplate, UserSummary } from './auth';
 
 export interface Organization {
     id: number;
@@ -236,6 +236,77 @@ export interface ProjectTemplateBlueprintDto {
     sample_issue_count: number;
 }
 
+export interface ProjectViewConfig {
+    labels?: Record<string, string>;
+    hidden_views?: string[];
+    tab_order?: string[];
+}
+
+export interface ProjectTeamMiniDto {
+    id: number;
+    name: string;
+    handle: string;
+    avatar_color: string;
+    member_count: number;
+}
+
+export interface ProjectContextProp {
+    projectId: number;
+    isStarred: boolean;
+    canAdminister: boolean;
+    contributingTeams: ProjectTeamMiniDto[];
+}
+
+export interface ProjectTeamsResponse {
+    contributingTeams: TeamSummaryDto[];
+    availableTeams: TeamSummaryDto[];
+}
+
+export interface ProjectShortcut {
+    id: number;
+    organization_id: number;
+    project_id: number;
+    name: string;
+    url: string;
+    description: string | null;
+    icon: string;
+    position: number;
+    created_by: number | null;
+    created_at: string;
+    updated_at: string;
+}
+
+export interface ProjectShareGroupDto {
+    id: number;
+    name: string;
+    slug: string;
+    is_system: boolean;
+}
+
+export interface ProjectShareData {
+    access_level: ProjectAccessLevel;
+    can_administer: boolean;
+    roles: ProjectRole[];
+    groups: ProjectShareGroupDto[];
+    users: UserSummary[];
+    role_assignments: RoleAssignmentDto[];
+}
+
+export type ProjectFeedbackCategory = 'bug' | 'improvement' | 'other';
+
+export interface ProjectFeedbackDto {
+    id: number;
+    organization_id: number;
+    project_id: number;
+    user_id: number;
+    category: ProjectFeedbackCategory | (string & {});
+    rating: number | null;
+    message: string;
+    page_url: string | null;
+    created_at: string;
+    updated_at: string;
+}
+
 export interface Project {
     id: number;
     organization_id: number;
@@ -246,6 +317,8 @@ export interface Project {
     blueprint_key?: string | null;
     access_level?: ProjectAccessLevel;
     enabled_views?: string[];
+    background?: string | null;
+    view_config?: ProjectViewConfig;
     lead_id: number | null;
     default_assignee: 'unassigned' | 'project_lead';
     avatar_color: string;
@@ -269,6 +342,8 @@ export interface ProjectListItem {
     blueprint_key?: string | null;
     access_level?: ProjectAccessLevel;
     enabled_views?: string[];
+    background?: string | null;
+    view_config?: ProjectViewConfig;
     avatar_color: string;
     lead_name: string | null;
     category_name: string | null;

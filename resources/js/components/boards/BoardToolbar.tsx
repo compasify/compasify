@@ -1,7 +1,8 @@
-import { Check, Layers, ListFilter, Search, UserRound, X } from 'lucide-react';
-import { type ReactNode, useMemo } from 'react';
-import { IssueTypeIcon, PriorityIcon } from '@/components/icons/JiraIcons';
+import { AlertCircle, Check, CheckCircle2, Layers, ListFilter, Search, UserRound, X } from 'lucide-react';
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
     DropdownMenu,
@@ -11,13 +12,22 @@ import {
     DropdownMenuRadioItem,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { type TranslationKey, useTranslation } from '@/i18n';
-import type { BoardIssueDto, BoardMetadata, BoardQuickFilterDto } from '@/types/board';
 import type { UserSummary } from '@/types/auth';
+import type { BoardIssueDto, BoardMetadata, BoardQuickFilterDto } from '@/types/board';
+import type { JqlSuggestion } from '@/types/m3';
 import {
+    type BlockedFilter,
     type BoardFilters,
     type BoardGroupBy,
+    type DueFilter,
+    EMPTY_FILTERS,
+    type FlaggedFilter,
+    type SubtasksFilter,
     countActiveFilters,
     hasAnyFilter,
     initials,
@@ -31,6 +41,10 @@ const GROUP_LABELS: Record<BoardGroupBy, TranslationKey> = {
     priority: 'm2.board.swimlanePriority',
     stories: 'm2.board.swimlaneStories',
     issue_type: 'm2.board.swimlaneIssueType',
+    labels: 'm2.board.swimlaneLabels',
+    subtask: 'm2.board.swimlaneSubtask',
+    team: 'm2.board.swimlaneTeam',
+    project: 'm2.board.swimlaneProject',
     query: 'm2.board.swimlaneQuery',
 };
 
@@ -45,6 +59,9 @@ export function BoardToolbar({
     metadata,
     filters,
     onFiltersChange,
+    jqlQuery = '',
+    jqlError = null,
+    onApplyJql,
     groupBy,
     groupOptions,
     onGroupByChange,
@@ -59,6 +76,9 @@ export function BoardToolbar({
     metadata: BoardMetadata;
     filters: BoardFilters;
     onFiltersChange: (next: BoardFilters) => void;
+    jqlQuery?: string;
+    jqlError?: string | null;
+    onApplyJql?: (jql: string) => void;
     groupBy: BoardGroupBy;
     groupOptions: BoardGroupBy[];
     onGroupByChange: (next: BoardGroupBy) => void;
@@ -92,8 +112,8 @@ export function BoardToolbar({
     const visibleAssignees = assignees.slice(0, 5);
     const overflowAssignees = assignees.slice(5);
 
-    const activeCount = countActiveFilters(filters);
-    const anyFilter = hasAnyFilter(filters) || activeQuickFilterIds.length > 0;
+    const activeCount = countActiveFilters(filters) + (jqlQuery.trim() ? 1 : 0);
+    const anyFilter = hasAnyFilter(filters) || activeQuickFilterIds.length > 0 || Boolean(jqlQuery.trim());
 
     const toggleAssignee = (id: number | 'none') =>
         onFiltersChange({ ...filters, assigneeIds: toggleValue(filters.assigneeIds, id) });
@@ -184,6 +204,9 @@ export function BoardToolbar({
                 onToggleAssignee={toggleAssignee}
                 filters={filters}
                 onFiltersChange={onFiltersChange}
+                jqlQuery={jqlQuery}
+                jqlError={jqlError}
+                onApplyJql={onApplyJql}
             >
                 <button
                     type="button"
@@ -331,6 +354,8 @@ function FilterSection({ title, children, empty }: { title: string; children: Re
     );
 }
 
+type FilterMode = 'basic' | 'advanced' | 'jql';
+
 function FilterPopover({
     issues,
     metadata,
@@ -339,6 +364,9 @@ function FilterPopover({
     onToggleAssignee,
     filters,
     onFiltersChange,
+    jqlQuery,
+    jqlError,
+    onApplyJql,
     children,
 }: {
     issues: BoardIssueDto[];
@@ -348,9 +376,115 @@ function FilterPopover({
     onToggleAssignee: (id: number | 'none') => void;
     filters: BoardFilters;
     onFiltersChange: (next: BoardFilters) => void;
+    jqlQuery: string;
+    jqlError: string | null;
+    onApplyJql?: (jql: string) => void;
     children: ReactNode;
 }) {
     const { t } = useTranslation();
+    const [mode, setMode] = useState<FilterMode>(() => (jqlQuery.trim() ? 'jql' : 'basic'));
+    const [draftJql, setDraftJql] = useState(jqlQuery);
+    const [suggestions, setSuggestions] = useState<JqlSuggestion[]>([]);
+    const [showSuggestions, setShowSuggestions] = useState(false);
+    const [activeIdx, setActiveIdx] = useState(0);
+    const [liveError, setLiveError] = useState<string | null>(jqlError);
+    const [isValid, setIsValid] = useState<boolean>(!jqlError);
+    const jqlInputRef = useRef<HTMLInputElement | null>(null);
+
+    useEffect(() => {
+        setDraftJql(jqlQuery);
+    }, [jqlQuery]);
+
+    useEffect(() => {
+        setLiveError(jqlError);
+        setIsValid(!jqlError);
+    }, [jqlError]);
+
+    useEffect(() => {
+        if (mode !== 'jql') return;
+        const timer = setTimeout(async () => {
+            const cursor = jqlInputRef.current?.selectionStart ?? draftJql.length;
+            try {
+                const params = new URLSearchParams({
+                    q: draftJql,
+                    cursor: String(cursor),
+                    validate: '1',
+                });
+                const res = await fetch(`/jql/autocomplete?${params.toString()}`, {
+                    headers: { Accept: 'application/json' },
+                });
+                if (!res.ok) return;
+                const data = (await res.json()) as {
+                    suggestions: JqlSuggestion[];
+                    validation?: { valid: boolean; error: string | null };
+                };
+                setSuggestions(data.suggestions ?? []);
+                setActiveIdx(0);
+                if (data.validation) {
+                    setIsValid(data.validation.valid);
+                    setLiveError(data.validation.error ?? null);
+                } else if (!draftJql.trim()) {
+                    setIsValid(true);
+                    setLiveError(null);
+                }
+            } catch {
+                // Ignore transient errors while typing
+            }
+        }, 120);
+        return () => clearTimeout(timer);
+    }, [draftJql, mode]);
+
+    const applySuggestion = (s: JqlSuggestion) => {
+        const el = jqlInputRef.current;
+        const cursor = el?.selectionStart ?? draftJql.length;
+        const before = draftJql.slice(0, cursor);
+        const after = draftJql.slice(cursor);
+        const wordMatch = before.match(/[A-Za-z0-9_.[\]"]+$/);
+        const prefixStart = wordMatch ? cursor - wordMatch[0].length : cursor;
+        const needsSpace =
+            prefixStart > 0 && !/\s$/.test(draftJql.slice(0, prefixStart)) && !s.insert_text.startsWith('(');
+        const inserted =
+            (needsSpace ? ' ' : '') + s.insert_text + (s.kind === 'operator' || s.kind === 'keyword' ? ' ' : '');
+        const nextVal = draftJql.slice(0, prefixStart) + inserted + after.replace(/^\s*/, '');
+        setDraftJql(nextVal);
+        setShowSuggestions(false);
+        requestAnimationFrame(() => {
+            if (el) {
+                const pos = prefixStart + inserted.length;
+                el.focus();
+                el.setSelectionRange(pos, pos);
+            }
+        });
+    };
+
+    const handleJqlKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+        if (showSuggestions && suggestions.length > 0) {
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setActiveIdx((i) => (i + 1) % suggestions.length);
+                return;
+            }
+            if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setActiveIdx((i) => (i - 1 + suggestions.length) % suggestions.length);
+                return;
+            }
+            if (e.key === 'Tab' && suggestions[activeIdx]) {
+                e.preventDefault();
+                applySuggestion(suggestions[activeIdx]);
+                return;
+            }
+            if (e.key === 'Escape') {
+                setShowSuggestions(false);
+                return;
+            }
+        }
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            setShowSuggestions(false);
+            onApplyJql?.(draftJql.trim());
+        }
+    };
 
     const types = useMemo(() => {
         const ids = new Set(issues.map((i) => i.issue_type_id));
@@ -367,6 +501,8 @@ function FilterPopover({
         return [...seen.entries()];
     }, [issues]);
     const hasNoEpic = issues.some((i) => i.epic_id === null);
+    const hasNoTeam = issues.some((i) => i.team_id === null) || filters.teamIds.includes('none');
+    const canClear = countActiveFilters(filters) > 0 || Boolean(jqlQuery.trim());
 
     return (
         <Popover>
@@ -377,127 +513,397 @@ function FilterPopover({
                 className="flex max-h-[var(--radix-popover-content-available-height)] w-[min(50rem,calc(100vw-1rem))] flex-col p-0"
                 data-testid="board-filter-popover"
             >
-                <div className="grid min-h-0 grid-cols-2 gap-x-3 gap-y-4 overflow-y-auto overscroll-contain p-3 md:grid-cols-5">
-                    <FilterSection
-                        title={t('m2.board.filterAssignee')}
-                        empty={assignees.length === 0 && !hasUnassigned}
-                    >
-                        {assignees.map((u) => (
-                            <OptionRow
-                                key={u.id}
-                                checked={filters.assigneeIds.includes(u.id)}
-                                onToggle={() => onToggleAssignee(u.id)}
-                                testId={`board-filter-assignee-${u.id}`}
+                <div className="flex items-center justify-between border-b border-[var(--border-default)] px-3 py-2">
+                    <div className="inline-flex rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] p-0.5">
+                        {(
+                            [
+                                ['basic', 'm2.board.filterModeBasic'],
+                                ['advanced', 'm2.board.filterModeAdvanced'],
+                                ['jql', 'm2.board.filterModeJql'],
+                            ] as [FilterMode, TranslationKey][]
+                        ).map(([m, labelKey]) => (
+                            <button
+                                key={m}
+                                type="button"
+                                data-testid={`board-filter-mode-${m}`}
+                                onClick={() => setMode(m)}
+                                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                                    mode === m
+                                        ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-xs'
+                                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                }`}
                             >
-                                <Avatar className="h-4 w-4">
-                                    {u.avatar_url && <AvatarImage src={u.avatar_url} alt="" />}
-                                    <AvatarFallback className="bg-[var(--accent-primary)] text-[7px] text-white">
-                                        {initials(u.name)}
-                                    </AvatarFallback>
-                                </Avatar>
-                                <span className="truncate">{u.name}</span>
-                            </OptionRow>
+                                {t(labelKey)}
+                            </button>
                         ))}
-                        {hasUnassigned && (
-                            <OptionRow
-                                checked={filters.assigneeIds.includes('none')}
-                                onToggle={() => onToggleAssignee('none')}
-                                testId="board-filter-assignee-none"
-                            >
-                                <UserRound className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                                <span className="truncate text-[var(--text-secondary)]">
-                                    {t('m2.board.unassigned')}
-                                </span>
-                            </OptionRow>
-                        )}
-                    </FilterSection>
-                    <FilterSection title={t('m2.board.filterWorkType')} empty={types.length === 0}>
-                        {types.map((it) => (
-                            <OptionRow
-                                key={it.id}
-                                checked={filters.typeIds.includes(it.id)}
-                                onToggle={() =>
-                                    onFiltersChange({ ...filters, typeIds: toggleValue(filters.typeIds, it.id) })
-                                }
-                            >
-                                <IssueTypeIcon slug={it.slug} icon={it.icon} color={it.color} size={14} />
-                                <span className="truncate">{it.name}</span>
-                            </OptionRow>
-                        ))}
-                    </FilterSection>
-                    <FilterSection title={t('m2.board.filterPriority')} empty={metadata.priorities.length === 0}>
-                        {metadata.priorities.map((p) => (
-                            <OptionRow
-                                key={p.id}
-                                checked={filters.priorityIds.includes(p.id)}
-                                onToggle={() =>
-                                    onFiltersChange({ ...filters, priorityIds: toggleValue(filters.priorityIds, p.id) })
-                                }
-                            >
-                                <PriorityIcon slug={p.slug} color={p.color} size={14} />
-                                <span className="truncate">{p.name}</span>
-                            </OptionRow>
-                        ))}
-                    </FilterSection>
-                    <FilterSection title={t('m2.board.filterLabels')} empty={labels.length === 0}>
-                        {labels.map(([id, name]) => (
-                            <OptionRow
-                                key={id}
-                                checked={filters.labelIds.includes(id)}
-                                onToggle={() =>
-                                    onFiltersChange({ ...filters, labelIds: toggleValue(filters.labelIds, id) })
-                                }
-                            >
-                                <span className="truncate">{name}</span>
-                            </OptionRow>
-                        ))}
-                    </FilterSection>
-                    <FilterSection title={t('m2.board.filterEpic')} empty={epics.length === 0 && !hasNoEpic}>
-                        {epics.map(([id, epic]) => (
-                            <OptionRow
-                                key={id}
-                                checked={filters.epicIds.includes(id)}
-                                onToggle={() =>
-                                    onFiltersChange({ ...filters, epicIds: toggleValue(filters.epicIds, id) })
-                                }
-                            >
-                                <span
-                                    className="h-2.5 w-2.5 shrink-0 rounded-sm"
-                                    style={{ backgroundColor: epic.color }}
-                                />
-                                <span className="truncate" title={`${epic.key} · ${epic.summary}`}>
-                                    {epic.summary}
-                                </span>
-                            </OptionRow>
-                        ))}
-                        {hasNoEpic && (
-                            <OptionRow
-                                checked={filters.epicIds.includes('none')}
-                                onToggle={() =>
-                                    onFiltersChange({ ...filters, epicIds: toggleValue(filters.epicIds, 'none') })
-                                }
-                            >
-                                <span className="truncate text-[var(--text-secondary)]">
-                                    {t('m2.board.noEpicLane')}
-                                </span>
-                            </OptionRow>
-                        )}
-                    </FilterSection>
+                    </div>
                 </div>
+
+                {mode === 'basic' && (
+                    <div className="grid min-h-0 grid-cols-2 gap-x-3 gap-y-4 overflow-y-auto overscroll-contain p-3 md:grid-cols-5">
+                        <FilterSection
+                            title={t('m2.board.filterAssignee')}
+                            empty={assignees.length === 0 && !hasUnassigned}
+                        >
+                            {assignees.map((u) => (
+                                <OptionRow
+                                    key={u.id}
+                                    checked={filters.assigneeIds.includes(u.id)}
+                                    onToggle={() => onToggleAssignee(u.id)}
+                                    testId={`board-filter-assignee-${u.id}`}
+                                >
+                                    <Avatar className="h-4 w-4">
+                                        {u.avatar_url && <AvatarImage src={u.avatar_url} alt="" />}
+                                        <AvatarFallback className="bg-[var(--accent-primary)] text-[7px] text-white">
+                                            {initials(u.name)}
+                                        </AvatarFallback>
+                                    </Avatar>
+                                    <span className="truncate">{u.name}</span>
+                                </OptionRow>
+                            ))}
+                            {hasUnassigned && (
+                                <OptionRow
+                                    checked={filters.assigneeIds.includes('none')}
+                                    onToggle={() => onToggleAssignee('none')}
+                                    testId="board-filter-assignee-none"
+                                >
+                                    <UserRound className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                                    <span className="truncate text-[var(--text-secondary)]">
+                                        {t('m2.board.unassigned')}
+                                    </span>
+                                </OptionRow>
+                            )}
+                        </FilterSection>
+                        <FilterSection title={t('m2.board.filterWorkType')} empty={types.length === 0}>
+                            {types.map((it) => (
+                                <OptionRow
+                                    key={it.id}
+                                    checked={filters.typeIds.includes(it.id)}
+                                    onToggle={() =>
+                                        onFiltersChange({ ...filters, typeIds: toggleValue(filters.typeIds, it.id) })
+                                    }
+                                >
+                                    <IssueTypeIcon slug={it.slug} icon={it.icon} color={it.color} size={14} />
+                                    <span className="truncate">{it.name}</span>
+                                </OptionRow>
+                            ))}
+                        </FilterSection>
+                        <FilterSection title={t('m2.board.filterPriority')} empty={metadata.priorities.length === 0}>
+                            {metadata.priorities.map((p) => (
+                                <OptionRow
+                                    key={p.id}
+                                    checked={filters.priorityIds.includes(p.id)}
+                                    onToggle={() =>
+                                        onFiltersChange({
+                                            ...filters,
+                                            priorityIds: toggleValue(filters.priorityIds, p.id),
+                                        })
+                                    }
+                                >
+                                    <PriorityIcon slug={p.slug} color={p.color} size={14} />
+                                    <span className="truncate">{p.name}</span>
+                                </OptionRow>
+                            ))}
+                        </FilterSection>
+                        <FilterSection title={t('m2.board.filterLabels')} empty={labels.length === 0}>
+                            {labels.map(([id, name]) => (
+                                <OptionRow
+                                    key={id}
+                                    checked={filters.labelIds.includes(id)}
+                                    onToggle={() =>
+                                        onFiltersChange({ ...filters, labelIds: toggleValue(filters.labelIds, id) })
+                                    }
+                                >
+                                    <span className="truncate">{name}</span>
+                                </OptionRow>
+                            ))}
+                        </FilterSection>
+                        <FilterSection title={t('m2.board.filterEpic')} empty={epics.length === 0 && !hasNoEpic}>
+                            {epics.map(([id, epic]) => (
+                                <OptionRow
+                                    key={id}
+                                    checked={filters.epicIds.includes(id)}
+                                    onToggle={() =>
+                                        onFiltersChange({ ...filters, epicIds: toggleValue(filters.epicIds, id) })
+                                    }
+                                >
+                                    <span
+                                        className="h-2.5 w-2.5 shrink-0 rounded-sm"
+                                        style={{ backgroundColor: epic.color }}
+                                    />
+                                    <span className="truncate" title={`${epic.key} · ${epic.summary}`}>
+                                        {epic.summary}
+                                    </span>
+                                </OptionRow>
+                            ))}
+                            {hasNoEpic && (
+                                <OptionRow
+                                    checked={filters.epicIds.includes('none')}
+                                    onToggle={() =>
+                                        onFiltersChange({ ...filters, epicIds: toggleValue(filters.epicIds, 'none') })
+                                    }
+                                >
+                                    <span className="truncate text-[var(--text-secondary)]">
+                                        {t('m2.board.noEpicLane')}
+                                    </span>
+                                </OptionRow>
+                            )}
+                        </FilterSection>
+                    </div>
+                )}
+
+                {mode === 'advanced' && (
+                    <div className="grid min-h-0 gap-4 overflow-y-auto overscroll-contain p-3 md:grid-cols-3">
+                        <FilterSection title={t('m2.board.filterStatus')} empty={metadata.statuses.length === 0}>
+                            {metadata.statuses.map((st) => (
+                                <OptionRow
+                                    key={st.id}
+                                    checked={filters.statusIds.includes(st.id)}
+                                    onToggle={() =>
+                                        onFiltersChange({
+                                            ...filters,
+                                            statusIds: toggleValue(filters.statusIds, st.id),
+                                        })
+                                    }
+                                >
+                                    <StatusBadge name={st.name} category={st.category} className="text-[10px]" />
+                                </OptionRow>
+                            ))}
+                        </FilterSection>
+
+                        <FilterSection
+                            title={t('m2.board.filterTeam')}
+                            empty={metadata.teams.length === 0 && !hasNoTeam}
+                        >
+                            {metadata.teams.map((tm) => (
+                                <OptionRow
+                                    key={tm.id}
+                                    checked={filters.teamIds.includes(tm.id)}
+                                    onToggle={() =>
+                                        onFiltersChange({ ...filters, teamIds: toggleValue(filters.teamIds, tm.id) })
+                                    }
+                                >
+                                    <span
+                                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                        style={{ backgroundColor: tm.avatar_color || '#0C66E4' }}
+                                    />
+                                    <span className="truncate">{tm.name}</span>
+                                </OptionRow>
+                            ))}
+                            {hasNoTeam && (
+                                <OptionRow
+                                    checked={filters.teamIds.includes('none')}
+                                    onToggle={() =>
+                                        onFiltersChange({ ...filters, teamIds: toggleValue(filters.teamIds, 'none') })
+                                    }
+                                >
+                                    <span className="truncate text-[var(--text-secondary)]">
+                                        {t('m2.board.noTeamLane')}
+                                    </span>
+                                </OptionRow>
+                            )}
+                        </FilterSection>
+
+                        <div className="space-y-2.5">
+                            <div className="space-y-1">
+                                <Label className="text-xs text-[var(--text-muted)]">
+                                    {t('m2.board.filterFlagged')}
+                                </Label>
+                                <Select
+                                    value={filters.flagged}
+                                    onValueChange={(v) => onFiltersChange({ ...filters, flagged: v as FlaggedFilter })}
+                                >
+                                    <SelectTrigger className="h-8 text-xs" data-testid="board-filter-flagged">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="any">{t('m2.board.filterFlaggedAny')}</SelectItem>
+                                        <SelectItem value="flagged">{t('m2.board.filterFlaggedOnly')}</SelectItem>
+                                        <SelectItem value="unflagged">
+                                            {t('m2.board.filterFlaggedUnflagged')}
+                                        </SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+
+                            <div className="space-y-1">
+                                <Label className="text-xs text-[var(--text-muted)]">
+                                    {t('m2.board.filterBlocked')}
+                                </Label>
+                                <Select
+                                    value={filters.blocked}
+                                    onValueChange={(v) => onFiltersChange({ ...filters, blocked: v as BlockedFilter })}
+                                >
+                                    <SelectTrigger className="h-8 text-xs" data-testid="board-filter-blocked">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="any">{t('m2.board.filterBlockedAny')}</SelectItem>
+                                        <SelectItem value="blocked">{t('m2.board.filterBlockedOnly')}</SelectItem>
+                                        <SelectItem value="unblocked">
+                                            {t('m2.board.filterBlockedUnblocked')}
+                                        </SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+
+                            <div className="space-y-1">
+                                <Label className="text-xs text-[var(--text-muted)]">
+                                    {t('m2.board.filterSubtasks')}
+                                </Label>
+                                <Select
+                                    value={filters.subtasks}
+                                    onValueChange={(v) =>
+                                        onFiltersChange({ ...filters, subtasks: v as SubtasksFilter })
+                                    }
+                                >
+                                    <SelectTrigger className="h-8 text-xs" data-testid="board-filter-subtasks">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="any">{t('m2.board.filterSubtasksAny')}</SelectItem>
+                                        <SelectItem value="has_subtasks">{t('m2.board.filterSubtasksHas')}</SelectItem>
+                                        <SelectItem value="is_subtask">{t('m2.board.filterSubtasksIs')}</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+
+                            <div className="space-y-1">
+                                <Label className="text-xs text-[var(--text-muted)]">{t('m2.board.filterDue')}</Label>
+                                <Select
+                                    value={filters.due}
+                                    onValueChange={(v) => onFiltersChange({ ...filters, due: v as DueFilter })}
+                                >
+                                    <SelectTrigger className="h-8 text-xs" data-testid="board-filter-due">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="any">{t('m2.board.filterDueAny')}</SelectItem>
+                                        <SelectItem value="overdue">{t('m2.board.filterDueOverdue')}</SelectItem>
+                                        <SelectItem value="due_soon">{t('m2.board.filterDueSoon')}</SelectItem>
+                                        <SelectItem value="no_due_date">{t('m2.board.filterDueNone')}</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {mode === 'jql' && (
+                    <div className="space-y-2.5 p-3">
+                        <div className="relative">
+                            <div className="flex items-center gap-2">
+                                <div className="relative flex-1">
+                                    <Input
+                                        ref={jqlInputRef}
+                                        value={draftJql}
+                                        onFocus={() => setShowSuggestions(true)}
+                                        onBlur={() => setTimeout(() => setShowSuggestions(false), 160)}
+                                        onChange={(e) => {
+                                            setDraftJql(e.target.value);
+                                            setShowSuggestions(true);
+                                        }}
+                                        onKeyDown={handleJqlKeyDown}
+                                        placeholder={t('m2.board.jqlPlaceholder')}
+                                        spellCheck={false}
+                                        autoComplete="off"
+                                        data-testid="board-filter-jql-input"
+                                        className="h-8 pr-8 font-mono text-xs"
+                                    />
+                                    {draftJql.trim() && (
+                                        <span
+                                            title={
+                                                isValid
+                                                    ? t('m2.board.jqlValid')
+                                                    : (liveError ?? t('m2.board.jqlInvalid'))
+                                            }
+                                            className={`absolute top-1/2 right-2.5 -translate-y-1/2 ${
+                                                isValid ? 'text-emerald-500' : 'text-[var(--danger-fg)]'
+                                            }`}
+                                        >
+                                            {isValid ? (
+                                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                            ) : (
+                                                <AlertCircle className="h-3.5 w-3.5" />
+                                            )}
+                                        </span>
+                                    )}
+                                </div>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    className="h-8 text-xs"
+                                    data-testid="board-filter-jql-apply"
+                                    onClick={() => onApplyJql?.(draftJql.trim())}
+                                >
+                                    {t('m2.board.jqlApply')}
+                                </Button>
+                                {(draftJql.trim() || jqlQuery.trim()) && (
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="ghost"
+                                        className="h-8 text-xs"
+                                        data-testid="board-filter-jql-clear"
+                                        onClick={() => {
+                                            setDraftJql('');
+                                            onApplyJql?.('');
+                                        }}
+                                    >
+                                        {t('m2.board.jqlClear')}
+                                    </Button>
+                                )}
+                            </div>
+
+                            {showSuggestions && suggestions.length > 0 && (
+                                <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-48 overflow-y-auto rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] p-1 shadow-lg">
+                                    {suggestions.slice(0, 10).map((s, idx) => (
+                                        <button
+                                            key={`${s.kind}-${s.label}-${idx}`}
+                                            type="button"
+                                            onMouseDown={(e) => {
+                                                e.preventDefault();
+                                                applySuggestion(s);
+                                            }}
+                                            className={`flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs ${
+                                                idx === activeIdx
+                                                    ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                                    : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                                            }`}
+                                        >
+                                            <span className="font-mono font-medium">{s.label}</span>
+                                            <span className="ml-2 text-[10px] uppercase text-[var(--text-muted)]">
+                                                {s.kind}
+                                            </span>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
+                        {(jqlError || (!isValid && liveError)) && (
+                            <p
+                                className="flex items-center gap-1.5 text-xs text-[var(--danger-fg)]"
+                                data-testid="board-filter-jql-error"
+                            >
+                                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                                <span>{jqlError || liveError}</span>
+                            </p>
+                        )}
+                    </div>
+                )}
+
                 <div className="flex shrink-0 justify-end border-t border-[var(--border-default)] px-3 py-2">
                     <button
                         type="button"
-                        disabled={countActiveFilters(filters) === 0}
-                        onClick={() =>
-                            onFiltersChange({
-                                ...filters,
-                                assigneeIds: [],
-                                typeIds: [],
-                                priorityIds: [],
-                                labelIds: [],
-                                epicIds: [],
-                            })
-                        }
+                        disabled={!canClear}
+                        onClick={() => {
+                            onFiltersChange({ ...EMPTY_FILTERS, text: filters.text });
+                            if (jqlQuery.trim()) {
+                                setDraftJql('');
+                                onApplyJql?.('');
+                            }
+                        }}
                         className="rounded px-2 py-1 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                     >
                         {t('m2.board.clearFilters')}

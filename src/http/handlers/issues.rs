@@ -40,6 +40,7 @@ pub struct IssueSummaryDto {
     pub story_points: Option<f64>,
     pub parent_id: Option<u64>,
     pub epic_id: Option<u64>,
+    pub archived_at: Option<Timestamp>,
     pub updated_at: Timestamp,
 }
 
@@ -178,7 +179,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
     ensure_organization_metadata_defaults(project.organization_id).await?;
 
     let raw_issues = Issue::query()
-        .filter(Issue::project_id.eq(project.id))
+        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null())
         .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
         .order_by(Issue::issue_number.desc())
         .get()
@@ -277,7 +278,7 @@ pub async fn create_meta(Authenticated(mut user): Authenticated<User>) -> larave
         Vec::new()
     } else {
         let raw = Issue::query()
-            .filter(Issue::project_id.is_in(&project_ids))
+            .filter(Issue::project_id.is_in(&project_ids) & Issue::archived_at.is_null())
             .order_by(Issue::issue_number.desc())
             .limit(200)
             .get()
@@ -773,7 +774,11 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
         Vec::new()
     } else {
         let raw_epics = Issue::query()
-            .filter(Issue::project_id.eq(issue.project_id) & Issue::issue_type_id.is_in(epic_type_ids))
+            .filter(
+                Issue::project_id.eq(issue.project_id)
+                    & Issue::issue_type_id.is_in(epic_type_ids)
+                    & Issue::archived_at.is_null(),
+            )
             .order_by(Issue::issue_number.desc())
             .get()
             .await?;
@@ -860,6 +865,8 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
     if let Some(obj) = issue_dto.as_object_mut() {
         obj.insert("sprint_id".to_owned(), json!(issue.sprint_id));
         obj.insert("sprint".to_owned(), json!(*issue.sprint));
+        obj.insert("archived_at".to_owned(), json!(issue.archived_at));
+        obj.insert("archived_by".to_owned(), json!(issue.archived_by));
         obj.insert("custom_fields".to_owned(), issue.custom_fields.clone());
         obj.insert("security_level_id".to_owned(), json!(issue.security_level_id));
         obj.insert(
@@ -1103,9 +1110,16 @@ pub async fn update(
     Ok(Redirect::back().into_response())
 }
 
+#[laravel::query]
+pub struct DestroyIssueQuery {
+    pub redirect_back: Option<String>,
+    pub redirect_to: Option<String>,
+}
+
 pub async fn destroy(
     Authenticated(user): Authenticated<User>,
     issue: Issue,
+    Query(query): Query<DestroyIssueQuery>,
     request: Request,
 ) -> laravel::Result<Response> {
     user.authorize(IssuePolicy::delete, &issue).await?;
@@ -1119,6 +1133,15 @@ pub async fn destroy(
     }
 
     inertia::flash("toast", format!("Issue {key} deleted."))?;
+    if let Some(ref target) = query.redirect_to {
+        let trimmed = target.trim();
+        if trimmed.starts_with('/') && !trimmed.starts_with("//") {
+            return Ok(Redirect::to(trimmed.to_owned()).into_response());
+        }
+    }
+    if matches!(query.redirect_back.as_deref(), Some("1" | "true")) {
+        return Ok(Redirect::back().into_response());
+    }
     Ok(Redirect::to(format!("/projects/{project_id}/issues")).into_response())
 }
 
@@ -1134,6 +1157,7 @@ fn to_summary_dto(i: Issue) -> IssueSummaryDto {
         story_points: i.story_points,
         parent_id: i.parent_id,
         epic_id: i.epic_id,
+        archived_at: i.archived_at,
         updated_at: i.updated_at,
     }
 }

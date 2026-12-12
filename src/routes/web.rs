@@ -6,15 +6,16 @@ use crate::http::handlers::{
     admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_user_suspensions, api_tokens,
     audit_logs, auth, automation_rules, backlog, board_columns, board_settings, boards, bulk_issues, comment_reactions,
     components, custom_fields, dashboard_gadgets, dashboards, dev_integrations, editor_uploads, field_screens,
-    filter_subscriptions, groups, importer, invitation_accepts, invitations, issue_attachments, issue_comments,
-    issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_previews, issue_security_schemes,
-    issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, jql_autocomplete, m7_integrations,
-    mentions, notification_schemes, notifications, oauth_server, onboarding_checklists, organization_logos,
-    organization_switches, organizations, page_assets, page_comments, page_exports, page_issue_links, page_versions,
-    pages, permission_schemes, profile, profile_locales, project_apps, project_archives, project_roles,
-    project_settings, project_templates, projects, quick_search, releases, reports, saved_filters, setup,
-    sprint_completions, sprint_starts, sprints, system_settings, teams, webhooks, welcome, workflow_schemes, workflows,
-    your_work,
+    filter_subscriptions, groups, importer, invitation_accepts, invitations, issue_archives, issue_attachments,
+    issue_comments, issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_previews,
+    issue_security_schemes, issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, jql_autocomplete,
+    m7_integrations, mentions, notification_schemes, notifications, oauth_server, onboarding_checklists,
+    organization_logos, organization_switches, organizations, page_assets, page_comments, page_exports,
+    page_issue_links, page_versions, pages, permission_schemes, profile, profile_locales, project_apps,
+    project_archived_issues, project_archives, project_favorites, project_feedback, project_roles, project_settings,
+    project_shares, project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects,
+    quick_search, releases, reports, saved_filters, setup, sprint_completions, sprint_starts, sprints, system_settings,
+    teams, webhooks, welcome, workflow_schemes, workflows, your_work,
 };
 
 pub fn routes(route: &mut Router) {
@@ -159,6 +160,41 @@ pub fn routes(route: &mut Router) {
         route.delete("/projects/{project}/roles", project_roles::destroy);
         route.post("/projects/{project}/archive", project_archives::store);
         route.delete("/projects/{project}/archive", project_archives::destroy);
+
+        // M5.1-B: Project header, actions, views config & deletion
+        route.delete("/projects/{project}", projects::destroy);
+        route.patch("/projects/{project}/views", project_view_configs::update);
+        route.get("/projects/{project}/teams", project_teams::index);
+        route.post("/projects/{project}/teams", project_teams::store);
+        route.delete("/projects/{project}/teams/{team}", project_teams::destroy);
+        route.post("/projects/{project}/favorite", project_favorites::store);
+        route.delete("/projects/{project}/favorite", project_favorites::destroy);
+        route.get("/projects/{project}/share", project_shares::show);
+        route.patch("/projects/{project}/share/access", project_shares::update_access);
+        route.post("/projects/{project}/feedback", project_feedback::store);
+        route.get(
+            "/projects/{project}/automation/audit-log",
+            automation_rules::project_audit_log,
+        );
+
+        // M5.1-C: Project views & issue archiving
+        route.get("/projects/{project}/summary", project_views::summary);
+        route.get("/projects/{project}/archived", project_archived_issues::index);
+        route.post("/issues/{issue}/archive", issue_archives::store);
+        route.delete("/issues/{issue}/archive", issue_archives::destroy);
+        route.get("/projects/{project}/attachments", project_views::attachments);
+        route.get("/projects/{project}/development", project_views::development);
+        route.get("/projects/{project}/shortcuts", project_shortcuts::index);
+        route.post("/projects/{project}/shortcuts", project_shortcuts::store);
+        route.patch(
+            "/projects/{project}/shortcuts/{project_shortcut}",
+            project_shortcuts::update,
+        );
+        route.delete(
+            "/projects/{project}/shortcuts/{project_shortcut}",
+            project_shortcuts::destroy,
+        );
+
         route.get("/projects/{project}/issues", issues::index);
         route.post("/projects/{project}/issues", issues::store);
 
@@ -242,6 +278,8 @@ pub fn routes(route: &mut Router) {
         route.delete("/sprints/{sprint}", sprints::destroy);
         route.post("/sprints/{sprint}/start", sprint_starts::store);
         route.post("/sprints/{sprint}/complete", sprint_completions::store);
+        // M5.1-D: Complete sprint summary
+        route.get("/sprints/{sprint}/completion-summary", sprint_completions::summary);
 
         route.patch("/issues/{issue}/rank", backlog::rank);
         route.get("/issues/{issue}/transitions", issue_transitions::index);

@@ -1,4 +1,5 @@
 import type { UiSlotPayload } from './m6';
+import type { ProjectContextProp } from './org';
 
 export type Locale = 'en' | 'vi';
 export type ThemeMode = 'light' | 'dark' | 'system';
@@ -41,6 +42,7 @@ export interface NavProject {
     avatar_color: string;
     blueprint_key?: string | null;
     enabled_views?: string[];
+    is_starred?: boolean;
 }
 
 export type OnboardingStepKey =
@@ -90,6 +92,8 @@ export interface SharedPageProps {
     oauthProviders: OAuthProviders;
     auth: SharedAuth;
     navProjects: NavProject[];
+    starredProjectIds?: number[];
+    projectContext?: ProjectContextProp | null;
     pluginSidebarTabs?: UiSlotPayload[];
     errors: Record<string, string>;
     [key: string]: unknown;

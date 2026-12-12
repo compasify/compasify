@@ -11,11 +11,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type {
-    BoardCardLayout,
     BoardColumnDto,
     BoardDto,
     BoardQuickFilterDto,
-    SwimlaneBy,
+    BoardSwimlaneBy,
+    ExtendedBoardCardLayout,
     SwimlaneQueryItem,
 } from '@/types/board';
 import type { StatusDto } from '@/types/issue';
@@ -38,9 +38,9 @@ export default function BoardSettingsPage({
 }) {
     const { t } = useTranslation();
     const [boardName, setBoardName] = useState(board.name);
-    const [swimlaneBy, setSwimlaneBy] = useState<SwimlaneBy>(board.swimlane_by);
+    const [swimlaneBy, setSwimlaneBy] = useState<BoardSwimlaneBy>(board.swimlane_by);
     const [swimlaneQueries, setSwimlaneQueries] = useState<SwimlaneQueryItem[]>(board.swimlane_queries ?? []);
-    const [cardLayout, setCardLayout] = useState<BoardCardLayout>(board.card_layout ?? {});
+    const [cardLayout, setCardLayout] = useState<ExtendedBoardCardLayout>(board.card_layout ?? {});
     const [columns, setColumns] = useState<
         { id?: number; name: string; min_wip: string; max_wip: string; status_ids: number[] }[]
     >(
@@ -154,7 +154,7 @@ export default function BoardSettingsPage({
         );
     };
 
-    const layoutToggles: { key: keyof BoardCardLayout; label: string }[] = [
+    const layoutToggles: { key: keyof ExtendedBoardCardLayout; label: string }[] = [
         { key: 'show_key', label: t('m2.boardSettings.showKey') },
         { key: 'show_assignee', label: t('m2.boardSettings.showAssignee') },
         { key: 'show_priority', label: t('m2.boardSettings.showPriority') },
@@ -162,6 +162,8 @@ export default function BoardSettingsPage({
         { key: 'show_labels', label: t('m2.boardSettings.showLabels') },
         { key: 'show_epic', label: t('m2.boardSettings.showEpic') },
         { key: 'show_due_date', label: t('m2.boardSettings.showDueDate') },
+        { key: 'show_flagged', label: t('m2.boardSettings.showFlagged') },
+        { key: 'show_development', label: t('m2.boardSettings.showDevelopment') },
     ];
 
     return (
@@ -211,7 +213,7 @@ export default function BoardSettingsPage({
                                 <Select
                                     disabled={!canAdminister}
                                     value={swimlaneBy}
-                                    onValueChange={(v: SwimlaneBy) => setSwimlaneBy(v)}
+                                    onValueChange={(v: BoardSwimlaneBy) => setSwimlaneBy(v)}
                                 >
                                     <SelectTrigger data-testid="swimlane-select">
                                         <SelectValue />
@@ -222,6 +224,11 @@ export default function BoardSettingsPage({
                                         <SelectItem value="assignee">{t('m2.board.swimlaneAssignee')}</SelectItem>
                                         <SelectItem value="stories">{t('m2.board.swimlaneStories')}</SelectItem>
                                         <SelectItem value="priority">{t('m2.board.swimlanePriority')}</SelectItem>
+                                        <SelectItem value="issue_type">{t('m2.board.swimlaneIssueType')}</SelectItem>
+                                        <SelectItem value="labels">{t('m2.board.swimlaneLabels')}</SelectItem>
+                                        <SelectItem value="subtask">{t('m2.board.swimlaneSubtask')}</SelectItem>
+                                        <SelectItem value="team">{t('m2.board.swimlaneTeam')}</SelectItem>
+                                        <SelectItem value="project">{t('m2.board.swimlaneProject')}</SelectItem>
                                         <SelectItem value="query">{t('m2.board.swimlaneQuery')}</SelectItem>
                                     </SelectContent>
                                 </Select>

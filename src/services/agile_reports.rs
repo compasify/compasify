@@ -219,7 +219,7 @@ impl AgileReportService {
             .await?;
 
         let raw_current_sprint_issues = Issue::query()
-            .filter(Issue::project_id.eq(project.id) & Issue::sprint_id.eq(sprint.id))
+            .filter(Issue::project_id.eq(project.id) & Issue::sprint_id.eq(sprint.id) & Issue::archived_at.is_null())
             .get()
             .await?;
 
@@ -232,7 +232,10 @@ impl AgileReportService {
         let all_involved_issues = if issue_vec.is_empty() {
             Vec::new()
         } else {
-            Issue::find_many(issue_vec.clone()).await?
+            Issue::query()
+                .filter(Issue::id.is_in(issue_vec.clone()) & Issue::archived_at.is_null())
+                .get()
+                .await?
         };
         let visible_issues = if let Some(user) = viewer {
             IssueSecurityService::filter_visible_issues(user, project.organization_id, all_involved_issues).await?
@@ -487,7 +490,10 @@ impl AgileReportService {
             .collect();
 
         let visible_ids: Option<HashSet<u64>> = if let Some(user) = viewer {
-            let all_proj_issues = Issue::query().filter(Issue::project_id.eq(project.id)).get().await?;
+            let all_proj_issues = Issue::query()
+                .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null())
+                .get()
+                .await?;
             let filtered =
                 IssueSecurityService::filter_visible_issues(user, project.organization_id, all_proj_issues).await?;
             Some(filtered.into_iter().map(|i| i.id).collect())
@@ -508,7 +514,9 @@ impl AgileReportService {
                 .get()
                 .await?;
             let raw_current_issues = Issue::query()
-                .filter(Issue::project_id.eq(project.id) & Issue::sprint_id.eq(sprint.id))
+                .filter(
+                    Issue::project_id.eq(project.id) & Issue::sprint_id.eq(sprint.id) & Issue::archived_at.is_null(),
+                )
                 .get()
                 .await?;
 
@@ -642,7 +650,10 @@ impl AgileReportService {
             .await?;
         let status_cat: HashMap<u64, StatusCategory> = statuses.into_iter().map(|s| (s.id, s.category)).collect();
 
-        let raw_issues = Issue::query().filter(Issue::project_id.eq(project.id)).get().await?;
+        let raw_issues = Issue::query()
+            .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null())
+            .get()
+            .await?;
         let issues = if let Some(user) = viewer {
             IssueSecurityService::filter_visible_issues(user, project.organization_id, raw_issues).await?
         } else {
@@ -721,7 +732,7 @@ impl AgileReportService {
             .collect();
 
         let raw_completed = Issue::query()
-            .filter(Issue::project_id.eq(project.id) & Issue::resolved_at.is_not_null())
+            .filter(Issue::project_id.eq(project.id) & Issue::resolved_at.is_not_null() & Issue::archived_at.is_null())
             .order_by(Issue::resolved_at.asc())
             .get()
             .await?;
@@ -844,7 +855,10 @@ impl AgileReportService {
         let start_date = today.minus((days - 1).days());
         let dates = date_range(start_date, today);
 
-        let raw_issues = Issue::query().filter(Issue::project_id.eq(project.id)).get().await?;
+        let raw_issues = Issue::query()
+            .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null())
+            .get()
+            .await?;
         let issues = if let Some(user) = viewer {
             IssueSecurityService::filter_visible_issues(user, project.organization_id, raw_issues).await?
         } else {

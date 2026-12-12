@@ -7,14 +7,26 @@ use serde_json::json;
 
 use crate::actions::organizations::bootstrap::ensure_organization_metadata_defaults;
 use crate::actions::projects::create::ensure_project_default_board;
+use crate::actions::sprints::complete::sprint_completion_counts;
 use crate::models::{
     BoardColumn, BoardQuickFilter, BoardType, Component, CustomField, Issue, IssueDevLink, IssueLink, IssueLinkType,
-    IssueType, Label, OrganizationMember, Priority, Project, ProjectPolicy, Resolution, Sprint, SprintState, Status,
-    SwimlaneBy, Team, User, UserSummary, Version,
+    IssueStatusHistory, IssueType, Label, OrganizationMember, Priority, Project, ProjectPolicy, Resolution, Sprint,
+    SprintState, Status, StatusCategory, SwimlaneBy, Team, User, UserSummary, Version,
 };
 use crate::services::board_filters::{BoardFilterContext, eval_jql_matching_ids, matches_filter_spec};
 use crate::services::issue_security::IssueSecurityService;
+use crate::services::jql_executor::{JqlExecError, JqlExecutor};
 use crate::services::workflow_engine::{AvailableTransitionDto, WorkflowEngine};
+
+#[derive(Clone, Debug, Serialize)]
+pub struct StatusTimeStatDto {
+    pub status_id: u64,
+    pub status_name: String,
+    pub status_category: StatusCategory,
+    pub total_seconds: i64,
+    pub avg_seconds: i64,
+    pub issue_count: usize,
+}
 
 #[derive(Clone, Serialize)]
 pub struct EpicSummaryMini {
@@ -27,6 +39,7 @@ pub struct EpicSummaryMini {
 #[derive(Serialize)]
 pub struct BoardIssueDto {
     pub id: u64,
+    pub project_id: u64,
     pub key: String,
     pub summary: String,
     pub description_text: Option<String>,
@@ -44,11 +57,13 @@ pub struct BoardIssueDto {
     pub story_points: Option<f64>,
     pub due_date: Option<laravel::time::civil::Date>,
     pub start_date: Option<laravel::time::civil::Date>,
+    pub resolved_at: Option<laravel::time::Timestamp>,
     pub updated_at: laravel::time::Timestamp,
     pub issue_type: IssueType,
     pub status: Status,
     pub priority: Priority,
     pub assignee: Option<UserSummary>,
+    pub team: Option<Team>,
     pub labels: Vec<Label>,
     pub components: Vec<Component>,
     pub fix_versions: Vec<Version>,
@@ -64,6 +79,7 @@ pub struct BoardIssueDto {
 pub struct BoardShowQuery {
     pub qf: Option<String>,
     pub q: Option<String>,
+    pub jql: Option<String>,
 }
 
 pub async fn build_board_issue_dtos(
@@ -94,6 +110,7 @@ pub async fn build_board_issue_dtos(
             Issue::status,
             Issue::priority,
             Issue::assignee,
+            Issue::team,
             Issue::labels,
             Issue::components,
             Issue::fix_versions,
@@ -108,6 +125,7 @@ pub async fn build_board_issue_dtos(
 
         out.push(BoardIssueDto {
             id: iss.id,
+            project_id: iss.project_id,
             key: iss.key,
             summary: iss.summary,
             description_text: iss.description_text,
@@ -125,11 +143,13 @@ pub async fn build_board_issue_dtos(
             story_points: iss.story_points,
             due_date: iss.due_date,
             start_date: iss.start_date,
+            resolved_at: iss.resolved_at,
             updated_at: iss.updated_at,
             issue_type: (*iss.issue_type).clone(),
             status: (*iss.status).clone(),
             priority: (*iss.priority).clone(),
             assignee: iss.assignee.as_ref().map(User::to_summary),
+            team: iss.team.as_ref().cloned(),
             labels: iss.labels.to_vec(),
             components: iss.components.to_vec(),
             fix_versions: iss.fix_versions.to_vec(),
@@ -172,6 +192,12 @@ pub async fn show(
         None
     };
 
+    let active_sprint_counts = if let Some(ref sp) = active_sprint {
+        Some(sprint_completion_counts(sp).await?)
+    } else {
+        None
+    };
+
     let future_sprints = if board.board_type == BoardType::Scrum {
         Sprint::query()
             .filter(Sprint::project_id.eq(project.id) & Sprint::state.eq(SprintState::Future))
@@ -196,7 +222,7 @@ pub async fn show(
         .collect();
 
     let raw_all_project_issues = Issue::query()
-        .filter(Issue::project_id.eq(project.id))
+        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null())
         .with((Issue::issue_type, Issue::status, Issue::priority, Issue::labels))
         .order_by(Issue::rank.asc())
         .order_by(Issue::id.asc())
@@ -254,6 +280,17 @@ pub async fn show(
         .filter(|qf| active_qf_ids.contains(&qf.id))
         .collect();
     let search_q = query.q.as_deref().map(str::trim).unwrap_or("").to_lowercase();
+    let jql_query = query.jql.as_deref().map(str::trim).unwrap_or("").to_owned();
+
+    let (jql_match_set, jql_error) = if jql_query.is_empty() {
+        (None, None)
+    } else {
+        match JqlExecutor::matching_issue_ids_in_set(&user, project.organization_id, project.id, &jql_query).await {
+            Ok(ids) => (Some(ids), None),
+            Err(JqlExecError::Jql(err)) => (None, Some(err.to_string())),
+            Err(JqlExecError::Framework(e)) => return Err(e),
+        }
+    };
 
     let mut qf_eval_sets: HashMap<u64, HashSet<u64>> = HashMap::new();
     for qf in &active_qfs {
@@ -271,6 +308,11 @@ pub async fn show(
             if !search_q.is_empty()
                 && !iss.key.to_lowercase().contains(&search_q)
                 && !iss.summary.to_lowercase().contains(&search_q)
+            {
+                return false;
+            }
+            if let Some(ref set) = jql_match_set
+                && !set.contains(&iss.id)
             {
                 return false;
             }
@@ -332,6 +374,7 @@ pub async fn show(
             .collect()
     };
 
+    let filtered_ids: Vec<u64> = filtered_issues.iter().map(|i| i.id).collect();
     let board_issues = build_board_issue_dtos(
         &user,
         &project,
@@ -347,6 +390,7 @@ pub async fn show(
         .order_by(Status::id)
         .get()
         .await?;
+    let status_time_stats = compute_status_time_stats(&filtered_ids, &statuses).await?;
     let priorities = Priority::query()
         .filter(Priority::organization_id.eq(project.organization_id))
         .order_by(Priority::rank)
@@ -414,6 +458,10 @@ pub async fn show(
             "querySwimlanes" => query_swimlanes,
             "activeQuickFilterIds" => active_qf_ids.into_iter().collect::<Vec<u64>>(),
             "searchQuery" => query.q.unwrap_or_default(),
+            "jqlQuery" => jql_query,
+            "jqlError" => jql_error,
+            "activeSprintCounts" => active_sprint_counts,
+            "statusTimeStats" => status_time_stats,
             "permissions" => permissions,
             "metadata" => json!({
                 "issueTypes": issue_types,
@@ -430,4 +478,62 @@ pub async fn show(
             }),
         },
     ))
+}
+
+async fn compute_status_time_stats(issue_ids: &[u64], statuses: &[Status]) -> laravel::Result<Vec<StatusTimeStatDto>> {
+    if issue_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let histories = IssueStatusHistory::query()
+        .filter(IssueStatusHistory::issue_id.is_in(issue_ids))
+        .get()
+        .await?;
+    let status_map: HashMap<u64, &Status> = statuses.iter().map(|s| (s.id, s)).collect();
+    let now_ts: laravel::time::Timestamp = laravel::now().into();
+    let now_secs = now_ts.as_second();
+    let mut agg: HashMap<u64, (i64, HashSet<u64>)> = HashMap::new();
+
+    for h in histories {
+        let Some(st) = status_map.get(&h.to_status_id) else {
+            continue;
+        };
+        let dur = if let Some(exited) = h.exited_at {
+            (exited.as_second() - h.entered_at.as_second()).max(0)
+        } else if st.category != StatusCategory::Done {
+            (now_secs - h.entered_at.as_second()).max(0)
+        } else {
+            continue;
+        };
+        let entry = agg.entry(h.to_status_id).or_insert_with(|| (0, HashSet::new()));
+        entry.0 += dur;
+        entry.1.insert(h.issue_id);
+    }
+
+    let mut stats: Vec<StatusTimeStatDto> = agg
+        .into_iter()
+        .filter_map(|(status_id, (total_seconds, issues))| {
+            let st = status_map.get(&status_id)?;
+            let issue_count = issues.len();
+            let avg_seconds = if issue_count > 0 {
+                total_seconds / issue_count as i64
+            } else {
+                0
+            };
+            Some(StatusTimeStatDto {
+                status_id,
+                status_name: st.name.clone(),
+                status_category: st.category,
+                total_seconds,
+                avg_seconds,
+                issue_count,
+            })
+        })
+        .collect();
+    stats.sort_by(|a, b| {
+        b.total_seconds
+            .cmp(&a.total_seconds)
+            .then_with(|| a.status_id.cmp(&b.status_id))
+    });
+    Ok(stats)
 }

@@ -25,15 +25,23 @@ import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import type {
     AvailableTransitionDto,
-    BoardCardLayout,
     BoardColumnDto,
     BoardIssueDto,
     BoardMetadata,
     BoardPermissions,
+    ExtendedBoardCardLayout,
 } from '@/types/board';
 import { BoardColumn, BoardColumnHeader, type ColumnCreateConfig, type ColumnMenuAction } from './BoardColumn';
 import { AddColumnButton, DeleteColumnDialog, DeleteIssueDialog } from './BoardColumnDialogs';
-import { type BoardFilters, type BoardGroupBy, initials, matchesFilters } from './boardView';
+import {
+    type BoardFilters,
+    type BoardGroupBy,
+    type BoardScrollMode,
+    type ColumnWidthMode,
+    daysSince,
+    initials,
+    matchesFilters,
+} from './boardView';
 import { IssueCard, type IssueCardActions } from './IssueCard';
 import type { CardAction } from './IssueCardMenu';
 import { TransitionScreenModal, type TransitionSubmitPayload } from './TransitionScreenModal';
@@ -48,6 +56,8 @@ interface SwimlaneGroup {
 
 export function KanbanBoard({
     projectId,
+    projectKey,
+    projectName,
     columns,
     initialIssues,
     querySwimlanes,
@@ -55,6 +65,9 @@ export function KanbanBoard({
     permissions,
     groupBy,
     cardLayout,
+    hideDoneDays = null,
+    columnMode = 'fixed',
+    scrollMode = 'board',
     filters,
     collapsedColumns,
     currentUserId,
@@ -64,13 +77,18 @@ export function KanbanBoard({
     onError,
 }: {
     projectId: number;
+    projectKey: string;
+    projectName: string;
     columns: BoardColumnDto[];
     initialIssues: BoardIssueDto[];
     querySwimlanes: { name: string; issue_ids: number[] }[];
     metadata: BoardMetadata;
     permissions: BoardPermissions;
     groupBy: BoardGroupBy;
-    cardLayout: BoardCardLayout;
+    cardLayout: ExtendedBoardCardLayout;
+    hideDoneDays?: number | null;
+    columnMode?: ColumnWidthMode;
+    scrollMode?: BoardScrollMode;
     filters: BoardFilters;
     collapsedColumns: string[];
     currentUserId: number | null;
@@ -105,7 +123,7 @@ export function KanbanBoard({
 
     useEcho(`projects.${projectId}.board`, ['BoardCardMoved', 'SprintUpdated'], () => {
         router.reload({
-            only: ['issues', 'activeSprint', 'querySwimlanes'],
+            only: ['issues', 'activeSprint', 'querySwimlanes', 'activeSprintCounts', 'statusTimeStats'],
         });
     });
 
@@ -124,7 +142,23 @@ export function KanbanBoard({
         return map;
     }, [columns]);
 
-    const visibleIssues = useMemo(() => issues.filter((i) => matchesFilters(i, filters)), [issues, filters]);
+    const visibleIssues = useMemo(
+        () =>
+            issues.filter((i) => {
+                if (!matchesFilters(i, filters)) return false;
+                if (
+                    hideDoneDays !== null &&
+                    hideDoneDays !== undefined &&
+                    hideDoneDays > 0 &&
+                    i.status.category === 'done'
+                ) {
+                    const doneAge = daysSince(i.resolved_at ?? i.updated_at);
+                    if (doneAge >= hideDoneDays) return false;
+                }
+                return true;
+            }),
+        [issues, filters, hideDoneDays],
+    );
 
     const swimlanes = useMemo<SwimlaneGroup[]>(() => {
         const groupInto = (
@@ -246,6 +280,102 @@ export function KanbanBoard({
                     'story-other',
                 );
             }
+            case 'labels': {
+                const lanes = new Map<string, SwimlaneGroup>();
+                const noLabelIssues: BoardIssueDto[] = [];
+                for (const iss of visibleIssues) {
+                    if (iss.labels.length === 0) {
+                        noLabelIssues.push(iss);
+                        continue;
+                    }
+                    for (const lbl of iss.labels) {
+                        const key = `label-${lbl.id}`;
+                        const existing: SwimlaneGroup = lanes.get(key) ?? {
+                            id: key,
+                            title: lbl.name,
+                            issues: [],
+                            icon: (
+                                <span
+                                    className="h-2.5 w-2.5 rounded-full"
+                                    style={{ backgroundColor: lbl.color || '#6B7280' }}
+                                />
+                            ),
+                        };
+                        existing.issues.push(iss);
+                        lanes.set(key, existing);
+                    }
+                }
+                const ordered = Array.from(lanes.values()).sort((a, b) => a.title.localeCompare(b.title));
+                if (noLabelIssues.length > 0) {
+                    ordered.push({
+                        id: 'no-labels',
+                        title: t('m2.board.noLabelsLane'),
+                        issues: noLabelIssues,
+                    });
+                }
+                return ordered;
+            }
+            case 'subtask': {
+                const parentsWithSubtasks = new Set(
+                    visibleIssues.filter((i) => i.parent_id !== null).map((i) => i.parent_id as number),
+                );
+                const byId = new Map(issues.map((i) => [i.id, i]));
+                return lastWhere(
+                    groupInto(
+                        (iss) => {
+                            if (iss.parent_id !== null) return `subtask-${iss.parent_id}`;
+                            return parentsWithSubtasks.has(iss.id) ? `subtask-${iss.id}` : 'subtask-other';
+                        },
+                        (iss) => {
+                            const parentId =
+                                iss.parent_id !== null
+                                    ? iss.parent_id
+                                    : parentsWithSubtasks.has(iss.id)
+                                      ? iss.id
+                                      : null;
+                            if (parentId === null) return { title: t('m2.board.otherSubtaskLane') };
+                            const parent = byId.get(parentId);
+                            return {
+                                title: parent
+                                    ? `${parent.key} · ${parent.summary}`
+                                    : t('m2.board.parentLane', { key: `#${parentId}` }),
+                            };
+                        },
+                    ),
+                    'subtask-other',
+                );
+            }
+            case 'team': {
+                const teamMap = new Map(metadata.teams.map((tm) => [tm.id, tm]));
+                return lastWhere(
+                    groupInto(
+                        (iss) => (iss.team_id ? `team-${iss.team_id}` : 'no-team'),
+                        (iss) => {
+                            const team = iss.team ?? (iss.team_id ? teamMap.get(iss.team_id) : undefined);
+                            return team
+                                ? {
+                                      title: team.name,
+                                      icon: (
+                                          <span
+                                              className="h-2.5 w-2.5 rounded-full"
+                                              style={{ backgroundColor: team.avatar_color || '#0C66E4' }}
+                                          />
+                                      ),
+                                      createDefaults: { team_id: team.id },
+                                  }
+                                : { title: t('m2.board.noTeamLane') };
+                        },
+                    ),
+                    'no-team',
+                );
+            }
+            case 'project':
+                return groupInto(
+                    (iss) => `project-${iss.project_id ?? projectId}`,
+                    () => ({
+                        title: `${projectKey} · ${projectName}`,
+                    }),
+                );
             case 'query': {
                 const assigned = new Set<number>();
                 const lanes: SwimlaneGroup[] = [];
@@ -263,9 +393,10 @@ export function KanbanBoard({
             default:
                 return [{ id: 'all', title: '', issues: visibleIssues }];
         }
-    }, [groupBy, visibleIssues, issues, querySwimlanes, t]);
+    }, [groupBy, visibleIssues, issues, querySwimlanes, metadata.teams, projectId, projectKey, projectName, t]);
 
     const grouped = groupBy !== 'none';
+    const isMultiLane = groupBy === 'labels' || groupBy === 'query';
 
     const columnTotals = useMemo(() => {
         const counts = new Map<number, number>();
@@ -280,9 +411,10 @@ export function KanbanBoard({
     }, [columns, issues, statusToColumnId]);
 
     const canAddColumn = permissions.canAdminister;
+    const colTrack = columnMode === 'flexible' ? 'minmax(14rem, 1fr)' : '17rem';
     const gridStyle: CSSProperties = {
         gridTemplateColumns: [
-            ...columns.map((c) => (collapsedColumns.includes(c.name) ? '2.75rem' : '17rem')),
+            ...columns.map((c) => (collapsedColumns.includes(c.name) ? '2.75rem' : colTrack)),
             ...(canAddColumn ? ['2.5rem'] : []),
         ].join(' '),
     };
@@ -315,7 +447,9 @@ export function KanbanBoard({
             if (res.ok) {
                 setPendingMove(null);
                 setTransitionErr(null);
-                router.reload({ only: ['issues', 'querySwimlanes'] });
+                router.reload({
+                    only: ['issues', 'querySwimlanes', 'activeSprintCounts', 'statusTimeStats'],
+                });
                 return;
             }
 
@@ -426,7 +560,9 @@ export function KanbanBoard({
         const dragged = active.data.current?.issue as BoardIssueDto | undefined;
         if (!dragged) return;
 
-        const overId = String(over.id);
+        const rawOverId = String(over.id);
+        const issueMarkerIdx = rawOverId.lastIndexOf('::issue-');
+        const overId = issueMarkerIdx >= 0 ? rawOverId.slice(issueMarkerIdx + 2) : rawOverId;
         let targetCol: BoardColumnDto | undefined;
         let overIssue: BoardIssueDto | undefined;
 
@@ -482,7 +618,7 @@ export function KanbanBoard({
                 return;
             }
             toast.success(t('m2.board.updated', { key: issue.key }));
-            router.reload({ only: ['issues', 'querySwimlanes'] });
+            router.reload({ only: ['issues', 'querySwimlanes', 'activeSprintCounts', 'statusTimeStats'] });
         } catch {
             setIssues(snapshot);
             onError?.(t('m2.board.updateFailed'));
@@ -514,7 +650,8 @@ export function KanbanBoard({
         }
     };
 
-    const reloadBoard = () => router.reload({ only: ['issues', 'querySwimlanes', 'columns'] });
+    const reloadBoard = () =>
+        router.reload({ only: ['issues', 'querySwimlanes', 'columns', 'activeSprintCounts', 'statusTimeStats'] });
 
     const setFlag = async (issue: BoardIssueDto, flagged: boolean) => {
         const snapshot = issues;
@@ -760,7 +897,7 @@ export function KanbanBoard({
             >
                 <div className="overflow-x-auto pb-3">
                     <div
-                        className={`grid w-max gap-x-2 ${grouped ? 'gap-y-2' : ''}`}
+                        className={`grid gap-x-2 ${columnMode === 'flexible' ? 'w-full' : 'w-max'} ${grouped ? 'gap-y-2' : ''}`}
                         style={gridStyle}
                         data-testid="board-grid"
                     >
@@ -815,9 +952,11 @@ export function KanbanBoard({
                                                 key={`${lane.id}-${col.id}`}
                                                 column={col}
                                                 droppableId={`col-${col.id}-${lane.id}`}
+                                                sortableIdPrefix={isMultiLane ? lane.id : undefined}
                                                 issues={lane.issues.filter((i) => col.status_ids.includes(i.status_id))}
                                                 totalColumnCount={columnTotals.get(col.id) ?? 0}
                                                 cardLayout={cardLayout}
+                                                scrollMode={scrollMode}
                                                 canDrag={canDrag}
                                                 collapsed={collapsedColumns.includes(col.name)}
                                                 detached={grouped}

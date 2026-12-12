@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { ChevronDown, FolderPlus, Keyboard, Menu, MoreHorizontal, Plus, Search } from 'lucide-react';
+import { ChevronDown, FolderPlus, Keyboard, Menu, MoreHorizontal, Plus, Search, Star } from 'lucide-react';
 import { useState } from 'react';
 import { CompasifyLogo, ProjectAvatar } from '@/components/icons/JiraIcons';
 import { Button } from '@/components/ui/button';
@@ -33,6 +33,11 @@ export function TopNav({
     const { t } = useTranslation();
     const { url, props } = usePage<SharedPageProps>();
     const navProjects = props.navProjects ?? [];
+    const starredSet = new Set(props.starredProjectIds ?? []);
+    const isProjectStarred = (p: (typeof navProjects)[number]) => Boolean(p.is_starred || starredSet.has(p.id));
+    const sortedNavProjects = [...navProjects].sort(
+        (a, b) => Number(isProjectStarred(b)) - Number(isProjectStarred(a)),
+    );
     const [mobileOpen, setMobileOpen] = useState(false);
 
     const isActive = (prefix: string) => url === prefix || url.startsWith(`${prefix}/`);
@@ -134,7 +139,7 @@ export function TopNav({
                                         {t('nav.projects')}
                                     </p>
                                     <div className="space-y-0.5">
-                                        {navProjects.slice(0, 5).map((p) => (
+                                        {sortedNavProjects.slice(0, 5).map((p) => (
                                             <Link
                                                 key={p.id}
                                                 href={`/projects/${p.id}/issues`}
@@ -148,6 +153,9 @@ export function TopNav({
                                                     size="xs"
                                                 />
                                                 <span className="flex-1 truncate">{p.name}</span>
+                                                {isProjectStarred(p) && (
+                                                    <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-400" />
+                                                )}
                                             </Link>
                                         ))}
                                     </div>
@@ -213,7 +221,7 @@ export function TopNav({
                                     {t('yourWork.noProjects')}
                                 </div>
                             ) : (
-                                navProjects.slice(0, 6).map((p) => (
+                                sortedNavProjects.slice(0, 6).map((p) => (
                                     <DropdownMenuItem key={p.id} asChild>
                                         <Link href={`/projects/${p.id}/issues`}>
                                             <ProjectAvatar
@@ -223,6 +231,12 @@ export function TopNav({
                                                 size="xs"
                                             />
                                             <span className="flex-1 truncate">{p.name}</span>
+                                            {isProjectStarred(p) && (
+                                                <Star
+                                                    className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-400"
+                                                    data-testid={`topnav-project-star-${p.id}`}
+                                                />
+                                            )}
                                             <span className="text-[11px] font-mono text-[var(--text-muted)]">
                                                 {p.key}
                                             </span>

@@ -20,6 +20,7 @@ mod permission_scheme;
 mod personal_api_token;
 mod plugin;
 mod project;
+mod project_parity;
 mod project_template;
 mod security_scheme;
 mod sprint;
@@ -92,6 +93,9 @@ pub use plugin::{
 pub use project::{
     DefaultAssignee, Project, ProjectAccessLevel, ProjectCategory, ProjectCategoryFactory, ProjectFactory,
     ProjectPolicy, ProjectRoleAssignment, ProjectRoleAssignmentFactory, ProjectTemplate, SubjectType,
+};
+pub use project_parity::{
+    ProjectFavorite, ProjectFeedback, ProjectShortcut, ProjectShortcutPolicy, ProjectTeam, ProjectTeamPolicy,
 };
 pub use project_template::{
     OrganizationProjectTemplate, OrganizationProjectTemplateFactory, OrganizationProjectTemplatePolicy,

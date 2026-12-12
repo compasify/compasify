@@ -38,7 +38,14 @@ import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import { buildJsonHeaders } from '@/lib/http';
-import type { BoardIssueDto, BoardMetadata, BoardPermissions, EpicBacklogProgressDto, SprintDto } from '@/types/board';
+import type {
+    BoardIssueDto,
+    BoardMetadata,
+    BoardPermissions,
+    EpicBacklogProgressDto,
+    SprintCompletionCountsDto,
+    SprintDto,
+} from '@/types/board';
 import type { ConfluenceInstanceDto, ConfluenceSpaceMappingDto } from '@/types/m7';
 import type { Project } from '@/types/org';
 
@@ -484,6 +491,7 @@ function SprintContainer({
 export default function ProjectBacklog({
     project,
     sprints,
+    sprintCounts = {},
     epics,
     issues: initialIssues,
     permissions,
@@ -493,6 +501,7 @@ export default function ProjectBacklog({
 }: {
     project: Project;
     sprints: SprintDto[];
+    sprintCounts?: Record<number, SprintCompletionCountsDto>;
     epics: EpicBacklogProgressDto[];
     issues: BoardIssueDto[];
     permissions: BoardPermissions;
@@ -538,7 +547,7 @@ export default function ProjectBacklog({
     }, [initialIssues]);
 
     useEcho(`projects.${project.id}.board`, ['BoardCardMoved', 'SprintUpdated'], () => {
-        router.reload({ only: ['sprints', 'epics', 'issues'] });
+        router.reload({ only: ['sprints', 'sprintCounts', 'epics', 'issues'] });
     });
 
     const sensors = useSensors(
@@ -758,7 +767,7 @@ export default function ProjectBacklog({
                 }),
             });
             if (res.ok) {
-                router.reload({ only: ['issues', 'epics'] });
+                router.reload({ only: ['issues', 'epics', 'sprintCounts'] });
             } else {
                 setIssues(snapshot);
             }
@@ -771,9 +780,13 @@ export default function ProjectBacklog({
         () => new Set(metadata.statuses.filter((s) => s.category === 'done').map((s) => s.id)),
         [metadata.statuses],
     );
+    const completeSprintCounts = completeTarget ? sprintCounts?.[completeTarget.id] : undefined;
     const completeTargetIssues = completeTarget ? issues.filter((i) => i.sprint_id === completeTarget.id) : [];
-    const completeDoneCount = completeTargetIssues.filter((i) => doneStatusIds.has(i.status_id)).length;
-    const completeIncompleteCount = completeTargetIssues.length - completeDoneCount;
+    const fallbackDoneCount = completeTargetIssues.filter((i) => doneStatusIds.has(i.status_id)).length;
+    const completeDoneCount = completeSprintCounts ? completeSprintCounts.done_count : fallbackDoneCount;
+    const completeIncompleteCount = completeSprintCounts
+        ? completeSprintCounts.incomplete_count
+        : completeTargetIssues.length - fallbackDoneCount;
 
     const canDrag = permissions.canEdit || permissions.canManageSprints;
 
@@ -978,7 +991,7 @@ export default function ProjectBacklog({
                 metadata={metadata}
                 sprints={sprints}
                 permissions={permissions}
-                onUpdated={() => router.reload({ only: ['issues', 'epics'] })}
+                onUpdated={() => router.reload({ only: ['issues', 'epics', 'sprintCounts'] })}
             />
 
             {/* Start / Edit Sprint Modal */}
@@ -1052,6 +1065,11 @@ export default function ProjectBacklog({
                         </DialogTitle>
                     </DialogHeader>
                     <form onSubmit={submitCompleteSprint} className="space-y-4">
+                        {selectedEpicFilter !== 'all' && (
+                            <p className="rounded-md bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs text-[var(--text-muted)]">
+                                {t('m2.board.completeSprintWholeNote')}
+                            </p>
+                        )}
                         <div className="space-y-1 text-xs text-[var(--text-secondary)]">
                             <p>{t('m2.backlog.completedCount', { count: completeDoneCount })}</p>
                             <p>{t('m2.backlog.incompleteCount', { count: completeIncompleteCount })}</p>

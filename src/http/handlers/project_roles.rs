@@ -1,7 +1,9 @@
+use laravel::http::Created;
 use laravel::inertia;
 use laravel::model::create;
 use laravel::prelude::*;
-use laravel::validation::invalid;
+use laravel::validation::{ValidRequest, invalid};
+use serde_json::json;
 
 use crate::models::{
     Group, OrganizationMember, Project, ProjectPolicy, ProjectRole, ProjectRoleAssignment, SubjectType, User,
@@ -31,24 +33,25 @@ pub struct RemoveProjectRoleInput {
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     project: Project,
-    Valid(input): Valid<AssignProjectRoleInput>,
-) -> laravel::Result<Redirect> {
+    input: ValidRequest<AssignProjectRoleInput>,
+) -> laravel::Result<Response> {
     user.authorize(ProjectPolicy::administer, &project).await?;
+    let (form, request) = input.into_parts();
 
     let valid_role = ProjectRole::query()
-        .filter(ProjectRole::id.eq(input.project_role_id) & ProjectRole::organization_id.eq(project.organization_id))
+        .filter(ProjectRole::id.eq(form.project_role_id) & ProjectRole::organization_id.eq(project.organization_id))
         .exists()
         .await?;
     if !valid_role {
         invalid!(project_role_id => "Invalid project role for this organization.");
     }
 
-    match input.subject_type {
+    match form.subject_type {
         SubjectType::User => {
             let in_org = OrganizationMember::query()
                 .filter(
                     OrganizationMember::organization_id.eq(project.organization_id)
-                        & OrganizationMember::user_id.eq(input.subject_id),
+                        & OrganizationMember::user_id.eq(form.subject_id),
                 )
                 .exists()
                 .await?;
@@ -58,7 +61,7 @@ pub async fn store(
         }
         SubjectType::Group => {
             let in_org = Group::query()
-                .filter(Group::id.eq(input.subject_id) & Group::organization_id.eq(project.organization_id))
+                .filter(Group::id.eq(form.subject_id) & Group::organization_id.eq(project.organization_id))
                 .exists()
                 .await?;
             if !in_org {
@@ -67,57 +70,66 @@ pub async fn store(
         }
     }
 
-    let exists = ProjectRoleAssignment::query()
-        .filter(
-            ProjectRoleAssignment::project_id.eq(project.id)
-                & ProjectRoleAssignment::project_role_id.eq(input.project_role_id)
-                & ProjectRoleAssignment::subject_type.eq(input.subject_type)
-                & ProjectRoleAssignment::subject_id.eq(input.subject_id),
-        )
-        .exists()
-        .await?;
+    let existing = ProjectRoleAssignment::first_where(
+        ProjectRoleAssignment::project_id.eq(project.id)
+            & ProjectRoleAssignment::project_role_id.eq(form.project_role_id)
+            & ProjectRoleAssignment::subject_type.eq(form.subject_type)
+            & ProjectRoleAssignment::subject_id.eq(form.subject_id),
+    )
+    .await?;
 
-    if !exists {
-        create!(ProjectRoleAssignment {
-            project_id: project.id,
-            project_role_id: input.project_role_id,
-            subject_type: input.subject_type,
-            subject_id: input.subject_id,
-        })
-        .await?;
+    if let Some(existing_assignment) = existing {
+        if request.wants_json() && request.header("x-inertia").is_none() {
+            return Ok(Json(existing_assignment).into_response());
+        }
+        inertia::flash("toast", "Project role assigned.")?;
+        return Ok(Redirect::back().into_response());
+    }
 
-        let _ = AuditLogger::record(
-            project.organization_id,
-            Some(user.id),
-            "project_roles",
-            "project_role.assigned",
-            Some("Project"),
-            Some(project.id),
-            format!("Assigned project role #{} on {}", input.project_role_id, project.key),
-            serde_json::json!({ "role_id": input.project_role_id, "subject_id": input.subject_id }),
-            None,
-        )
-        .await;
+    let created = create!(ProjectRoleAssignment {
+        project_id: project.id,
+        project_role_id: form.project_role_id,
+        subject_type: form.subject_type,
+        subject_id: form.subject_id,
+    })
+    .await?;
+
+    let _ = AuditLogger::record(
+        project.organization_id,
+        Some(user.id),
+        "project_roles",
+        "project_role.assigned",
+        Some("Project"),
+        Some(project.id),
+        format!("Assigned project role #{} on {}", form.project_role_id, project.key),
+        serde_json::json!({ "role_id": form.project_role_id, "subject_id": form.subject_id }),
+        None,
+    )
+    .await;
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Created(created).into_response());
     }
 
     inertia::flash("toast", "Project role assigned.")?;
-    Ok(Redirect::back())
+    Ok(Redirect::back().into_response())
 }
 
 pub async fn destroy(
     Authenticated(user): Authenticated<User>,
     project: Project,
-    Valid(input): Valid<RemoveProjectRoleInput>,
-) -> laravel::Result<Redirect> {
+    input: ValidRequest<RemoveProjectRoleInput>,
+) -> laravel::Result<Response> {
     user.authorize(ProjectPolicy::administer, &project).await?;
+    let (form, request) = input.into_parts();
 
-    if let Some(id) = input.assignment_id {
+    if let Some(id) = form.assignment_id {
         ProjectRoleAssignment::query()
             .filter(ProjectRoleAssignment::id.eq(id) & ProjectRoleAssignment::project_id.eq(project.id))
             .delete()
             .await?;
     } else if let (Some(role_id), Some(subject_type), Some(subject_id)) =
-        (input.project_role_id, input.subject_type, input.subject_id)
+        (form.project_role_id, form.subject_type, form.subject_id)
     {
         ProjectRoleAssignment::query()
             .filter(
@@ -130,6 +142,10 @@ pub async fn destroy(
             .await?;
     }
 
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(json!({ "deleted": true })).into_response());
+    }
+
     inertia::flash("toast", "Project role assignment removed.")?;
-    Ok(Redirect::back())
+    Ok(Redirect::back().into_response())
 }

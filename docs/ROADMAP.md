@@ -132,7 +132,7 @@ flowchart TD
 
 #### M5.1 — Backlog chênh lệch Jira: Project header, Views & Board (đối chiếu 12/2026)
 
-> Nguồn: đối chiếu read-only Jira Cloud thật (đã đăng nhập trên trình duyệt) + screenshots, so với source hiện tại. Ký hiệu: **[Một phần]** = đã có ở nơi khác hoặc chưa đủ hành vi Jira; **[Chưa có]** = chưa thấy trong source. Đã có sẵn trong Board (không tính là thiếu): ô tìm kiếm, lọc theo avatar người thực hiện (đồng bộ hai chiều với mục *Assignee* trong nút Filter, có *Unassigned*), Filter cơ bản (Assignee/Work type/Priority/Labels/Epic), quick filters, Insights panel, View settings panel, menu *More*, tạo nhanh issue ở cuối cột.
+> Nguồn: đối chiếu read-only Jira Cloud thật (đã đăng nhập trên trình duyệt) + screenshots, so với source hiện tại. Ký hiệu: **[Một phần]** = đã có ở nơi khác hoặc chưa đủ hành vi Jira; **[Chưa có]** = chưa thấy trong source; **[Tạm hoãn → M7/M9/M10]** = cần mô hình dữ liệu ngoài M0–M5, đã được bổ sung yêu cầu đầy đủ tại M7, M9 và M10 tương ứng. Đã có sẵn trong Board (không tính là thiếu): ô tìm kiếm, lọc theo avatar người thực hiện (đồng bộ hai chiều với mục *Assignee* trong nút Filter, có *Unassigned*), Filter cơ bản (Assignee/Work type/Priority/Labels/Epic), quick filters, Insights panel, View settings panel, menu *More*, tạo nhanh issue ở cuối cột.
 
 - [ ] **Project header (cạnh tên dự án):**
   - **[Chưa có] Link contributing teams** — icon cạnh tên dự án trong Jira (khác với *Add people*). Có sẵn model Teams (`/teams`) và trường Team trên issue, nhưng chưa có liên kết Team ↔ Project.
@@ -141,7 +141,7 @@ flowchart TD
   - **[Chưa có] Star project** (favorite hiện chỉ có cho Saved Filters, Dashboards, Docs).
   - **[Một phần] Add people** — xem ở trên.
   - **[Một phần] Save as template** — đã có trong Project Settings (`POST /projects/{id}/templates`), chưa có trong menu `…`.
-  - **[Chưa có] Plan** (thêm vào kế hoạch cấp portfolio) — liên quan M10, chưa có model Plan.
+  - **[Tạm hoãn → M10] Plan** (thêm vào kế hoạch cấp portfolio) — đã chuyển yêu cầu đầy đủ sang **M10** (*Portfolio Plans & Menu `…` → `Plan`*).
   - **[Chưa có] Set background** cho dự án.
   - **[Một phần] Project settings** — trang Settings đã có, chưa có lối vào từ menu header.
   - **[Một phần] Archive / Delete project** — Archive/Restore đã có trong Settings (`/projects/{id}/archive`; API v1 `DELETE` cũng chỉ archive). **Xóa hẳn dự án chưa có** (cần thiết kế thùng rác/xác nhận và phân quyền).
@@ -153,15 +153,15 @@ flowchart TD
 - [ ] **Tabs dự án & nút `+` thêm view:**
   - Đã có: **Backlog, Board, List** (`/issues`), **Releases, Components, Reports** — ẩn/hiện theo `enabled_views` của dự án; khi `enabled_views` trống thì Backlog chỉ bật mặc định cho dự án Scrum. **Docs** và **Deployments** luôn hiện (không theo `enabled_views`). **[Chưa có]** nút `+` để người dùng tự thêm/bớt view và **More actions** (đổi tên/ẩn/di chuyển) trên từng tab.
   - **[Chưa có] Summary** (trang tổng quan dự án: trạng thái, hoạt động gần đây, phân bổ công việc).
-  - **[Chưa có] Forms** (intake form tạo issue — trùng phạm vi *Public Intake Forms* ở M9).
-  - **[Chưa có] Timeline** (Gantt/roadmap theo Epic — trùng phạm vi M10; hiện chỉ có minh họa trong Template Gallery).
-  - **[Chưa có] Calendar** (trùng M9 *Calendar View*).
+  - **[Tạm hoãn → M9] Forms** (intake form tạo issue) — đã chuyển yêu cầu đầy đủ sang **M9** (*Project Tab `Forms` & Public Intake Forms*).
+  - **[Tạm hoãn → M10] Timeline** (Gantt/roadmap theo Epic; hiện chỉ có minh họa trong Template Gallery) — đã chuyển yêu cầu đầy đủ sang **M10** (*Project Tab `Timeline` & Interactive Gantt Canvas*).
+  - **[Tạm hoãn → M9] Calendar** — đã chuyển yêu cầu đầy đủ sang **M9** (*Project Tab `Calendar`*).
   - **[Chưa có] Archived work items** — issue chưa có trạng thái archive (chỉ có xóa).
   - **[Một phần] Attachments** — attachment có ở từng issue, chưa có view tổng hợp theo dự án.
-  - **[Chưa có] Capacity** — sprint/story points có sẵn nhưng chưa có view năng lực theo người/team (liên quan M10 Resource Capacity).
+  - **[Tạm hoãn → M10] Capacity** (năng lực theo người/team) — đã chuyển yêu cầu đầy đủ sang **M10** (*Project Tab `Capacity` & Resource Capacity / Levelling*).
   - **[Một phần] Development** — đã có DevPanel trên issue và tab Deployments; chưa có view Development tổng hợp branch/commit/PR theo dự án.
-  - **[Chưa có] Goals** (trùng M9 Goals/OKRs).
-  - **[Chưa có] Inbox** (hộp thư công việc đến của dự án; Mail-to-issue thuộc M7 là phần backend liên quan).
+  - **[Tạm hoãn → M9] Goals** — đã chuyển yêu cầu đầy đủ sang **M9** (*Project Tab `Goals` & Goals / OKRs / Portfolios*).
+  - **[Tạm hoãn → M7] Inbox** (hộp thư công việc đến / triage queue của dự án) — đã chuyển yêu cầu đầy đủ sang **M7** (*Project Tab `Inbox` gắn với Mail-to-Issue & ChatOps*).
   - **[Một phần] Shortcuts** — đã có modal phím tắt toàn cục, chưa có view/tab Shortcuts (liên kết nhanh) của dự án.
 - [ ] **Board — Filter, Group, Insights, View settings, More:**
   - **[Một phần] Filter Basic / Advanced / JQL** — có Basic (client-side). JQL có ở Issue Navigator và quick filter của board; chưa có chế độ Advanced/JQL ngay trong nút Filter của Board.
@@ -218,6 +218,9 @@ flowchart TD
   - Hỗ trợ **IMAP polling** (có TLS/Custom CA cho mail server nội bộ) và **Inbound Mail Webhook**:
     - Gửi email vào địa chỉ project (ví dụ `support@company.com`, `bugs@company.com`) → tự tạo Issue kèm file đính kèm và strip chữ ký/quote.
     - Trả lời (Reply) trực tiếp vào email thông báo của Compasify → khớp `Message-ID` / `In-Reply-To` / `[ORION-42]` để tự thêm **Comment** đúng vào Issue đó!
+  - **Project Tab `Inbox` (Hộp thư công việc đến / Triage Queue — chuyển tiếp từ M5.1):**
+    - Tích hợp vào thanh tabs dự án & nút `+` thêm view (`enabled_views`), đóng vai trò hộp thư triage tập trung cho các yêu cầu đến từ **Email-to-Issue (`integration-mail-ingest`)**, **ChatOps** và các nguồn ingest bên ngoài trước khi đưa vào Backlog/Board chính thức.
+    - Hỗ trợ thao tác triage nhanh: **Accept** (chuyển thành Issue chính thức vào Backlog/Sprint/Board), **Link / Merge Duplicate** (gộp vào Issue sẵn có), **Snooze** hoặc **Decline** (kèm lý do), bộ lọc theo nguồn/trạng thái xử lý và phân quyền theo Project Role.
   - **Smart Link Embeds (TipTap):** Nhận diện & hiển thị thẻ preview gọn đẹp khi dán link **Confluence, GitLab MR, GitHub PR, Figma, Grafana, Sentry** vào Description/Comment/Docs.
 - **Definition of Done:** Toàn bộ 4 plugin crates (`integration-confluence`, `integration-gitlab`, `integration-chat`, `integration-mail-ingest`) biên dịch & test độc lập (`cargo test --workspace`), có mock/wiremock test đầy đủ TLS/PAT/Smart Commit/Chat slash/IMAP-to-Issue/Confluence CQL, và hoạt động thống nhất trong **Apps & Integrations Hub**.
 
@@ -258,14 +261,18 @@ flowchart TD
 
 ### M9 — Multi-Lens Workspace: monday.com, ClickUp & Asana Power-Ups
 - [ ] **Dynamic Table / Spreadsheet Lens (monday.com / ClickUp):** TanStack Table + Virtualizer cho hàng chục nghìn dòng, inline editing mọi cell trực tiếp, **Formula Columns & Parent/Subtask Roll-up Columns**, Group-by bất kỳ trường nào, Conditional Formatting.
-- [ ] **Asana-Style Planning:** **Calendar View** (kéo-thả đổi due date), **My Tasks** cá nhân xuyên dự án, **Goals / OKRs & Portfolios** (gom tiến độ nhiều Project & Epic lên mục tiêu quý).
-- [ ] **Public Intake Forms:** Tạo form có link public để khách hàng/phòng ban khác gửi yêu cầu tự tạo Issue vào đúng Project & Backlog.
+- [ ] **Project Tab `Calendar` & Asana-Style Planning (chuyển tiếp từ M5.1):**
+  - **Project Tab `Calendar`:** Tích hợp vào thanh tabs dự án & nút `+` thêm view (`enabled_views`); hiển thị Issues, Sprints và Releases theo lịch Tuần/Tháng, hỗ trợ kéo-thả đổi due date / start date, tạo nhanh Issue trực tiếp trên ô ngày và đồng bộ bộ lọc của dự án.
+  - **My Tasks:** Trang tổng hợp công việc cá nhân xuyên dự án với nhóm theo hạn xử lý / trạng thái.
+  - **Project Tab `Goals` & Goals / OKRs / Portfolios (chuyển tiếp từ M5.1):** Tích hợp tab `Goals` vào dự án (qua nút `+` thêm view); tạo mục tiêu & Key Results, liên kết trực tiếp với Project, Epic và Issue để tự động cuộn tiến độ (roll-up) lên mục tiêu quý/tổ chức.
+- [ ] **Project Tab `Forms` & Public Intake Forms (chuyển tiếp từ M5.1):** Tích hợp tab `Forms` vào dự án (qua nút `+` thêm view); trình dựng form (Form Builder) ánh xạ trực tiếp Issue Types, Standard Fields & Custom Fields của dự án (có trường bắt buộc, giá trị mặc định, tệp đính kèm); hỗ trợ link nội bộ hoặc link public để khách hàng/phòng ban khác gửi yêu cầu tự tạo Issue vào đúng Project & Backlog (hoặc đẩy vào `Inbox` triage của M7 nếu bật).
 
 ### M10 — Microsoft Project-Class Scheduling Engine & Interactive Gantt (`crates/pm-sched` + `crates/pm-wasm`)
 *(Tận dụng/kế thừa trực tiếp các crate lõi MIT/Apache-2.0 từ `plannercraft` cho CPM 1/10 phút, `.mpp`, MSPDI XSD và PDF Gantt Import; kết hợp bổ sung Resource Levelling, EVM & Monte Carlo từ tham khảo `ProjectsCraft`)*
 - [ ] **Pure Rust Scheduling Engine (`crates/pm-sched` + `crates/pm-wasm`, dựa trên `plannercraft-core`):** Số nguyên 1/10 phút (zero float drift), Calendar đa tầng (Task ∩ Resource Calendar, cuối tuần, ngày lễ & ngoại lệ lặp), lập lịch xuôi & ngược, `FS/SS/FF/SF` + Lag/Lead, 8 constraints (`ASAP..MFO`), link trên Summary Task, 11 Baselines, Split Tasks (`Stop`/`Resume`), **`explain_date`** (giải thích chuỗi nguyên nhân dời ngày), **`what_if`** (giả lập thử không làm bẩn dữ liệu), compile sang **`wasm32`** tính lại `0 ms` ngay trên trình duyệt.
-- [ ] **Interactive Gantt Canvas:** Trục ngày dương lịch (Day/Week/Month/Quarter), kéo thanh bar đổi ngày, kéo mép đổi duration, kéo nối dependency trực tiếp, Critical Path & Multiple Baselines, tooltip giải thích ngày từ `explain_date`.
-- [ ] **Resource Capacity & Levelling:** Năng lực nhân sự, effective-dated rates, Workload Heatmap, Priority-Rule Resource Levelling có preview diff & giải thích.
+- [ ] **Project Tab `Timeline` & Interactive Gantt Canvas (chuyển tiếp từ M5.1):** Tích hợp tab `Timeline` vào thanh tabs dự án & nút `+` thêm view (`enabled_views`) cho chế độ Roadmap theo Epic → Child Issues ngay trong từng Project, mở rộng mượt sang Interactive Gantt Canvas đầy đủ: trục ngày dương lịch (Day/Week/Month/Quarter), kéo thanh bar đổi ngày, kéo mép đổi duration, kéo nối dependency trực tiếp, Critical Path & Multiple Baselines, tooltip giải thích ngày từ `explain_date`.
+- [ ] **Portfolio Plans & Menu `…` → `Plan` (chuyển tiếp từ M5.1):** Xây dựng mô hình **Plan** cấp Portfolio gom nhiều Project, Team, Release và Epic vào một kế hoạch tổng thể (cross-project timeline, dependency liên dự án, scenario `what_if`, chia sẻ read-only/export); bổ sung lối vào **`Plan`** trong menu `…` của Project header để gắn dự án hiện tại vào một Plan có sẵn hoặc tạo Plan mới.
+- [ ] **Project Tab `Capacity` & Resource Capacity / Levelling (chuyển tiếp từ M5.1):** Tích hợp tab `Capacity` vào thanh tabs dự án & nút `+` thêm view (`enabled_views`) hiển thị năng lực theo từng thành viên & Team (story points / giờ công theo Sprint hoặc khoảng thời gian, so sánh phân bổ vs sức chứa, cảnh báo quá tải), kết nối với effective-dated rates, Workload Heatmap và Priority-Rule Resource Levelling có preview diff & giải thích.
 - [ ] **EVM, Monte Carlo & Enterprise Schedule Interop (`crates/pm-format`, kế thừa `plannercraft-mpp` / `mspdi` / `pdfimport` / `pdf`):**
   - Đọc trực tiếp file nhị phân **Microsoft Project `.mpp` / `.mpt` (MPP14: Project 2010–2021 & M365)** bằng pure Rust.
   - Đọc/Ghi **MSPDI `.xml` có kiểm chứng XSD & bảo toàn `Extras`** khi round-trip, cùng **Primavera P6 `.xer`**.

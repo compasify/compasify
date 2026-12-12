@@ -3,11 +3,42 @@ use laravel::db;
 use laravel::model::{create, update};
 use laravel::time::Timestamp;
 use laravel::validation::invalid;
+use serde::Serialize;
 use serde_json::json;
 
 use crate::actions::issues::update::record_activity;
 use crate::events::SprintUpdated;
 use crate::models::{Issue, Sprint, SprintEvent, SprintEventType, SprintState, StatusCategory, User};
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SprintCompletionCountsDto {
+    pub sprint_id: u64,
+    pub total_count: usize,
+    pub done_count: usize,
+    pub incomplete_count: usize,
+}
+
+pub async fn sprint_completion_counts(sprint: &Sprint) -> laravel::Result<SprintCompletionCountsDto> {
+    let issues = Issue::query()
+        .filter(Issue::project_id.eq(sprint.project_id) & Issue::sprint_id.eq(sprint.id) & Issue::archived_at.is_null())
+        .with(Issue::status)
+        .get()
+        .await?;
+
+    let total_count = issues.len();
+    let done_count = issues
+        .iter()
+        .filter(|i| i.status.category == StatusCategory::Done)
+        .count();
+    let incomplete_count = total_count.saturating_sub(done_count);
+
+    Ok(SprintCompletionCountsDto {
+        sprint_id: sprint.id,
+        total_count,
+        done_count,
+        incomplete_count,
+    })
+}
 
 pub async fn complete_sprint(
     mut sprint: Sprint,
@@ -40,7 +71,9 @@ pub async fn complete_sprint(
 
     let (completed_sprint, completed_count, rolled_over_count) = db::transaction(async |_| {
         let issues = Issue::query()
-            .filter(Issue::project_id.eq(sprint.project_id) & Issue::sprint_id.eq(sprint.id))
+            .filter(
+                Issue::project_id.eq(sprint.project_id) & Issue::sprint_id.eq(sprint.id) & Issue::archived_at.is_null(),
+            )
             .with(Issue::status)
             .get()
             .await?;
