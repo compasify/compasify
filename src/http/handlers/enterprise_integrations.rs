@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use integration_gitlab::GitLabClient;
 use integration_sdk::{
@@ -27,9 +27,11 @@ use crate::services::enterprise_integrations::{
     ChatOpsService, ConfluenceService, GitLabService, MailIngestService, SmartLinkService, alert_incident_to_dto,
     chat_connection_to_dto, chat_project_channel_to_dto, chat_user_link_to_dto, ci_alert_receiver_to_dto,
     confluence_instance_to_dto, confluence_space_mapping_to_dto, decrypt_enterprise_secret, encrypt_enterprise_secret,
-    gitlab_instance_to_dto, gitlab_repo_mapping_to_dto, mail_ingest_config_to_dto,
+    gitlab_instance_to_dto, gitlab_repo_mapping_to_dto, mail_ingest_config_to_dto, verified_ci_association,
 };
 use crate::services::issue_security::IssueSecurityService;
+
+use super::project_views::development_issues;
 
 fn wants_pure_json(request: &Request) -> bool {
     request.wants_json() && request.header("x-inertia").is_none()
@@ -1859,18 +1861,42 @@ pub async fn confluence_import_asset(
     storage::disk("local")?.response(&rel_path)
 }
 
-pub async fn project_deployments(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Page> {
+#[laravel::query]
+pub struct ProjectDeploymentsQuery {
+    pub issue: Option<String>,
+}
+
+pub async fn project_deployments(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    Query(query): Query<ProjectDeploymentsQuery>,
+) -> laravel::Result<Page> {
     user.authorize(ProjectPolicy::browse, &project).await?;
 
+    let (issue_key, issues) = development_issues(&user, &project, query.issue.as_deref()).await?;
+    let mut issue_keys: HashMap<u64, String> = issues.into_iter().map(|issue| (issue.id, issue.key)).collect();
+    let visible_ids: Vec<u64> = issue_keys.keys().copied().collect();
     let pipelines = DevPipeline::query()
-        .filter(DevPipeline::project_id.eq(project.id))
+        .filter(
+            DevPipeline::organization_id.eq(project.organization_id)
+                & DevPipeline::project_id.eq(project.id)
+                & DevPipeline::issue_id.is_in(&visible_ids)
+                & verified_ci_association("dev_pipelines"),
+        )
         .order_by(DevPipeline::occurred_at.desc())
+        .order_by(DevPipeline::id.desc())
         .limit(50)
         .get()
         .await?;
     let deployments = DevDeployment::query()
-        .filter(DevDeployment::project_id.eq(project.id))
+        .filter(
+            DevDeployment::organization_id.eq(project.organization_id)
+                & DevDeployment::project_id.eq(project.id)
+                & DevDeployment::issue_id.is_in(&visible_ids)
+                & verified_ci_association("dev_deployments"),
+        )
         .order_by(DevDeployment::occurred_at.desc())
+        .order_by(DevDeployment::id.desc())
         .limit(50)
         .get()
         .await?;
@@ -1896,54 +1922,27 @@ pub async fn project_deployments(Authenticated(user): Authenticated<User>, proje
     }
     let environments: Vec<Value> = env_map.into_values().collect();
 
-    let gitlab_instances = GitLabInstance::query()
-        .filter(GitLabInstance::organization_id.eq(project.organization_id))
-        .get()
-        .await?;
-    let gitlab_mappings_raw = GitLabRepoMapping::query()
-        .filter(GitLabRepoMapping::project_id.eq(project.id))
-        .order_by(GitLabRepoMapping::path_with_namespace.asc())
-        .get()
-        .await?;
-    let gitlab_mappings: Vec<Value> = gitlab_mappings_raw
-        .iter()
-        .map(|m| {
-            let inst_name = gitlab_instances
-                .iter()
-                .find(|i| i.id == m.gitlab_instance_id)
-                .map(|i| i.name.as_str());
-            gitlab_repo_mapping_to_dto(m, inst_name)
-        })
-        .collect();
-
-    let can_administer = user.can(ProjectPolicy::administer, &project).await?;
-    let ci_alert_receivers: Vec<Value> = if can_administer {
-        let ci_receivers_raw = CiAlertReceiver::query()
-            .filter(
-                CiAlertReceiver::organization_id.eq(project.organization_id)
-                    & CiAlertReceiver::project_id.eq(project.id),
-            )
-            .order_by(CiAlertReceiver::name.asc())
-            .get()
-            .await?;
-        ci_receivers_raw
-            .iter()
-            .map(|r| ci_alert_receiver_to_dto(r, Some(&project)))
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    let alert_incidents_raw = AlertIncident::query()
-        .filter(AlertIncident::organization_id.eq(project.organization_id) & AlertIncident::project_id.eq(project.id))
+    let alert_incidents = AlertIncident::query()
+        .filter(
+            AlertIncident::organization_id.eq(project.organization_id)
+                & AlertIncident::project_id.eq(project.id)
+                & AlertIncident::issue_id.is_in(&visible_ids),
+        )
         .order_by(AlertIncident::last_seen_at.desc())
+        .order_by(AlertIncident::id.desc())
         .limit(50)
         .get()
         .await?;
-    let alert_incidents: Vec<Value> = alert_incidents_raw
+    let linked_issue_ids: std::collections::HashSet<_> = pipelines
         .iter()
-        .map(|inc| alert_incident_to_dto(inc, None))
+        .filter_map(|row| row.issue_id)
+        .chain(deployments.iter().filter_map(|row| row.issue_id))
         .collect();
+    let alert_incidents: Vec<Value> = alert_incidents
+        .iter()
+        .map(|inc| alert_incident_to_dto(inc, inc.issue_id.and_then(|id| issue_keys.get(&id)).map(String::as_str)))
+        .collect();
+    issue_keys.retain(|id, _| linked_issue_ids.contains(id));
 
     Ok(inertia::render(
         "Projects/Deployments",
@@ -1952,9 +1951,9 @@ pub async fn project_deployments(Authenticated(user): Authenticated<User>, proje
             "environments" => environments,
             "pipelines" => pipelines,
             "deployments" => deployments,
+            "issueKey" => issue_key,
+            "issueKeys" => issue_keys,
             "alertIncidents" => alert_incidents,
-            "gitlabMappings" => gitlab_mappings,
-            "ciAlertReceivers" => ci_alert_receivers,
         },
     ))
 }

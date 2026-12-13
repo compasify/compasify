@@ -27,13 +27,16 @@ export interface AutomationRuleDto {
     description: string | null;
     is_enabled: boolean;
     trigger_type: string;
-    trigger_config: Record<string, unknown>;
-    rule_tree: {
+    condition_count: number;
+    branch_count: number;
+    action_count: number;
+    trigger_config?: Record<string, unknown>;
+    rule_tree?: {
         conditions?: Record<string, unknown>[];
         branches?: Record<string, unknown>[];
         actions?: Record<string, unknown>[];
     };
-    webhook_token: string | null;
+    webhook_token?: string | null;
     actor_user_id: number;
     last_triggered_at: string | null;
     created_at: string;

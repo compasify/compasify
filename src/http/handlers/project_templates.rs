@@ -350,6 +350,10 @@ async fn extract_blueprint_from_project(
         .order_by(AutomationRule::id.asc())
         .get()
         .await?;
+    let rules: Vec<_> = rules
+        .into_iter()
+        .filter(|rule| crate::support::project_blueprints::transferable_automation_tree(&rule.rule_tree))
+        .collect();
 
     let rules_json_text = rules
         .iter()
@@ -399,13 +403,19 @@ async fn extract_blueprint_from_project(
 
     let bp_automation: Vec<BlueprintAutomationPreset> = rules
         .into_iter()
-        .map(|r| BlueprintAutomationPreset {
-            name: r.name,
-            description: r.description.unwrap_or_default(),
-            trigger_type: r.trigger_type,
-            trigger_config: reverse_automation_symbols(&r.trigger_config, &status_by_id, &cf_by_id),
-            rule_tree: reverse_automation_symbols(&r.rule_tree, &status_by_id, &cf_by_id),
-            is_enabled: r.is_enabled,
+        .map(|r| {
+            let mut trigger_config = reverse_automation_symbols(&r.trigger_config, &status_by_id, &cf_by_id);
+            if let Some(config) = trigger_config.as_object_mut() {
+                config.remove("round_robin_cursor");
+            }
+            BlueprintAutomationPreset {
+                name: r.name,
+                description: r.description.unwrap_or_default(),
+                trigger_type: r.trigger_type,
+                trigger_config,
+                rule_tree: reverse_automation_symbols(&r.rule_tree, &status_by_id, &cf_by_id),
+                is_enabled: false,
+            }
         })
         .collect();
 

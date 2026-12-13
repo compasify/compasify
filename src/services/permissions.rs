@@ -17,6 +17,13 @@ pub struct PermissionContext {
 pub struct PermissionService;
 
 impl PermissionService {
+    pub(crate) async fn is_eligible_automation_assignee(project: &Project, user_id: u64) -> laravel::Result<bool> {
+        let Some(user) = User::find(user_id).await?.filter(|user| user.suspended_at.is_none()) else {
+            return Ok(false);
+        };
+        Self::can_project(&user, project, ProjectPermission::AssignableUser).await
+    }
+
     pub async fn authorize_project(
         user: &User,
         project: &Project,

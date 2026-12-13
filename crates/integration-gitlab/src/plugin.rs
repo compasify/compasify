@@ -255,6 +255,17 @@ impl IntegrationPlugin for GitLabPlugin {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty());
+        let oauth = ctx
+            .secrets
+            .get("oauth_access_token")
+            .filter(|token| !token.is_empty())
+            .filter(|_| ctx.config.get("auth_mode").and_then(Value::as_str) == Some("oauth"));
+        let token = ctx.secrets.get("api_token").filter(|token| !token.is_empty());
+        if oauth.is_some() || token.is_some() {
+            let approved = ctx.config.get("base_url").and_then(Value::as_str);
+            ctx.ssrf_policy
+                .require_approved_http_endpoint(explicit_url.or(approved).unwrap_or_default(), approved)?;
+        }
 
         let git_ref = payload
             .get("ref")
@@ -274,7 +285,15 @@ impl IntegrationPlugin for GitLabPlugin {
             url.to_owned()
         } else if let Some(proj) = project {
             let base = resolve_base_url(None, ctx)?;
-            format!("{base}/api/v4/projects/{}/pipeline", encode_gitlab_id(proj))
+            let project_id = encode_gitlab_id(proj);
+            if (oauth.is_some() || token.is_some())
+                && (matches!(project_id.as_str(), "" | "." | "..") || base.contains('?'))
+            {
+                return Err(SdkError::InvalidConfig(
+                    "GitLab pipeline destination is not approved".to_owned(),
+                ));
+            }
+            format!("{base}/api/v4/projects/{project_id}/pipeline")
         } else if let Some(base) = ctx
             .config
             .get("base_url")
@@ -303,14 +322,9 @@ impl IntegrationPlugin for GitLabPlugin {
         }
 
         let mut req = client.post(&target.url).json(&body);
-        if let Some(oauth) = ctx
-            .secrets
-            .get("oauth_access_token")
-            .filter(|s| !s.is_empty())
-            .filter(|_| ctx.config.get("auth_mode").and_then(Value::as_str) == Some("oauth"))
-        {
+        if let Some(oauth) = oauth {
             req = req.bearer_auth(oauth);
-        } else if let Some(token) = ctx.secrets.get("api_token").filter(|s| !s.is_empty()) {
+        } else if let Some(token) = token {
             req = req.header("PRIVATE-TOKEN", token);
         }
 

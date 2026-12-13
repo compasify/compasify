@@ -17,11 +17,12 @@ use crate::actions::issues::create::{
 };
 use crate::events::{BoardCardMoved, IssueCommented, IssueUpdated};
 use crate::models::{
-    ActivityAction, Component, Issue, IssueActivity, IssuePolicy, IssueSecurityLevel, IssueStatusHistory, IssueType,
-    IssueWatcher, Label, OrganizationMember, Priority, Project, ProjectPolicy, Resolution, Sprint, SprintEvent,
-    SprintEventType, SprintState, Team, User, Version,
+    ActivityAction, AutomationRule, Component, Issue, IssueActivity, IssuePolicy, IssueSecurityLevel,
+    IssueStatusHistory, IssueType, IssueWatcher, Label, OrganizationMember, Priority, Project, ProjectPolicy,
+    Resolution, Sprint, SprintEvent, SprintEventType, SprintState, Team, User, Version,
 };
 use crate::services::custom_fields::CustomFieldService;
+use crate::services::permissions::PermissionService;
 use crate::services::tiptap;
 use crate::services::workflow_engine::{TransitionError, TransitionInput, TransitionTxOutcome, WorkflowEngine};
 
@@ -62,10 +63,28 @@ pub struct DescriptionConflictPayload {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum IssueEditSource {
     Internal,
+    Automation(u64),
     Web,
     Api,
     Bulk,
     SelfAssignment,
+}
+
+pub(crate) async fn update_issue_from_automation(
+    rule_id: u64,
+    issue: Issue,
+    actor: &User,
+    params: UpdateIssueParams,
+    automation_depth: u8,
+) -> laravel::Result<Issue> {
+    Box::pin(update_issue_inner(
+        issue,
+        actor,
+        params,
+        automation_depth,
+        IssueEditSource::Automation(rule_id),
+    ))
+    .await
 }
 
 pub async fn update_issue(
@@ -148,6 +167,11 @@ async fn update_issue_inner(
         old_epic_id,
         old_parent_id,
     ) = db::transaction(async |_| {
+        let automation_rule = if let IssueEditSource::Automation(rule_id) = source {
+            Some(AutomationRule::lock_for_execution(rule_id).await?)
+        } else {
+            None
+        };
         let checks_hierarchy = !params.parent_id.is_missing()
             || !params.epic_id.is_missing()
             || !params.issue_type_id.is_missing()
@@ -167,6 +191,18 @@ async fn update_issue_inner(
             .select_one_as::<Issue>()
             .await?
             .or_abort(404)?;
+        let automation_actor = if let Some(rule) = &automation_rule {
+            laravel::abort_unless(
+                issue.organization_id == expected_org && issue.project_id == expected.0
+                    && issue.archived_at.is_none() && issue.deleted_at.is_none(),
+                404,
+            )?;
+            let refreshed = rule.authorize_execution_actor(actor_id, issue.organization_id).await?;
+            Some(refreshed)
+        } else {
+            None
+        };
+        let actor = automation_actor.as_ref().unwrap_or(actor);
         if source == IssueEditSource::SelfAssignment {
             laravel::abort_unless(
                 issue.organization_id == expected_org
@@ -207,6 +243,11 @@ async fn update_issue_inner(
             Some(project) => project.clone(),
             None => Project::find_or_fail(issue.project_id).await?,
         };
+        if automation_rule.is_some() && let Sometimes::Present(Some(assignee_id)) = params.assignee_id {
+            if !PermissionService::is_eligible_automation_assignee(&project, assignee_id).await? {
+                invalid!(assignee_id => "Choose an active, assignable user for this project.");
+            }
+        }
 
         // --- Pre-validate all inputs BEFORE mutating any rows ---
         let prepared_custom_fields = if let Sometimes::Present(ref raw_cfs) = params.custom_fields

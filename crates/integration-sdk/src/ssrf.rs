@@ -64,6 +64,25 @@ impl SsrfPolicy {
         })
     }
 
+    /// An SSRF-allowed endpoint is not automatically allowed to receive installation credentials.
+    pub fn require_approved_http_endpoint(&self, target: &str, approved: Option<&str>) -> SdkResult<()> {
+        let denied =
+            || SdkError::InvalidConfig("Destination is not approved for this integration credential".to_owned());
+        let parse = |raw: &str| {
+            let target = self.validate_http_url(raw).map_err(|_| denied())?;
+            let url = Url::parse(&target.url).map_err(|_| denied())?;
+            if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+                return Err(denied());
+            }
+            Ok(url)
+        };
+        let approved = approved.ok_or_else(denied)?;
+        if parse(target)? != parse(approved)? {
+            return Err(denied());
+        }
+        Ok(())
+    }
+
     /// Validates an `http://` or `https://` URL and resolves DNS, checking and pinning all
     /// resolved socket addresses to defeat DNS rebinding.
     pub async fn validate_http_url_with_dns(&self, raw: &str) -> SdkResult<ValidatedTarget> {

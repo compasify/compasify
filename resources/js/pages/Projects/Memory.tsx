@@ -1,5 +1,6 @@
 import { Form, Head, Link, router } from '@inertiajs/react';
 import { useState } from 'react';
+import { MemoryAssistant, memoryCopy, type SprintOption } from '@/components/projects/MemoryAssistant';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
@@ -22,7 +23,12 @@ interface Memory {
 interface Props {
     project: Project;
     memories: Memory[];
+    sourceLinks: Record<string, string>;
     canReview: boolean;
+    canPropose: boolean;
+    canCreate: boolean;
+    aiEnabled: boolean;
+    sprints: SprintOption[];
     viewerId: number;
     search: string;
     page: number;
@@ -33,14 +39,20 @@ interface Props {
 export default function ProjectMemory({
     project,
     memories,
+    sourceLinks,
     canReview,
+    canPropose,
+    canCreate,
+    aiEnabled,
+    sprints,
     viewerId,
     search,
     page,
     lastPage,
     total,
 }: Props) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
+    const copy = memoryCopy[locale];
     const [busy, setBusy] = useState(false);
     const path = `/projects/${project.id}/memory`;
     const pageUrl = (number: number) => {
@@ -54,6 +66,15 @@ export default function ProjectMemory({
         <ProjectLayout project={project} activeTab="memory" tabs>
             <Head title={`${title} · ${project.name}`} />
             <section className="space-y-4">
+                <MemoryAssistant
+                    key={project.id}
+                    projectId={project.id}
+                    canPropose={canPropose}
+                    canCreate={canCreate}
+                    aiEnabled={aiEnabled}
+                    sprints={sprints}
+                />
+                <p className="text-muted-foreground text-sm">{copy.legacySourceNotice}</p>
                 <Form key={search} action={path} method="get" role="search" className="flex flex-wrap items-end gap-2">
                     <Input
                         id="memory-search"
@@ -103,8 +124,13 @@ export default function ProjectMemory({
                         router.patch(
                             pageUrl(page),
                             { memory_id: m.id, expected_version: m.version, action, content },
-                            { preserveScroll: true, onStart: () => setBusy(true), onFinish: () => setBusy(false) },
+                            {
+                                preserveScroll: true,
+                                onStart: () => setBusy(true),
+                                onFinish: () => setBusy(false),
+                            },
                         );
+                    const sourceUrl = Object.hasOwn(sourceLinks, m.source_ref) ? sourceLinks[m.source_ref] : undefined;
                     const editable =
                         canReview &&
                         ['approved', 'pending'].includes(m.state) &&
@@ -112,12 +138,21 @@ export default function ProjectMemory({
                     return (
                         <article key={`${m.id}-${m.version}`} className="space-y-3 rounded-lg border p-4">
                             <header className="flex flex-wrap items-center gap-2 text-sm">
-                                <strong>{m.category}</strong> · {m.state} · v{m.version} · {m.confidence}%
+                                <strong>{m.category === 'decision' ? copy.decision : m.category}</strong> ·{' '}
+                                {copy.states[m.state]} · v{m.version} · {m.confidence}%
                                 {m.pinned && <span className="text-primary">{t('projects.views.memoryPinned')}</span>}
                                 {m.expires_at && <time dateTime={m.expires_at}>{m.expires_at}</time>}
                             </header>
                             <p className="whitespace-pre-wrap break-words">{m.content}</p>
-                            <p className="text-muted-foreground break-all text-xs">{m.source_ref}</p>
+                            <p className="text-muted-foreground break-all text-xs">
+                                {sourceUrl ? (
+                                    <Link className="text-primary underline" href={sourceUrl}>
+                                        {m.source_ref}
+                                    </Link>
+                                ) : (
+                                    m.source_ref
+                                )}
+                            </p>
                             {editable && (
                                 <fieldset disabled={busy} className="flex flex-wrap gap-2">
                                     <legend className="sr-only">

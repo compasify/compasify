@@ -584,7 +584,7 @@ async fn probe_1c_incoming_webhook_invalid_disabled_and_cross_org_token(app: App
     ))
     .json(json!({ "issue_id": issue_b.id }))
     .await
-    .assert_status(202);
+    .assert_not_found();
 
     let issue_b_after = Issue::find_or_fail(issue_b.id).await?;
     assert_eq!(issue_b_after.summary, "Org B Secret Issue");

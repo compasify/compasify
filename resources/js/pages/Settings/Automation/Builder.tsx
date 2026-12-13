@@ -1,4 +1,4 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { ArrowDown, ArrowLeft, GitBranch, Play, Plus, ShieldCheck, Trash2, Zap } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { toast } from 'sonner';
@@ -11,23 +11,23 @@ import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
-import type { UserSummary } from '@/types/auth';
+import type { SharedPageProps, UserSummary } from '@/types/auth';
 import type { PriorityDto, StatusDto } from '@/types/issue';
 import type { AutomationRuleDto } from '@/types/automation';
 import type { AutomationActionDescriptor } from '@/types/integrations';
 import type { ChatConnectionDto, ConfluenceInstanceDto } from '@/types/enterprise-integrations';
 import type { GroupDto, Project, ProjectRole } from '@/types/org';
+import { RulePreview, previewCopy } from './RulePreview';
 
 interface BuilderMetadata {
     statuses: StatusDto[];
     priorities: PriorityDto[];
-    projects: Project[];
     groups: GroupDto[];
     roles: ProjectRole[];
     users: UserSummary[];
     pluginActions?: AutomationActionDescriptor[];
-    chatConnections?: ChatConnectionDto[];
-    confluenceInstances?: ConfluenceInstanceDto[];
+    chatConnections?: Pick<ChatConnectionDto, 'id' | 'name' | 'platform'>[];
+    confluenceInstances?: Pick<ConfluenceInstanceDto, 'id' | 'name'>[];
 }
 
 function asStr(val: unknown, fallback = ''): string {
@@ -54,9 +54,11 @@ export default function AutomationBuilder({
 }: {
     project: Project | null;
     rule: AutomationRuleDto | null;
-    metadata: BuilderMetadata;
+    metadata: BuilderMetadata | null;
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
+    const user = usePage<SharedPageProps>().props.auth.user;
+    const canEdit = !rule || rule.actor_user_id === user?.id;
     const basePath = project ? `/projects/${project.id}/automation` : '/admin/automation';
 
     const [name, setName] = useState(rule?.name ?? '');
@@ -65,6 +67,9 @@ export default function AutomationBuilder({
     const [cronExpr, setCronExpr] = useState(asStr(rule?.trigger_config?.cron, '0 * * * *'));
     const [scheduledJql, setScheduledJql] = useState(asStr(rule?.trigger_config?.jql, ''));
     const [transitionToStatusId, setTransitionToStatusId] = useState(asStr(rule?.trigger_config?.to_status_id, 'any'));
+    const [watchedFields, setWatchedFields] = useState(
+        Array.isArray(rule?.trigger_config?.fields) ? rule.trigger_config.fields.join(', ') : '',
+    );
     const [conditions, setConditions] = useState<Record<string, unknown>[]>(
         (rule?.rule_tree?.conditions as Record<string, unknown>[]) ?? [],
     );
@@ -77,6 +82,32 @@ export default function AutomationBuilder({
         ],
     );
     const [saving, setSaving] = useState(false);
+
+    const triggerConfig = { ...rule?.trigger_config };
+    delete triggerConfig.cron;
+    delete triggerConfig.jql;
+    delete triggerConfig.to_status_id;
+    delete triggerConfig.fields;
+    if (triggerType === 'scheduled') {
+        triggerConfig.cron = cronExpr;
+        if (scheduledJql.trim()) triggerConfig.jql = scheduledJql.trim();
+    }
+    if (triggerType === 'issue_transitioned' && transitionToStatusId !== 'any') {
+        triggerConfig.to_status_id = Number(transitionToStatusId);
+    }
+    if (triggerType === 'field_value_changed') {
+        triggerConfig.fields = watchedFields
+            .split(',')
+            .map((field) => field.trim())
+            .filter(Boolean);
+    }
+
+    const draft = {
+        project_id: project?.id ?? rule?.project_id ?? null,
+        trigger_type: triggerType,
+        trigger_config: triggerConfig,
+        rule_tree: { conditions, branches, actions },
+    };
 
     const addCondition = () => {
         setConditions((prev) => [...prev, { type: 'jql', jql: 'statusCategory != Done' }]);
@@ -99,27 +130,12 @@ export default function AutomationBuilder({
 
     const submitRule = (e: React.FormEvent) => {
         e.preventDefault();
+        if (!canEdit) return;
         setSaving(true);
-        const triggerConfig: Record<string, unknown> = {};
-        if (triggerType === 'scheduled') {
-            triggerConfig.cron = cronExpr;
-            if (scheduledJql.trim()) triggerConfig.jql = scheduledJql.trim();
-        }
-        if (triggerType === 'issue_transitioned' && transitionToStatusId !== 'any') {
-            triggerConfig.to_status_id = Number(transitionToStatusId);
-        }
-
         const payload = {
+            ...draft,
             name: name.trim() || t('ui.untitledRule'),
             description: description.trim() || null,
-            project_id: project?.id ?? null,
-            trigger_type: triggerType,
-            trigger_config: triggerConfig,
-            rule_tree: {
-                conditions,
-                branches,
-                actions,
-            },
         };
 
         const onError = (errors: Record<string, string | undefined>) => {
@@ -141,6 +157,26 @@ export default function AutomationBuilder({
         }
     };
 
+    if (!canEdit || !metadata) {
+        return (
+            <Wrapper project={project}>
+                <Head title={rule?.name} />
+                <div className="space-y-3">
+                    <Button variant="outline" size="sm" asChild>
+                        <Link href={basePath}>{t('common.cancel')}</Link>
+                    </Button>
+                    <h1 className="text-xl font-bold">{rule?.name}</h1>
+                    {rule?.description && <p>{rule.description}</p>}
+                    <p className="text-sm text-[var(--text-muted)]">
+                        {locale === 'vi'
+                            ? 'Chỉ người thực thi quy tắc mới có thể xem và sửa cấu hình.'
+                            : 'Only the rule actor can view and edit the configuration.'}
+                    </p>
+                </div>
+            </Wrapper>
+        );
+    }
+
     return (
         <Wrapper project={project}>
             <Head title={rule ? t('platform.automation.editRule') : t('platform.automation.createRule')} />
@@ -157,7 +193,7 @@ export default function AutomationBuilder({
                             {rule ? t('platform.automation.editRule') : t('platform.automation.createRule')}
                         </h1>
                     </div>
-                    <Button type="submit" disabled={saving} data-testid="save-automation-rule-btn">
+                    <Button type="submit" disabled={saving || !canEdit} data-testid="save-automation-rule-btn">
                         {t('platform.automation.saveRule')}
                     </Button>
                 </div>
@@ -229,6 +265,23 @@ export default function AutomationBuilder({
                             </div>
                         )}
 
+                        {triggerType === 'field_value_changed' && (
+                            <div className="space-y-1">
+                                <Label htmlFor="automation-watched-fields" className="text-xs">
+                                    {previewCopy[locale].watchedFields}
+                                </Label>
+                                <Input
+                                    id="automation-watched-fields"
+                                    value={watchedFields}
+                                    onChange={(e) => setWatchedFields(e.target.value)}
+                                    placeholder="summary, status_id"
+                                />
+                                <p className="text-xs text-[var(--text-muted)]">
+                                    {previewCopy[locale].watchedFieldsHint}
+                                </p>
+                            </div>
+                        )}
+
                         {triggerType === 'scheduled' && (
                             <div className="grid gap-3 sm:grid-cols-2">
                                 <div className="space-y-1">
@@ -250,6 +303,13 @@ export default function AutomationBuilder({
                             <div className="rounded bg-[var(--bg-surface)] p-2.5 text-xs font-mono">
                                 {t('platform.automation.webhookUrl')}: /api/v1/automation/webhooks/{rule.webhook_token}
                             </div>
+                        )}
+                        {canEdit && rule && triggerType === 'incoming_webhook' && !rule.webhook_token && (
+                            <p className="text-xs text-[var(--text-muted)]">
+                                {locale === 'vi'
+                                    ? 'Lưu quy tắc để cấp URL webhook mới.'
+                                    : 'Save this rule to issue a new webhook URL.'}
+                            </p>
                         )}
                     </CardContent>
                 </Card>
@@ -1461,6 +1521,7 @@ export default function AutomationBuilder({
                     </CardContent>
                 </Card>
             </form>
+            <RulePreview basePath={basePath} draft={draft} />
         </Wrapper>
     );
 }

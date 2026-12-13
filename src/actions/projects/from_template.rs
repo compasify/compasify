@@ -306,15 +306,22 @@ async fn create_project_from_template_inner(params: CreateProjectFromTemplatePar
 
         let cf_by_key = attach_blueprint_custom_fields(org.id, project.id, &blueprint).await?;
 
+        let is_custom = blueprint.key.starts_with("custom:");
         for preset in &blueprint.automation_presets {
-            let trigger_config = resolve_automation_symbols(&preset.trigger_config, &status_by_slug, &cf_by_key);
+            if is_custom && !project_blueprints::transferable_automation_tree(&preset.rule_tree) {
+                continue;
+            }
+            let mut trigger_config = resolve_automation_symbols(&preset.trigger_config, &status_by_slug, &cf_by_key);
+            if let Some(config) = trigger_config.as_object_mut() {
+                config.remove("round_robin_cursor");
+            }
             let rule_tree = resolve_automation_symbols(&preset.rule_tree, &status_by_slug, &cf_by_key);
             create!(AutomationRule {
                 organization_id: org.id,
                 project_id: Some(project.id),
                 name: &preset.name,
                 description: Some(preset.description.as_str()),
-                is_enabled: preset.is_enabled,
+                is_enabled: !is_custom && preset.is_enabled,
                 trigger_type: &preset.trigger_type,
                 trigger_config,
                 rule_tree,

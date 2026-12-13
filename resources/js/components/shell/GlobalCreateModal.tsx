@@ -13,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import type { IssueCreateDraft } from '@/layouts/AppShell';
+import { resolveIssueCreateProject } from '@/lib/issue-create-project';
 import { defaultIssueType, issueTypesForProject } from '@/lib/project-issue-types';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
 import type { IssueTemplateDto, IssueTypeDto, PriorityDto } from '@/types/issue';
@@ -42,6 +43,9 @@ export function GlobalCreateModal({
 }) {
     const { t } = useTranslation();
     const { canCreateProject } = usePage<SharedPageProps>().props;
+    const lockProject = draft.lockProject === true;
+    const lockedProjectId = lockProject ? String(draft.projectId ?? '') : null;
+    const canSwitchToProjectForm = canCreateProject && !lockProject;
     const [tab, setTab] = useState<'issue' | 'project'>('issue');
     const [meta, setMeta] = useState<CreateMetaResponse | null>(null);
     const [loadingMeta, setLoadingMeta] = useState(false);
@@ -61,7 +65,9 @@ export function GlobalCreateModal({
     const [issueTypeId, setIssueTypeId] = useState(draft.issue_type_id ? String(draft.issue_type_id) : '');
     const [priorityId, setPriorityId] = useState(draft.priority_id ? String(draft.priority_id) : '');
     const [summary, setSummary] = useState(draft.summary ?? '');
-    const [descriptionJson, setDescriptionJson] = useState<Record<string, unknown> | null>(null);
+    const [descriptionJson, setDescriptionJson] = useState<Record<string, unknown> | null>(
+        draft.description_json ?? null,
+    );
     const [assigneeId, setAssigneeId] = useState(draft.assignee_id ? String(draft.assignee_id) : 'unassigned');
     const [teamId, setTeamId] = useState('none');
     const [epicId, setEpicId] = useState(draft.epic_id ? String(draft.epic_id) : 'none');
@@ -127,12 +133,8 @@ export function GlobalCreateModal({
                 const data = (await res.json()) as CreateMetaResponse;
                 if (cancelled) return;
                 setMeta(data);
-                setIssueProjectId((current) =>
-                    data.projects.some((project) => String(project.id) === current)
-                        ? current
-                        : String(data.projects[0]?.id ?? ''),
-                );
-                if (canCreateProject && data.projects.length === 0) {
+                setIssueProjectId((current) => resolveIssueCreateProject(data.projects, current, lockedProjectId));
+                if (canSwitchToProjectForm && data.projects.length === 0) {
                     setTab('project');
                 }
                 if (data.priorities.length > 0) {
@@ -149,7 +151,7 @@ export function GlobalCreateModal({
         return () => {
             cancelled = true;
         };
-    }, [open, canCreateProject]);
+    }, [open, canSwitchToProjectForm, lockedProjectId]);
 
     const projectIssueTypes = useMemo(
         () => (meta ? issueTypesForProject(meta.projects, meta.issueTypes, issueProjectId) : []),
@@ -165,6 +167,8 @@ export function GlobalCreateModal({
 
     const selectedType = projectIssueTypes.find((it) => String(it.id) === issueTypeId);
     const selectedProject = meta?.projects.find((p) => String(p.id) === issueProjectId);
+    const lockedProjectUnavailable =
+        lockProject && (!lockedProjectId || issueProjectId !== lockedProjectId || !selectedProject);
     const isSubtask = Boolean(selectedType?.is_subtask || selectedType?.hierarchy_level === 0);
     const isEpic = Boolean(selectedType && selectedType.hierarchy_level >= 2);
     const projectEpics = (meta?.epics ?? []).filter((e) => String(e.project_id) === issueProjectId);
@@ -184,10 +188,13 @@ export function GlobalCreateModal({
         const loadFields = async () => {
             setFailedFields('');
             try {
-                const response = await fetch(`/projects/${issueProjectId}/issue-create-fields?issue_type_id=${issueTypeId}`, {
-                    signal: controller.signal,
-                    headers: { Accept: 'application/json' },
-                });
+                const response = await fetch(
+                    `/projects/${issueProjectId}/issue-create-fields?issue_type_id=${issueTypeId}`,
+                    {
+                        signal: controller.signal,
+                        headers: { Accept: 'application/json' },
+                    },
+                );
                 if (!response.ok) throw new Error();
                 const data: CustomFieldDto[] = await response.json();
                 if (!controller.signal.aborted) setFields({ selection, data });
@@ -211,7 +218,7 @@ export function GlobalCreateModal({
 
     const submitIssue = (e: React.FormEvent) => {
         e.preventDefault();
-        if (submittingIssue || !applicableCustomFields || !summary.trim()) return;
+        if (lockedProjectUnavailable || submittingIssue || !applicableCustomFields || !summary.trim()) return;
         setSubmittingIssue(true);
         setIssueError(null);
 
@@ -243,10 +250,12 @@ export function GlobalCreateModal({
                 start_date: startDate || null,
                 due_date: dueDate || null,
                 security_level_id: securityLevelId !== 'none' ? Number(securityLevelId) : null,
-                custom_fields: Object.fromEntries(applicableCustomFields.flatMap(({ id }) => {
-                    const key = `cf_${id}`;
-                    return Object.hasOwn(customFieldValues, key) ? [[key, customFieldValues[key]]] : [];
-                })),
+                custom_fields: Object.fromEntries(
+                    applicableCustomFields.flatMap(({ id }) => {
+                        const key = `cf_${id}`;
+                        return Object.hasOwn(customFieldValues, key) ? [[key, customFieldValues[key]]] : [];
+                    }),
+                ),
             } as never,
             {
                 onSuccess: () => {
@@ -285,13 +294,16 @@ export function GlobalCreateModal({
                     </DialogHeader>
                 }
             >
-                <Tabs value={canCreateProject ? tab : 'issue'} onValueChange={(v) => setTab(v as 'issue' | 'project')}>
+                <Tabs
+                    value={canSwitchToProjectForm ? tab : 'issue'}
+                    onValueChange={(v) => setTab(v as 'issue' | 'project')}
+                >
                     <TabsList className="w-full">
                         <TabsTrigger value="issue" className="flex-1 gap-1.5" data-testid="global-create-issue-tab">
                             <Layers className="h-3.5 w-3.5" />
                             <span>{t('globalCreate.issueTab')}</span>
                         </TabsTrigger>
-                        {canCreateProject && (
+                        {canSwitchToProjectForm && (
                             <TabsTrigger
                                 value="project"
                                 className="flex-1 gap-1.5"
@@ -308,14 +320,16 @@ export function GlobalCreateModal({
                             <div className="py-8 text-center text-xs text-[var(--text-muted)]">
                                 {t('common.loading')}
                             </div>
-                        ) : metaFailed ? (
-                            <p role="alert" className="py-4 text-sm text-[var(--danger-fg)]">{t('ui.issueCreateFailed')}</p>
+                        ) : metaFailed || (meta && lockedProjectUnavailable) ? (
+                            <p role="alert" className="py-4 text-sm text-[var(--danger-fg)]">
+                                {t('ui.issueCreateFailed')}
+                            </p>
                         ) : !meta || meta.projects.length === 0 ? (
                             <div className="rounded-md border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] p-5 text-center space-y-3">
                                 <p className="text-sm text-[var(--text-secondary)]">
                                     {t('globalCreate.issueProjectRequiredHint')}
                                 </p>
-                                {canCreateProject && (
+                                {canSwitchToProjectForm && (
                                     <Button type="button" variant="outline" size="sm" onClick={() => setTab('project')}>
                                         {t('projects.createProject')}
                                     </Button>
@@ -332,8 +346,10 @@ export function GlobalCreateModal({
                                     <div className="space-y-1">
                                         <Label>{t('globalCreate.projectLabel')}</Label>
                                         <Select
+                                            disabled={lockProject}
                                             value={issueProjectId}
                                             onValueChange={(nextProjectId) => {
+                                                if (lockProject) return;
                                                 setIssueProjectId(nextProjectId);
                                                 setEpicId('none');
                                                 setParentId('none');
@@ -356,12 +372,15 @@ export function GlobalCreateModal({
 
                                     <div className="space-y-1">
                                         <Label>{t('globalCreate.issueTypeLabel')}</Label>
-                                        <Select value={issueTypeId} onValueChange={(nextTypeId) => {
-                                            setIssueTypeId(nextTypeId);
-                                            setCustomFieldValues({});
-                                            setParentId('none');
-                                            setEpicId('none');
-                                        }}>
+                                        <Select
+                                            value={issueTypeId}
+                                            onValueChange={(nextTypeId) => {
+                                                setIssueTypeId(nextTypeId);
+                                                setCustomFieldValues({});
+                                                setParentId('none');
+                                                setEpicId('none');
+                                            }}
+                                        >
                                             <SelectTrigger data-testid="create-issue-type">
                                                 <SelectValue />
                                             </SelectTrigger>
@@ -573,22 +592,26 @@ export function GlobalCreateModal({
                                     </div>
                                 )}
 
-                                {selection && !applicableCustomFields && (<p role={failedFields === selection ? 'alert' : 'status'}>
-                                    {failedFields === selection ? t('ui.issueCreateFailed') : t('common.loading')}
-                                </p>)}
+                                {selection && !applicableCustomFields && (
+                                    <p role={failedFields === selection ? 'alert' : 'status'}>
+                                        {failedFields === selection ? t('ui.issueCreateFailed') : t('common.loading')}
+                                    </p>
+                                )}
                                 {!!applicableCustomFields?.length && (
                                     <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-3">
                                         {applicableCustomFields.map((cf) => (
                                             <div key={cf.id} className="space-y-1">
                                                 <Label className="text-xs">
                                                     {cf.name}
-                                                    {cf.is_required && (
-                                                        <span className="ml-1 text-rose-500">*</span>
-                                                    )}
+                                                    {cf.is_required && <span className="ml-1 text-rose-500">*</span>}
                                                 </Label>
                                                 <CustomFieldInput
                                                     field={cf}
-                                                    value={Object.hasOwn(customFieldValues, `cf_${cf.id}`) ? customFieldValues[`cf_${cf.id}`] : cf.default_value}
+                                                    value={
+                                                        Object.hasOwn(customFieldValues, `cf_${cf.id}`)
+                                                            ? customFieldValues[`cf_${cf.id}`]
+                                                            : cf.default_value
+                                                    }
                                                     users={meta?.users ?? []}
                                                     onChange={(val) =>
                                                         setCustomFieldValues((prev) => ({
@@ -606,7 +629,11 @@ export function GlobalCreateModal({
                                     <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
                                         {t('common.cancel')}
                                     </Button>
-                                    <Button type="submit" disabled={submittingIssue || !applicableCustomFields || !summary.trim()} data-testid="create-issue-submit">
+                                    <Button
+                                        type="submit"
+                                        disabled={submittingIssue || !applicableCustomFields || !summary.trim()}
+                                        data-testid="create-issue-submit"
+                                    >
                                         {submittingIssue ? t('common.creating') : t('globalCreate.createIssueButton')}
                                     </Button>
                                 </div>

@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::models::{
     GroupMember, Page, PageAccess, PagePolicy, PageScope, PageShare, PageShareRole, PageShareSubjectType, Project,
-    ProjectPage, ProjectRoleAssignment, SubjectType, User,
+    ProjectPage, ProjectPolicy, ProjectRoleAssignment, SubjectType, User,
 };
 use crate::services::permissions::PermissionService;
 
@@ -21,6 +21,14 @@ pub struct DocsVisibility {
 
 impl DocsVisibility {
     pub async fn for_user(user: &User, organization_id: u64) -> laravel::Result<Self> {
+        Self::for_scope(user, organization_id, None).await
+    }
+
+    pub(crate) async fn for_project(user: &User, project: &Project) -> laravel::Result<Self> {
+        Self::for_scope(user, project.organization_id, Some(project)).await
+    }
+
+    async fn for_scope(user: &User, organization_id: u64, project: Option<&Project>) -> laravel::Result<Self> {
         let is_member = PagePolicy::membership(user, organization_id).await?.is_some();
         if !is_member {
             return Ok(Self {
@@ -32,11 +40,15 @@ impl DocsVisibility {
             });
         }
 
-        let browsable_projects: HashMap<u64, Project> = PermissionService::browsable_projects(user, organization_id)
-            .await?
-            .into_iter()
-            .map(|p| (p.id, p))
-            .collect();
+        // Direct read authorization can allow a project that is omitted from active-project lists.
+        let projects = match project {
+            Some(project) => (ProjectPolicy::browse(user, project).await? == Access::allow())
+                .then(|| project.clone())
+                .into_iter()
+                .collect(),
+            None => PermissionService::browsable_projects(user, organization_id).await?,
+        };
+        let browsable_projects: HashMap<_, _> = projects.into_iter().map(|project| (project.id, project)).collect();
 
         let mut shares: HashMap<u64, PageShareRole> = HashMap::new();
         let user_shares = PageShare::query()

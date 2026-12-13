@@ -87,6 +87,8 @@ pub struct NormalizedCiDeploymentEvent {
     pub actor_name: Option<String>,
     pub issue_keys: Vec<String>,
     pub occurred_at_iso: String,
+    #[serde(skip)]
+    pub status_attempt: Option<u64>,
 }
 
 /// Normalized alerting webhook event with deterministic deduplication fingerprint.
@@ -177,13 +179,17 @@ pub fn normalize_ci_webhook(
     let mut search_texts = Vec::new();
     let event = match provider {
         CiProviderKind::Jenkins => {
-            let repo_name = pick_str(&payload, &["/name", "/job_name", "/project/name", "/repository"])
-                .unwrap_or("jenkins/job")
-                .to_owned();
+            let job_name = pick_str(&payload, &["/name", "/job_name", "/project/name", "/repository"]);
+            let repo_name = job_name.unwrap_or("jenkins/job").to_owned();
             let build_num = payload
                 .pointer("/build/number")
                 .and_then(value_to_id_string)
-                .or_else(|| payload.pointer("/build_number").and_then(value_to_id_string))
+                .or_else(|| payload.pointer("/build_number").and_then(value_to_id_string));
+            let status_attempt = build_num
+                .as_deref()
+                .and_then(|id| id.parse::<u64>().ok())
+                .filter(|id| *id > 0 && job_name.is_some());
+            let build_num = build_num
                 .or_else(|| payload.pointer("/id").and_then(value_to_id_string))
                 .unwrap_or_else(|| deterministic_short_hash(body));
             let external_id = if build_num.starts_with("jenkins:") {
@@ -191,9 +197,9 @@ pub fn normalize_ci_webhook(
             } else {
                 format!("jenkins:{repo_name}:{build_num}")
             };
-            let raw_status =
-                pick_str(&payload, &["/build/status", "/build/phase", "/status", "/result"]).unwrap_or("running");
-            let status = normalize_ci_status(raw_status);
+            let raw_status = pick_str(&payload, &["/build/status", "/result", "/status", "/build/phase"])
+                .unwrap_or(if status_attempt.is_some() { "unknown" } else { "running" });
+            let status = normalize_ci_attempt_status(raw_status);
             let git_ref = pick_str(&payload, &["/build/scm/branch", "/branch", "/git_ref", "/ref"])
                 .unwrap_or("main")
                 .trim_start_matches("refs/heads/")
@@ -227,6 +233,7 @@ pub fn normalize_ci_webhook(
                 actor_name,
                 issue_keys: Vec::new(),
                 occurred_at_iso,
+                status_attempt,
             }
         }
         CiProviderKind::GitHubActions => {
@@ -234,6 +241,7 @@ pub fn normalize_ci_webhook(
             let repo_name = pick_str(&payload, &["/repository/full_name", "/repository/name", "/repo_name"])
                 .unwrap_or("unknown/repo")
                 .to_owned();
+            let mut status_attempt = None;
 
             let (external_id, environment_name, git_ref, commit_sha, status, pipeline_url, actor_name, occurred_at_iso) =
                 if payload.get("deployment_status").is_some() || gh_event == "deployment_status" {
@@ -265,17 +273,26 @@ pub fn normalize_ci_webhook(
                     .unwrap_or(now_iso);
                     (format!("gh-deploy:{ext_id}"), env, git_ref, sha, st, url, actor, ts)
                 } else if payload.get("workflow_run").is_some() || gh_event == "workflow_run" {
-                    let ext_id = payload
-                        .pointer("/workflow_run/id")
-                        .and_then(value_to_id_string)
-                        .unwrap_or_else(|| deterministic_short_hash(body));
+                    let ext_id = payload.pointer("/workflow_run/id").and_then(value_to_id_string);
+                    if ext_id
+                        .as_deref()
+                        .and_then(|id| id.parse::<u64>().ok())
+                        .is_some_and(|id| id > 0)
+                        && pick_str(&payload, &["/repository/full_name"]).is_some()
+                    {
+                        status_attempt = payload
+                            .pointer("/workflow_run/run_attempt")
+                            .and_then(Value::as_u64)
+                            .filter(|id| *id > 0);
+                    }
+                    let ext_id = ext_id.unwrap_or_else(|| deterministic_short_hash(body));
                     let git_ref = pick_str(&payload, &["/workflow_run/head_branch"])
                         .unwrap_or("main")
                         .to_owned();
                     let sha = pick_str(&payload, &["/workflow_run/head_sha"]).map(str::to_owned);
                     let raw_st =
                         pick_str(&payload, &["/workflow_run/conclusion", "/workflow_run/status"]).unwrap_or("queued");
-                    let st = normalize_ci_status(raw_st);
+                    let st = normalize_ci_attempt_status(raw_st);
                     let url = pick_str(&payload, &["/workflow_run/html_url"]).map(str::to_owned);
                     let actor = pick_str(&payload, &["/workflow_run/actor/login", "/sender/login"]).map(str::to_owned);
                     let ts = pick_str(&payload, &["/workflow_run/updated_at", "/workflow_run/created_at"])
@@ -347,6 +364,7 @@ pub fn normalize_ci_webhook(
                 actor_name,
                 issue_keys: Vec::new(),
                 occurred_at_iso,
+                status_attempt,
             }
         }
         CiProviderKind::GitLabCi => {
@@ -369,7 +387,7 @@ pub fn normalize_ci_webhook(
                     .to_owned();
                 let environment_name = pick_str(&payload, &["/environment", "/environment/name"]).map(str::to_owned);
                 let commit_sha = pick_str(&payload, &["/sha", "/commit_sha"]).map(str::to_owned);
-                let status = normalize_ci_status(pick_str(&payload, &["/status"]).unwrap_or("running"));
+                let status = normalize_ci_attempt_status(pick_str(&payload, &["/status"]).unwrap_or("unknown"));
                 let pipeline_url = pick_str(&payload, &["/deployable_url", "/url"]).map(str::to_owned);
                 let actor_name = pick_str(&payload, &["/user/username", "/user/name"]).map(str::to_owned);
                 let occurred_at_iso = pick_str(&payload, &["/status_changed_at", "/created_at"])
@@ -391,6 +409,7 @@ pub fn normalize_ci_webhook(
                     actor_name,
                     issue_keys: Vec::new(),
                     occurred_at_iso,
+                    status_attempt: None,
                 }
             } else {
                 let pid = payload
@@ -403,8 +422,8 @@ pub fn normalize_ci_webhook(
                     .trim_start_matches("refs/heads/")
                     .to_owned();
                 let commit_sha = pick_str(&payload, &["/object_attributes/sha", "/sha"]).map(str::to_owned);
-                let status = normalize_ci_status(
-                    pick_str(&payload, &["/object_attributes/status", "/status"]).unwrap_or("running"),
+                let status = normalize_ci_attempt_status(
+                    pick_str(&payload, &["/object_attributes/status", "/status"]).unwrap_or("unknown"),
                 );
                 let pipeline_url = pick_str(&payload, &["/object_attributes/url", "/url"])
                     .map(str::to_owned)
@@ -429,6 +448,7 @@ pub fn normalize_ci_webhook(
                     actor_name,
                     issue_keys: Vec::new(),
                     occurred_at_iso,
+                    status_attempt: None,
                 }
             }
         }
@@ -470,6 +490,7 @@ pub fn normalize_ci_webhook(
                 actor_name,
                 issue_keys: Vec::new(),
                 occurred_at_iso,
+                status_attempt: None,
             }
         }
     };
@@ -892,6 +913,23 @@ fn normalize_ci_status(raw: &str) -> String {
         "running" | "in_progress" | "started" => "running".to_owned(),
         "queued" | "pending" | "created" | "waiting_for_resource" | "manual" => "pending".to_owned(),
         other => other.to_owned(),
+    }
+}
+
+pub fn normalize_ci_attempt_status(raw: &str) -> String {
+    let raw = raw.trim().to_ascii_lowercase();
+    match raw.as_str() {
+        // Completion alone does not establish the outcome.
+        "completed" => "completed".to_owned(),
+        "neutral" => "neutral".to_owned(),
+        "skipped" => "skipped".to_owned(),
+        _ => {
+            let normalized = normalize_ci_status(&raw);
+            match normalized.as_str() {
+                "pending" | "running" | "success" | "failed" | "canceled" => normalized,
+                _ => "unknown".to_owned(),
+            }
+        }
     }
 }
 

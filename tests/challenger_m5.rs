@@ -2,8 +2,8 @@ use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::actions::projects::from_template::{CreateProjectFromTemplateParams, create_project_from_template};
 use app::models::{
     AutomationRule, Board, BoardColumn, CustomField, CustomFieldContext, CustomFieldType, DefaultAssignee, Issue,
-    IssueType, OrgRole, OrganizationMember, Priority, Project, ProjectAccessLevel, Status, User, WorkflowSchemeEntry,
-    WorkflowStatus, WorkflowTransition,
+    IssueType, OrgRole, OrganizationMember, OrganizationProjectTemplate, Priority, Project, ProjectAccessLevel, Status,
+    User, WorkflowSchemeEntry, WorkflowStatus, WorkflowTransition,
 };
 use app::services::custom_fields::CustomFieldService;
 use app::support::project_blueprints;
@@ -412,6 +412,20 @@ async fn save_project_template_preserves_global_custom_field_automation(app: App
     })
     .await?;
 
+    let outbound_tree = json!({"branches": [{"relation": "parent", "actions": [
+        {"type": "send_webhook", "url": "https://example.com/template-credential-fixture"}
+    ]}]});
+    create!(AutomationRule {
+        organization_id: org.id,
+        project_id: Some(p1.id),
+        name: "Outbound rule",
+        actor_user_id: owner.id,
+        is_enabled: false,
+        trigger_type: "issue_created",
+        rule_tree: outbound_tree.clone(),
+    })
+    .await?;
+
     // Save Project 1 as an Organization Template
     let save_res = app
         .post(format!("/projects/{}/templates", p1.id))
@@ -424,10 +438,30 @@ async fn save_project_template_preserves_global_custom_field_automation(app: App
         .await;
     save_res.assert_status(201);
     let tpl_id = save_res.json()["custom_template_id"].as_u64().unwrap();
+    let mut template = OrganizationProjectTemplate::find_or_fail(tpl_id).await?;
+    let mut blueprint = template.blueprint_json.clone();
+    assert!(!blueprint.to_string().contains("template-credential-fixture"));
+    // Simulate a template persisted before outbound rules were excluded.
+    blueprint["automation_presets"].as_array_mut().unwrap().push(json!({
+        "name": "Legacy outbound", "description": "", "trigger_type": "issue_created",
+        "trigger_config": {}, "rule_tree": outbound_tree, "is_enabled": true,
+    }));
+    update!(template {
+        blueprint_json: blueprint
+    })
+    .await?;
 
     // Create Project 2 from custom:{tpl_id}
+    let adopter = User::factory().create().await?;
+    create!(OrganizationMember {
+        organization_id: org.id,
+        user_id: adopter.id,
+        role: OrgRole::Admin,
+        joined_at: laravel::now()
+    })
+    .await?;
     app.post("/projects")
-        .acting_as(&owner)
+        .acting_as(&adopter)
         .json(json!({
             "key": "DST2",
             "name": "Cloned Project 2",
@@ -448,6 +482,8 @@ async fn save_project_template_preserves_global_custom_field_automation(app: App
         .get()
         .await?;
     assert_eq!(p2_rules.len(), 1);
+    assert!(!p2_rules[0].is_enabled);
+    assert_eq!(p2_rules[0].actor_user_id, adopter.id);
     let rule_str = serde_json::to_string(&p2_rules[0].rule_tree).unwrap();
     assert!(
         !rule_str.contains("field_key"),
@@ -467,6 +503,25 @@ async fn save_project_template_preserves_global_custom_field_automation(app: App
     let high_prio = Priority::first_where(Priority::organization_id.eq(org.id) & Priority::slug.eq("high"))
         .await?
         .unwrap();
+
+    app.post(format!("/projects/{}/issues", p2.id))
+        .acting_as(&owner)
+        .json(
+            json!({ "issue_type_id": bug_type.id, "priority_id": low_prio.id, "summary": "Before opt-in",
+            "custom_fields": { format!("cf_{}", global_severity.id): "Critical" } }),
+        )
+        .await
+        .assert_status(201);
+    app.assert_database_has(
+        "issues",
+        json!({ "project_id": p2.id, "summary": "Before opt-in", "priority_id": low_prio.id }),
+    )
+    .await;
+    app.patch(format!("/projects/{}/automation/{}", p2.id, p2_rules[0].id))
+        .acting_as(&adopter)
+        .json(json!({ "is_enabled": true }))
+        .await
+        .assert_ok();
 
     app.post(format!("/projects/{}/issues", p2.id))
         .acting_as(&owner)

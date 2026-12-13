@@ -73,6 +73,7 @@ export function CatalogAndAppsTab({
     const [secretValues, setSecretValues] = useState<Record<string, string>>({});
     const [allowlistText, setAllowlistText] = useState('');
     const [customCaPem, setCustomCaPem] = useState('');
+    const [removeCustomCa, setRemoveCustomCa] = useState(false);
     const [allowInsecureTls, setAllowInsecureTls] = useState(false);
     const [enabled, setEnabled] = useState(true);
     const [submitting, setSubmitting] = useState(false);
@@ -127,10 +128,11 @@ export function CatalogAndAppsTab({
         setActiveDescriptor(desc);
         setDisplayName(inst.display_name);
         setScopeProjectId(inst.project_id ? String(inst.project_id) : '__org__');
-        setConfigText(JSON.stringify(inst.config_json ?? {}, null, 2));
+        setConfigText('{}');
         setSecretValues({});
         setAllowlistText((inst.ssrf_allowlist ?? []).join('\n'));
-        setCustomCaPem(inst.custom_ca_pem ?? '');
+        setCustomCaPem('');
+        setRemoveCustomCa(false);
         setAllowInsecureTls(Boolean(inst.allow_insecure_tls));
         setEnabled(Boolean(inst.enabled));
         setFormError(null);
@@ -168,21 +170,34 @@ export function CatalogAndAppsTab({
 
         setSubmitting(true);
         if (editingInst) {
+            const name = displayName.trim();
+            const savedAllowlist = editingInst.ssrf_allowlist ?? [];
+            const allowlistChanged =
+                ssrfAllowlist.length !== savedAllowlist.length ||
+                ssrfAllowlist.some((entry, index) => entry !== savedAllowlist[index]);
             router.patch(
                 `/admin/apps/${editingInst.id}`,
                 {
-                    display_name: displayName.trim() || editingInst.display_name,
-                    enabled,
-                    config_json: parsedConfig,
+                    expected_updated_at: editingInst.updated_at,
+                    display_name: name && name !== editingInst.display_name ? name : undefined,
+                    enabled: enabled === editingInst.enabled ? undefined : enabled,
+                    config_json: Object.keys(parsedConfig).length > 0 ? parsedConfig : undefined,
                     secrets: Object.keys(secretsPayload).length > 0 ? secretsPayload : undefined,
-                    ssrf_allowlist: ssrfAllowlist,
-                    custom_ca_pem: customCaPem.trim() || null,
-                    allow_insecure_tls: allowInsecureTls,
+                    ssrf_allowlist: allowlistChanged ? ssrfAllowlist : undefined,
+                    custom_ca_pem: customCaPem.trim() || (removeCustomCa ? null : undefined),
+                    allow_insecure_tls:
+                        allowInsecureTls === editingInst.allow_insecure_tls ? undefined : allowInsecureTls,
                 } as never,
                 {
                     preserveScroll: true,
                     onFinish: () => setSubmitting(false),
                     onSuccess: () => setModalOpen(false),
+                    onError: (errors) =>
+                        setFormError(
+                            errors.expected_updated_at
+                                ? t('integrations.marketplace.staleInstallation')
+                                : (Object.values(errors)[0] ?? t('errors.serverErrorTitle')),
+                        ),
                 },
             );
         } else if (activeDescriptor) {
@@ -211,7 +226,14 @@ export function CatalogAndAppsTab({
     };
 
     const toggleEnabled = (inst: PluginInstallationDto) => {
-        router.patch(`/admin/apps/${inst.id}`, { enabled: !inst.enabled }, { preserveScroll: true });
+        router.patch(
+            `/admin/apps/${inst.id}`,
+            { enabled: !inst.enabled, expected_updated_at: inst.updated_at },
+            {
+                preserveScroll: true,
+                onError: () => toast.error(t('integrations.marketplace.staleInstallation')),
+            },
+        );
     };
 
     const runHealthCheck = async (inst: PluginInstallationDto) => {
@@ -370,11 +392,6 @@ export function CatalogAndAppsTab({
                                                         {healthLabel(inst.health_status)}
                                                     </Badge>
                                                 </div>
-                                                {inst.health_message && (
-                                                    <p className="text-xs text-[var(--text-muted)]">
-                                                        {inst.health_message}
-                                                    </p>
-                                                )}
                                             </div>
                                             <Switch
                                                 checked={inst.enabled}
@@ -574,6 +591,11 @@ export function CatalogAndAppsTab({
 
                         <div className="space-y-1">
                             <Label className="text-xs">{t('integrations.marketplace.configJson')}</Label>
+                            {editingInst && (
+                                <p className="text-xs text-[var(--text-muted)]">
+                                    {t('integrations.marketplace.configPatchHint')}
+                                </p>
+                            )}
                             <Textarea
                                 rows={4}
                                 value={configText}
@@ -641,6 +663,12 @@ export function CatalogAndAppsTab({
                                 placeholder="-----BEGIN CERTIFICATE-----"
                                 className="font-mono text-xs"
                             />
+                            {editingInst?.has_custom_ca_pem && !customCaPem.trim() && (
+                                <label className="flex items-center gap-2 text-xs">
+                                    <Switch checked={removeCustomCa} onCheckedChange={setRemoveCustomCa} />
+                                    {t('integrations.marketplace.removeCustomCa')}
+                                </label>
+                            )}
                         </div>
 
                         <div className="flex flex-col gap-2 rounded-md border border-[var(--border-subtle)] p-2.5">

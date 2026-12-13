@@ -131,22 +131,24 @@ export default function AutomationAuditLog({
                                         )}
                                         {Array.isArray(run.steps_log) && run.steps_log.length > 0 && (
                                             <div className="space-y-1">
-                                                {run.steps_log.map((s, idx) => (
-                                                    <div
-                                                        key={idx}
-                                                        className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5"
-                                                    >
-                                                        <span className="font-mono text-[11px]">
-                                                            {s.step || `step_${idx}`}
-                                                        </span>
-                                                        <span className="flex-1 text-[var(--text-secondary)]">
-                                                            {s.detail}
-                                                        </span>
-                                                        <Badge variant="outline" className="text-[10px]">
-                                                            {s.status}
-                                                        </Badge>
-                                                    </div>
-                                                ))}
+                                                {run.steps_log
+                                                    .filter((step) => step.step !== 'subtask_creation')
+                                                    .map((s, idx) => (
+                                                        <div
+                                                            key={idx}
+                                                            className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5"
+                                                        >
+                                                            <span className="font-mono text-[11px]">
+                                                                {s.step || `step_${idx}`}
+                                                            </span>
+                                                            <span className="flex-1 text-[var(--text-secondary)]">
+                                                                {s.detail}
+                                                            </span>
+                                                            <Badge variant="outline" className="text-[10px]">
+                                                                {s.status}
+                                                            </Badge>
+                                                        </div>
+                                                    ))}
                                             </div>
                                         )}
                                     </CardContent>

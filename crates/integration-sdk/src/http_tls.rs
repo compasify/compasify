@@ -57,7 +57,7 @@ pub struct SelfHostedHttpClient;
 
 impl SelfHostedHttpClient {
     /// Builds a `reqwest::Client` enforcing `tls` settings, `Policy::none()` redirect safety,
-    /// and optional DNS pinning from `pinned_target`.
+    /// and optional DNS pinning from `pinned_target`. Pinned connections bypass HTTP proxies.
     pub fn build_client(
         tls: &SelfHostedTlsConfig,
         pinned_target: Option<&ValidatedTarget>,
@@ -88,14 +88,64 @@ impl SelfHostedHttpClient {
                 .tls_danger_accept_invalid_hostnames(true);
         }
 
-        if let Some(target) = pinned_target
-            && !target.resolved_addrs.is_empty()
-        {
-            builder = builder.resolve_to_addrs(&target.host, &target.resolved_addrs);
+        if let Some(target) = pinned_target {
+            builder = pin_transport(builder, target)?;
         }
 
         builder
             .build()
             .map_err(|err| SdkError::TlsError(format!("failed to construct HTTP TLS client: {err}")))
+    }
+}
+
+fn pin_transport(builder: reqwest::ClientBuilder, target: &ValidatedTarget) -> SdkResult<reqwest::ClientBuilder> {
+    if target.resolved_addrs.is_empty() {
+        return Err(SdkError::InvalidConfig(
+            "Pinned HTTP target has no resolved addresses".to_owned(),
+        ));
+    }
+    let url = url::Url::parse(&target.url)
+        .map_err(|_| SdkError::InvalidConfig("Pinned HTTP target has an invalid URL".to_owned()))?;
+    let host = url
+        .host_str()
+        .ok_or_else(|| SdkError::InvalidConfig("Pinned HTTP target has no host".to_owned()))?;
+    Ok(builder.no_proxy().resolve_to_addrs(host, &target.resolved_addrs))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn pinned_transport_bypasses_proxy_and_uses_the_url_hostname() {
+        let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin_addr = origin.local_addr().unwrap();
+        let target_url = format!("http://pinned-sdk-fixture.invalid.:{}/hook", origin_addr.port());
+        let mut target = crate::SsrfPolicy::strict().validate_http_url(&target_url).unwrap();
+        assert!(SelfHostedHttpClient::build_client(&SelfHostedTlsConfig::default(), Some(&target)).is_err());
+        target.resolved_addrs = vec![origin_addr];
+
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = origin.accept().await.unwrap();
+            let mut header = Vec::new();
+            while !header.ends_with(b"\r\n\r\n") {
+                header.push(socket.read_u8().await.unwrap());
+            }
+            assert!(header.starts_with(b"GET /hook HTTP/1.1\r\n"));
+            socket
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+        });
+        let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
+        let builder = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .proxy(reqwest::Proxy::all(proxy_url).unwrap());
+        let client = pin_transport(builder, &target).unwrap().build().unwrap();
+        assert_eq!(client.get(&target.url).send().await.unwrap().status().as_u16(), 204);
+        server.await.unwrap();
     }
 }

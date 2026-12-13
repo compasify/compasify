@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
 use crate::jobs::{PollMailIngestJob, SendFilterSubscription, SyncDirectoryJob};
-use crate::listeners::automation_triggers::dispatch_single_automation_rule;
+use crate::listeners::automation_triggers::{dispatch_single_automation_rule, valid_trigger_config};
 use crate::models::{AutomationRule, DirectoryConfig, FilterSubscription, MailIngestConfig};
 use crate::services::jql_executor::JqlExecutor;
 
@@ -86,6 +86,9 @@ pub async fn dispatch_due_scheduled_automations() -> laravel::Result<usize> {
 
     let mut dispatched = 0_usize;
     for rule in rules {
+        if !valid_trigger_config(&rule.trigger_type, &rule.trigger_config) {
+            continue;
+        }
         if let Some(last) = rule.last_triggered_at
             && last.as_second().div_euclid(60) >= current_minute
         {

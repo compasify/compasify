@@ -97,7 +97,7 @@ pub async fn build_board_issue_dtos(
     let mut dev_links_by_issue: HashMap<u64, Vec<IssueDevLink>> = HashMap::new();
     if !issue_ids.is_empty() {
         let links = IssueDevLink::query()
-            .filter(IssueDevLink::issue_id.is_in(&issue_ids))
+            .filter(IssueDevLink::issue_id.is_in(&issue_ids) & IssueDevLink::verified_source_association())
             .order_by(IssueDevLink::occurred_at.desc())
             .get()
             .await?;

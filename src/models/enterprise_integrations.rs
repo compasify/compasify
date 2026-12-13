@@ -243,6 +243,9 @@ pub struct DevPipeline {
     pub organization_id: u64,
     pub project_id: u64,
     pub issue_id: Option<u64>,
+    #[default]
+    #[serde(skip)]
+    pub issue_association_state: String,
     pub provider: String,
     pub external_id: String,
     pub repo_name: String,
@@ -271,6 +274,9 @@ pub struct DevDeployment {
     pub organization_id: u64,
     pub project_id: u64,
     pub issue_id: Option<u64>,
+    #[default]
+    #[serde(skip)]
+    pub issue_association_state: String,
     pub provider: String,
     pub external_id: String,
     pub repo_name: String,

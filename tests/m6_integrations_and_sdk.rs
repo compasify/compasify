@@ -31,6 +31,99 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
+#[laravel::test]
+async fn plugin_patch_keeps_connection_settings_atomic_and_rejects_stale_edits(
+    app: Application,
+) -> laravel::Result<()> {
+    let owner = User::factory().super_admin().create().await?;
+    let org = create_organization_with_defaults(&owner, "Patch test", None).await?;
+    let initial = app
+        .post("/admin/apps/install")
+        .acting_as(&owner)
+        .json(json!({
+            "plugin_id": "dev-github",
+            "config_json": {"base_url": "https://old.example.test/hook"},
+            "secrets": {"api_token":"old-fixture", "webhook_secret":"keep-fixture"},
+        }))
+        .await
+        .assert_created()
+        .json();
+    let id = initial["id"].as_u64().unwrap();
+    let path = format!("/admin/apps/{id}");
+    let previous = PluginInstallation::find_or_fail(id).await?;
+    app.patch(&path)
+        .acting_as(&owner)
+        .json(json!({
+            "display_name":"Must roll back", "enabled":false,
+            "config_json":{"base_url":"https://new.example.test/hook"}, "secrets":{"api_token":"new-fixture"},
+            "ssrf_allowlist":["new.example.test"], "custom_ca_pem":"invalid-pem", "allow_insecure_tls":true,
+        }))
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["custom_ca_pem"]);
+    let rolled_back = PluginInstallation::find_or_fail(id).await?;
+    assert_eq!(rolled_back.display_name, previous.display_name);
+    assert_eq!(rolled_back.enabled, previous.enabled);
+    assert_eq!(rolled_back.config_json, previous.config_json);
+    assert_eq!(rolled_back.secrets_ciphertext, previous.secrets_ciphertext);
+    assert_eq!(rolled_back.ssrf_allowlist.0, previous.ssrf_allowlist.0);
+    assert_eq!(rolled_back.allow_insecure_tls, previous.allow_insecure_tls);
+
+    app.travel(1.seconds());
+    app.patch(&path)
+        .acting_as(&owner)
+        .json(json!({
+            "expected_updated_at": initial["updated_at"], "config_json":{"base_url":"https://new.example.test/hook"},
+            "secrets":{"api_token":"new-fixture"}, "ssrf_allowlist":["new.example.test"], "allow_insecure_tls":true,
+        }))
+        .await
+        .assert_ok();
+    app.patch(&path)
+        .acting_as(&owner)
+        .json(json!({
+            "expected_updated_at": initial["updated_at"], "enabled":false, "ssrf_allowlist":[],
+        }))
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["expected_updated_at"]);
+
+    let mut committed = PluginService::active_installations_for_scope(org.id, None)
+        .await?
+        .remove(0);
+    let old_context = PluginService::build_context(&previous).unwrap();
+    let new_context = PluginService::build_context(&committed).unwrap();
+    assert_eq!(old_context.config["base_url"], "https://old.example.test/hook");
+    assert_eq!(old_context.secrets.get("api_token"), Some("old-fixture"));
+    assert!(!old_context.tls.allow_insecure_tls);
+    assert_eq!(new_context.config["base_url"], "https://new.example.test/hook");
+    assert_eq!(new_context.secrets.get("api_token"), Some("new-fixture"));
+    assert_eq!(new_context.secrets.get("webhook_secret"), Some("keep-fixture"));
+    assert_eq!(new_context.ssrf_policy.allowlist, ["new.example.test"]);
+    assert!(new_context.tls.allow_insecure_tls);
+
+    update!(committed {
+        secrets_ciphertext: Some("invalid-ciphertext-fixture")
+    })
+    .await?;
+    app.patch(&path)
+        .acting_as(&owner)
+        .json(json!({
+            "config_json":{"base_url": "https://must-rollback.example.test"},
+            "secrets":{"api_token":"must-not-replace"}, "allow_insecure_tls":false,
+        }))
+        .await
+        .assert_status(500);
+    let after_error = PluginInstallation::find_or_fail(id).await?;
+    assert_eq!(after_error.config_json, committed.config_json);
+    assert_eq!(after_error.secrets_ciphertext, committed.secrets_ciphertext);
+    assert!(after_error.allow_insecure_tls);
+    assert!(PluginService::build_context(&after_error).is_err());
+    let dto = PluginService::installation_to_dto(&after_error, None);
+    assert_eq!(dto["has_secrets"], true);
+    assert_eq!(dto["secrets_unreadable"], true);
+    Ok(())
+}
+
 const TEST_RSA_PKCS1_DER_B64: &str = "MIIEowIBAAKCAQEAl/aq3CF7bo6bolaSJqz7PSvPcEcZGfI8pEnxtV3k58FhOvd64GkwHjbLRgU3lqUrUdVDFWHbu+yP4Fx/F1/QNQ/TZWPYhjRJQyc5S9MT4nMsXSf97MSyyz0xNzK9aOWrT0tnrK6SV6cfn+h0xlvf8//k1VRA3sqtV9oZgGz95jLmMbzReyi5lxSOgXRvp3Rs6j0j8hkU22PEUKOFE4vC3n8Fdu140mY1APZSQcnBSRXvHwD3i6KNv5OuU0+xxbALOSBYp21uWwEPixcQAEoXW1XwCpg/GVb5NjgqQEVIktpr62ee6r4vhSGjdKn/iQl+Pkprzykg3eKkaLe6wpPqXwIDAQABAoIBAAkdI5kpLuhuCBp/26sTI8xC5OGEehZqx0VJJARvGavmlqi9L/LmjBq7yYwtAuz3gfYZ9riBEnceVHCty3eA6RFNni2OA+3kk+JBp3eLNL2Xj7kUjW+WSmzTAjEfy2lPoOsUCCc8nw0/ui9SdzJwTymolrZOo8dY23WR4Iapwr58BlXcGqPfGgUhHk6/RNak3DDf9bdmPM58j46wmzDHIUSBVs5lvdVvFy4Iw70kagtyrLwFFM2kYUOz2Fvd9FtKS6qC9fHIDulQPg5gSCd5UuG6lWNsOaakhMkeyjhki3NhbjVfqpJR7RuYJlsRR6l9nhcErsQY0xg9dhKFqcCXCd0CgYEAyIW+UbCzeSHk/jSrikAUZQEIu+PokG3AqJ/Gu4SBmJdrr4bALZREKH/DBiKy3WQhX3WvbHHs4A+jQpUldbI+mK9QLHdAVfZsf6TcdJEucnLUJjPZQk+cO9gBkt6K0m7Uo3/3LFP//uQyxF6zAGNV6AiDjPreJiEC1AJNAJBOd4sCgYEAwgGtxLv7qHU97eckTYW/AO0zU2r4+qkDZwgpKXkBG9/uvnWH6NmTHCklX7ttkXqtwE1VAcF6Fs3s1apo4HPLqFmCgYcHb8Z+6hD/mI0zQ4hwprMtQCSLZMeoD6KuEGjwi05uZkekAwCo7FvG8nYnSbQ+qV7axxWMIdDTovXgEv0CgYAUX9qFrGGgBjyhQ7LGWlp4JNHBXZfszOoNeCaWORF98qzDafqu5ujCALFNN0tbSWhGrcuERlMeNRiOlF75BYJsuyt3SSqlUWOW2KZ5xaKliFtcAlqp7TLftcP7K1eJqC886aywuVxChudNop2nhXBeIjdTpM3bq/EAn7c5PnBqnwKBgQCdDDbal0H08FOdjgr5JlekLF/sGyBJ6R9z/Es141pecjwVuZa3i8lmdnhmspbTuXeFwBQcQ77NTw11OWmEqLgoI61dpS0D8q8yU2hU2ZiyBnUKvOjYj7y3bFhDr/EwH4L5ghgke8HtHE+iZfj6tWLAa0R+XubDWlIB3cY0mM03EQKBgChx1T9/q6hFcfWmZNqHqjfV35pVM1/r8qk/YLUicxHaDq0W/qR6Lksol+/QgUY7OQGxeyLcot38h7DXGIKFPxvQbeGpWQ5IKUES9D+9sJucpca9w16VNKSwpMU96QrXgFVGg9XvU+3yDIGiV4aN9cHdt39TmzuW+hmCeLVy190c";
 const TEST_RSA_N_B64U: &str = "l_aq3CF7bo6bolaSJqz7PSvPcEcZGfI8pEnxtV3k58FhOvd64GkwHjbLRgU3lqUrUdVDFWHbu-yP4Fx_F1_QNQ_TZWPYhjRJQyc5S9MT4nMsXSf97MSyyz0xNzK9aOWrT0tnrK6SV6cfn-h0xlvf8__k1VRA3sqtV9oZgGz95jLmMbzReyi5lxSOgXRvp3Rs6j0j8hkU22PEUKOFE4vC3n8Fdu140mY1APZSQcnBSRXvHwD3i6KNv5OuU0-xxbALOSBYp21uWwEPixcQAEoXW1XwCpg_GVb5NjgqQEVIktpr62ee6r4vhSGjdKn_iQl-Pkprzykg3eKkaLe6wpPqXw";
 const TEST_RSA_E_B64U: &str = "AQAB";
@@ -303,16 +396,24 @@ async fn apps_hub_encrypted_secrets_ssrf_whitelist_ui_slots_and_automation_hook(
         .assert_forbidden();
 
     // 3. Install plugins with encrypted secrets
-    app.post("/admin/apps/install")
+    let installed = app
+        .post("/admin/apps/install")
         .acting_as(&owner)
         .json(json!({
             "plugin_id": "dev-github",
-            "config_json": { "default_repo": "acme/hub-platform" },
+            "config_json": { "default_repo": "acme/hub-platform", "legacy": {
+                "endpoint": "https://hooks.example.test/private/hidden-url-fixture?key=secret",
+                "headers": { "Authorization": "hidden-header-fixture" },
+                "old_option": true
+            } },
             "secrets": { "api_token": "ghp_super_secret_token_999" },
             "ssrf_allowlist": ["github.internal"]
         }))
         .await
-        .assert_status(201);
+        .assert_created()
+        .json();
+    assert!(installed.get("config_json").is_none());
+    assert_eq!(installed["secret_fields_set"], json!(["api_token"]));
 
     app.post("/admin/apps/install")
         .acting_as(&owner)
@@ -335,6 +436,31 @@ async fn apps_hub_encrypted_secrets_ssrf_whitelist_ui_slots_and_automation_hook(
     let cipher_text = gh_inst.secrets_ciphertext.as_deref().expect("ciphertext stored");
     assert!(cipher_text.starts_with("v1:"));
     assert!(!cipher_text.contains("ghp_super_secret_token_999"));
+
+    let mut legacy = gh_inst.clone();
+    update!(legacy {
+        health_message: Some("hidden-provider-error-fixture")
+    })
+    .await?;
+    let update_response = app.patch(format!("/admin/apps/{}", gh_inst.id))
+        .acting_as(&owner)
+        .json(json!({"display_name": "Renamed GitHub", "config_json": {"legacy": {"old_option": null, "new_option": true}}}))
+        .await.assert_ok().json();
+    assert!(update_response.get("config_json").is_none());
+    assert!(update_response.get("health_message").is_none());
+    let saved = PluginInstallation::find_or_fail(gh_inst.id).await?;
+    assert_eq!(saved.display_name, "Renamed GitHub");
+    assert_eq!(saved.secrets_ciphertext.as_deref(), Some(cipher_text));
+    assert_eq!(
+        saved.config_json["legacy"]["endpoint"],
+        gh_inst.config_json["legacy"]["endpoint"]
+    );
+    assert_eq!(
+        saved.config_json["legacy"]["headers"],
+        gh_inst.config_json["legacy"]["headers"]
+    );
+    assert!(saved.config_json["legacy"].get("old_option").is_none());
+    assert_eq!(saved.config_json["legacy"]["new_option"], true);
 
     // Cross-org admin gets 404 managing org's plugin installation
     app.delete(format!("/admin/apps/{}", gh_inst.id))
@@ -367,6 +493,9 @@ async fn apps_hub_encrypted_secrets_ssrf_whitelist_ui_slots_and_automation_hook(
     let hub_json = serde_json::to_string(&hub_inertia.page().props).unwrap();
     assert!(!hub_json.contains("ghp_super_secret_token_999"));
     assert!(!hub_json.contains("wiki-secret-123"));
+    assert!(!hub_json.contains("hidden-url-fixture"));
+    assert!(!hub_json.contains("hidden-header-fixture"));
+    assert!(!hub_json.contains("hidden-provider-error-fixture"));
 
     // Verify LdapEnvDefaults sanitization never includes bind_password
     let env_defaults = LdapEnvDefaults::from_lookup(|k| match k {
@@ -381,11 +510,14 @@ async fn apps_hub_encrypted_secrets_ssrf_whitelist_ui_slots_and_automation_hook(
     assert!(!sanitized_env.to_string().contains("TopSecretBindPass!"));
 
     // 5. Health check endpoint updates health_status
-    app.post(format!("/admin/apps/{}/health-check", gh_inst.id))
+    let health = app
+        .post(format!("/admin/apps/{}/health-check", gh_inst.id))
         .acting_as(&owner)
         .json(json!({}))
         .await
-        .assert_ok();
+        .assert_ok()
+        .json();
+    assert_eq!(health["message"], "Integration health check passed.");
     let refreshed_gh = PluginInstallation::find_or_fail(gh_inst.id).await?;
     assert_eq!(refreshed_gh.health_status, "healthy");
     assert!(refreshed_gh.last_health_at.is_some());
@@ -452,6 +584,30 @@ async fn apps_hub_encrypted_secrets_ssrf_whitelist_ui_slots_and_automation_hook(
             .await
             .is_ok()
     );
+
+    let mut github = PluginInstallation::find_or_fail(gh_inst.id).await?;
+    update!(github {
+        ssrf_allowlist: laravel::db::Json(vec!["127.0.0.1".to_owned()])
+    })
+    .await?;
+    assert!(
+        PluginService::execute_automation_action(
+            org.id,
+            Some(project.id),
+            "dev-github",
+            "dispatch_github_event",
+            json!({"url": hook_url})
+        )
+        .await
+        .is_err()
+    );
+    assert!(captured_hooks.lock().unwrap().is_empty());
+    let mut github_config = github.config_json.clone();
+    github_config["base_url"] = json!(hook_url);
+    update!(github {
+        config_json: github_config
+    })
+    .await?;
 
     app.post("/admin/apps/install")
         .acting_as(&owner)
@@ -520,6 +676,170 @@ async fn apps_hub_encrypted_secrets_ssrf_whitelist_ui_slots_and_automation_hook(
     .await?
     .expect("delivery log recorded");
     assert_eq!(delivery_log.status_code, Some(200));
+    assert!(delivery_log.target_url.is_none());
+    assert_eq!(delivery_log.payload_excerpt, json!({}));
+    assert!(delivery_log.error_message.is_none());
+
+    for (plugin_id, config, secrets) in [
+        (
+            "dev-gitlab",
+            json!({"base_url": hook_url}),
+            json!({"api_token": "gitlab-fixture"}),
+        ),
+        (
+            "slack-chatops",
+            json!({"webhook_url": hook_url, "platform": "slack"}),
+            json!({"bot_token": "chat-fixture"}),
+        ),
+    ] {
+        app.post("/admin/apps/install")
+            .acting_as(&owner)
+            .json(json!({
+                "plugin_id": plugin_id, "config_json": config, "secrets": secrets, "ssrf_allowlist": ["127.0.0.1"],
+            }))
+            .await
+            .assert_status(201);
+    }
+    for (plugin_id, action_id) in [
+        ("dev-github", "dispatch_github_event"),
+        ("dev-gitlab", "trigger_gitlab_pipeline"),
+        ("slack-chatops", "send_chat_message"),
+        ("outbound-webhooks", "dispatch_webhook"),
+    ] {
+        assert!(
+            PluginService::execute_automation_action(
+                org.id,
+                Some(project.id),
+                plugin_id,
+                action_id,
+                json!({"url": format!("{hook_url}/unapproved"), "channel": "#ops"})
+            )
+            .await
+            .is_err(),
+            "{plugin_id}"
+        );
+    }
+    assert_eq!(captured_hooks.lock().unwrap().len(), 1);
+
+    for (plugin_id, action_id) in [
+        ("dev-github", "dispatch_github_event"),
+        ("dev-gitlab", "trigger_gitlab_pipeline"),
+        ("slack-chatops", "send_chat_message"),
+    ] {
+        let result = PluginService::execute_automation_action(
+            org.id,
+            Some(project.id),
+            plugin_id,
+            action_id,
+            json!({"url": hook_url, "channel": "#ops"}),
+        )
+        .await?;
+        assert_eq!(result.status, "success");
+    }
+    {
+        let requests = captured_hooks.lock().unwrap();
+        assert_eq!(requests.len(), 4);
+        assert!(
+            requests[1]
+                .0
+                .to_ascii_lowercase()
+                .contains("authorization: bearer ghp_super_secret_token_999")
+        );
+        assert!(
+            requests[2]
+                .0
+                .to_ascii_lowercase()
+                .contains("private-token: gitlab-fixture")
+        );
+        assert!(
+            requests[3]
+                .0
+                .to_ascii_lowercase()
+                .contains("authorization: bearer chat-fixture")
+        );
+    }
+
+    let error = PluginService::execute_automation_action(
+        org.id,
+        Some(project.id),
+        "outbound-webhooks",
+        "invalid-action-secret-fixture",
+        json!({"url": hook_url}),
+    )
+    .await
+    .unwrap_err();
+    assert!(!error.to_string().contains("invalid-action-secret-fixture"));
+    let failed_log = IntegrationDeliveryLog::query()
+        .filter(
+            IntegrationDeliveryLog::organization_id.eq(org.id)
+                & IntegrationDeliveryLog::plugin_id.eq("outbound-webhooks"),
+        )
+        .order_by(IntegrationDeliveryLog::id.desc())
+        .first()
+        .await?
+        .unwrap();
+    assert!(failed_log.target_url.is_none());
+    assert_eq!(failed_log.payload_excerpt, json!({}));
+    assert_eq!(
+        failed_log.error_message.as_deref(),
+        Some("Plugin automation action failed")
+    );
+
+    let admin = User::factory().create().await?;
+    create!(OrganizationMember {
+        organization_id: org.id,
+        user_id: admin.id,
+        role: OrgRole::Admin,
+        joined_at: laravel::now(),
+    })
+    .await?;
+    let legacy = create!(IntegrationDeliveryLog {
+        organization_id: org.id,
+        plugin_id: "outbound-webhooks",
+        direction: "outbound",
+        event_name: "automation.legacy-action-secret",
+        target_url: Some("https://example.com/legacy-target-secret"),
+        payload_excerpt: json!({"detail":"legacy-payload-secret"}),
+        error_message: Some("legacy-error-secret"),
+        created_at: laravel::now(),
+    })
+    .await?;
+    let unrelated = create!(IntegrationDeliveryLog {
+        organization_id: org.id,
+        plugin_id: "outbound-webhooks",
+        direction: "outbound",
+        event_name: "integration.check",
+        target_url: Some("https://example.com/health"),
+        payload_excerpt: json!({"detail":"health-check-detail"}),
+        created_at: laravel::now(),
+    })
+    .await?;
+    let legacy_chat = create!(IntegrationDeliveryLog {
+        organization_id: org.id,
+        plugin_id: "slack-chatops",
+        direction: "outbound",
+        event_name: "automation.send_chat_message",
+        status_code: Some(502),
+        payload_excerpt: json!({"channel":"private-channel-fixture"}),
+        error_message: Some("provider-error-fixture"),
+        created_at: laravel::now(),
+    })
+    .await?;
+    let hub = app.get("/admin/integrations").acting_as(&admin).await;
+    let hub = hub.assert_ok().assert_inertia();
+    let logs = hub.page().props["deliveryLogs"].as_array().unwrap();
+    let redacted = logs.iter().find(|log| log["id"] == json!(legacy.id)).unwrap();
+    assert_eq!(redacted["event_name"], "automation.action");
+    assert!(redacted["target_url"].is_null());
+    assert_eq!(redacted["payload_excerpt"], json!({}));
+    assert_eq!(redacted["error_message"], "Integration automation delivery failed");
+    let chat = logs.iter().find(|log| log["id"] == json!(legacy_chat.id)).unwrap();
+    assert_eq!(chat["event_name"], "automation.send_chat_message");
+    assert_eq!(chat["status_code"], 502);
+    assert_eq!(chat["payload_excerpt"], json!({}));
+    assert_eq!(chat["error_message"], "Integration automation delivery failed");
+    let unchanged = logs.iter().find(|log| log["id"] == json!(unrelated.id)).unwrap();
+    assert_eq!(unchanged["payload_excerpt"]["detail"], "health-check-detail");
 
     // Verify plugin secrets helper round-trip
     let inst_ref = PluginInstallation::find_or_fail(gh_inst.id).await?;

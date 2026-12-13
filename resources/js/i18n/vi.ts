@@ -7,7 +7,8 @@ export const vi: TranslationDict = {
         moveDenied: 'Bạn không có quyền di chuyển tất cả công việc đã chọn tới đây.',
         moveSelected: 'Chuyển mục đã chọn đến',
         move: 'Chuyển',
-        groupTransitionDenied: 'Không có chuyển trạng thái chung mà không cần nhập thêm trường. Hãy di chuyển từng công việc.',
+        groupTransitionDenied:
+            'Không có chuyển trạng thái chung mà không cần nhập thêm trường. Hãy di chuyển từng công việc.',
         moveLimit: 'Chọn tối đa 100 công việc để di chuyển cùng lúc.',
         dependencies: 'Hiện quan hệ phụ thuộc',
         columns: 'Các cột dòng thời gian',
@@ -29,12 +30,15 @@ export const vi: TranslationDict = {
         openIssue: 'Mở công việc',
         selectIssue: 'Chọn công việc để cập nhật hàng loạt',
         unselectIssue: 'Bỏ chọn công việc khỏi cập nhật hàng loạt',
-        editHelp: 'Bắt đầu từ {issue}. Cột: {columns}. Dán các cột phân cách bằng tab, mỗi dòng một công việc (tối đa 100 dòng). Ngày dùng định dạng YYYY-MM-DD.',
-        gridHelp: 'Nhập tên mức ưu tiên và email hoặc tên không trùng của người phụ trách. Xóa giá trị tùy chọn để bỏ giá trị đó.',
+        editHelp:
+            'Bắt đầu từ {issue}. Cột: {columns}. Dán các cột phân cách bằng tab, mỗi dòng một công việc (tối đa 100 dòng). Ngày dùng định dạng YYYY-MM-DD.',
+        gridHelp:
+            'Nhập tên mức ưu tiên và email hoặc tên không trùng của người phụ trách. Xóa giá trị tùy chọn để bỏ giá trị đó.',
         values: 'Giá trị các ô',
         wait: 'Chờ cập nhật ô hiện tại hoàn tất rồi thử lại.',
         invalidRange: 'Dữ liệu không vừa các dòng hoặc cột hiện có (tối đa 100 dòng).',
-        duplicateRange: 'Vùng chọn có cùng một công việc ở nhiều nhóm. Hãy chọn một dòng cho mỗi công việc để sửa hoặc dán.',
+        duplicateRange:
+            'Vùng chọn có cùng một công việc ở nhiều nhóm. Hãy chọn một dòng cho mỗi công việc để sửa hoặc dán.',
         invalidCell: 'Kiểm tra giá trị của {field} trên {row}.',
         clipboardFailed: 'Không thể sao chép. Hãy chọn ô và dùng phím tắt sao chép.',
         applyAll: 'Áp dụng tất cả',
@@ -69,7 +73,8 @@ export const vi: TranslationDict = {
         saveShared: 'Lưu làm mặc định',
         copyShared: 'Sao chép liên kết lọc',
         sharedHint: 'Dùng chung giữa các tab: người phụ trách, trạng thái, loại công việc, ưu tiên, nhãn và epic.',
-        namedFilterUnsupported: 'Không thể lưu bộ lọc có tên mà vẫn giữ nguyên kết quả. Hãy chỉ dùng các tiêu chí Cơ bản dùng chung hoặc viết truy vấn đầy đủ trong mục Công việc.',
+        namedFilterUnsupported:
+            'Không thể lưu bộ lọc có tên mà vẫn giữ nguyên kết quả. Hãy chỉ dùng các tiêu chí Cơ bản dùng chung hoặc viết truy vấn đầy đủ trong mục Công việc.',
         savePinnedFilters: 'Lưu bộ lọc cho view đã ghim',
         applyJqlBeforePin: 'Áp dụng hoặc xóa JQL trong bộ lọc Board trước khi lưu ghim.',
         pinsConflictRetry: 'Danh sách ghim đã thay đổi ở tab hoặc trình duyệt khác. Xem danh sách mới rồi thử lại.',
@@ -1109,7 +1114,8 @@ export const vi: TranslationDict = {
             setLimit: 'Đặt giới hạn',
             setLimitTitle: 'Đặt giới hạn công việc đang làm (WIP)',
             setLimitHint: 'Để trống nếu không giới hạn.',
-            limitInvalid: 'Nhập số nguyên từ 0 đến 2.147.483.647. Giới hạn tối thiểu không được lớn hơn giới hạn tối đa.',
+            limitInvalid:
+                'Nhập số nguyên từ 0 đến 2.147.483.647. Giới hạn tối thiểu không được lớn hơn giới hạn tối đa.',
             duplicateStatusMapping: 'Mỗi trạng thái chỉ được thuộc một cột. Hãy bỏ các gán trùng trước khi lưu.',
             addFlag: 'Gắn cờ',
             removeFlag: 'Bỏ cờ',
@@ -1192,7 +1198,8 @@ export const vi: TranslationDict = {
             emptySprint: 'Kéo công việc vào đây hoặc tạo mới để lập kế hoạch sprint.',
             emptyBacklog: 'Backlog đang trống.',
             quickCreatePlaceholder: 'Cần thực hiện điều gì?',
-            sprintQuickCreateDenied: 'Bạn có thể tạo công việc trong Backlog. Để tạo trực tiếp trong sprint, bạn cần quyền quản lý sprint.',
+            sprintQuickCreateDenied:
+                'Bạn có thể tạo công việc trong Backlog. Để tạo trực tiếp trong sprint, bạn cần quyền quản lý sprint.',
             moveIncompleteTo: 'Chuyển công việc chưa hoàn thành sang',
             newBacklogTarget: 'Backlog',
             completedCount: '{count} công việc đã hoàn thành',
@@ -2316,6 +2323,10 @@ export const vi: TranslationDict = {
                 unknown: 'Chưa rõ',
             },
             configJson: 'Cấu hình (JSON)',
+            configPatchHint: 'Giá trị đã lưu được ẩn. Chỉ nhập các khóa cần đổi. Đặt giá trị thành null để xóa khóa.',
+            staleInstallation:
+                'Cấu hình tích hợp đã thay đổi. Hãy mở lại trình chỉnh sửa và nhập lại thay đổi của bạn.',
+            removeCustomCa: 'Xóa chứng chỉ CA đã lưu',
             secretsTitle: 'Khóa bí mật đã mã hóa',
             secretsHint: 'Được lưu trữ bằng mã hóa AES-256-GCM. Giá trị hiện tại không bao giờ hiển thị lại.',
             secretsUnchangedPlaceholder: '•••••••• (để trống nếu giữ nguyên)',

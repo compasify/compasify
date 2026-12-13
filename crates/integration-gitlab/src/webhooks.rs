@@ -4,6 +4,7 @@ use integration_sdk::{ScmWebhookEvent, SdkError, SdkResult, constant_time_eq};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::ci_alerts::normalize_ci_attempt_status;
 use crate::smart_commits::{SmartCommitCommand, extract_issue_keys, parse_smart_commits};
 use crate::types::GitLabPipelineJob;
 
@@ -327,11 +328,7 @@ pub fn normalize_gitlab_webhook(headers: &[(String, String)], body: &[u8]) -> Sd
         let pipeline_id = attrs.get("id").and_then(Value::as_u64).unwrap_or(0);
         let git_ref = attrs.get("ref").and_then(Value::as_str).unwrap_or("").to_owned();
         let sha = attrs.get("sha").and_then(Value::as_str).unwrap_or("").to_owned();
-        let status = attrs
-            .get("status")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown")
-            .to_owned();
+        let status = normalize_ci_attempt_status(attrs.get("status").and_then(Value::as_str).unwrap_or("unknown"));
         let duration_secs = attrs
             .get("duration")
             .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f.round() as i64)));
@@ -397,11 +394,7 @@ pub fn normalize_gitlab_webhook(headers: &[(String, String)], body: &[u8]) -> Sd
             .or_else(|| payload.pointer("/environment/name").and_then(Value::as_str))
             .unwrap_or("")
             .to_owned();
-        let status = payload
-            .get("status")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown")
-            .to_owned();
+        let status = normalize_ci_attempt_status(payload.get("status").and_then(Value::as_str).unwrap_or("unknown"));
         let git_ref = payload.get("ref").and_then(Value::as_str).unwrap_or("").to_owned();
         let sha = payload.get("sha").and_then(Value::as_str).unwrap_or("").to_owned();
         let deployable_url = payload.get("deployable_url").and_then(Value::as_str).map(str::to_owned);

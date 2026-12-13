@@ -470,6 +470,7 @@ fn ci_normalizers_and_verifiers_cover_jenkins_github_gitlab_and_generic() {
     let j_ev = normalize_ci_webhook(CiProviderKind::Jenkins, &[], &jenkins_body).unwrap();
     assert_eq!(j_ev.external_id, "jenkins:payments-service:108");
     assert_eq!(j_ev.status, "success");
+    assert_eq!(j_ev.status_attempt, Some(108));
     assert_eq!(j_ev.environment_name.as_deref(), Some("staging"));
     assert_eq!(j_ev.issue_keys, vec!["PROJ-70"]);
 
@@ -490,6 +491,7 @@ fn ci_normalizers_and_verifiers_cover_jenkins_github_gitlab_and_generic() {
     assert_eq!(gh_ev.external_id, "gh-deploy:500");
     assert_eq!(gh_ev.environment_name.as_deref(), Some("production"));
     assert_eq!(gh_ev.issue_keys, vec!["PROJ-80"]);
+    assert_eq!(gh_ev.status_attempt, None);
 
     // GitLab CI deployment
     let gl_body = serde_json::to_vec(&json!({
@@ -507,6 +509,28 @@ fn ci_normalizers_and_verifiers_cover_jenkins_github_gitlab_and_generic() {
     assert_eq!(gl_ev.external_id, "gl-deploy:91");
     assert_eq!(gl_ev.status, "failed");
     assert_eq!(gl_ev.issue_keys, vec!["PROJ-90"]);
+}
+
+#[test]
+fn ci_status_progress_requires_an_identifiable_attempt_and_explicit_outcome() {
+    for (attempt, conclusion, expected_status) in [(Some(2), None, "completed"), (None, Some("success"), "success")] {
+        let body = serde_json::to_vec(&json!({
+            "repository": { "full_name": "acme/web" },
+            "workflow_run": { "id": 500, "run_attempt": attempt, "status": "completed", "conclusion": conclusion }
+        }))
+        .unwrap();
+        let event = normalize_ci_webhook(CiProviderKind::GitHubActions, &[], &body).unwrap();
+        assert_eq!(event.status_attempt, attempt);
+        assert_eq!(event.status, expected_status);
+    }
+    let jenkins = normalize_ci_webhook(
+        CiProviderKind::Jenkins,
+        &[],
+        br#"{"name":"acme/api","build":{"number":7}}"#,
+    )
+    .unwrap();
+    assert_eq!(jenkins.status_attempt, Some(7));
+    assert_eq!(jenkins.status, "unknown");
 }
 
 #[test]

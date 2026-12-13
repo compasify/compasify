@@ -25,6 +25,21 @@ export function effectiveRate(rates: Rate[], resource: string, date: string) {
     return rates.findLast((rate) => rate.resource === resource && rate.from <= date);
 }
 
+export function isOverloaded(load: number, capacity: number | null) {
+    return capacity !== null && load - capacity > 1e-9;
+}
+
+export function workloadItems(tasks: PlanningTask[], group: Group, resource: string, unit: Unit, date: string) {
+    if (!weekday(day(date))) return [];
+    return tasks.flatMap((task) => {
+        if (`${group}:${task[group]}` !== resource || !task.start || !task.end) return [];
+        if (date < task.start || date > task.end) return [];
+        const amount = task[unit] ?? 0;
+        const days = workdays(day(task.start), day(task.end));
+        return amount > 0 && days > 0 ? [{ task, amount: amount / days }] : [];
+    });
+}
+
 export function workload(data: CapacityData, group: Group, period: Period, unit: Unit) {
     const first = day(period.start),
         last = day(period.end);
@@ -83,6 +98,8 @@ export function workload(data: CapacityData, group: Group, period: Period, unit:
         tasks,
         missing,
         rows: rows.map((row) => {
+            const overloadedDays = row.cells.filter((cell) => isOverloaded(cell.load, cell.capacity)).length;
+            const unknownDays = row.cells.filter((cell) => cell.load > 0 && cell.capacity === null).length;
             const capacity = row.cells.some((c) => c.capacity === null)
                 ? null
                 : row.cells.reduce((sum, c) => sum + (c.capacity ?? 0), 0);
@@ -91,7 +108,14 @@ export function workload(data: CapacityData, group: Group, period: Period, unit:
                 unit === 'minutes' && row.cells.every((c) => !c.load || c.cents != null)
                     ? Math.round(row.cells.reduce((sum, c) => sum + (c.load * (c.cents ?? 0)) / 60, 0))
                     : null;
-            return { ...row, capacity, load, cost };
+            return {
+                ...row,
+                capacity,
+                load,
+                cost,
+                overloadedDays: unknownDays && !overloadedDays ? null : overloadedDays,
+                unknownDays,
+            };
         }),
     };
 }

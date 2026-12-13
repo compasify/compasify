@@ -182,7 +182,7 @@ pub async fn index(Authenticated(mut user): Authenticated<User>, request: Reques
         oidc_providers_raw,
         oauth_apps_raw,
         sync_logs,
-        delivery_logs,
+        mut delivery_logs,
         projects,
         groups,
         members_raw,
@@ -322,6 +322,21 @@ pub async fn index(Authenticated(mut user): Authenticated<User>, request: Reques
             })
         })
         .collect();
+
+    for log in &mut delivery_logs {
+        if log.event_name.starts_with("automation.") {
+            if !matches!(
+                log.event_name.as_str(),
+                "automation.send_chat_message" | "automation.create_confluence_page"
+            ) {
+                log.event_name = "automation.action".to_owned();
+            }
+            log.target_url = None;
+            log.payload_excerpt = json!({});
+            log.error_message = (log.error_message.is_some() || log.status_code.is_none_or(|status| status >= 400))
+                .then(|| "Integration automation delivery failed".to_owned());
+        }
+    }
 
     Ok(inertia::render(
         "Admin/Integrations",

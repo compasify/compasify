@@ -24,8 +24,10 @@ const KeyboardShortcutsModal = lazy(() =>
 
 export interface IssueCreateDraft {
     projectId?: number;
+    lockProject?: boolean;
     issue_type_id?: number;
     summary?: string;
+    description_json?: Record<string, unknown>;
     sprint_id?: number | null;
     status_id?: number;
     epic_id?: number | null;
@@ -68,12 +70,13 @@ export function AppShell({
     }, []);
     const [searchOpen, setSearchOpen] = useState(false);
     const [createDraft, setCreateDraft] = useState<IssueCreateDraft>();
-    const openCreate = () => setCreateDraft({ projectId: sidebarProject?.id });
+    const openCreate = () => setCreateDraft((current) => current ?? { projectId: sidebarProject?.id });
     const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
     useEffect(() => {
         function showCreate(event: Event) {
-            setCreateDraft((event as CustomEvent<IssueCreateDraft>).detail);
+            const draft = (event as CustomEvent<IssueCreateDraft>).detail;
+            setCreateDraft((current) => current ?? draft);
         }
         window.addEventListener('compasify:create-issue', showCreate);
         return () => window.removeEventListener('compasify:create-issue', showCreate);
@@ -147,7 +150,13 @@ export function AppShell({
                 )}
                 {createDraft && (
                     <Suspense fallback={null}>
-                        <GlobalCreateModal open draft={createDraft} onOpenChange={(open) => !open && setCreateDraft(undefined)} />
+                        <GlobalCreateModal
+                            open
+                            draft={createDraft}
+                            onOpenChange={(open) => {
+                                if (!open) setCreateDraft((current) => (current === createDraft ? undefined : current));
+                            }}
+                        />
                     </Suspense>
                 )}
                 {shortcutsOpen && (

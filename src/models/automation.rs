@@ -9,6 +9,8 @@ use crate::models::{Issue, Organization, OrganizationMember, Project, ProjectPer
 use crate::services::permissions::PermissionService;
 use crate::support::provenance::ActorType;
 
+const WEBHOOK_TOKEN_PREFIX: &str = "jc_hook_";
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum AutomationRunStatus {
@@ -32,9 +34,12 @@ pub struct AutomationRule {
     pub is_enabled: bool,
     pub trigger_type: String,
     #[default]
+    #[serde(skip_serializing)]
     pub trigger_config: Value,
     #[default]
+    #[serde(skip_serializing)]
     pub rule_tree: Value,
+    #[serde(skip_serializing)]
     pub webhook_token: Option<String>,
     pub actor_user_id: u64,
     pub last_triggered_at: Option<Timestamp>,
@@ -49,6 +54,69 @@ pub struct AutomationRule {
     pub actor: BelongsTo<User>,
     #[has_many]
     pub runs: HasMany<AutomationRuleRun>,
+}
+
+impl AutomationRule {
+    pub(crate) async fn lock_for_execution(rule_id: u64) -> laravel::Result<Self> {
+        Self::query()
+            .filter(Self::id.eq(rule_id))
+            .lock_for_update()
+            .first()
+            .await?
+            .or_abort(404)
+    }
+
+    pub(crate) async fn authorize_execution_actor(&self, actor_id: u64, organization_id: u64) -> laravel::Result<User> {
+        laravel::abort_unless(
+            self.is_enabled && self.actor_user_id == actor_id && self.organization_id == organization_id,
+            403,
+        )?;
+        let actor = User::find_or_fail(actor_id).await?;
+        laravel::abort_unless(actor.suspended_at.is_none(), 403)?;
+        actor.authorize(AutomationRulePolicy::manage, self).await?;
+        Ok(actor)
+    }
+
+    pub(crate) fn within_json_budget(root: &Value, max_depth: usize, max_values: usize, max_text_bytes: usize) -> bool {
+        let mut pending = vec![(root, 0)];
+        let mut remaining = max_values;
+        let mut text_bytes = 0;
+        while let Some((value, depth)) = pending.pop() {
+            if depth > max_depth || remaining == 0 {
+                return false;
+            }
+            remaining -= 1;
+            let children = match value {
+                Value::Object(entries) => entries.len(),
+                Value::Array(entries) => entries.len(),
+                _ => 0,
+            };
+            if children > remaining - pending.len() {
+                return false;
+            }
+            match value {
+                Value::Object(entries) => {
+                    text_bytes += entries.keys().map(String::len).sum::<usize>();
+                    pending.extend(entries.values().map(|entry| (entry, depth + 1)));
+                }
+                Value::Array(entries) => pending.extend(entries.iter().map(|entry| (entry, depth + 1))),
+                Value::String(text) => text_bytes += text.len(),
+                _ => {}
+            }
+            if text_bytes > max_text_bytes {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub(crate) fn generate_webhook_token() -> String {
+        format!("{WEBHOOK_TOKEN_PREFIX}{}", laravel::str::random(36))
+    }
+
+    pub(crate) fn is_current_webhook_token(token: &str) -> bool {
+        token.starts_with(WEBHOOK_TOKEN_PREFIX)
+    }
 }
 
 #[model]
