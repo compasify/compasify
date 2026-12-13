@@ -203,6 +203,7 @@ pub async fn connect(actor: Actor, settings: Settings, reauthenticate_id: Option
         .await?;
         let id = if let Some(id) = existing {
             let conn = lock(actor, id).await?;
+            super::snapshot::available(id).await?;
             let allowed = match reauthenticate_id {
                 Some(expected) => expected == id && conn.reauth_required && conn.discovery_cipher.is_some(),
                 None => conn.discovery_cipher.is_none(),
@@ -275,6 +276,7 @@ pub async fn approve(actor: Actor, id: i64, project_ids: &[i64], scheduled: bool
     let user = actor.user;
     db::transaction(async |_| {
         let conn = lock(actor, id).await?;
+        super::snapshot::available(id).await?;
         abort_unless(!conn.live && !conn.reauth_required && ids(id).await?.is_empty(), 409)?;
         let selected = conn
             .discovery()?
@@ -309,6 +311,7 @@ pub async fn approve(actor: Actor, id: i64, project_ids: &[i64], scheduled: bool
 pub async fn pause(actor: Actor, id: i64) -> laravel::Result<Value> {
     db::transaction(async |_| {
         let conn = lock(actor, id).await?;
+        super::snapshot::available(id).await?;
         abort_unless(conn.discovery_cipher.is_some() && !conn.reauth_required, 409)?;
         db::query!(
             "UPDATE sync_redmine_connections SET scheduled=false,state='paused',generation=generation+1,

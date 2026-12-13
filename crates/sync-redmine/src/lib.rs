@@ -2,6 +2,7 @@
 //! authenticated boundary; inventory is not equivalent to migration acceptance.
 pub mod graph;
 mod inventory;
+pub mod snapshot;
 mod transport;
 
 pub use inventory::{Discovery, Project, SourceRow, Window};

@@ -753,7 +753,7 @@ pub async fn activity(
 
 async fn load_issue_activity(user: &User, issue: &Issue, project: &Project) -> laravel::Result<IssueActivityPanel> {
     let imported = crate::actions::sync::graph::content::Authors::for_issue(issue).await?;
-    let raw_comments = Comment::query()
+    let mut raw_comments = Comment::query()
         .filter(Comment::issue_id.eq(issue.id))
         .with((Comment::author, Comment::reactions))
         .order_by(Comment::created_at)
@@ -761,6 +761,9 @@ async fn load_issue_activity(user: &User, issue: &Issue, project: &Project) -> l
         .get()
         .await?;
 
+    if imported.has_journals() {
+        raw_comments.sort_by_cached_key(|c| (c.created_at, imported.source_order("comment", c.id)));
+    }
     let mut reaction_user_ids = Vec::new();
     for c in &raw_comments {
         for r in c.reactions.iter() {
@@ -825,13 +828,16 @@ async fn load_issue_activity(user: &User, issue: &Issue, project: &Project) -> l
         })
         .collect();
 
-    let raw_activities = IssueActivity::query()
+    let mut raw_activities = IssueActivity::query()
         .filter(IssueActivity::issue_id.eq(issue.id))
         .with(IssueActivity::actor)
         .order_by(IssueActivity::created_at.desc())
         .order_by(IssueActivity::id.desc())
         .get()
         .await?;
+    if imported.has_journals() {
+        raw_activities.sort_by_cached_key(|a| std::cmp::Reverse((a.created_at, imported.source_order("detail", a.id))));
+    }
     let activities: Vec<ActivityDto> = raw_activities
         .into_iter()
         .map(|a| ActivityDto {

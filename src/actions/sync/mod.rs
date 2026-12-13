@@ -3,6 +3,7 @@
 pub mod graph;
 mod item;
 pub mod redmine;
+pub mod snapshot;
 pub mod wizard;
 
 pub use item::{Domain, Inspection, Record, SourceIdentity, Step, Target, apply, preview, reverse_target};
@@ -99,6 +100,9 @@ async fn authorize(request: &Request) -> laravel::Result<SyncConnection> {
     .select_one_as::<SyncConnection>()
     .await?
     .or_abort(404)?;
+    if source.provider == "redmine" {
+        snapshot::check_ledger(request).await?;
+    }
     let capabilities = Capabilities {
         read: source.can_read,
         write: source.can_write,

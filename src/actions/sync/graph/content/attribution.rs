@@ -10,6 +10,7 @@ struct Origin {
     kind: String,
     target: i64,
     display_name: String,
+    position: Option<i32>,
     user_id: Option<i64>,
 }
 
@@ -20,7 +21,7 @@ impl Authors {
         let id = issue.id as i64;
         let org = issue.organization_id as i64;
         let rows = db::query!(
-            "SELECT x.kind,x.target,a.display_name,a.user_id
+            "SELECT x.kind,x.target,a.display_name,a.user_id,c.position
              FROM sync_graph_content c JOIN sync_historical_authors a
              ON a.connection_id=c.connection_id AND a.organization_id={org} AND a.id=c.author_id
              CROSS JOIN LATERAL (
@@ -34,6 +35,19 @@ impl Authors {
         Ok(Self(
             rows.into_iter().map(|r| ((r.kind.clone(), r.target), r)).collect(),
         ))
+    }
+
+    pub fn has_journals(&self) -> bool {
+        self.0.values().any(|r| r.position.is_some())
+    }
+
+    pub fn source_order(&self, kind: &str, id: u64) -> (i32, u64) {
+        let position = self
+            .0
+            .get(&(kind.to_owned(), id as i64))
+            .and_then(|r| r.position)
+            .unwrap_or(i32::MAX);
+        (position, id)
     }
 
     pub fn display(&self, kind: &str, id: u64, local: &User) -> UserSummary {

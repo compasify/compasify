@@ -390,7 +390,11 @@ pub async fn run_jira_json_import(job: &mut ImportJob, raw_bytes: &[u8]) -> lara
                     summary.attachments_imported + 1,
                     filename
                 );
-                if storage::disk("local")?.put(&path, &content_bytes).await.is_ok() {
+                let stored = laravel::db::transaction(async |_| {
+                    crate::actions::sync::snapshot::fence::issue_file(&created).await?;
+                    if storage::disk("local")?.put(&path, &content_bytes).await.is_err() {
+                        return Ok(false);
+                    }
                     create!(Attachment {
                         issue_id: created.id,
                         uploader_id: reporter.id,
@@ -402,6 +406,10 @@ pub async fn run_jira_json_import(job: &mut ImportJob, raw_bytes: &[u8]) -> lara
                         created_at: laravel::now(),
                     })
                     .await?;
+                    Ok(true)
+                })
+                .await?;
+                if stored {
                     summary.attachments_imported += 1;
                 }
             }

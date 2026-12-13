@@ -5382,6 +5382,8 @@ name = "sync-redmine"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
+ "hex",
  "httpdate",
  "integration-sdk",
  "integration-sync",
@@ -5392,6 +5394,7 @@ dependencies = [
  "rustls-pki-types",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "tokio-rustls",
  "url",

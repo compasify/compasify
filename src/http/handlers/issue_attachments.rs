@@ -28,21 +28,22 @@ pub async fn store(
     let filename = form.file.client_name().to_owned();
     let bytes = form.file.bytes().await?;
     let dir = format!("attachments/{}", issue.id);
-    let stored = match file_storage::store_validated_bytes(
-        issue.organization_id,
-        &dir,
-        None,
-        &filename,
-        &bytes,
-        UploadPolicy::Attachment,
-    )
-    .await?
-    {
-        Ok(stored) => stored,
-        Err(rejection) => invalid!(file => rejection.message),
-    };
-
     let attachment = db::transaction(async |_| {
+        crate::actions::sync::snapshot::fence::issue_file(&issue).await?;
+        let stored = match file_storage::store_validated_bytes(
+            issue.organization_id,
+            &dir,
+            None,
+            &filename,
+            &bytes,
+            UploadPolicy::Attachment,
+        )
+        .await?
+        {
+            Ok(stored) => stored,
+            Err(rejection) => invalid!(file => rejection.message),
+        };
+
         let attachment = create!(Attachment {
             issue_id: issue.id,
             uploader_id: user.id,

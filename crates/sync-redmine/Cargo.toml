@@ -8,6 +8,8 @@ description = "Read-only Redmine REST transport, capabilities and bounded increm
 
 [dependencies]
 async-trait = "0.1"
+base64 = "0.22"
+hex = "0.4"
 httpdate = "1"
 jiff = "1"
 integration-sdk = { path = "../integration-sdk" }
@@ -16,6 +18,7 @@ rand = "0.10"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 tokio = { version = "1", features = ["time"] }
 url = "2.5"
 

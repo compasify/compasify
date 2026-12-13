@@ -8,7 +8,11 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use sync_redmine::graph::{Definition, FieldValue};
 
-pub(super) async fn materialize(plan: &mut Prepared, replay: bool) -> laravel::Result<()> {
+pub(super) async fn materialize(
+    plan: &mut Prepared,
+    replay: bool,
+    additions: &std::collections::BTreeSet<i64>,
+) -> laravel::Result<()> {
     let ctx = &mut plan.context;
     let m = &plan.manifest;
     let connection = ctx.connection;
@@ -38,7 +42,7 @@ pub(super) async fn materialize(plan: &mut Prepared, replay: bool) -> laravel::R
         let key = id.to_string();
         let name = &author.name;
         let user = ctx.users.get(&id).copied();
-        if !replay {
+        if !replay || additions.contains(&id) {
             db::query!(
                 "INSERT INTO sync_historical_authors(organization_id,connection_id,source_id,display_name,user_id)
                 VALUES({org},{connection},{key},{name},{user})"

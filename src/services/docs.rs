@@ -1007,19 +1007,23 @@ pub async fn store_asset_bytes(
         })
         .collect();
     let path = format!("pages/{}/{}_{}", page.id, laravel::str::random(12), safe_name);
-    storage::disk("local")?.put(&path, bytes).await?;
+    db::transaction(async |_| {
+        crate::actions::sync::snapshot::fence::page_file(page).await?;
+        storage::disk("local")?.put(&path, bytes).await?;
 
-    create!(PageAsset {
-        organization_id: page.organization_id,
-        page_id: page.id,
-        uploader_id,
-        filename,
-        storage_disk: "local",
-        storage_path: &path,
-        mime_type,
-        size_bytes: bytes.len() as i64,
-        kind: PageAssetKind::from_mime(mime_type),
-        created_at: laravel::now(),
+        create!(PageAsset {
+            organization_id: page.organization_id,
+            page_id: page.id,
+            uploader_id,
+            filename,
+            storage_disk: "local",
+            storage_path: &path,
+            mime_type,
+            size_bytes: bytes.len() as i64,
+            kind: PageAssetKind::from_mime(mime_type),
+            created_at: laravel::now(),
+        })
+        .await
     })
     .await
 }

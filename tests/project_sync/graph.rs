@@ -68,7 +68,7 @@ fn originals() -> Vec<Value> {
 pub(super) fn rest_issue(id: i64) -> Value {
     let mut result = json!({"id":id,"project":{"id":7},"tracker":{"id":2},"status":{"id":3},"priority":{"id":4},
         "subject":format!("Restored {id}"),"description":"Plain historical text","author":{"id":9},"is_private":false,
-        "start_date":"2026-03-02","due_date":"2026-03-09","done_ratio":70,"estimated_hours":1.5,"updated_on":CREATED,
+        "start_date":"2026-03-02","due_date":"2026-03-09","done_ratio":70,"estimated_hours":1.5,"created_on":"2025-09-01T01:02:03.123456Z","updated_on":CREATED,
         "assigned_to":{"id":9},"watchers":[{"id":9}],"custom_fields":[],"journals":[],
         "relations":[{"id":79,"issue_id":71,"issue_to_id":72,"relation_type":"precedes","delay":3}],
         "attachments":[]});
@@ -87,7 +87,7 @@ pub(super) fn rest_issue(id: i64) -> Value {
     result
 }
 
-fn catalog() -> Manifest {
+pub(super) fn catalog() -> Manifest {
     serde_json::from_value(json!({
         "version":"6.1.7","formats":FORMATS,"definitions":definitions(),
         "projects":[{"id":8,"parent_id":7,"name":"Child","is_public":true},{"id":7,"name":"Fixture project","is_public":true}],
@@ -105,7 +105,7 @@ fn catalog() -> Manifest {
     })).unwrap()
 }
 
-fn snapshot() -> Manifest {
+pub(super) fn snapshot() -> Manifest {
     let mut data = catalog();
     data.issues = (71..=72)
         .map(|id| {
@@ -206,7 +206,7 @@ fn graph_exhaustive_versioned_catalog_and_negative_cases() {
     }
 }
 
-async fn setup(user: i64) -> laravel::Result<(Actor, Bindings)> {
+pub(super) async fn setup(user: i64) -> laravel::Result<(Actor, Bindings)> {
     let org = db::query!("SELECT organization_id FROM organization_members WHERE user_id={user}")
         .scalar::<i64>()
         .await?

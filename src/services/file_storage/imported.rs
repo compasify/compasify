@@ -81,7 +81,7 @@ struct Blob {
     payload_cipher: String,
 }
 
-async fn read(owner: Owner, path: &str, size: i64) -> laravel::Result<Vec<u8>> {
+pub(crate) async fn read(owner: Owner, path: &str, size: i64) -> laravel::Result<Vec<u8>> {
     let (attachment, asset) = match owner {
         Owner::Issue(_, id) => (Some(id), None),
         Owner::Page(_, id) => (None, Some(id)),

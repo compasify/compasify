@@ -4,6 +4,7 @@
 mod bindings;
 pub mod content;
 mod project;
+mod recovery;
 pub mod relations;
 pub use project::read_fields;
 
@@ -80,7 +81,7 @@ pub struct Report {
     pub replay: bool,
 }
 
-fn digest(value: &impl Serialize) -> String {
+pub(super) fn digest(value: &impl Serialize) -> String {
     struct Hash(Sha256);
     impl std::io::Write for Hash {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -189,6 +190,33 @@ pub async fn apply(
     source: Input,
     map: Bindings,
 ) -> laravel::Result<Report> {
+    project_graph(actor, connection, revision, source, map, None).await
+}
+
+/// Only the scoped, approval-bound cutover worker can supply this proof.
+pub(super) struct Cutover<'a> {
+    pub hash: &'a str,
+    pub times: &'a BTreeMap<i64, sync_redmine::snapshot::IssueTimes>,
+}
+
+pub(super) async fn snapshot_preview(
+    actor: Actor,
+    connection: i64,
+    source: Manifest,
+    map: Bindings,
+) -> laravel::Result<(Manifest, Preview)> {
+    let p = Box::pin(prepare(actor, connection, Input::Snapshot(source), map)).await?;
+    Ok((p.manifest, p.preview))
+}
+
+pub(super) async fn project_graph(
+    actor: Actor,
+    connection: i64,
+    revision: i64,
+    source: Input,
+    map: Bindings,
+    cutover: Option<Cutover<'_>>,
+) -> laravel::Result<Report> {
     db::transaction(async |_| {
         let mut plan = Box::pin(prepare(actor, connection, source, map)).await?;
         let seal = &plan.preview.seal;
@@ -203,23 +231,45 @@ pub async fn apply(
         let previous = db::query!("SELECT seal FROM sync_graph_imports WHERE connection_id={connection} FOR UPDATE")
             .scalar::<String>()
             .await?;
-        abort_unless(previous.as_ref().is_none_or(|old| old == seal), 409)?;
         let replay = previous.is_some();
+        let mut additions = std::collections::BTreeSet::new();
+        if let Some(old) = previous.as_deref() {
+            if cutover.is_some() {
+                additions = Box::pin(recovery::check_prior(&mut plan, old)).await?;
+            } else {
+                abort_unless(old == seal, 409)?;
+            }
+        }
         let req = Request {
             connection_id: connection,
             revision_id: revision,
             organization_id: actor.org,
             actor_id: user,
-            scope: "redmine:graph".into(),
-            mode: Mode::Mirror,
+            scope: cutover
+                .as_ref()
+                .map_or_else(|| "redmine:graph".into(), |c| format!("redmine:snapshot:{}", c.hash)),
+            mode: if cutover.is_some() { Mode::Cutover } else { Mode::Mirror },
         };
         let lease = super::start(&req).await?;
         let run = lease.run_id;
         let mut position = super::checkpoint(&lease).await?.position;
-        Box::pin(project::materialize(&mut plan, replay)).await?;
+        Box::pin(project::materialize(&mut plan, replay, &additions)).await?;
+        let before = if replay && cutover.is_some() {
+            Box::pin(recovery::verify_baseline(&mut plan, &req, &additions)).await?
+        } else {
+            Default::default()
+        };
         Box::pin(relations::apply(&plan.context, &plan.manifest.relations)).await?;
-        Box::pin(content::apply(&plan.context, &plan.manifest.content)).await?;
+        if let Some(proof) = &cutover {
+            Box::pin(content::apply_snapshot(&plan.context, &plan.manifest.content)).await?;
+            Box::pin(recovery::timestamps(&plan.context, proof)).await?;
+        } else {
+            Box::pin(content::apply(&plan.context, &plan.manifest.content)).await?;
+        }
         Box::pin(project::verify_issues(&mut plan)).await?;
+        if let Some(proof) = &cutover {
+            Box::pin(recovery::reconcile(&mut plan, proof, &before, replay)).await?;
+        }
         // All native rows are now locked, including second-pass mutations. Only
         // verified final versions are eligible for a mapping and a receipt.
         for record in &plan.evidence {
@@ -231,10 +281,14 @@ pub async fn apply(
                 node: &record.node,
             };
             let result = super::apply(record, &lease, &step).await?;
-            abort_unless(
-                result == if replay { Decision::Unchanged } else { Decision::Create },
-                409,
-            )?;
+            let expected = if !replay || recovery::added_author(record, &additions) {
+                Decision::Create
+            } else if cutover.is_some() && record.node.key.kind == "issue" {
+                Decision::Update
+            } else {
+                Decision::Unchanged
+            };
+            abort_unless(result == expected, 409)?;
         }
         let count = db::query!("SELECT count(*) FROM external_entity_mappings WHERE connection_id={connection}")
             .scalar::<i64>()
@@ -251,11 +305,22 @@ pub async fn apply(
             .statement()
             .await?;
         }
+        if replay && cutover.is_some() {
+            let seal = &plan.preview.seal;
+            let n = db::query!(
+                "UPDATE sync_graph_imports SET seal={seal},run_id={run}
+                WHERE connection_id={connection}"
+            )
+            .update()
+            .await?;
+            abort_unless(n == 1, 409)?;
+        }
         let unresolved_edges =
             db::query!("SELECT count(*) FROM sync_relation_reports WHERE connection_id={connection}")
                 .scalar::<i64>()
                 .await?
                 .or_abort(409)?;
+        abort_unless(cutover.is_none() || unresolved_edges == 0, 409)?;
         super::stop(&lease, position, unresolved_edges == 0).await?;
         Ok(Report {
             run_id: run,
@@ -326,8 +391,16 @@ impl Domain for Evidence {
             }),
         })
     }
-    async fn write(&self, _: &Request, _: &Node, mapped: Option<&Target>) -> laravel::Result<Target> {
-        abort_unless(mapped.is_none(), 409)?;
+    async fn write(&self, req: &Request, node: &Node, mapped: Option<&Target>) -> laravel::Result<Target> {
+        abort_unless(
+            mapped.is_none()
+                || (req.mode == Mode::Cutover
+                    && node.key.kind == "issue"
+                    && mapped == Some(&self.target)
+                    && node.updated_at.is_some()
+                    && node == &self.node),
+            409,
+        )?;
         Ok(self.target.clone())
     }
 }

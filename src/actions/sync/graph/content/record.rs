@@ -29,14 +29,7 @@ impl Record {
             Entry::Journal(j) => (Some(j.position), j.private_notes),
             _ => (None, false),
         };
-        // No public digest of the private note, even on the evidence row.
-        let checksum = if private {
-            "sealed".to_owned()
-        } else {
-            let mut hash = Hash(Sha256::new());
-            serde_json::to_writer(&mut hash, row.raw).map_err(|_| laravel::abort(422))?;
-            hex::encode(hash.0.finalize())
-        };
+        let checksum = source_digest(private, row.raw)?;
         let aad = format!("redmine:private:{connection}:{source}:{author}");
         if let Some(old) = db::query!(
             "SELECT id,page_id,source_checksum,projection_checksum,private_cipher FROM sync_graph_content
@@ -131,4 +124,80 @@ impl std::io::Write for Hash {
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
+}
+
+fn source_digest(private: bool, raw: &Value) -> laravel::Result<String> {
+    // A secret note cannot be dictionary-tested against a plaintext checksum.
+    if private {
+        return Ok("sealed".to_owned());
+    }
+    let mut hash = Hash(Sha256::new());
+    serde_json::to_writer(&mut hash, raw).map_err(|_| laravel::abort(422))?;
+    Ok(hex::encode(hash.0.finalize()))
+}
+
+/// An export can restore a journal that preceded an already mirrored one.
+/// Verify the original exact projection and payload first, clear the unique
+/// slots together, then move them. All changes roll back on any mismatch.
+pub(super) async fn reindex(ctx: &Context, rows: &[Row<'_>], authors: &BTreeMap<i64, Author>) -> laravel::Result<()> {
+    let connection = ctx.connection;
+    let mut changed = vec![];
+    for row in rows {
+        let Entry::Journal(j) = &row.entry else { continue };
+        let source = row.id;
+        let Some(old) = db::query!(
+            "SELECT position FROM sync_graph_content WHERE connection_id={connection}
+            AND kind='journal' AND source_id={source} FOR UPDATE"
+        )
+        .scalar::<i32>()
+        .await?
+        else {
+            continue;
+        };
+        if old == j.position {
+            continue;
+        }
+        let mut original = row.raw.clone();
+        original["position"] = serde_json::json!(old);
+        let prior = Row::read(&original)?;
+        let who = authors[&row.author];
+        let issue = *ctx.issues.get(&j.issue_id).or_abort(409)?;
+        let rec = Record::claim(ctx, &prior, who, Some(issue)).await?;
+        abort_unless(rec.existing, 409)?;
+        let id = rec.id;
+        let n = db::query!(
+            "UPDATE sync_graph_content SET position=NULL,projection_checksum=NULL
+            WHERE id={id} AND position={old} AND issue_id={issue}"
+        )
+        .update()
+        .await?;
+        abort_unless(n == 1, 409)?;
+        changed.push((rec, row, j, who.historical));
+    }
+    for (rec, row, j, author) in changed {
+        let id = rec.id;
+        let source = row.id;
+        let slot = j.position;
+        let checksum = source_digest(j.private_notes, row.raw)?;
+        let sealed = if j.private_notes {
+            let aad = format!("redmine:private:{connection}:{source}:{author}");
+            Some(
+                app_secret_cipher()
+                    .map_err(|_| laravel::abort(503))?
+                    .encrypt_json(row.raw, aad.as_bytes())
+                    .map_err(|_| laravel::abort(503))?,
+            )
+        } else {
+            None
+        };
+        let n = db::query!(
+            "UPDATE sync_graph_content SET position={slot},source_checksum={checksum},private_cipher={sealed}
+            WHERE id={id} AND position IS NULL"
+        )
+        .update()
+        .await?;
+        abort_unless(n == 1, 409)?;
+        rec.finish().await?;
+    }
+    Ok(())
 }

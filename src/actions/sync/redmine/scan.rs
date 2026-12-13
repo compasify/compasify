@@ -45,6 +45,7 @@ pub async fn dispatch_due() -> laravel::Result<()> {
 pub async fn request_scan(actor: Actor, id: i64, scheduled_only: bool) -> laravel::Result<()> {
     let generation = db::transaction(async |_| {
         let conn = lock(actor, id).await?;
+        super::super::snapshot::available(id).await?;
         abort_unless(
             !conn.live
                 && !conn.deferred

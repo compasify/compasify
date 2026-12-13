@@ -4,6 +4,7 @@ mod attribution;
 pub(crate) use attribution::Authors;
 mod files;
 mod history;
+mod proof;
 mod record;
 mod wiki;
 
@@ -89,6 +90,14 @@ pub(super) fn budget(input: &[Value]) -> laravel::Result<()> {
 }
 
 pub async fn apply(ctx: &Context, input: &[Value]) -> laravel::Result<()> {
+    project(ctx, input, false).await
+}
+
+pub(super) async fn apply_snapshot(ctx: &Context, input: &[Value]) -> laravel::Result<()> {
+    project(ctx, input, true).await
+}
+
+async fn project(ctx: &Context, input: &[Value], snapshot: bool) -> laravel::Result<()> {
     if input.is_empty() {
         return Ok(());
     }
@@ -145,7 +154,8 @@ pub async fn apply(ctx: &Context, input: &[Value]) -> laravel::Result<()> {
                     .select_as::<Key>()
                     .await?;
             abort_unless(
-                stored.len() == rows.len() && stored.iter().all(|k| seen.contains(&(k.kind.as_str(), k.source_id))),
+                (snapshot || stored.len() == rows.len())
+                    && stored.iter().all(|k| seen.contains(&(k.kind.as_str(), k.source_id))),
                 409,
             )?;
         }
@@ -155,6 +165,9 @@ pub async fn apply(ctx: &Context, input: &[Value]) -> laravel::Result<()> {
             if let std::collections::btree_map::Entry::Vacant(slot) = authors.entry(row.author) {
                 slot.insert(author(ctx, row.author).await?);
             }
+        }
+        if snapshot && imported {
+            record::reindex(ctx, &rows, &authors).await?;
         }
         let pages = wiki::write(ctx, &actor, &rows, &authors).await?;
         let mut totals = BTreeSet::new();
@@ -167,6 +180,11 @@ pub async fn apply(ctx: &Context, input: &[Value]) -> laravel::Result<()> {
                     totals.insert(history::time_entry(ctx, &actor, row, who, w).await?);
                 }
                 Entry::Attachment(a) => files::write(ctx, &actor, row, who, a, &pages).await?,
+            }
+        }
+        if snapshot {
+            for row in &rows {
+                Box::pin(proof::verify(ctx, row, authors[&row.author], &pages)).await?;
             }
         }
         for issue in totals {
