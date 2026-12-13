@@ -95,3 +95,74 @@ fn only_read_write_bidirectional_connections_may_export() {
         }
     }
 }
+
+#[test]
+fn conflict_strategies_apply_only_to_concurrent_edits_of_the_same_field() {
+    use conflict::{Resolution, Strategy, choose};
+
+    let old = Some("2026-12-13T12:00:00Z".parse().unwrap());
+    let new = Some("2026-12-13T12:00:01Z".parse().unwrap());
+    assert_eq!(Strategy::default(), Strategy::Queue);
+    for (strategy, wire, winner) in [
+        (Strategy::Queue, "queue", Resolution::Review),
+        (Strategy::SourceWins, "source_wins", Resolution::Source),
+        (Strategy::CompasifyWins, "compasify_wins", Resolution::Compasify),
+        (Strategy::LastWriteWins, "last_write_wins", Resolution::Compasify),
+    ] {
+        assert_eq!(serde_json::to_value(strategy).unwrap(), wire);
+        let summary = choose(strategy, &"draft", &"ready", &"draft", None, None, false);
+        let status = choose(strategy, &1, &1, &2, None, None, false);
+        assert_eq!((summary, status), (Resolution::Source, Resolution::Compasify));
+        assert_eq!(choose(strategy, &1, &2, &3, old, new, true), winner);
+        // An acknowledged echo is a no-op both before and after advancing the baseline.
+        for base in [1, 2] {
+            assert_eq!(choose(strategy, &base, &2, &2, old, new, true), Resolution::Equal);
+        }
+    }
+}
+
+#[test]
+fn last_write_wins_requires_unambiguous_trusted_timestamps() {
+    use conflict::{Resolution, Strategy, choose, clocks_trusted};
+
+    let older = "2026-12-13T12:00:00Z".parse().unwrap();
+    let newer = "2026-12-13T12:00:01Z".parse().unwrap();
+    let now = "2026-12-13T12:00:02Z".parse().unwrap();
+    let just_over = "2026-12-13T12:00:02.000000001Z".parse().unwrap();
+    let winner = |s, l, trusted| choose(Strategy::LastWriteWins, &1, &2, &3, s, l, trusted);
+    assert_eq!(winner(Some(newer), Some(older), true), Resolution::Source);
+    assert_eq!(winner(Some(newer), Some(older), false), Resolution::Review);
+    assert_eq!(winner(Some(older), Some(older), true), Resolution::Review);
+    for (s, l) in [(None, None), (Some(older), None), (None, Some(newer))] {
+        assert!(!clocks_trusted(now, now, s, l));
+        assert_eq!(winner(s, l, true), Resolution::Review);
+    }
+    for (source, observed) in [(older, now), (now, older)] {
+        assert!(clocks_trusted(source, observed, Some(older), Some(older)));
+    }
+    for (source, observed) in [(older, just_over), (just_over, older)] {
+        assert!(!clocks_trusted(source, observed, Some(older), Some(older)));
+    }
+    assert!(!clocks_trusted(now, now, Some(just_over), Some(newer)));
+    assert!(!clocks_trusted(now, now, Some(newer), Some(just_over)));
+}
+
+#[test]
+fn conflict_audiences_must_be_provably_contained_on_every_attempt() {
+    use conflict::permits;
+
+    let private = BTreeSet::from([7, 9]);
+    let narrower = BTreeSet::from([7]);
+    assert!(permits(&private, Some(&private)));
+    assert!(permits(&private, Some(&narrower)));
+    assert!(!permits(&narrower, Some(&private))); // revoked while pending
+    assert!(!permits(&private, Some(&BTreeSet::from([7, 8]))));
+    assert!(!permits(&private, None));
+    assert!(!permits(&BTreeSet::new(), Some(&narrower)));
+    assert!(!permits(&private, Some(&BTreeSet::new())));
+    for invalid in [0, -1] {
+        let unknown = BTreeSet::from([7, invalid]);
+        assert!(!permits(&unknown, Some(&narrower)));
+        assert!(!permits(&private, Some(&unknown)));
+    }
+}

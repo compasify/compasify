@@ -204,6 +204,7 @@ pub async fn connect(actor: Actor, settings: Settings, reauthenticate_id: Option
         let id = if let Some(id) = existing {
             let conn = lock(actor, id).await?;
             super::snapshot::available(id).await?;
+            super::exchange::inactive(id).await?;
             let allowed = match reauthenticate_id {
                 Some(expected) => expected == id && conn.reauth_required && conn.discovery_cipher.is_some(),
                 None => conn.discovery_cipher.is_none(),
@@ -277,6 +278,7 @@ pub async fn approve(actor: Actor, id: i64, project_ids: &[i64], scheduled: bool
     db::transaction(async |_| {
         let conn = lock(actor, id).await?;
         super::snapshot::available(id).await?;
+        super::exchange::inactive(id).await?;
         abort_unless(!conn.live && !conn.reauth_required && ids(id).await?.is_empty(), 409)?;
         let selected = conn
             .discovery()?
@@ -312,6 +314,7 @@ pub async fn pause(actor: Actor, id: i64) -> laravel::Result<Value> {
     db::transaction(async |_| {
         let conn = lock(actor, id).await?;
         super::snapshot::available(id).await?;
+        super::exchange::inactive(id).await?;
         abort_unless(conn.discovery_cipher.is_some() && !conn.reauth_required, 409)?;
         db::query!(
             "UPDATE sync_redmine_connections SET scheduled=false,state='paused',generation=generation+1,
@@ -396,12 +399,14 @@ pub(super) async fn graph_rows(
         .scalar::<i64>()
         .await?
         .is_some();
+    super::exchange::inactive(id).await?;
     if !has {
         // An offline-only snapshot connection has no REST credential.
         abort_unless(!rest, 409)?;
         return Ok(vec![]);
     }
     let conn = lock(actor, id).await?;
+    super::exchange::inactive(id).await?;
     abort_unless(!conn.reauth_required && !conn.live && ids(id).await? == projects, 409)?;
     db::query!(
         "SELECT connection_id FROM sync_redmine_connections WHERE connection_id={id}
@@ -461,4 +466,24 @@ pub(super) async fn graph_rows(
         bodies.push(body);
     }
     Ok(bodies)
+}
+
+/// Never infer conditional write support from an administrator's API key.
+/// The rehearsal bridge is process-local; the Client is only an identity proof.
+pub(super) async fn sandbox(actor: Actor, id: i64) -> laravel::Result<sync_redmine::bridge::Sandbox> {
+    let conn = lock(actor, id).await?;
+    super::snapshot::available(id).await?;
+    let config = laravel::config();
+    let opt = config.section::<RedmineOrigins>();
+    abort_unless(
+        opt.environment.as_deref() == Some("testing")
+            && conn.state == "complete"
+            && !conn.live
+            && !conn.deferred
+            && !conn.reauth_required
+            && conn.discovery()?.version.as_deref() == Some("6.1.7"),
+        403,
+    )?;
+    let token = opt.sandbox.as_deref().or_abort(403)?;
+    sync_redmine::bridge::Sandbox::open(&conn.client()?, token).map_err(|_| laravel::abort(403))
 }

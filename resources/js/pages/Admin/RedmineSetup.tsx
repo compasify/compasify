@@ -4,6 +4,7 @@ import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { addProjectTree, redmineProtocol, type RedmineProject } from '@/lib/redmine';
 import { request } from '@/lib/sync';
+import RedmineConflicts from './RedmineConflicts';
 
 type Resource =
     | 'projects'
@@ -594,6 +595,13 @@ export default function RedmineSetup({ busy, setBusy }: { busy: boolean; setBusy
                         >
                             {t('redmine.renew')}
                         </Button>
+                    )}
+                    {scan?.state !== 'denied' && (
+                        <RedmineConflicts
+                            key={source.connection_id}
+                            connectionId={source.connection_id}
+                            perform={perform}
+                        />
                     )}
                     {scan?.project_ids.length ? (
                         <ScanStatus scan={scan} command={(action) => updateStatus(action, {})} />

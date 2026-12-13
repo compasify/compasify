@@ -46,6 +46,7 @@ pub async fn request_scan(actor: Actor, id: i64, scheduled_only: bool) -> larave
     let generation = db::transaction(async |_| {
         let conn = lock(actor, id).await?;
         super::super::snapshot::available(id).await?;
+        super::super::exchange::inactive(id).await?;
         abort_unless(
             !conn.live
                 && !conn.deferred

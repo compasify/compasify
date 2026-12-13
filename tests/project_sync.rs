@@ -20,3 +20,6 @@ mod graph_relations;
 mod snapshot;
 #[path = "project_sync/snapshot_fence.rs"]
 mod snapshot_fence;
+
+#[path = "project_sync/conflicts.rs"]
+mod conflicts;

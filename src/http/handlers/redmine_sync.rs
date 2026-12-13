@@ -83,3 +83,90 @@ pub async fn scan(Authenticated(user): Authenticated<User>, Params(id): Params<i
 pub async fn pause(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Json<Value>> {
     Ok(Json(redmine::pause(actor(&user).await?, id).await?))
 }
+
+use crate::actions::sync::exchange;
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ExchangeMode {
+    pub mode: String,
+    pub strategy: String,
+    pub generation: String,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct Cycle {
+    pub generation: String,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct Resolve {
+    pub id: String,
+    pub seal: String,
+    pub choice: String,
+    pub generation: String,
+}
+
+fn number(input: &str) -> laravel::Result<i64> {
+    input
+        .parse::<i64>()
+        .ok()
+        .filter(|n| n.to_string() == input && *n >= 0)
+        .or_abort(422)
+}
+
+pub async fn conflicts(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Json<Value>> {
+    Ok(Json(Box::pin(exchange::status(actor(&user).await?, id)).await?))
+}
+
+pub async fn mode(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    input: ValidRequest<ExchangeMode>,
+) -> laravel::Result<Json<Value>> {
+    let actor = actor(&user).await?;
+    Box::pin(exchange::configure(
+        actor,
+        id,
+        number(&input.generation)?,
+        &input.mode,
+        &input.strategy,
+    ))
+    .await?;
+    Ok(Json(Box::pin(exchange::status(actor, id)).await?))
+}
+
+pub async fn cycle(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    input: ValidRequest<Cycle>,
+) -> laravel::Result<Json<Value>> {
+    let actor = actor(&user).await?;
+    Box::pin(exchange::cycle(actor, id, number(&input.generation)?)).await?;
+    Ok(Json(Box::pin(exchange::status(actor, id)).await?))
+}
+
+pub async fn resolve(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    input: ValidRequest<Resolve>,
+) -> laravel::Result<Json<Value>> {
+    let actor = actor(&user).await?;
+    let generation = number(&input.generation)?;
+    Box::pin(exchange::resolve(
+        actor,
+        id,
+        generation,
+        number(&input.id)?,
+        &input.seal,
+        &input.choice,
+    ))
+    .await?;
+    Box::pin(exchange::cycle(actor, id, generation)).await?;
+    Ok(Json(Box::pin(exchange::status(actor, id)).await?))
+}

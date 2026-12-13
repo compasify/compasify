@@ -26,7 +26,7 @@ const GRAPH: usize = 7;
 
 pub(super) struct Server {
     pub(super) app: Application,
-    url: String,
+    pub(super) url: String,
     mode: Arc<AtomicUsize>,
     details: Arc<AtomicUsize>,
     listener: tokio::task::JoinHandle<()>,
@@ -40,9 +40,38 @@ impl Drop for Server {
 
 impl Server {
     pub(super) async fn start() -> Self {
+        Self::isolated(None, false).await
+    }
+
+    pub(super) async fn isolated(database: Option<&str>, sandbox: bool) -> Self {
         let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", socket.local_addr().unwrap());
-        let app = app::testing::configure()
+        let builder = if let Some(slot) = database {
+            app::configure()
+                .for_testing(env!("CARGO_MANIFEST_DIR"))
+                .replace_env(laravel::config::Env::default())
+                .with_envs([
+                    ("APP_ENV", "testing"),
+                    ("DATABASE_URL", slot),
+                    ("DB_MAX_CONNECTIONS", "4"),
+                    ("BCRYPT_ROUNDS", "4"),
+                    ("QUEUE_CONNECTION", "sync"),
+                    ("SESSION_DRIVER", "memory"),
+                    ("CACHE_STORE", "memory"),
+                    ("BROADCAST_CONNECTION", "discard"),
+                    ("INERTIA_SSR", "false"),
+                    ("SEARCH_ENGINE", "database"),
+                    ("OTEL_SDK_DISABLED", "true"),
+                ])
+        } else {
+            app::testing::configure()
+        };
+        let builder = if sandbox {
+            builder.with_env("REDMINE_TEST_SANDBOX", "compasify-m12-bridge-sandbox-v1")
+        } else {
+            builder
+        };
+        let app = builder
             .with_env("APP_KEY", "0123456789abcdef0123456789abcdef")
             .with_env("REDMINE_HTTP_ORIGINS", &url)
             .with_env("REDMINE_PRIVATE_ORIGINS", &url)

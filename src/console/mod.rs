@@ -13,6 +13,10 @@ use crate::services::jql_executor::JqlExecutor;
 fn schedule(schedule: &mut Schedule) {
     schedule.command("inspire").hourly();
     schedule
+        .call(crate::actions::sync::exchange::dispatch_due)
+        .name("process-rehearsal-sync-intents")
+        .every_minute();
+    schedule
         .call(crate::actions::sync::redmine::dispatch_due)
         .name("process-redmine-inventories")
         .every_minute();

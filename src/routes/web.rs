@@ -549,6 +549,10 @@ pub fn routes(route: &mut Router) {
         route.get("/admin/importer/{import_job}", importer::show);
 
         route.get("/admin/sync/redmine", redmine_sync::list);
+        route.get("/admin/sync/redmine/{id}/conflicts", redmine_sync::conflicts);
+        route.post("/admin/sync/redmine/{id}/mode", redmine_sync::mode);
+        route.post("/admin/sync/redmine/{id}/cycle", redmine_sync::cycle);
+        route.post("/admin/sync/redmine/{id}/resolve", redmine_sync::resolve);
         route.post("/admin/sync/redmine/connections", redmine_sync::connect);
         route.get("/admin/sync/redmine/{id}/discovery", redmine_sync::discovery);
         route.post("/admin/sync/redmine/{id}/approve", redmine_sync::approve);

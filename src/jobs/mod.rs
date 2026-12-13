@@ -13,4 +13,5 @@ pub use sync_directory::SyncDirectoryJob;
 pub mod sync_stream;
 pub mod sync_wizard;
 
+pub mod exchange_redmine;
 pub mod snapshot_cutover;

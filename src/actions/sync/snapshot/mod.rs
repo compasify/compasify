@@ -135,6 +135,7 @@ async fn drain(op: &Operation) -> laravel::Result<()> {
     .scalar::<i64>()
     .await?
     .or_abort(409)?;
+    super::exchange::inactive(connection).await?;
     let active = db::query!(
         "SELECT EXISTS(SELECT 1 FROM sync_checkpoints WHERE connection_id={connection}
         AND lease_until>clock_timestamp())"

@@ -1,5 +1,6 @@
 //! Read-only REST connector. URLs and transport errors never leave the
 //! authenticated boundary; inventory is not equivalent to migration acceptance.
+pub mod bridge;
 pub mod graph;
 mod inventory;
 pub mod snapshot;
