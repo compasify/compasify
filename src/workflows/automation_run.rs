@@ -2397,7 +2397,7 @@ mod tests {
     use crate::actions::organizations::bootstrap::create_organization_with_defaults;
     use laravel::testing::prelude::*;
 
-    #[tokio::test]
+    #[laravel::test(app = crate::testing::create)]
     async fn direct_webhook_transport_uses_pinned_address_and_does_not_follow_redirects() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
