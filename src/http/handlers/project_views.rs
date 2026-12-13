@@ -99,6 +99,7 @@ pub struct ProjectAttachmentsQuery {
 pub struct ProjectDevelopmentQuery {
     pub q: Option<String>,
     pub kind: Option<String>,
+    pub issue: Option<String>,
 }
 
 pub async fn summary(
@@ -503,27 +504,18 @@ pub async fn development(
         _ => "all",
     };
 
-    let raw_issues = Issue::query()
-        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
-        .get()
-        .await?;
-    let visible_issues =
-        IssueSecurityService::filter_visible_issues(&user, project.organization_id, raw_issues).await?;
+    let (issue_key, visible_issues) = development_issues(&user, &project, query.issue.as_deref()).await?;
 
     let issue_map: HashMap<u64, (String, String)> =
         visible_issues.into_iter().map(|i| (i.id, (i.key, i.summary))).collect();
     let visible_ids: Vec<u64> = issue_map.keys().copied().collect();
 
-    let raw_links = if visible_ids.is_empty() {
-        Vec::new()
-    } else {
-        IssueDevLink::query()
-            .filter(IssueDevLink::issue_id.is_in(&visible_ids))
-            .order_by(IssueDevLink::occurred_at.desc())
-            .order_by(IssueDevLink::id.desc())
-            .get()
-            .await?
-    };
+    let raw_links = IssueDevLink::query()
+        .filter(IssueDevLink::issue_id.is_in(&visible_ids) & IssueDevLink::verified_source_association())
+        .order_by(IssueDevLink::occurred_at.desc())
+        .order_by(IssueDevLink::id.desc())
+        .get()
+        .await?;
 
     let mut branches = 0_usize;
     let mut commits = 0_usize;
@@ -635,6 +627,7 @@ pub async fn development(
             "repoMappings": repo_mappings,
             "searchQuery": search_raw,
             "kindFilter": kind_filter,
+            "issueKey": issue_key,
         }))
         .into_response());
     }
@@ -648,7 +641,33 @@ pub async fn development(
             "repoMappings" => repo_mappings,
             "searchQuery" => search_raw,
             "kindFilter" => kind_filter,
+            "issueKey" => issue_key,
         },
     )
     .into_response())
+}
+
+pub(super) async fn development_issues(
+    user: &User,
+    project: &Project,
+    key: Option<&str>,
+) -> laravel::Result<(Option<String>, Vec<Issue>)> {
+    let key = key
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .map(str::to_ascii_uppercase);
+    let mut query = Issue::query().filter(
+        Issue::organization_id.eq(project.organization_id)
+            & Issue::project_id.eq(project.id)
+            & Issue::archived_at.is_null()
+            & Issue::deleted_at.is_null(),
+    );
+    if let Some(key) = &key {
+        query = query.filter(Issue::key.eq(key));
+    }
+    let issues = IssueSecurityService::filter_visible_issues(user, project.organization_id, query.get().await?).await?;
+    if key.is_some() && issues.is_empty() {
+        return Err(laravel::abort(404));
+    }
+    Ok((key, issues))
 }

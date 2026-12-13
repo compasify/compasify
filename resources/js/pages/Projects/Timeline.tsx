@@ -11,6 +11,7 @@ import {
     type TimelineColumn,
 } from '@/components/planning/Gantt';
 import { TimelineSort, sortTimeline, type TimelineOrder } from '@/components/planning/TimelineSort';
+import { PortfolioInsights } from '@/components/planning/PortfolioInsights';
 import { BoardToolbar } from '@/components/boards/BoardToolbar';
 import { ViewSettingsPanel } from '@/components/projects/ViewSettingsPanel';
 import { useProjectIssueFilter } from '@/hooks/useProjectIssueFilter';
@@ -32,6 +33,7 @@ import { ProjectSearch, useProjectSearch } from '@/components/shell/ProjectSearc
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import { buildJsonHeaders } from '@/lib/http';
 import { calculate } from '@/lib/views/planningEngine';
+import { timelineDaysOff } from '@/lib/views/portfolio';
 import {
     dateChanges,
     outline,
@@ -75,7 +77,7 @@ export default function Timeline(props: Props) {
 }
 
 function TimelineView({ project, schedule, creationTypes = [] }: Props) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const search = useProjectSearch();
     const { plan, tasks, links, today } = schedule;
     const base = `/projects/${project.id}`;
@@ -83,7 +85,7 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
     const { save: saveProjectPreferences } = useProjectPreferences(project.id);
     const [dayOffDate, setDayOffDate] = useState('');
     const [savingDaysOff, setSavingDaysOff] = useState(false);
-    const daysOff = preferences.daysOff ?? [];
+    const daysOff = timelineDaysOff(!!plan, preferences.daysOff);
     async function saveDaysOff(next: string[]) {
         setSavingDaysOff(true);
         if (await saveProjectPreferences({ daysOff: next })) setDayOffDate('');
@@ -147,16 +149,17 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
         [previewData, original, daysOff],
     );
     const candidate = useMemo(
-        () => (scenario ? projectDocument(previewData, rows) : doc),
-        [doc, previewData, rows, scenario],
+        () => (scenario ? projectDocument(previewData, rows, undefined, daysOff) : doc),
+        [doc, previewData, rows, scenario, daysOff],
     );
     const exchangeDocument = useMemo(
-        () => (ignored.size ? projectDocument({ ...schedule, name }, rows) : candidate),
-        [ignored, schedule, name, rows, candidate],
+        () => (ignored.size ? projectDocument({ ...schedule, name }, rows, undefined, daysOff) : candidate),
+        [ignored, schedule, name, rows, candidate, daysOff],
     );
     const index = new Map(rows.map((r, i) => [r.id, i + 1]));
     useEffect(() => {
-        let current = true;
+        const controller = new AbortController();
+        const { signal } = controller;
         setTip(undefined);
         setError('');
         setResult(undefined);
@@ -164,19 +167,20 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
         if (!original.length) return;
         async function run() {
             try {
-                const preview = candidate !== doc ? await calculate(project.id, 'what_if', doc, candidate) : null;
-                const next = preview?.schedule ?? (await calculate(project.id, 'schedule', doc));
-                if (current) {
+                const preview =
+                    candidate !== doc ? await calculate(project.id, 'what_if', doc, candidate, signal) : null;
+                const next = preview?.schedule ?? (await calculate(project.id, 'schedule', doc, undefined, signal));
+                if (!signal.aborted) {
                     setResult(next);
                     setChanges(preview?.changes ?? []);
                 }
             } catch (e) {
-                if (current) setError(String(e));
+                if (!signal.aborted) setError(String(e));
             }
         }
         void run();
         return () => {
-            current = false;
+            controller.abort();
             request.current?.abort();
         };
     }, [doc, candidate, project.id, original]);
@@ -229,7 +233,7 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                 toast.error(t('planning.cycleRejected'));
                 return;
             }
-            const trial = projectDocument({ ...previewData, links: [...active, edge] }, original);
+            const trial = projectDocument({ ...previewData, links: [...active, edge] }, original, undefined, daysOff);
             await calculate(project.id, 'schedule', trial);
             await mutate(`/issues/${from}/links`, 'POST', { target_issue_id: to, link_type: 'blocks' });
         } catch (e) {
@@ -645,6 +649,23 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                 <p role="status" className="break-words text-xs empty:hidden">
                     {tip && `${rows[index.get(tip.id)! - 1]?.key}: ${tip.text ?? t('common.loading')}`}
                 </p>
+                {plan && (
+                    <>
+                        <p className="text-xs text-[var(--text-muted)]">
+                            {locale === 'vi'
+                                ? 'Ngày tính toán và đường găng là ước tính theo lịch thứ Hai–thứ Sáu. Kế hoạch chưa có lịch làm việc dùng chung và không tính ngày nghỉ riêng của các dự án nguồn.'
+                                : 'Calculated dates and the critical path are estimates based on a Monday–Friday calendar. This plan has no shared working calendar and does not account for source project holidays.'}
+                        </p>
+                        <PortfolioInsights
+                            visible={visible}
+                            dependencies={edges}
+                            ignored={ignored}
+                            schedule={result}
+                            scheduleIds={index}
+                            error={!!error}
+                        />
+                    </>
+                )}
                 <div className="relative">
                     <Gantt
                         items={filter.byId}

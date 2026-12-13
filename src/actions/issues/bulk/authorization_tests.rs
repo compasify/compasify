@@ -8,12 +8,12 @@ use super::{
 };
 use crate::actions::issues::update::{
     UpdateIssueParams, assign_issue_to_self, update_description_optimistic, update_issue, update_issue_as_user,
-    update_issue_from_api,
+    update_issue_from_api, update_issue_from_automation,
 };
 use crate::actions::organizations::bootstrap::create_organization_with_defaults;
 use crate::models::{
-    GranteeType, Issue, IssueActivity, IssueType, IssueWatcher, OrgRole, OrganizationMember, PermissionScheme,
-    PermissionSchemeGrant, Priority, Project, ProjectPermission, Status, User,
+    AutomationRule, AutomationRulePolicy, GranteeType, Issue, IssueActivity, IssueType, IssueWatcher, OrgRole,
+    OrganizationMember, PermissionScheme, PermissionSchemeGrant, Priority, Project, ProjectPermission, Status, User,
 };
 
 #[laravel::test(app = crate::testing::create)]
@@ -56,6 +56,7 @@ async fn issue_writes_recheck_contextual_permissions_on_locked_rows() -> laravel
         })
         .await?;
         for permission in [
+            ProjectPermission::AdministerProjects,
             ProjectPermission::BrowseProjects,
             ProjectPermission::EditIssues,
             ProjectPermission::AssignIssues,
@@ -84,6 +85,15 @@ async fn issue_writes_recheck_contextual_permissions_on_locked_rows() -> laravel
             key: format!("BLK{index}"),
             name: "Bulk Edit Project",
             permission_scheme_id: scheme.id,
+        })
+        .await?;
+        let rule = create!(AutomationRule {
+            organization_id: org.id,
+            project_id: Some(project.id),
+            name: "Contextual authorization",
+            trigger_type: "issue_created",
+            is_enabled: true,
+            actor_user_id: editor.id,
         })
         .await?;
         let mut issues = Vec::new();
@@ -153,6 +163,49 @@ async fn issue_writes_recheck_contextual_permissions_on_locked_rows() -> laravel
             .unwrap_err();
         assert_eq!(web_error.status().as_u16(), status, "{contextual_permission:?}");
         assert_eq!(api_error.status().as_u16(), status, "{contextual_permission:?}");
+        let automation_params = if contextual_permission == ProjectPermission::AssignIssues {
+            UpdateIssueParams {
+                assignee_id: Sometimes::Present(Some(owner.id)),
+                ..Default::default()
+            }
+        } else {
+            UpdateIssueParams {
+                summary: Sometimes::Present("Denied automation edit".into()),
+                ..Default::default()
+            }
+        };
+        let automation_error = update_issue_from_automation(rule.id, stale.clone(), &editor, automation_params, 1)
+            .await
+            .unwrap_err();
+        assert_eq!(automation_error.status().as_u16(), status, "{contextual_permission:?}");
+        editor.authorize(AutomationRulePolicy::manage, &rule).await?;
+        let mut manage = PermissionSchemeGrant::first_where(
+            PermissionSchemeGrant::permission_scheme_id.eq(scheme.id)
+                & PermissionSchemeGrant::permission.eq(ProjectPermission::AdministerProjects),
+        )
+        .await?
+        .unwrap();
+        update!(manage {
+            grantee_type: GranteeType::User,
+            grantee_id: Some(owner.id)
+        })
+        .await?;
+        let eligible = Issue::find_or_fail(eligible_id).await?;
+        editor.authorize(crate::models::IssuePolicy::update, &eligible).await?;
+        let denied = update_issue_from_automation(
+            rule.id,
+            eligible.clone(),
+            &editor,
+            UpdateIssueParams {
+                summary: Sometimes::Present("Denied after losing rule management".into()),
+                ..Default::default()
+            },
+            1,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(denied.status().as_u16(), 403);
+        assert_eq!(Issue::find_or_fail(eligible_id).await?.summary, eligible.summary);
         if contextual_permission != ProjectPermission::EditIssues {
             let error = assign_issue_to_self(stale.clone(), &editor).await.unwrap_err();
             assert_eq!(error.status().as_u16(), status);

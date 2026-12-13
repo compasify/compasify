@@ -54,7 +54,9 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import { initialSharedFilters, sharedFilters } from '@/lib/views/sharedFilters';
 import { resolvePinnedView, withoutPin } from '@/lib/views/preferenceWrites';
+import { captureCalendarPinSettings } from '@/lib/views/calendarUtils';
 import type { SharedPageProps } from '@/types/auth';
+import type { CalendarViewMode } from '@/types/views';
 import {
     BLUEPRINT_CATEGORIES,
     type Project,
@@ -281,7 +283,15 @@ export function DeleteProjectDialog({
     );
 }
 
-export function ProjectTabs({ project, activeTab }: { project: Project; activeTab?: string }) {
+export function ProjectTabs({
+    project,
+    activeTab,
+    calendarViewMode,
+}: {
+    project: Project;
+    activeTab?: string;
+    calendarViewMode?: CalendarViewMode;
+}) {
     const { t } = useTranslation();
     const { url, props } = usePage<SharedPageProps>();
     const base = `/projects/${project.id}`;
@@ -319,9 +329,8 @@ export function ProjectTabs({ project, activeTab }: { project: Project; activeTa
             router.visit(`${base}/issues`);
     }
 
-    function pinnedHref(view: PinnedProjectView, settings = preferences.viewSettings?.[view.id]) {
+    function pinnedHref(view: PinnedProjectView) {
         const query = new URLSearchParams({ pinned: view.id });
-        if (view.kind === 'calendar' && settings?.calendarMode) query.set('view', settings.calendarMode);
         return `${base}/${view.kind}?${query}`;
     }
 
@@ -340,24 +349,18 @@ export function ProjectTabs({ project, activeTab }: { project: Project; activeTa
             kind,
             name: pinName.trim(),
         };
-        const settings = { ...preferences.viewSettings?.[activePin?.id ?? kind] };
+        const currentSettings = preferences.viewSettings?.[activePin?.id ?? kind];
+        const settings =
+            kind === 'calendar' && calendarViewMode
+                ? captureCalendarPinSettings(calendarViewMode, currentSettings, activePin ? undefined : preferences)
+                : { ...currentSettings };
         settings.filters = initialSharedFilters(`?${tabQuery}`, settings.filters ?? preferences.filters) ?? sharedFilters(EMPTY_FILTERS);
         if (kind === 'board' && boardFilters) {
             const { filters, quickFilterIds, jql, search } = boardFilters;
             settings.boardFilters = { filters, quickFilterIds, jql, search };
         }
-        if (!activePin && kind === 'calendar') {
-            settings.weekends ??= preferences.weekends;
-            settings.showKey ??= preferences.showKey;
-            settings.showSprints ??= preferences.showSprints;
-            settings.showReleases ??= preferences.showReleases;
-        }
         if (!activePin && kind === 'timeline') settings.scale ??= preferences.scale;
         if (!activePin && kind === 'board') settings.boardVersion ??= preferences.boardVersion;
-        if (kind === 'calendar') {
-            const mode = params.get('view');
-            if (mode === 'month' || mode === 'week') settings.calendarMode = mode;
-        }
         setSavingPins(true);
         const saved = await savePreferences(
             id
@@ -368,7 +371,7 @@ export function ProjectTabs({ project, activeTab }: { project: Project; activeTa
         setSavingPins(false);
         if (!saved) return;
         setPinDialog(undefined);
-        if (!id && window.location.href === location) router.visit(pinnedHref(pin, settings));
+        if (!id && window.location.href === location) router.visit(pinnedHref(pin));
     }
 
     async function changePinnedView(index: number, move: number) {

@@ -5,7 +5,8 @@ export const en = {
         moveDenied: 'You do not have permission to move all selected work items here.',
         moveSelected: 'Move selected to',
         move: 'Move',
-        groupTransitionDenied: 'No shared transition is available without additional fields. Move these work items individually.',
+        groupTransitionDenied:
+            'No shared transition is available without additional fields. Move these work items individually.',
         moveLimit: 'Select up to 100 work items to move together.',
         dependencies: 'Show dependencies',
         columns: 'Timeline columns',
@@ -27,12 +28,14 @@ export const en = {
         openIssue: 'Open issue',
         selectIssue: 'Select issue for bulk update',
         unselectIssue: 'Remove issue from bulk selection',
-        editHelp: 'Starting at {issue}. Columns: {columns}. Paste tab-separated columns with one issue per line (up to 100 rows). Use YYYY-MM-DD for dates.',
+        editHelp:
+            'Starting at {issue}. Columns: {columns}. Paste tab-separated columns with one issue per line (up to 100 rows). Use YYYY-MM-DD for dates.',
         gridHelp: 'Enter priority names and assignee emails or unique names. Clear an optional value to remove it.',
         values: 'Cell values',
         wait: 'Wait for the current cell update to finish, then try again.',
         invalidRange: 'The values do not fit the available rows and columns (maximum 100 rows).',
-        duplicateRange: 'The selection shows the same issue in multiple groups. Select one row per issue to edit or paste.',
+        duplicateRange:
+            'The selection shows the same issue in multiple groups. Select one row per issue to edit or paste.',
         invalidCell: 'Check the value for {field} on {row}.',
         clipboardFailed: 'Could not copy to the clipboard. Select a cell and use the keyboard shortcut.',
         applyAll: 'Apply to all',
@@ -67,7 +70,8 @@ export const en = {
         saveShared: 'Save as default',
         copyShared: 'Copy filter link',
         sharedHint: 'Shared across views: assignee, status, work type, priority, labels and epic.',
-        namedFilterUnsupported: 'This selection cannot be saved as a named filter without changing its results. Use only the shared Basic criteria, or write the full query in Issues.',
+        namedFilterUnsupported:
+            'This selection cannot be saved as a named filter without changing its results. Use only the shared Basic criteria, or write the full query in Issues.',
         savePinnedFilters: 'Save filters to this pinned view',
         applyJqlBeforePin: 'Apply or clear the JQL in Board filters before saving the pin.',
         pinsConflictRetry: 'Pins changed in another tab or browser. Review the updated pins and try again.',
@@ -78,7 +82,8 @@ export const en = {
         openDefaultView: 'Open the default view',
         retryField: 'Retry save',
         revertField: 'Discard change',
-        namedFilterProjectScope: 'Named filters search all project issues, including issues outside this Board or sprint.',
+        namedFilterProjectScope:
+            'Named filters search all project issues, including issues outside this Board or sprint.',
         namedQueryScope: 'Issues runs this JQL as written. Include a project or sprint clause to restrict the results.',
         openIssue: 'Open work items in',
         sidebar: 'Sidebar',
@@ -420,8 +425,8 @@ export const en = {
     agentRuntimeSettings: {
         title: 'Agent Runtime',
         enable: 'Enable Agent Runtime',
-        projectDescription: 'Turning this off blocks agent runs for the entire project. Standard workflows and history are unchanged.',
-        userDescription: 'Turning this off blocks runs for agents you sponsor across projects. A project can still disable Agent Runtime independently.',
+        projectDescription: 'Turning this off blocks agent runs and AI issue drafting in Project Memory for everyone in this project. Standard workflows and history are unchanged.',
+        userDescription: 'Turning this off disables AI issue drafting in Project Memory for you and blocks runs for agents you sponsor across all projects. Each project can also disable Agent Runtime.',
     },
     projects: {
         title: 'Projects',
@@ -1170,7 +1175,8 @@ export const en = {
             setLimitTitle: 'Set work-in-progress limit',
             setLimitHint: 'Leave a field empty for no limit.',
             limitInvalid: 'Enter whole numbers from 0 to 2,147,483,647. The minimum cannot exceed the maximum.',
-            duplicateStatusMapping: 'Each status can belong to only one column. Remove duplicate assignments before saving.',
+            duplicateStatusMapping:
+                'Each status can belong to only one column. Remove duplicate assignments before saving.',
             addFlag: 'Add flag',
             removeFlag: 'Remove flag',
             flagged: 'Flagged',
@@ -1185,15 +1191,15 @@ export const en = {
             renameColumn: 'Rename column',
             deleteColumn: 'Delete column',
             deleteColumnTitle: 'Delete column "{name}"?',
-            deleteColumnEmptyHint:
-                'The column is removed from the board. Workflow statuses and transitions are kept.',
+            deleteColumnEmptyHint: 'The column is removed from the board. Workflow statuses and transitions are kept.',
             deleteColumnMoveHint:
                 'This column has {count} work items. Choose a column to take over its statuses so they stay on the board.',
             moveWorkTo: 'Move work items to',
             columnDeleted: 'Column "{name}" deleted',
             addColumn: 'Add status',
             addColumnSubmit: 'Add',
-            addColumnHint: 'Creates the status if needed and adds it to project workflows that do not already include it.',
+            addColumnHint:
+                'Creates the status if needed and adds it to project workflows that do not already include it.',
             addColumnMappingOnly: 'Add a column and map existing statuses in Board settings',
             columnName: 'Status name',
             columnNamePlaceholder: 'e.g. In review',
@@ -1252,7 +1258,8 @@ export const en = {
             emptySprint: 'Drag issues here or create one to plan this sprint.',
             emptyBacklog: 'Your backlog is empty.',
             quickCreatePlaceholder: 'What needs to be done?',
-            sprintQuickCreateDenied: 'You can create work items in the Backlog. Creating directly in a sprint requires permission to manage sprints.',
+            sprintQuickCreateDenied:
+                'You can create work items in the Backlog. Creating directly in a sprint requires permission to manage sprints.',
             moveIncompleteTo: 'Move incomplete issues to',
             newBacklogTarget: 'Backlog',
             completedCount: '{count} completed issues',
@@ -2376,6 +2383,9 @@ export const en = {
                 unknown: 'Unknown',
             },
             configJson: 'Configuration (JSON)',
+            configPatchHint: 'Saved values are hidden. Enter only the keys to change. Set a key to null to remove it.',
+            staleInstallation: 'This installation changed. Reopen the editor and apply your changes again.',
+            removeCustomCa: 'Remove the saved CA certificate',
             secretsTitle: 'Encrypted secrets',
             secretsHint: 'Stored with AES-256-GCM encryption. Existing values are never displayed.',
             secretsUnchangedPlaceholder: '•••••••• (leave blank to keep existing)',

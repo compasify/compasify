@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
+use laravel::auth::Access;
 use laravel::broadcast;
 use laravel::db;
 use laravel::http::client;
@@ -9,20 +10,21 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::queue::Queueable;
 use laravel::time::civil::Date;
-use laravel::validation::Sometimes;
-use laravel::workflow::{self, Run, workflow};
+use laravel::validation::{Sometimes, invalid};
+use laravel::workflow::{self, Run, RunId, workflow};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::actions::issues::create::{CreateIssueParams, create_automation_subtask};
-use crate::actions::issues::update::{UpdateIssueParams, update_issue};
+use crate::actions::issues::update::{UpdateIssueParams, authorize_issue_edit, update_issue_from_automation};
 use crate::events::IssueCommented;
+use crate::listeners::automation_triggers::matches_trigger_config;
 use crate::mail::IssueNotificationMail;
 use crate::models::{
-    ActivityAction, AutomationRule, AutomationRuleRun, AutomationRunStatus, ChatConnection, Comment,
-    ConfluenceInstance, Group, GroupMember, Issue, IssueActivity, IssueLink, IssueType, IssueWatcher,
-    OrganizationMember, Priority, Project, ProjectPermission, ProjectRole, ProjectRoleAssignment, Resolution, Status,
-    StatusCategory, SubjectType, User,
+    ActivityAction, AutomationRule, AutomationRulePolicy, AutomationRuleRun, AutomationRunStatus, ChatConnection,
+    Comment, ConfluenceInstance, Group, GroupMember, Issue, IssueActivity, IssueLink, IssuePolicy, IssueType,
+    IssueWatcher, OrganizationMember, Priority, Project, ProjectPermission, ProjectPolicy, ProjectRole,
+    ProjectRoleAssignment, Resolution, Status, StatusCategory, SubjectType, User,
 };
 use crate::services::dev_mailbox;
 use crate::services::enterprise_integrations::{ChatOpsService, ConfluenceService, record_delivery_log};
@@ -30,13 +32,254 @@ use crate::services::jql_executor::JqlExecutor;
 use crate::services::permissions::PermissionService;
 use crate::services::plugin_registry::PluginService;
 use crate::services::tiptap;
-use crate::services::url_safety::{
-    validate_outbound_url_for_delivery, validate_outbound_url_for_delivery_with_allowlist,
-};
 use crate::services::workflow_engine::{TransitionInput, WorkflowEngine};
 use crate::support::provenance::{self, ActorType};
 
 pub const MAX_AUTOMATION_DEPTH: u8 = 3;
+pub(crate) const AUTHENTICATED_WEBHOOK_EVENT: &str = "incoming_webhook_v2";
+const MAX_RULE_VALUES: usize = 4_096;
+const MAX_RULE_DEPTH: usize = 12;
+const MAX_RULE_TEXT_BYTES: usize = 64 * 1024;
+const MAX_RELATED_ISSUES: usize = 200;
+const MAX_PLANNED_ACTIONS: usize = 200;
+const MAX_SUBTASKS_PER_ACTION: usize = 20;
+
+fn action_cost(action: &Value) -> usize {
+    if action.get("type").and_then(Value::as_str) == Some("create_subtasks") {
+        return action
+            .get("subtasks")
+            .and_then(Value::as_array)
+            .map_or(1, |specs| specs.len().max(1));
+    }
+    1
+}
+
+pub(crate) fn validate_rule_tree(rule_tree: &Value) -> laravel::Result<()> {
+    if !AutomationRule::within_json_budget(rule_tree, MAX_RULE_DEPTH, MAX_RULE_VALUES, MAX_RULE_TEXT_BYTES) {
+        invalid!(rule_tree => "The automation rule is too complex.");
+    }
+
+    if !rule_tree.is_object() {
+        invalid!(rule_tree => "An automation rule must be an object.");
+    }
+    let mut actions = validate_rule_nodes(rule_tree)?;
+    for branch in rule_nodes(rule_tree, "branches")? {
+        if !branch.is_object() || !valid_relation(branch) {
+            invalid!(rule_tree => "Unsupported automation branch.");
+        }
+        actions += validate_rule_nodes(branch)?;
+    }
+    if actions > MAX_PLANNED_ACTIONS {
+        invalid!(rule_tree => "Too many actions in the automation rule.");
+    }
+    Ok(())
+}
+
+fn rule_nodes<'a>(tree: &'a Value, key: &str) -> laravel::Result<&'a [Value]> {
+    match tree.get(key) {
+        None => Ok(&[]),
+        Some(Value::Array(nodes)) => Ok(nodes),
+        _ => invalid!(rule_tree => format!("Automation {key} must be a list.")),
+    }
+}
+
+fn valid_relation(node: &Value) -> bool {
+    node.get("relation").is_none_or(|value| {
+        matches!(
+            value.as_str(),
+            Some("parent" | "sub_tasks" | "epic_stories" | "linked_issues")
+        )
+    })
+}
+
+fn nonblank_text(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| !text.trim().is_empty())
+}
+
+fn positive_id(value: &Value) -> bool {
+    value.as_u64().is_some_and(|id| id > 0)
+}
+
+fn valid_edit_fields(fields: &Value) -> bool {
+    fields.is_object()
+        && ["summary", "priority", "resolution"]
+            .iter()
+            .all(|key| fields.get(key).is_none_or(Value::is_string))
+        && fields.get("priority_id").is_none_or(positive_id)
+        && fields
+            .get("resolution_id")
+            .is_none_or(|value| value.is_null() || positive_id(value))
+        && fields
+            .get("story_points")
+            .is_none_or(|value| value.is_null() || value.is_number())
+        && fields
+            .get("due_date")
+            .is_none_or(|value| value.is_null() || value.as_str().is_some_and(|date| date.parse::<Date>().is_ok()))
+        && fields.get("labels").is_none_or(|value| {
+            value
+                .as_array()
+                .is_some_and(|labels| labels.iter().all(Value::is_string))
+        })
+        && fields.get("custom_fields").is_none_or(Value::is_object)
+}
+
+fn validate_rule_nodes(tree: &Value) -> laravel::Result<usize> {
+    for condition in rule_nodes(tree, "conditions")? {
+        validate_condition_node(condition)?;
+    }
+    let actions = rule_nodes(tree, "actions")?;
+    let mut cost = 0;
+    for action in actions {
+        if !matches!(
+            action.get("type").and_then(Value::as_str),
+            Some(
+                "edit_issue"
+                    | "transition_issue"
+                    | "assign"
+                    | "create_subtasks"
+                    | "add_comment"
+                    | "send_email"
+                    | "send_webhook"
+                    | "send_chat_message"
+                    | "create_confluence_page"
+                    | "plugin_action"
+            )
+        ) {
+            invalid!(rule_tree => "Unsupported automation action.");
+        }
+        let valid_parameters = match action.get("type").and_then(Value::as_str) {
+            Some("assign") => action
+                .get("mode")
+                .is_none_or(|value| matches!(value.as_str(), Some("specific" | "round_robin" | "balanced_workload"))),
+            Some("edit_issue") => valid_edit_fields(action.get("fields").unwrap_or(action)),
+            Some("send_webhook") => action.get("url").is_some_and(nonblank_text),
+            Some("plugin_action") => {
+                action.get("plugin_id").is_some_and(nonblank_text)
+                    && action.get("action_id").is_some_and(nonblank_text)
+                    && action.get("params").is_none_or(Value::is_object)
+            }
+            _ => true,
+        };
+        if !valid_parameters {
+            invalid!(rule_tree => "Malformed automation action parameters.");
+        }
+        let units = action_cost(action);
+        if action.get("type").and_then(Value::as_str) == Some("create_subtasks")
+            && (units > MAX_SUBTASKS_PER_ACTION
+                || action
+                    .get("subtasks")
+                    .is_some_and(|specs| !specs.as_array().is_some_and(|specs| specs.iter().all(Value::is_object))))
+        {
+            invalid!(rule_tree => "Invalid or oversized automation subtask list.");
+        }
+        cost += units;
+    }
+    Ok(cost)
+}
+
+fn validate_condition_node(condition: &Value) -> laravel::Result<()> {
+    match condition.get("type").and_then(Value::as_str) {
+        Some("jql") => {
+            if !condition
+                .get("jql")
+                .and_then(Value::as_str)
+                .is_some_and(|query| !query.trim().is_empty() && jql::parse_jql(query).is_ok())
+            {
+                invalid!(rule_tree => "Invalid automation JQL condition.");
+            }
+        }
+        Some("issue_fields") => {
+            let field = condition.get("field").and_then(Value::as_str).unwrap_or_default();
+            if !matches!(
+                field,
+                "summary"
+                    | "status_id"
+                    | "status"
+                    | "status_category"
+                    | "priority_id"
+                    | "priority"
+                    | "issue_type_id"
+                    | "issue_type"
+                    | "issuetype"
+                    | "assignee_id"
+                    | "assignee"
+                    | "story_points"
+                    | "labels"
+            ) && !field
+                .strip_prefix("cf_")
+                .is_some_and(|id| id.parse::<u64>().is_ok_and(|id| id > 0))
+            {
+                invalid!(rule_tree => "Unsupported automation issue field.");
+            }
+            if !condition.get("operator").is_none_or(|value| {
+                matches!(
+                    value.as_str(),
+                    Some("eq" | "ne" | "in" | "contains" | "gt" | "gte" | "lt" | "lte" | "is_empty" | "not_empty")
+                )
+            }) || condition.get("operator").and_then(Value::as_str) == Some("in")
+                && !condition.get("value").is_some_and(Value::is_array)
+            {
+                invalid!(rule_tree => "Invalid automation issue field comparison.");
+            }
+        }
+        Some("user_condition") => {
+            if !condition
+                .get("user_field")
+                .is_none_or(|value| matches!(value.as_str(), Some("actor" | "assignee" | "reporter")))
+                || !condition.get("check").is_none_or(|value| {
+                    matches!(
+                        value.as_str(),
+                        Some("is_empty" | "not_empty" | "is_user" | "in_group" | "in_role")
+                    )
+                })
+                || matches!(
+                    condition.get("check").and_then(Value::as_str),
+                    Some("is_user" | "in_group" | "in_role")
+                ) && !condition
+                    .get("target_id")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|id| id > 0)
+            {
+                invalid!(rule_tree => "Unsupported automation user check.");
+            }
+        }
+        Some("related_issues") if valid_relation(condition) => {
+            if !condition
+                .get("match")
+                .is_none_or(|value| matches!(value.as_str(), Some("exists" | "none" | "all" | "any")))
+            {
+                invalid!(rule_tree => "Unsupported related issue match mode.");
+            }
+            if !condition.get("jql").is_none_or(|value| {
+                value
+                    .as_str()
+                    .is_some_and(|query| query.trim().is_empty() || jql::parse_jql(query).is_ok())
+            }) {
+                invalid!(rule_tree => "Invalid related issue JQL condition.");
+            }
+            if let Some(nested) = condition.get("condition") {
+                validate_condition_node(nested)?;
+            }
+        }
+        _ => invalid!(rule_tree => "Unsupported automation condition."),
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct RelatedIssueScope {
+    inspected: usize,
+    conditions: usize,
+    ids: HashSet<u64>,
+}
+
+impl RelatedIssueScope {
+    fn attach_to(&self, trigger_log: &mut Value) {
+        let mut ids: Vec<_> = self.ids.iter().copied().collect();
+        ids.sort_unstable();
+        trigger_log["related_issue_ids"] = json!(ids);
+    }
+}
 
 #[derive(Clone, Debug, Queueable)]
 pub struct AutomationRunWorkflow {
@@ -55,6 +298,8 @@ struct PlannedAction {
     index: usize,
     branch_label: String,
     target_issue_id: Option<u64>,
+    #[serde(default)]
+    target_issue_key: Option<String>,
     action: Value,
 }
 
@@ -90,6 +335,9 @@ impl AutomationRunWorkflow {
         if !plan.should_execute {
             return Ok(());
         }
+        if plan.steps.iter().map(|step| action_cost(&step.action)).sum::<usize>() > MAX_PLANNED_ACTIONS {
+            return Err(laravel::Error::msg("Too many automation actions would run"));
+        }
 
         let mut logs = plan.initial_logs;
         let mut had_failure = false;
@@ -119,21 +367,19 @@ impl AutomationRunWorkflow {
                     logs.push(serde_json::to_value(log).unwrap_or_else(|_| json!({})));
                 }
                 Err(err) => {
-                    logs.push(json!({
-                        "step": step_name,
-                        "branch": item.branch_label,
-                        "action_type": action_type,
-                        "target_issue_id": item.target_issue_id,
-                        "status": "failed",
-                        "duration_ms": 0,
-                        "attempts": 3,
-                        "detail": err.to_string(),
-                    }));
-                    // Persist failure details before propagating error
                     let _ = run
                         .step(
                             format!("record_error_{}", item.index),
-                            Box::pin(self.finalize_run(started_epoch, logs.clone(), true, Some(err.to_string()), 3)),
+                            Box::pin(self.record_action_error(
+                                run.id(),
+                                started_epoch,
+                                logs,
+                                max_attempts,
+                                &item,
+                                &step_name,
+                                &action_type,
+                                &err,
+                            )),
                         )
                         .await;
                     return Err(err);
@@ -167,6 +413,44 @@ impl AutomationRunWorkflow {
 }
 
 impl AutomationRunWorkflow {
+    async fn record_action_error(
+        &self,
+        run_id: RunId,
+        started_epoch: i64,
+        mut logs: Vec<Value>,
+        max_attempts: i32,
+        item: &PlannedAction,
+        step_name: &str,
+        action_type: &str,
+        error: &laravel::Error,
+    ) -> laravel::Result<()> {
+        let attempts = workflow::find(run_id).await?.and_then(|run| {
+            run.steps()
+                .iter()
+                .find(|step| step.name() == step_name)
+                .map(|step| step.tries() as i32)
+        });
+        let detail = error.to_string();
+        logs.push(json!({
+            "step": step_name,
+            "branch": item.branch_label,
+            "action_type": action_type,
+            "target_issue_id": item.target_issue_id,
+            "status": "failed",
+            "duration_ms": 0,
+            "attempts": attempts,
+            "detail": detail,
+        }));
+        self.finalize_run(
+            started_epoch,
+            logs,
+            true,
+            Some(detail),
+            max_attempts.max(attempts.unwrap_or(0)),
+        )
+        .await
+    }
+
     async fn prepare(&self, workflow_run_id: &str) -> laravel::Result<PreparedPlan> {
         let Some(mut rule) = AutomationRule::find(self.rule_id).await? else {
             return Ok(PreparedPlan {
@@ -188,6 +472,7 @@ impl AutomationRunWorkflow {
             let now = laravel::now();
             let logs = vec![json!({
                 "step": "cycle_guard",
+                "trigger_issue_id": self.trigger_issue_id,
                 "status": "skipped_cycle_guard",
                 "detail": format!("Stopped at automation_depth {} (max {})", self.automation_depth, MAX_AUTOMATION_DEPTH),
             })];
@@ -206,6 +491,10 @@ impl AutomationRunWorkflow {
             });
         }
 
+        let actor = User::find_or_fail(rule.actor_user_id).await?;
+        laravel::abort_unless(rule.is_enabled && actor.suspended_at.is_none(), 403)?;
+        actor.authorize(AutomationRulePolicy::manage, &rule).await?;
+
         update!(run_rec {
             workflow_run_id: Some(workflow_run_id),
             status: AutomationRunStatus::Running,
@@ -218,52 +507,125 @@ impl AutomationRunWorkflow {
         })
         .await?;
 
-        let actor = User::find_or_fail(rule.actor_user_id).await?;
-        let trigger_issue = match self.trigger_issue_id {
-            Some(iid) => Issue::find(iid).await?,
-            None => None,
+        let trigger_issue = self.authorize_trigger(&actor, &rule).await?;
+
+        let plan = build_plan(
+            &actor,
+            rule.organization_id,
+            trigger_issue.as_ref(),
+            self.trigger_type(),
+            &self.trigger_payload,
+            &rule.rule_tree,
+        )
+        .await?;
+        if !plan.should_execute {
+            let finish = laravel::now();
+            let elapsed = (finish.timestamp().as_millisecond() - run_rec.started_at.as_millisecond()).max(0) as i32;
+            update!(run_rec {
+                status: AutomationRunStatus::Success,
+                duration_ms: Some(elapsed),
+                steps_log: Value::Array(plan.initial_logs.clone()),
+                finished_at: Some(finish),
+            })
+            .await?;
+        } else {
+            update!(run_rec {
+                steps_log: Value::Array(plan.initial_logs.clone())
+            })
+            .await?;
+        }
+        Ok(plan)
+    }
+}
+
+pub(crate) async fn preview_rule_tree(
+    actor: &User,
+    issue: &Issue,
+    trigger_type: &str,
+    trigger_payload: &Value,
+    rule_tree: &Value,
+) -> laravel::Result<Value> {
+    let plan = build_plan(
+        actor,
+        issue.organization_id,
+        Some(issue),
+        trigger_type,
+        trigger_payload,
+        rule_tree,
+    )
+    .await?;
+    let mut actions = Vec::with_capacity(plan.steps.len());
+    let mut issues = HashMap::from([(issue.id, (*issue).clone())]);
+    for step in &plan.steps {
+        if let Some(id) = step.target_issue_id
+            && let std::collections::hash_map::Entry::Vacant(entry) = issues.entry(id)
+        {
+            entry.insert(Issue::find_or_fail(id).await?);
+        }
+        let target = step.target_issue_id.and_then(|id| issues.get(&id));
+        if let Some(target) = target
+            && IssuePolicy::view(actor, target).await? != Access::allow()
+        {
+            continue;
+        }
+        let blocked = match authorize_action(actor, target, &step.action).await {
+            Ok(()) => false,
+            Err(error) if matches!(error.status().as_u16(), 403 | 404) => true,
+            Err(error) => return Err(error),
         };
+        actions.push(json!({
+                "type": step.action.get("type"),
+                "branch": step.branch_label,
+                "target_issue_id": step.target_issue_id,
+                "target_issue_key": step.target_issue_key,
+                "blocked": blocked,
+        }));
+    }
+    let mut steps = plan.initial_logs;
+    if let Some(trigger) = steps[0].as_object_mut() {
+        trigger.remove("trigger_issue_id");
+        trigger.remove("related_issue_ids");
+    }
+    Ok(json!({ "trigger_matched": true, "steps": steps, "actions": actions }))
+}
 
-        let mut initial_logs = vec![json!({
-            "step": "trigger",
-            "status": "matched",
-            "detail": format!("Trigger '{}' fired", self.trigger_event),
-        })];
+async fn build_plan(
+    actor: &User,
+    organization_id: u64,
+    trigger_issue: Option<&Issue>,
+    trigger_event: &str,
+    trigger_payload: &Value,
+    rule_tree: &Value,
+) -> laravel::Result<PreparedPlan> {
+    validate_rule_tree(rule_tree)?;
+    let mut related_scope = RelatedIssueScope::default();
+    let mut initial_logs = vec![json!({
+        "step": "trigger",
+        "trigger_issue_id": trigger_issue.map(|issue| issue.id),
+        "status": "matched",
+        "detail": format!("Trigger '{trigger_event}' fired"),
+    })];
 
-        // Evaluate top-level conditions
-        let conditions = rule
-            .rule_tree
-            .get("conditions")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-
-        if !conditions.is_empty() {
-            let mut all_ok = true;
-            for (idx, cond) in conditions.iter().enumerate() {
-                let matched = evaluate_condition(&actor, trigger_issue.as_ref(), &self.trigger_payload, cond).await?;
-                let ctype = cond.get("type").and_then(Value::as_str).unwrap_or("condition");
-                initial_logs.push(json!({
-                    "step": format!("condition_{idx}_{ctype}"),
-                    "status": if matched { "passed" } else { "not_matched" },
-                    "detail": format!("Condition '{ctype}' evaluated to {matched}"),
-                }));
-                if !matched {
-                    all_ok = false;
-                    break;
-                }
-            }
-
-            if !all_ok {
-                let finish = laravel::now();
-                let elapsed = (finish.timestamp().as_millisecond() - run_rec.started_at.as_millisecond()).max(0) as i32;
-                update!(run_rec {
-                    status: AutomationRunStatus::Success,
-                    duration_ms: Some(elapsed),
-                    steps_log: Value::Array(initial_logs.clone()),
-                    finished_at: Some(finish),
-                })
-                .await?;
+    if let Some(conditions) = rule_tree.get("conditions").and_then(Value::as_array) {
+        for (idx, cond) in conditions.iter().enumerate() {
+            let matched = evaluate_condition(
+                actor,
+                organization_id,
+                trigger_issue,
+                trigger_payload,
+                cond,
+                &mut related_scope,
+            )
+            .await?;
+            let ctype = cond.get("type").and_then(Value::as_str).unwrap_or("condition");
+            initial_logs.push(json!({
+                "step": format!("condition_{idx}_{ctype}"),
+                "condition_type": ctype,
+                "status": if matched { "passed" } else { "not_matched" },
+                "detail": format!("Condition '{ctype}' evaluated to {matched}"),
+            }));
+            if !matched {
+                related_scope.attach_to(&mut initial_logs[0]);
                 return Ok(PreparedPlan {
                     should_execute: false,
                     initial_logs,
@@ -271,94 +633,141 @@ impl AutomationRunWorkflow {
                 });
             }
         }
+    }
 
-        let mut steps = Vec::new();
-        let mut next_idx = 0_usize;
+    let mut steps = Vec::new();
+    let mut next_idx = 0_usize;
+    let mut cost = 0;
 
-        // Top-level actions
-        if let Some(actions) = rule.rule_tree.get("actions").and_then(Value::as_array) {
-            for act in actions {
-                steps.push(PlannedAction {
-                    index: next_idx,
-                    branch_label: "trigger_issue".to_owned(),
-                    target_issue_id: trigger_issue.as_ref().map(|i| i.id),
-                    action: act.clone(),
-                });
-                next_idx += 1;
+    // Top-level actions
+    if let Some(actions) = rule_tree.get("actions").and_then(Value::as_array) {
+        for act in actions {
+            cost += action_cost(act);
+            if cost > MAX_PLANNED_ACTIONS {
+                invalid!(rule_tree => "Too many automation actions would run.");
             }
+            steps.push(PlannedAction {
+                index: next_idx,
+                branch_label: "trigger_issue".to_owned(),
+                target_issue_id: trigger_issue.map(|i| i.id),
+                target_issue_key: trigger_issue.map(|i| i.key.clone()),
+                action: act.clone(),
+            });
+            next_idx += 1;
         }
+    }
 
-        // Related-issue branches
-        if let Some(branches) = rule.rule_tree.get("branches").and_then(Value::as_array)
-            && let Some(ref base_issue) = trigger_issue
-        {
-            for (b_idx, branch) in branches.iter().enumerate() {
-                let relation = branch.get("relation").and_then(Value::as_str).unwrap_or("sub_tasks");
-                let link_type = branch.get("link_type").and_then(Value::as_str);
-                let related = resolve_related_issues(base_issue, relation, link_type).await?;
-                initial_logs.push(json!({
-                    "step": format!("branch_{b_idx}_{relation}"),
-                    "status": "resolved",
-                    "detail": format!("Resolved {} related issue(s) for '{relation}'", related.len()),
-                }));
+    // Related-issue branches
+    if let Some(branches) = rule_tree.get("branches").and_then(Value::as_array)
+        && let Some(base_issue) = trigger_issue
+    {
+        for (b_idx, branch) in branches.iter().enumerate() {
+            let relation = branch.get("relation").and_then(Value::as_str).unwrap_or("sub_tasks");
+            let link_type = branch.get("link_type").and_then(Value::as_str);
+            let related = visible_related_issues(actor, base_issue, relation, link_type, &mut related_scope).await?;
+            initial_logs.push(json!({
+                "step": format!("branch_{b_idx}_{relation}"),
+                "relation": relation,
+                "related_count": related.len(),
+                "status": "resolved",
+                "detail": format!("Resolved {} related issue(s) for '{relation}'", related.len()),
+            }));
 
-                let branch_conditions = branch
-                    .get("conditions")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                let branch_actions = branch
-                    .get("actions")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
+            let branch_conditions = branch
+                .get("conditions")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let branch_actions = branch
+                .get("actions")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
 
-                for rel_issue in related {
-                    let mut cond_ok = true;
-                    for cond in &branch_conditions {
-                        if !evaluate_condition(&actor, Some(&rel_issue), &self.trigger_payload, cond).await? {
-                            cond_ok = false;
-                            break;
-                        }
+            for rel_issue in related {
+                let mut cond_ok = true;
+                for cond in &branch_conditions {
+                    if !evaluate_condition(
+                        actor,
+                        organization_id,
+                        Some(&rel_issue),
+                        trigger_payload,
+                        cond,
+                        &mut related_scope,
+                    )
+                    .await?
+                    {
+                        cond_ok = false;
+                        break;
                     }
-                    if !cond_ok {
-                        continue;
+                }
+                if !cond_ok {
+                    continue;
+                }
+                for act in &branch_actions {
+                    cost += action_cost(act);
+                    if cost > MAX_PLANNED_ACTIONS {
+                        invalid!(rule_tree => "Too many automation actions would run.");
                     }
-                    for act in &branch_actions {
-                        steps.push(PlannedAction {
-                            index: next_idx,
-                            branch_label: format!("branch:{relation}"),
-                            target_issue_id: Some(rel_issue.id),
-                            action: act.clone(),
-                        });
-                        next_idx += 1;
-                    }
+                    steps.push(PlannedAction {
+                        index: next_idx,
+                        branch_label: format!("branch:{relation}"),
+                        target_issue_id: Some(rel_issue.id),
+                        target_issue_key: Some(rel_issue.key.clone()),
+                        action: act.clone(),
+                    });
+                    next_idx += 1;
                 }
             }
         }
+    }
 
-        if steps.is_empty() {
-            let finish = laravel::now();
-            let elapsed = (finish.timestamp().as_millisecond() - run_rec.started_at.as_millisecond()).max(0) as i32;
-            update!(run_rec {
-                status: AutomationRunStatus::Success,
-                duration_ms: Some(elapsed),
-                steps_log: Value::Array(initial_logs.clone()),
-                finished_at: Some(finish),
-            })
-            .await?;
-            return Ok(PreparedPlan {
-                should_execute: false,
-                initial_logs,
-                steps: Vec::new(),
-            });
+    related_scope.attach_to(&mut initial_logs[0]);
+    Ok(PreparedPlan {
+        should_execute: !steps.is_empty(),
+        initial_logs,
+        steps,
+    })
+}
+
+impl AutomationRunWorkflow {
+    fn trigger_type(&self) -> &str {
+        if self.trigger_event == AUTHENTICATED_WEBHOOK_EVENT {
+            "incoming_webhook"
+        } else {
+            &self.trigger_event
         }
+    }
 
-        Ok(PreparedPlan {
-            should_execute: true,
-            initial_logs,
-            steps,
-        })
+    async fn authorize_trigger(&self, actor: &User, rule: &AutomationRule) -> laravel::Result<Option<Issue>> {
+        let status_id = self.trigger_payload.get("to_status_id").and_then(Value::as_u64);
+        laravel::abort_unless(
+            self.trigger_event != "incoming_webhook"
+                && rule.trigger_type == self.trigger_type()
+                && matches_trigger_config(
+                    &rule.trigger_type,
+                    &rule.trigger_config,
+                    &self.trigger_payload,
+                    status_id,
+                ),
+            403,
+        )?;
+        let Some(id) = self.trigger_issue_id else {
+            return Ok(None);
+        };
+        let issue = Issue::find(id).await?.or_abort(404)?;
+        laravel::abort_unless(
+            issue.organization_id == rule.organization_id
+                && rule.project_id.is_none_or(|project_id| project_id == issue.project_id)
+                && self
+                    .trigger_payload
+                    .get("project_id")
+                    .and_then(Value::as_u64)
+                    .is_none_or(|id| id == issue.project_id)
+                && IssuePolicy::view(actor, &issue).await? == Access::allow(),
+            404,
+        )?;
+        Ok(Some(issue))
     }
 
     async fn execute_action_step(&self, planned: &PlannedAction) -> laravel::Result<StepResultLog> {
@@ -373,10 +782,27 @@ impl AutomationRunWorkflow {
 
         let rule = AutomationRule::find_or_fail(self.rule_id).await?;
         let actor = User::find_or_fail(rule.actor_user_id).await?;
+        laravel::abort_unless(rule.is_enabled && actor.suspended_at.is_none(), 403).map_err(workflow::fatal)?;
+        actor
+            .authorize(AutomationRulePolicy::manage, &rule)
+            .await
+            .map_err(workflow::fatal)?;
+        self.authorize_trigger(&actor, &rule).await.map_err(workflow::fatal)?;
         let target_issue = match planned.target_issue_id {
-            Some(iid) => Issue::find(iid).await?,
+            Some(iid) => {
+                let issue = Issue::find(iid)
+                    .await?
+                    .ok_or_else(|| workflow::fatal(laravel::abort(404)))?;
+                if issue.organization_id != rule.organization_id {
+                    return Err(workflow::fatal(laravel::abort(404)));
+                }
+                Some(issue)
+            }
             None => None,
         };
+        authorize_action(&actor, target_issue.as_ref(), &planned.action)
+            .await
+            .map_err(workflow::fatal)?;
         let next_depth = self.automation_depth.saturating_add(1);
         let correlation_id = (!self.correlation_id.trim().is_empty()).then(|| self.correlation_id.clone());
         let origin_rule_id = Some(self.rule_id);
@@ -386,23 +812,48 @@ impl AutomationRunWorkflow {
             match action_type_for_step.as_str() {
                 "edit_issue" => {
                     let issue = target_issue.ok_or_else(|| workflow::fatal(laravel::Error::msg("No target issue")))?;
-                    Box::pin(execute_edit_issue(issue, &actor, &planned.action, next_depth)).await
+                    Box::pin(execute_edit_issue(rule.id, issue, &actor, &planned.action, next_depth)).await
                 }
                 "transition_issue" => {
                     let issue = target_issue.ok_or_else(|| workflow::fatal(laravel::Error::msg("No target issue")))?;
-                    Box::pin(execute_transition_issue(issue, &actor, &planned.action, next_depth)).await
+                    Box::pin(execute_transition_issue(
+                        rule.id,
+                        issue,
+                        &actor,
+                        &planned.action,
+                        next_depth,
+                    ))
+                    .await
                 }
                 "assign" => {
                     let issue = target_issue.ok_or_else(|| workflow::fatal(laravel::Error::msg("No target issue")))?;
-                    Box::pin(execute_assign_issue(rule, issue, &actor, &planned.action, next_depth)).await
+                    Box::pin(execute_assign_issue(
+                        self.run_record_id,
+                        rule,
+                        issue,
+                        &actor,
+                        &planned.action,
+                        next_depth,
+                    ))
+                    .await
                 }
                 "create_subtasks" => {
                     let issue = target_issue.ok_or_else(|| workflow::fatal(laravel::Error::msg("No target issue")))?;
-                    Box::pin(execute_create_subtasks(issue, &actor, &planned.action, next_depth)).await
+                    let step_key = workflow::current_step().key().to_owned();
+                    Box::pin(execute_create_subtasks(
+                        self.run_record_id,
+                        &step_key,
+                        issue,
+                        &actor,
+                        &planned.action,
+                        next_depth,
+                    ))
+                    .await
                 }
                 "add_comment" => {
                     let issue = target_issue.ok_or_else(|| workflow::fatal(laravel::Error::msg("No target issue")))?;
                     Box::pin(execute_add_comment(
+                        rule.id,
                         issue,
                         &actor,
                         &planned.action,
@@ -441,7 +892,7 @@ impl AutomationRunWorkflow {
                     .await
                 }
                 "plugin_action" => Box::pin(execute_plugin_action(&rule, target_issue.as_ref(), &planned.action)).await,
-                other => Ok(format!("Ignored unknown action '{other}'")),
+                _ => Err(workflow::fatal(laravel::Error::msg("Unsupported automation action"))),
             }
         })
         .await?;
@@ -467,36 +918,61 @@ impl AutomationRunWorkflow {
         error_message: Option<String>,
         attempts: i32,
     ) -> laravel::Result<()> {
-        if let Some(mut run_rec) = AutomationRuleRun::find(self.run_record_id).await? {
-            let now = laravel::now();
-            let duration_ms = (now.timestamp().as_millisecond() - started_epoch_ms).max(0) as i32;
-            let status = if had_failure && error_message.is_some() {
-                AutomationRunStatus::Failed
-            } else if had_failure {
-                AutomationRunStatus::Partial
-            } else {
-                AutomationRunStatus::Success
-            };
-            update!(run_rec {
-                status,
-                duration_ms: Some(duration_ms),
-                attempts,
-                steps_log: Value::Array(logs),
-                error_message,
-                finished_at: Some(now),
-            })
-            .await?;
-        }
-        Ok(())
+        db::transaction(async |_| {
+            if let Some(mut run_rec) = AutomationRuleRun::query()
+                .filter(AutomationRuleRun::id.eq(self.run_record_id))
+                .lock_for_update()
+                .first()
+                .await?
+            {
+                let now = laravel::now();
+                let duration_ms = (now.timestamp().as_millisecond() - started_epoch_ms).max(0) as i32;
+                let status = if had_failure && error_message.is_some() {
+                    AutomationRunStatus::Failed
+                } else if had_failure {
+                    AutomationRunStatus::Partial
+                } else {
+                    AutomationRunStatus::Success
+                };
+                let mut logs = logs;
+                if let Some(entries) = run_rec.steps_log.as_array() {
+                    logs.extend(
+                        entries
+                            .iter()
+                            .filter(|entry| {
+                                entry.get("subtask_step_key").is_some() || entry.get("round_robin_step_key").is_some()
+                            })
+                            .cloned(),
+                    );
+                }
+                update!(run_rec {
+                    status,
+                    duration_ms: Some(duration_ms),
+                    attempts,
+                    steps_log: Value::Array(logs),
+                    error_message,
+                    finished_at: Some(now),
+                })
+                .await?;
+            }
+            Ok(())
+        })
+        .await
     }
 }
 
 async fn evaluate_condition(
     actor: &User,
+    organization_id: u64,
     issue: Option<&Issue>,
     trigger_payload: &Value,
     cond: &Value,
+    scope: &mut RelatedIssueScope,
 ) -> laravel::Result<bool> {
+    scope.conditions += 1;
+    if scope.conditions > MAX_RULE_VALUES {
+        invalid!(rule_tree => "Too many automation conditions to evaluate.");
+    }
     let cond_type = cond.get("type").and_then(Value::as_str).unwrap_or("");
     match cond_type {
         "jql" => {
@@ -504,10 +980,10 @@ async fn evaluate_condition(
                 return Ok(false);
             };
             let jql_str = cond.get("jql").and_then(Value::as_str).unwrap_or("");
-            match JqlExecutor::issue_matches_jql(actor, issue, jql_str).await {
-                Ok(m) => Ok(m),
-                Err(_) => Ok(false),
-            }
+            let Ok(matches) = JqlExecutor::issue_matches_jql(actor, issue, jql_str).await else {
+                invalid!(rule_tree => "Could not evaluate automation JQL.");
+            };
+            Ok(matches)
         }
         "issue_fields" => {
             let Some(issue) = issue else {
@@ -515,20 +991,17 @@ async fn evaluate_condition(
             };
             evaluate_issue_field_condition(issue, cond).await
         }
-        "user_condition" => evaluate_user_condition(issue, trigger_payload, actor, cond).await,
+        "user_condition" => evaluate_user_condition(issue, trigger_payload, actor, organization_id, cond).await,
         "related_issues" => {
             let Some(issue) = issue else {
                 return Ok(false);
             };
             let relation = cond.get("relation").and_then(Value::as_str).unwrap_or("sub_tasks");
             let match_mode = cond.get("match").and_then(Value::as_str).unwrap_or("exists");
-            let related = resolve_related_issues(issue, relation, None).await?;
+            let related = visible_related_issues(actor, issue, relation, None, scope).await?;
 
             if match_mode == "exists" {
                 return Ok(!related.is_empty());
-            }
-            if match_mode == "none" && cond.get("jql").and_then(Value::as_str).is_none() {
-                return Ok(related.is_empty());
             }
             if related.is_empty() {
                 return Ok(match_mode == "none");
@@ -540,11 +1013,20 @@ async fn evaluate_condition(
             let mut match_count = 0_usize;
             for rel in &related {
                 let ok = if let Some(jql_str) = jql_opt {
-                    JqlExecutor::issue_matches_jql(actor, rel, jql_str)
-                        .await
-                        .unwrap_or(false)
+                    let Ok(matches) = JqlExecutor::issue_matches_jql(actor, rel, jql_str).await else {
+                        invalid!(rule_tree => "Could not evaluate related issue JQL.");
+                    };
+                    matches
                 } else if let Some(sc) = sub_cond {
-                    Box::pin(evaluate_condition(actor, Some(rel), trigger_payload, sc)).await?
+                    Box::pin(evaluate_condition(
+                        actor,
+                        organization_id,
+                        Some(rel),
+                        trigger_payload,
+                        sc,
+                        scope,
+                    ))
+                    .await?
                 } else {
                     true
                 };
@@ -557,10 +1039,42 @@ async fn evaluate_condition(
                 "all" => match_count == related.len(),
                 "any" => match_count > 0,
                 "none" => match_count == 0,
-                _ => match_count > 0,
+                _ => false,
             })
         }
-        _ => Ok(true),
+        _ => Ok(false),
+    }
+}
+
+async fn authorize_action(actor: &User, issue: Option<&Issue>, action: &Value) -> laravel::Result<()> {
+    if let Some(issue) = issue {
+        laravel::abort_unless(IssuePolicy::view(actor, issue).await? == Access::allow(), 404)?;
+    }
+    let kind = action.get("type").and_then(Value::as_str).unwrap_or("");
+    match kind {
+        "send_email" | "send_webhook" | "send_chat_message" | "create_confluence_page" | "plugin_action" => Ok(()),
+        _ => {
+            let issue = issue.or_abort(404)?;
+            match kind {
+                "edit_issue" => authorize_issue_edit(actor, issue, false).await,
+                "assign" => authorize_issue_edit(actor, issue, true).await,
+                "transition_issue" => actor.authorize(IssuePolicy::transition, issue).await,
+                "add_comment" => actor.authorize(IssuePolicy::comment, issue).await,
+                "create_subtasks" => {
+                    let project = Project::find_or_fail(issue.project_id).await?;
+                    actor.authorize(ProjectPolicy::create_issues, &project).await?;
+                    if action.get("subtasks").and_then(Value::as_array).is_some_and(|specs| {
+                        specs
+                            .iter()
+                            .any(|spec| spec.get("assignee_id").and_then(Value::as_u64).is_some())
+                    }) {
+                        actor.authorize(ProjectPolicy::assign_issues, &project).await?;
+                    }
+                    Ok(())
+                }
+                _ => Err(laravel::Error::msg("Unsupported automation action")),
+            }
+        }
     }
 }
 
@@ -617,7 +1131,7 @@ async fn evaluate_issue_field_condition(issue: &Issue, cond: &Value) -> laravel:
             json!(clone.labels.iter().map(|l| l.name.clone()).collect::<Vec<_>>())
         }
         other if other.starts_with("cf_") => issue.custom_fields.get(other).cloned().unwrap_or(Value::Null),
-        _ => Value::Null,
+        _ => return Ok(false),
     };
 
     Ok(compare_field_values(&actual, op, &expected))
@@ -676,6 +1190,7 @@ async fn evaluate_user_condition(
     issue: Option<&Issue>,
     trigger_payload: &Value,
     rule_actor: &User,
+    organization_id: u64,
     cond: &Value,
 ) -> laravel::Result<bool> {
     let user_field = cond.get("user_field").and_then(Value::as_str).unwrap_or("actor");
@@ -685,6 +1200,7 @@ async fn evaluate_user_condition(
     let uid = match user_field {
         "assignee" => issue.and_then(|i| i.assignee_id),
         "reporter" => issue.map(|i| i.reporter_id),
+        _ if trigger_payload.get("event").and_then(Value::as_str) == Some("incoming_webhook") => None,
         _ => trigger_payload
             .get("actor_id")
             .and_then(Value::as_u64)
@@ -699,6 +1215,13 @@ async fn evaluate_user_condition(
             let (Some(u), Some(gid)) = (uid, target_id) else {
                 return Ok(false);
             };
+            if !Group::query()
+                .filter(Group::id.eq(gid) & Group::organization_id.eq(organization_id))
+                .exists()
+                .await?
+            {
+                return Ok(false);
+            }
             GroupMember::query()
                 .filter(GroupMember::group_id.eq(gid) & GroupMember::user_id.eq(u))
                 .exists()
@@ -718,8 +1241,32 @@ async fn evaluate_user_condition(
                 .exists()
                 .await
         }
-        _ => Ok(true),
+        _ => Ok(false),
     }
+}
+
+async fn visible_related_issues(
+    actor: &User,
+    issue: &Issue,
+    relation: &str,
+    link_type: Option<&str>,
+    scope: &mut RelatedIssueScope,
+) -> laravel::Result<Vec<Issue>> {
+    let mut visible = Vec::new();
+    for related in resolve_related_issues(issue, relation, link_type).await? {
+        scope.inspected += 1;
+        if scope.inspected > MAX_RELATED_ISSUES {
+            invalid!(rule_tree => "Too many related issues to evaluate this automation rule.");
+        }
+        if related.organization_id == issue.organization_id
+            && IssuePolicy::view(actor, &related).await? == Access::allow()
+        {
+            scope.ids.insert(related.id);
+            visible.push(related);
+        }
+    }
+    visible.sort_unstable_by_key(|issue| issue.id);
+    Ok(visible)
 }
 
 async fn resolve_related_issues(issue: &Issue, relation: &str, link_type: Option<&str>) -> laravel::Result<Vec<Issue>> {
@@ -735,6 +1282,7 @@ async fn resolve_related_issues(issue: &Issue, relation: &str, link_type: Option
             Issue::query()
                 .filter(Issue::parent_id.eq(issue.id))
                 .order_by(Issue::id.asc())
+                .limit((MAX_RELATED_ISSUES + 1) as u64)
                 .get()
                 .await
         }
@@ -742,18 +1290,24 @@ async fn resolve_related_issues(issue: &Issue, relation: &str, link_type: Option
             Issue::query()
                 .filter(Issue::epic_id.eq(issue.id))
                 .order_by(Issue::id.asc())
+                .limit((MAX_RELATED_ISSUES + 1) as u64)
                 .get()
                 .await
         }
         "linked_issues" => {
             let out = IssueLink::query()
                 .filter(IssueLink::source_issue_id.eq(issue.id))
+                .limit((MAX_RELATED_ISSUES + 1) as u64)
                 .get()
                 .await?;
             let inc = IssueLink::query()
                 .filter(IssueLink::target_issue_id.eq(issue.id))
+                .limit((MAX_RELATED_ISSUES + 1) as u64)
                 .get()
                 .await?;
+            if out.len() > MAX_RELATED_ISSUES || inc.len() > MAX_RELATED_ISSUES {
+                invalid!(rule_tree => "Too many related issues to evaluate this automation rule.");
+            }
             let mut ids = HashSet::new();
             for l in out {
                 if link_type.is_none_or(|lt| {
@@ -791,7 +1345,13 @@ fn link_type_wire(t: crate::models::IssueLinkType) -> &'static str {
     }
 }
 
-async fn execute_edit_issue(issue: Issue, actor: &User, action: &Value, next_depth: u8) -> laravel::Result<String> {
+async fn execute_edit_issue(
+    rule_id: u64,
+    issue: Issue,
+    actor: &User,
+    action: &Value,
+    next_depth: u8,
+) -> laravel::Result<String> {
     let fields = action.get("fields").unwrap_or(action);
     let mut params = UpdateIssueParams::default();
 
@@ -832,11 +1392,12 @@ async fn execute_edit_issue(issue: Issue, actor: &User, action: &Value, next_dep
     }
 
     let key = issue.key.clone();
-    update_issue(issue, actor, params, next_depth).await?;
+    update_issue_from_automation(rule_id, issue, actor, params, next_depth).await?;
     Ok(format!("Edited issue {key}"))
 }
 
 async fn execute_transition_issue(
+    rule_id: u64,
     issue: Issue,
     actor: &User,
     action: &Value,
@@ -859,24 +1420,32 @@ async fn execute_transition_issue(
     }
 
     let key = issue.key.clone();
-    let updated = WorkflowEngine::execute_internal_transition(
-        issue,
-        actor,
-        TransitionInput {
-            transition_id,
-            to_status_id,
-            ..Default::default()
-        },
-        next_depth,
-    )
-    .await
-    .map_err(|err| laravel::Error::msg(format!("Transition failed on {key}: {err:?}")))?;
+    let updated = db::transaction(async |_| {
+        let rule = AutomationRule::lock_for_execution(rule_id).await?;
+        let locked = lock_automation_target(&issue).await?;
+        let actor = rule.authorize_execution_actor(actor.id, locked.organization_id).await?;
+        laravel::abort_unless(IssuePolicy::view(&actor, &locked).await? == Access::allow(), 404)?;
+        WorkflowEngine::execute_internal_transition(
+            issue,
+            &actor,
+            TransitionInput {
+                transition_id,
+                to_status_id,
+                ..Default::default()
+            },
+            next_depth,
+        )
+        .await
+        .map_err(|err| laravel::Error::msg(format!("Transition failed on {key}: {err:?}")))
+    })
+    .await?;
 
     Ok(format!("Transitioned {key} to status {}", updated.status_id))
 }
 
 async fn execute_assign_issue(
-    mut rule: AutomationRule,
+    run_record_id: u64,
+    rule: AutomationRule,
     issue: Issue,
     actor: &User,
     action: &Value,
@@ -884,29 +1453,13 @@ async fn execute_assign_issue(
 ) -> laravel::Result<String> {
     let mode = action.get("mode").and_then(Value::as_str).unwrap_or("specific");
 
+    if mode == "round_robin" {
+        let step_key = workflow::current_step().key().to_owned();
+        return execute_round_robin(run_record_id, &step_key, rule.id, issue, actor, action, next_depth).await;
+    }
+
     let target_user_id: Option<u64> = match mode {
         "specific" => action.get("user_id").and_then(Value::as_u64),
-        "round_robin" => {
-            let candidates = resolve_candidate_users(&rule, &issue, action).await?;
-            if candidates.is_empty() {
-                None
-            } else {
-                let cursor = rule
-                    .trigger_config
-                    .get("round_robin_cursor")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0) as usize;
-                let chosen = candidates[cursor % candidates.len()];
-                let next_cursor = (cursor + 1) % candidates.len();
-                let mut cfg = rule.trigger_config.as_object().cloned().unwrap_or_default();
-                cfg.insert("round_robin_cursor".to_owned(), json!(next_cursor));
-                update!(rule {
-                    trigger_config: Value::Object(cfg),
-                })
-                .await?;
-                Some(chosen)
-            }
-        }
         "balanced_workload" => {
             let candidates = resolve_candidate_users(&rule, &issue, action).await?;
             if candidates.is_empty() {
@@ -942,12 +1495,88 @@ async fn execute_assign_issue(
         _ => action.get("user_id").and_then(Value::as_u64),
     };
 
+    assign_issue_to_candidate(rule.id, issue, actor, target_user_id, next_depth).await
+}
+
+async fn execute_round_robin(
+    run_record_id: u64,
+    step_key: &str,
+    rule_id: u64,
+    issue: Issue,
+    actor: &User,
+    action: &Value,
+    next_depth: u8,
+) -> laravel::Result<String> {
+    let target_issue_id = issue.id;
+    db::transaction(async |_| {
+        let mut run = AutomationRuleRun::query()
+            .filter(AutomationRuleRun::id.eq(run_record_id) & AutomationRuleRun::automation_rule_id.eq(rule_id))
+            .lock_for_update()
+            .first()
+            .await?
+            .or_abort(404)?;
+        let mut logs = run.steps_log.as_array().cloned().unwrap_or_default();
+        if let Some(result) = logs
+            .iter()
+            .find(|entry| entry.get("round_robin_step_key").and_then(Value::as_str) == Some(step_key))
+        {
+            return Ok(result
+                .get("detail")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned());
+        }
+        let mut rule = AutomationRule::lock_for_execution(rule_id).await?;
+        rule.authorize_execution_actor(actor.id, issue.organization_id)
+            .await
+            .map_err(workflow::fatal)?;
+        let candidates = resolve_candidate_users(&rule, &issue, action).await?;
+        let detail = if candidates.is_empty() {
+            assign_issue_to_candidate(rule_id, issue, actor, None, next_depth).await?
+        } else {
+            let cursor = rule
+                .trigger_config
+                .get("round_robin_cursor")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let position = (cursor % candidates.len() as u64) as usize;
+            let detail =
+                assign_issue_to_candidate(rule_id, issue, actor, Some(candidates[position]), next_depth).await?;
+            let mut config = rule.trigger_config.as_object().cloned().unwrap_or_default();
+            config.insert(
+                "round_robin_cursor".to_owned(),
+                json!((position + 1) % candidates.len()),
+            );
+            update!(rule {
+                trigger_config: Value::Object(config)
+            })
+            .await?;
+            detail
+        };
+        logs.push(json!({ "round_robin_step_key": step_key, "target_issue_id": target_issue_id, "detail": detail }));
+        update!(run {
+            steps_log: Value::Array(logs)
+        })
+        .await?;
+        Ok(detail)
+    })
+    .await
+}
+
+async fn assign_issue_to_candidate(
+    rule_id: u64,
+    issue: Issue,
+    actor: &User,
+    target_user_id: Option<u64>,
+    next_depth: u8,
+) -> laravel::Result<String> {
     let key = issue.key.clone();
     let Some(chosen_id) = target_user_id else {
         return Ok(format!("Skipped assign on {key}: no eligible assignable candidate"));
     };
 
-    update_issue(
+    update_issue_from_automation(
+        rule_id,
         issue,
         actor,
         UpdateIssueParams {
@@ -1031,11 +1660,14 @@ async fn resolve_candidate_users(rule: &AutomationRule, issue: &Issue, action: &
 }
 
 async fn execute_create_subtasks(
+    run_record_id: u64,
+    step_key: &str,
     parent: Issue,
     actor: &User,
     action: &Value,
     next_depth: u8,
 ) -> laravel::Result<String> {
+    laravel::abort_unless(action_cost(action) <= MAX_SUBTASKS_PER_ACTION, 422).map_err(workflow::fatal)?;
     let project = Project::find_or_fail(parent.project_id).await?;
     let subtask_type = IssueType::subtask_for_project(&project).await?.or_abort(422)?;
 
@@ -1051,49 +1683,85 @@ async fn execute_create_subtasks(
                 .unwrap_or_default()
         });
 
-    let mut created_keys = Vec::new();
-    for spec in specs {
-        let raw_sum = spec
-            .get("summary")
-            .and_then(Value::as_str)
-            .unwrap_or("Automated Sub-task");
-        let summary = render_template(raw_sum, &parent);
-        let type_id = spec
-            .get("issue_type_id")
-            .and_then(Value::as_u64)
-            .unwrap_or(subtask_type.id);
-        let assignee_id = spec.get("assignee_id").and_then(Value::as_u64);
+    db::transaction(async |_| {
+        let mut run = AutomationRuleRun::query()
+            .filter(AutomationRuleRun::id.eq(run_record_id))
+            .lock_for_update()
+            .first()
+            .await?
+            .or_abort(404)?;
+        let mut logs = run.steps_log.as_array().cloned().unwrap_or_default();
+        if let Some(result) = logs
+            .iter()
+            .find(|entry| entry.get("subtask_step_key").and_then(Value::as_str) == Some(step_key))
+        {
+            return Ok(result
+                .get("detail")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned());
+        }
 
-        let created = create_automation_subtask(CreateIssueParams {
-            project: project.clone(),
-            reporter: actor.clone(),
-            issue_type_id: type_id,
-            status_id: None,
-            priority_id: None,
-            summary,
-            description_json: None,
-            assignee_id,
-            team_id: None,
-            parent_id: Some(parent.id),
-            epic_id: None,
-            story_points: None,
-            original_estimate_minutes: None,
-            start_date: None,
-            due_date: None,
-            labels: Vec::new(),
-            component_ids: Vec::new(),
-            fix_version_ids: Vec::new(),
-            affects_version_ids: Vec::new(),
-            automation_depth: next_depth,
+        let mut created_keys = Vec::new();
+        let mut created_ids = Vec::new();
+        for spec in specs {
+            let raw_sum = spec
+                .get("summary")
+                .and_then(Value::as_str)
+                .unwrap_or("Automated Sub-task");
+            let summary = render_template(raw_sum, &parent);
+            let type_id = spec
+                .get("issue_type_id")
+                .and_then(Value::as_u64)
+                .unwrap_or(subtask_type.id);
+            let assignee_id = spec.get("assignee_id").and_then(Value::as_u64);
+
+            let created = create_automation_subtask(
+                run.automation_rule_id,
+                CreateIssueParams {
+                    project: project.clone(),
+                    reporter: actor.clone(),
+                    issue_type_id: type_id,
+                    status_id: None,
+                    priority_id: None,
+                    summary,
+                    description_json: None,
+                    assignee_id,
+                    team_id: None,
+                    parent_id: Some(parent.id),
+                    epic_id: None,
+                    story_points: None,
+                    original_estimate_minutes: None,
+                    start_date: None,
+                    due_date: None,
+                    labels: Vec::new(),
+                    component_ids: Vec::new(),
+                    fix_version_ids: Vec::new(),
+                    affects_version_ids: Vec::new(),
+                    automation_depth: next_depth,
+                },
+            )
+            .await?;
+            created_keys.push(created.key);
+            created_ids.push(created.id);
+        }
+
+        let detail = format!("Created sub-tasks: {}", created_keys.join(", "));
+        logs.push(
+            json!({ "step": "subtask_creation", "subtask_step_key": step_key, "target_issue_id": parent.id,
+            "status": "success", "created_issue_ids": created_ids, "detail": detail }),
+        );
+        update!(run {
+            steps_log: Value::Array(logs)
         })
         .await?;
-        created_keys.push(created.key);
-    }
-
-    Ok(format!("Created sub-tasks: {}", created_keys.join(", ")))
+        Ok(detail)
+    })
+    .await
 }
 
 async fn execute_add_comment(
+    rule_id: u64,
     issue: Issue,
     actor: &User,
     action: &Value,
@@ -1109,6 +1777,11 @@ async fn execute_add_comment(
     let excerpt: String = rendered.chars().take(180).collect();
 
     let comment = db::transaction(async |_| {
+        let rule = AutomationRule::lock_for_execution(rule_id).await?;
+        let locked = lock_automation_target(&issue).await?;
+        let actor = rule.authorize_execution_actor(actor.id, locked.organization_id).await?;
+        laravel::abort_unless(IssuePolicy::view(&actor, &locked).await? == Access::allow(), 404)?;
+        actor.authorize(IssuePolicy::comment, &locked).await?;
         let c = create!(Comment {
             issue_id: issue.id,
             author_id: actor.id,
@@ -1147,6 +1820,322 @@ async fn execute_add_comment(
     .await;
 
     Ok(format!("Added comment #{} on {}", comment.id, issue.key))
+}
+
+async fn lock_automation_target(snapshot: &Issue) -> laravel::Result<Issue> {
+    Issue::query()
+        .filter(
+            Issue::id.eq(snapshot.id)
+                & Issue::organization_id.eq(snapshot.organization_id)
+                & Issue::project_id.eq(snapshot.project_id)
+                & Issue::deleted_at.is_null()
+                & Issue::archived_at.is_null(),
+        )
+        .lock_for_update()
+        .first()
+        .await?
+        .or_abort(404)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actions::organizations::bootstrap::create_organization_with_defaults;
+    use laravel::testing::prelude::*;
+
+    #[tokio::test]
+    async fn direct_webhook_transport_uses_pinned_address_and_does_not_follow_redirects() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            assert!(request.starts_with(b"POST /hook HTTP/1.1\r\n"));
+            let mut body = [0; 2];
+            socket.read_exact(&mut body).await.unwrap();
+            assert_eq!(&body, b"{}");
+            socket
+                .write_all(b"HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+        });
+        let target = integration_sdk::ValidatedTarget {
+            scheme: "http".to_owned(),
+            host: "pin-fixture.invalid".to_owned(),
+            port: address.port(),
+            url: format!("http://pin-fixture.invalid.:{}/hook", address.port()),
+            resolved_addrs: vec![address],
+        };
+        let response = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            send_pinned_webhook(target, json!({})),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(response.status().as_u16(), 302);
+        server.await.unwrap();
+    }
+
+    #[laravel::test(app = crate::testing::create)]
+    async fn round_robin_replay_keeps_the_original_assignment_and_cursor(app: Application) -> laravel::Result<()> {
+        let actor = User::factory().create().await?;
+        let candidate = User::factory().create().await?;
+        let org = create_organization_with_defaults(&actor, "Round Robin Replay", None).await?;
+        create!(OrganizationMember {
+            organization_id: org.id,
+            user_id: candidate.id,
+            role: crate::models::OrgRole::Admin,
+            joined_at: laravel::now(),
+        })
+        .await?;
+        app.post("/projects")
+            .acting_as(&actor)
+            .json(json!({"key":"ROTATE", "name":"Round Robin Replay", "template":"scrum", "access_level":"open"}))
+            .await
+            .assert_redirect();
+        let project = Project::first_where(Project::organization_id.eq(org.id) & Project::key.eq("ROTATE"))
+            .await?
+            .unwrap();
+        let task = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::name.eq("Task"))
+            .await?
+            .unwrap();
+        let mut issues = Vec::new();
+        for summary in ["First assignment", "Next assignment"] {
+            app.post(format!("/projects/{}/issues", project.id))
+                .acting_as(&actor)
+                .json(json!({"issue_type_id":task.id, "summary":summary}))
+                .await
+                .assert_status(201);
+            issues.push(
+                Issue::first_where(Issue::project_id.eq(project.id) & Issue::summary.eq(summary))
+                    .await?
+                    .unwrap(),
+            );
+        }
+        let rule = create!(AutomationRule {
+            organization_id: org.id,
+            project_id: Some(project.id),
+            name: "Rotation",
+            actor_user_id: actor.id,
+            trigger_type: "issue_created",
+            is_enabled: true,
+        })
+        .await?;
+        let run = create!(AutomationRuleRun {
+            automation_rule_id: rule.id,
+            trigger_issue_id: Some(issues[0].id),
+            status: AutomationRunStatus::Running,
+            started_at: laravel::now(),
+        })
+        .await?;
+        let action = json!({"mode":"round_robin", "candidate_user_ids":[actor.id, candidate.id]});
+        let detail = execute_round_robin(run.id, "first", rule.id, issues[0].clone(), &actor, &action, 1).await?;
+        let replay = execute_round_robin(run.id, "first", rule.id, issues[0].clone(), &actor, &action, 1).await?;
+        assert_eq!(detail, replay);
+        assert_eq!(Issue::find_or_fail(issues[0].id).await?.assignee_id, Some(actor.id));
+        assert_eq!(
+            AutomationRule::find_or_fail(rule.id).await?.trigger_config["round_robin_cursor"],
+            1
+        );
+
+        let mut suspended = actor.clone();
+        update!(suspended {
+            suspended_at: Some(laravel::now())
+        })
+        .await?;
+        assert!(
+            execute_round_robin(run.id, "second", rule.id, issues[1].clone(), &actor, &action, 1)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            AutomationRule::find_or_fail(rule.id).await?.trigger_config["round_robin_cursor"],
+            1
+        );
+        assert_eq!(
+            AutomationRuleRun::find_or_fail(run.id)
+                .await?
+                .steps_log
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+
+        update!(suspended { suspended_at: None }).await?;
+        let mut inactive_candidate = candidate.clone();
+        update!(inactive_candidate {
+            suspended_at: Some(laravel::now())
+        })
+        .await?;
+        let stale_selection = assign_issue_to_candidate(rule.id, issues[1].clone(), &actor, Some(candidate.id), 1)
+            .await
+            .unwrap_err();
+        assert_eq!(stale_selection.status().as_u16(), 422);
+        assert_ne!(Issue::find_or_fail(issues[1].id).await?.assignee_id, Some(candidate.id));
+        assert_eq!(
+            AutomationRule::find_or_fail(rule.id).await?.trigger_config["round_robin_cursor"],
+            1
+        );
+        update!(inactive_candidate { suspended_at: None }).await?;
+        let activity_count = IssueActivity::query()
+            .filter(IssueActivity::issue_id.eq(issues[1].id))
+            .count()
+            .await?;
+        let mut archived = issues[1].clone();
+        update!(archived {
+            archived_at: Some(laravel::now())
+        })
+        .await?;
+        let edit_error = execute_edit_issue(
+            rule.id,
+            issues[1].clone(),
+            &actor,
+            &json!({"summary":"Must not edit archived issue"}),
+            1,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(edit_error.status().as_u16(), 404);
+        let assign_error = execute_round_robin(run.id, "second", rule.id, issues[1].clone(), &actor, &action, 1)
+            .await
+            .unwrap_err();
+        assert_eq!(assign_error.status().as_u16(), 404);
+        let unchanged = Issue::find_or_fail(issues[1].id).await?;
+        assert_eq!(unchanged.summary, issues[1].summary);
+        assert_eq!(unchanged.assignee_id, issues[1].assignee_id);
+        assert_eq!(
+            IssueActivity::query()
+                .filter(IssueActivity::issue_id.eq(issues[1].id))
+                .count()
+                .await?,
+            activity_count
+        );
+        assert_eq!(
+            AutomationRule::find_or_fail(rule.id).await?.trigger_config["round_robin_cursor"],
+            1
+        );
+        update!(archived { archived_at: None }).await?;
+        execute_round_robin(run.id, "second", rule.id, issues[1].clone(), &actor, &action, 1).await?;
+        assert_eq!(Issue::find_or_fail(issues[1].id).await?.assignee_id, Some(candidate.id));
+        assert_eq!(
+            AutomationRule::find_or_fail(rule.id).await?.trigger_config["round_robin_cursor"],
+            0
+        );
+        Ok(())
+    }
+
+    #[laravel::test(app = crate::testing::create)]
+    async fn replaying_committed_subtask_step_does_not_duplicate_children(app: Application) -> laravel::Result<()> {
+        let actor = User::factory().create().await?;
+        let org = create_organization_with_defaults(&actor, "Subtask Replay", None).await?;
+        app.post("/projects")
+            .acting_as(&actor)
+            .json(json!({"key":"REPLAY", "name":"Subtask Replay", "template":"scrum"}))
+            .await
+            .assert_redirect();
+        let project = Project::first_where(Project::organization_id.eq(org.id) & Project::key.eq("REPLAY"))
+            .await?
+            .unwrap();
+        let task = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::name.eq("Task"))
+            .await?
+            .unwrap();
+        app.post(format!("/projects/{}/issues", project.id))
+            .acting_as(&actor)
+            .json(json!({"issue_type_id": task.id, "summary": "Replay parent"}))
+            .await
+            .assert_status(201);
+        let parent = Issue::first_where(Issue::project_id.eq(project.id) & Issue::summary.eq("Replay parent"))
+            .await?
+            .unwrap();
+        let rule = create!(AutomationRule {
+            organization_id: org.id,
+            project_id: Some(project.id),
+            name: "Replay draft",
+            actor_user_id: actor.id,
+            trigger_type: "issue_created",
+            is_enabled: true,
+        })
+        .await?;
+        let run = create!(AutomationRuleRun {
+            automation_rule_id: rule.id,
+            trigger_issue_id: Some(parent.id),
+            status: AutomationRunStatus::Running,
+            started_at: laravel::now(),
+        })
+        .await?;
+        let action =
+            json!({"type":"create_subtasks", "subtasks":[{"summary":"First child"}, {"summary":"Second child"}]});
+        let first = execute_create_subtasks(
+            run.id,
+            "workflow:action_0_create_subtasks",
+            parent.clone(),
+            &actor,
+            &action,
+            1,
+        )
+        .await?;
+        let replay = execute_create_subtasks(
+            run.id,
+            "workflow:action_0_create_subtasks",
+            parent.clone(),
+            &actor,
+            &action,
+            1,
+        )
+        .await?;
+        assert_eq!(replay, first);
+        assert_eq!(
+            Issue::query().filter(Issue::parent_id.eq(parent.id)).get().await?.len(),
+            2
+        );
+        let run = AutomationRuleRun::find_or_fail(run.id).await?;
+        assert_eq!(run.steps_log.as_array().unwrap().len(), 1);
+        assert_eq!(run.steps_log[0]["created_issue_ids"].as_array().unwrap().len(), 2);
+
+        let mut archived = parent.clone();
+        update!(archived {
+            archived_at: Some(laravel::now())
+        })
+        .await?;
+        let denied = execute_create_subtasks(run.id, "workflow:archived_parent", parent.clone(), &actor, &action, 1)
+            .await
+            .unwrap_err();
+        assert_eq!(denied.status().as_u16(), 404);
+        assert_eq!(Issue::query().filter(Issue::parent_id.eq(parent.id)).count().await?, 2);
+        assert_eq!(AutomationRuleRun::find_or_fail(run.id).await?.steps_log, run.steps_log);
+        update!(archived { archived_at: None }).await?;
+
+        let mut suspended = actor.clone();
+        update!(suspended {
+            suspended_at: Some(laravel::now())
+        })
+        .await?;
+        assert!(
+            execute_create_subtasks(
+                run.id,
+                "workflow:action_1_create_subtasks",
+                parent.clone(),
+                &actor,
+                &action,
+                1
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            Issue::query().filter(Issue::parent_id.eq(parent.id)).get().await?.len(),
+            2
+        );
+        assert_eq!(AutomationRuleRun::find_or_fail(run.id).await?.steps_log, run.steps_log);
+        Ok(())
+    }
 }
 
 async fn execute_send_email(
@@ -1266,9 +2255,7 @@ async fn execute_send_webhook(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| workflow::fatal(laravel::Error::msg("Missing webhook URL")))?;
 
-    if let Err(msg) = validate_outbound_url_for_delivery(url).await {
-        return Err(workflow::fatal(laravel::Error::msg(msg)));
-    }
+    let target = resolve_direct_webhook_target(url).await?;
 
     let channel_type = action.get("channel_type").and_then(Value::as_str).unwrap_or("http");
     let raw_msg = action
@@ -1296,9 +2283,47 @@ async fn execute_send_webhook(
         }
     };
 
-    let resp = client::post(url).redact_url().json(body).ensure_successful().await?;
+    let resp = send_pinned_webhook(target, body).await?;
+    if resp.redirect() {
+        return Err(workflow::fatal(laravel::Error::msg(
+            "Webhook redirects are not allowed",
+        )));
+    }
+    let resp = resp.ensure_successful()?;
 
     Ok(format!("Sent {channel_type} webhook (HTTP {})", resp.status().as_u16()))
+}
+
+async fn resolve_direct_webhook_target(url: &str) -> laravel::Result<integration_sdk::ValidatedTarget> {
+    integration_sdk::SsrfPolicy::strict()
+        .validate_http_url_with_dns(url)
+        .await
+        .map_err(|err| match err {
+            integration_sdk::SdkError::Transport(_) => laravel::Error::msg("Webhook DNS resolution failed"),
+            _ => workflow::fatal(laravel::Error::msg("Webhook destination could not be verified")),
+        })
+}
+
+async fn send_pinned_webhook(
+    target: integration_sdk::ValidatedTarget,
+    body: Value,
+) -> laravel::Result<client::Response> {
+    let invalid_destination = || workflow::fatal(laravel::Error::msg("Webhook destination could not be verified"));
+    let parsed = url::Url::parse(&target.url).map_err(|_| invalid_destination())?;
+    // Pin the exact hostname used by the HTTP client, including a trailing DNS root dot.
+    let host = parsed.host_str().ok_or_else(invalid_destination)?.to_owned();
+    laravel::abort_unless(!target.resolved_addrs.is_empty(), 422).map_err(workflow::fatal)?;
+    Ok(client::post(target.url)
+        .configure_transport(move |transport| {
+            transport
+                .no_proxy()
+                .redirect(client::reqwest::redirect::Policy::none())
+                .resolve_to_addrs(&host, &target.resolved_addrs)
+        })
+        .redact_url()
+        .json(body)
+        .send()
+        .await?)
 }
 
 async fn execute_plugin_action(
@@ -1333,13 +2358,14 @@ async fn execute_plugin_action(
     let project_id = issue.map(|i| i.project_id).or(rule.project_id);
     let result =
         PluginService::execute_automation_action(rule.organization_id, project_id, plugin_id, action_id, params)
-            .await?;
+            .await
+            .map_err(|_| laravel::Error::msg("Plugin automation action failed"))?;
 
     if result.status == "failed" {
-        return Err(laravel::Error::msg(result.detail));
+        return Err(laravel::Error::msg("Plugin automation action failed"));
     }
 
-    Ok(result.detail)
+    Ok("Plugin automation action completed".to_owned())
 }
 
 async fn execute_send_chat_message(
@@ -1412,7 +2438,7 @@ async fn execute_send_chat_message(
             .await;
         let duration_ms = started.elapsed().as_millis() as i32;
         return match res {
-            Ok(receipt) => {
+            Ok(_) => {
                 record_delivery_log(
                     rule.organization_id,
                     "slack-chatops",
@@ -1421,14 +2447,14 @@ async fn execute_send_chat_message(
                     None,
                     Some(200),
                     Some(duration_ms),
-                    json!({ "channel": channel, "message_id": receipt.message_id }),
+                    json!({}),
                     None,
                 )
                 .await;
-                Ok(format!("Sent ChatOps message to {channel} ({})", receipt.message_id))
+                Ok("ChatOps message sent".to_owned())
             }
-            Err(err) => {
-                let msg = err.to_string();
+            Err(_) => {
+                let msg = "ChatOps automation delivery failed".to_owned();
                 record_delivery_log(
                     rule.organization_id,
                     "slack-chatops",
@@ -1437,7 +2463,7 @@ async fn execute_send_chat_message(
                     None,
                     Some(502),
                     Some(duration_ms),
-                    json!({ "channel": channel }),
+                    json!({}),
                     Some(msg.clone()),
                 )
                 .await;
@@ -1468,19 +2494,24 @@ async fn execute_send_chat_message(
     }
 
     let project_id = issue.map(|i| i.project_id).or(rule.project_id);
-    if let Ok(result) = PluginService::execute_automation_action(
-        rule.organization_id,
-        project_id,
-        "slack-chatops",
-        "send_chat_message",
-        plugin_params.clone(),
-    )
-    .await
+    if PluginService::active_installations_for_scope(rule.organization_id, project_id)
+        .await?
+        .iter()
+        .any(|installation| installation.plugin_id == "slack-chatops")
     {
+        let result = PluginService::execute_automation_action(
+            rule.organization_id,
+            project_id,
+            "slack-chatops",
+            "send_chat_message",
+            plugin_params,
+        )
+        .await
+        .map_err(|_| laravel::Error::msg("ChatOps automation delivery failed"))?;
         if result.status == "failed" {
-            return Err(laravel::Error::msg(result.detail));
+            return Err(laravel::Error::msg("ChatOps automation delivery failed"));
         }
-        return Ok(result.detail);
+        return Ok("ChatOps message sent".to_owned());
     }
 
     // Fallback: direct SSRF-validated webhook URL via SelfHostedHttpClient (DNS-pinned, no redirects)
@@ -1488,9 +2519,7 @@ async fn execute_send_chat_message(
         .get("url")
         .and_then(Value::as_str)
         .ok_or_else(|| workflow::fatal(laravel::Error::msg("Missing chat_connection_id or webhook url")))?;
-    let validated = validate_outbound_url_for_delivery_with_allowlist(target_url, &[])
-        .await
-        .map_err(|msg| workflow::fatal(laravel::Error::msg(msg)))?;
+    let validated = resolve_direct_webhook_target(target_url).await?;
     let http_client = integration_sdk::SelfHostedHttpClient::build_client(
         &integration_sdk::SelfHostedTlsConfig::default(),
         Some(&validated),
@@ -1501,7 +2530,7 @@ async fn execute_send_chat_message(
         .json(&json!({ "channel": channel, "text": text }))
         .send()
         .await
-        .map_err(|err| laravel::Error::msg(format!("ChatOps webhook request failed: {err}")))?;
+        .map_err(|_| laravel::Error::msg("ChatOps webhook request failed"))?;
     let status_code = resp.status().as_u16();
     if !resp.status().is_success() {
         return Err(laravel::Error::msg(format!(
@@ -1584,32 +2613,32 @@ async fn execute_create_confluence_page(
             .await;
         let duration_ms = started.elapsed().as_millis() as i32;
         return match res {
-            Ok(page) => {
+            Ok(_) => {
                 record_delivery_log(
                     rule.organization_id,
                     "confluence-wiki",
                     "outbound",
                     "automation.create_confluence_page",
-                    Some(page.url.clone()),
+                    None,
                     Some(201),
                     Some(duration_ms),
-                    json!({ "page_id": page.id, "space_key": page.space_key, "title": page.title }),
+                    json!({}),
                     None,
                 )
                 .await;
-                Ok(format!("Created Confluence page '{}' (id {})", page.title, page.id))
+                Ok("Confluence page created".to_owned())
             }
-            Err(err) => {
-                let msg = err.to_string();
+            Err(_) => {
+                let msg = "Confluence automation delivery failed".to_owned();
                 record_delivery_log(
                     rule.organization_id,
                     "confluence-wiki",
                     "outbound",
                     "automation.create_confluence_page",
-                    Some(instance.base_url.clone()),
+                    None,
                     Some(502),
                     Some(duration_ms),
-                    json!({ "space_key": space_key, "title": title }),
+                    json!({}),
                     Some(msg.clone()),
                 )
                 .await;
@@ -1631,12 +2660,13 @@ async fn execute_create_confluence_page(
             "content_markdown": content_markdown,
         }),
     )
-    .await?;
+    .await
+    .map_err(|_| laravel::Error::msg("Confluence automation delivery failed"))?;
 
     if result.status == "failed" {
-        return Err(laravel::Error::msg(result.detail));
+        return Err(laravel::Error::msg("Confluence automation delivery failed"));
     }
-    Ok(result.detail)
+    Ok("Confluence page created".to_owned())
 }
 
 fn render_template(template: &str, issue: &Issue) -> String {

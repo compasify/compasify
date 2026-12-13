@@ -456,6 +456,7 @@ pub fn routes(route: &mut Router) {
             automation_rules::project_create_builder,
         );
         route.post("/projects/{project}/automation", automation_rules::project_store);
+        route.post("/projects/{project}/automation/preview", automation_rules::preview::project_store);
         route.get(
             "/projects/{project}/automation/{automation_rule}/edit",
             automation_rules::project_edit_builder,
@@ -476,6 +477,7 @@ pub fn routes(route: &mut Router) {
         route.get("/admin/automation", automation_rules::admin_index);
         route.get("/admin/automation/builder", automation_rules::admin_create_builder);
         route.post("/admin/automation", automation_rules::admin_store);
+        route.post("/admin/automation/preview", automation_rules::preview::admin_store);
         route.get(
             "/admin/automation/{automation_rule}/edit",
             automation_rules::admin_edit_builder,
@@ -804,6 +806,15 @@ pub fn routes(route: &mut Router) {
         route.get("/docs/{page}/print", page_exports::print_view);
         route.get("/projects/{project}/docs", pages::project_index);
         route.get("/projects/{project}/memory", project_memories::index);
+        route.get("/projects/{project}/memory/issues/{issue}", project_memories::show_source_issue);
+        route.post("/projects/{project}/memory", project_memories::store_decision);
+        route
+            .post("/projects/{project}/memory/issue-draft", project_memories::assistant::draft)
+            .middleware(Throttle::per_minute(10).bucket("project-issue-draft"));
+        route.get(
+            "/projects/{project}/memory/sprints/{sprint}",
+            project_memories::assistant::sprint_summary,
+        );
         #[cfg(feature = "agent-runtime")]
         {
             use crate::http::handlers::agent_approvals;

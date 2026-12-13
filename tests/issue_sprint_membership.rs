@@ -493,6 +493,17 @@ async fn standard_issue_links_require_visible_epics_but_allow_cross_project_link
         (unchanged.parent_id, unchanged.epic_id, unchanged.status_id),
         (Some(visible), Some(visible), issue.status_id)
     );
+    let subtask_type = IssueType::subtask_for_project(&work).await?.unwrap();
+    let child = app
+        .post(&create_url)
+        .acting_as(&owner)
+        .json(json!({"issue_type_id": subtask_type.id, "summary": "Inherits parent Epic", "parent_id": issue.id}))
+        .await
+        .assert_created()
+        .json();
+    let child_id = child["id"].as_u64().unwrap();
+    assert_eq!(Issue::find_or_fail(child_id).await?.epic_id, Some(visible));
+
     app.post(format!("{api_url}/transitions"))
         .token(token)
         .json(json!({"to_status_id": status.id, "fields": {"parent_id": next_visible}}))
@@ -503,6 +514,8 @@ async fn standard_issue_links_require_visible_epics_but_allow_cross_project_link
         (linked.parent_id, linked.epic_id),
         (Some(next_visible), Some(next_visible))
     );
+    let child = Issue::find_or_fail(child_id).await?;
+    assert_eq!((child.parent_id, child.epic_id), (Some(issue.id), Some(next_visible)));
     app.patch(&web_url)
         .acting_as(&owner)
         .json(json!({"parent_id": visible}))
@@ -510,6 +523,166 @@ async fn standard_issue_links_require_visible_epics_but_allow_cross_project_link
         .assert_ok();
     let linked = Issue::find_or_fail(issue.id).await?;
     assert_eq!((linked.parent_id, linked.epic_id), (Some(visible), Some(visible)));
+    let child = Issue::find_or_fail(child_id).await?;
+    assert_eq!((child.parent_id, child.epic_id), (Some(issue.id), Some(visible)));
+
+    let epic_url = format!("/issues/{visible}");
+    app.patch(&epic_url)
+        .acting_as(&owner)
+        .json(json!({"issue_type_id": task.id}))
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["issue_type_id"]);
+    assert_eq!(Issue::find_or_fail(visible).await?.issue_type_id, epic_type.id);
+
+    app.patch(&web_url)
+        .acting_as(&owner)
+        .json(json!({"issue_type_id": epic_type.id}))
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["issue_type_id"]);
+    let linked = Issue::find_or_fail(issue.id).await?;
+    assert_eq!(linked.issue_type_id, task.id);
+    assert_eq!((linked.parent_id, linked.epic_id), (Some(visible), Some(visible)));
+
+    app.patch(&web_url)
+        .acting_as(&owner)
+        .json(json!({"issue_type_id": epic_type.id, "epic_id": null}))
+        .await
+        .assert_ok();
+    let promoted = Issue::find_or_fail(issue.id).await?;
+    assert_eq!(promoted.issue_type_id, epic_type.id);
+    assert_eq!((promoted.parent_id, promoted.epic_id), (None, None));
+    let child = Issue::find_or_fail(child_id).await?;
+    assert_eq!((child.parent_id, child.epic_id), (Some(issue.id), None));
+
+    app.patch(&epic_url)
+        .acting_as(&owner)
+        .json(json!({"issue_type_id": task.id}))
+        .await
+        .assert_ok();
+    assert_eq!(Issue::find_or_fail(visible).await?.issue_type_id, task.id);
+    Ok(())
+}
+
+#[laravel::test]
+async fn recovered_subtasks_use_the_parents_current_epic(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let org = create_organization_with_defaults(&owner, "Recover subtask hierarchy", None).await?;
+    app.post("/projects")
+        .acting_as(&owner)
+        .json(json!({"key": "REC", "name": "Recover subtask hierarchy", "template": "scrum"}))
+        .await
+        .assert_redirect();
+    let mut project = Project::first_where(Project::organization_id.eq(org.id) & Project::key.eq("REC"))
+        .await?
+        .unwrap();
+    let task = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::slug.eq("task"))
+        .await?
+        .unwrap();
+    let epic = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::slug.eq("epic"))
+        .await?
+        .unwrap();
+    let subtask = IssueType::subtask_for_project(&project).await?.unwrap();
+    let create_url = format!("/projects/{}/issues", project.id);
+
+    let mut epics = Vec::new();
+    for summary in ["Original epic", "New epic"] {
+        let response = app
+            .post(&create_url)
+            .acting_as(&owner)
+            .json(json!({"issue_type_id": epic.id, "summary": summary}))
+            .await
+            .assert_created()
+            .json();
+        epics.push(response["id"].as_u64().unwrap());
+    }
+    let original_epic = epics[0];
+    let next_epic = epics[1];
+    let scheme = create!(IssueSecurityScheme {
+        organization_id: org.id,
+        name: "Recover subtask Epic security"
+    })
+    .await?;
+    let level = create!(IssueSecurityLevel {
+        issue_security_scheme_id: scheme.id,
+        name: "Restricted Epic"
+    })
+    .await?;
+    update!(project { issue_security_scheme_id: Some(scheme.id) }).await?;
+
+    for archive in [false, true] {
+        let parent = app
+            .post(&create_url)
+            .acting_as(&owner)
+            .json(json!({"issue_type_id": task.id, "summary": "Parent task", "epic_id": original_epic}))
+            .await
+            .assert_created()
+            .json();
+        let parent_id = parent["id"].as_u64().unwrap();
+        let parent_url = format!("/issues/{parent_id}");
+        let child = app
+            .post(&create_url)
+            .acting_as(&owner)
+            .json(json!({"issue_type_id": subtask.id, "summary": "Child sub-task", "parent_id": parent_id}))
+            .await
+            .assert_created()
+            .json();
+        let child_id = child["id"].as_u64().unwrap();
+        assert_eq!(Issue::find_or_fail(child_id).await?.epic_id, Some(original_epic));
+        let archive_url = format!("/issues/{child_id}/archive");
+        if archive {
+            app.post(&archive_url)
+                .acting_as(&owner)
+                .header("accept", "application/json")
+                .await
+                .assert_ok();
+        } else {
+            app.delete(format!("/issues/{child_id}"))
+                .acting_as(&owner)
+                .header("accept", "application/json")
+                .await
+                .assert_ok();
+        }
+
+        let new_epic = (!archive).then_some(next_epic);
+        app.patch(&parent_url)
+            .acting_as(&owner)
+            .json(json!({"epic_id": new_epic}))
+            .await
+            .assert_ok();
+        assert_eq!(Issue::find_or_fail(child_id).await?.epic_id, Some(original_epic));
+        if archive {
+            app.delete(&archive_url)
+                .acting_as(&owner)
+                .header("accept", "application/json")
+                .await
+                .assert_ok();
+        } else {
+            let restore_url = format!("/projects/{}/trash/restore", project.id);
+            let payload = json!({"kind": "issue", "id": child_id});
+            let mut target_epic = Issue::find_or_fail(next_epic).await?;
+            update!(target_epic { security_level_id: Some(level.id) }).await?;
+            app.post(&restore_url)
+                .acting_as(&owner)
+                .json(payload.clone())
+                .await
+                .assert_not_found();
+            let unchanged = Issue::find_or_fail(child_id).await?;
+            assert!(unchanged.is_deleted());
+            assert_eq!(unchanged.epic_id, Some(original_epic));
+
+            update!(target_epic { security_level_id: None }).await?;
+            app.post(&restore_url)
+                .acting_as(&owner)
+                .json(payload)
+                .await
+                .assert_ok();
+        }
+        let restored = Issue::find_or_fail(child_id).await?;
+        assert!(!restored.is_deleted() && restored.archived_at.is_none());
+        assert_eq!((restored.parent_id, restored.epic_id), (Some(parent_id), new_epic));
+    }
     Ok(())
 }
 

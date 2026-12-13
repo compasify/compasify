@@ -1033,13 +1033,16 @@ async fn automation_chat_confluence_smart_links_and_tiptap_fts(app: Application)
             .iter()
             .any(|(_, p, _)| p == "/rest/api/content")
     );
-    assert!(
-        IntegrationDeliveryLog::query()
-            .filter(IntegrationDeliveryLog::organization_id.eq(org.id))
-            .count()
-            .await?
-            >= 2
-    );
+    for event in ["automation.send_chat_message", "automation.create_confluence_page"] {
+        let delivery = IntegrationDeliveryLog::first_where(
+            IntegrationDeliveryLog::organization_id.eq(org.id) & IntegrationDeliveryLog::event_name.eq(event),
+        )
+        .await?
+        .unwrap();
+        assert!(delivery.target_url.is_none());
+        assert_eq!(delivery.payload_excerpt, json!({}));
+        assert!(delivery.error_message.is_none());
+    }
 
     Ok(())
 }

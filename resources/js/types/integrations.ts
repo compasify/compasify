@@ -66,12 +66,10 @@ export interface PluginInstallationDto {
     display_name: string;
     category: PluginCategory | (string & {});
     enabled: boolean;
-    config_json: Record<string, unknown>;
     ssrf_allowlist: string[];
-    custom_ca_pem: string | null;
+    has_custom_ca_pem: boolean;
     allow_insecure_tls: boolean;
     health_status: PluginHealthState | (string & {});
-    health_message: string | null;
     last_health_at: string | null;
     has_secrets?: boolean;
     secret_fields_set?: string[];

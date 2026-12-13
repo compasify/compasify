@@ -17,11 +17,12 @@ use crate::actions::issues::create::{
 };
 use crate::events::{BoardCardMoved, IssueCommented, IssueUpdated};
 use crate::models::{
-    ActivityAction, Component, Issue, IssueActivity, IssuePolicy, IssueSecurityLevel, IssueStatusHistory, IssueType,
-    IssueWatcher, Label, OrganizationMember, Priority, Project, ProjectPolicy, Resolution, Sprint, SprintEvent,
-    SprintEventType, SprintState, Team, User, Version,
+    ActivityAction, AutomationRule, Component, Issue, IssueActivity, IssuePolicy, IssueSecurityLevel,
+    IssueStatusHistory, IssueType, IssueWatcher, Label, OrganizationMember, Priority, Project, ProjectPolicy,
+    Resolution, Sprint, SprintEvent, SprintEventType, SprintState, Team, User, Version,
 };
 use crate::services::custom_fields::CustomFieldService;
+use crate::services::permissions::PermissionService;
 use crate::services::tiptap;
 use crate::services::workflow_engine::{TransitionError, TransitionInput, TransitionTxOutcome, WorkflowEngine};
 
@@ -62,10 +63,28 @@ pub struct DescriptionConflictPayload {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum IssueEditSource {
     Internal,
+    Automation(u64),
     Web,
     Api,
     Bulk,
     SelfAssignment,
+}
+
+pub(crate) async fn update_issue_from_automation(
+    rule_id: u64,
+    issue: Issue,
+    actor: &User,
+    params: UpdateIssueParams,
+    automation_depth: u8,
+) -> laravel::Result<Issue> {
+    Box::pin(update_issue_inner(
+        issue,
+        actor,
+        params,
+        automation_depth,
+        IssueEditSource::Automation(rule_id),
+    ))
+    .await
 }
 
 pub async fn update_issue(
@@ -148,6 +167,11 @@ async fn update_issue_inner(
         old_epic_id,
         old_parent_id,
     ) = db::transaction(async |_| {
+        let automation_rule = if let IssueEditSource::Automation(rule_id) = source {
+            Some(AutomationRule::lock_for_execution(rule_id).await?)
+        } else {
+            None
+        };
         let checks_hierarchy = !params.parent_id.is_missing()
             || !params.epic_id.is_missing()
             || !params.issue_type_id.is_missing()
@@ -167,6 +191,18 @@ async fn update_issue_inner(
             .select_one_as::<Issue>()
             .await?
             .or_abort(404)?;
+        let automation_actor = if let Some(rule) = &automation_rule {
+            laravel::abort_unless(
+                issue.organization_id == expected_org && issue.project_id == expected.0
+                    && issue.archived_at.is_none() && issue.deleted_at.is_none(),
+                404,
+            )?;
+            let refreshed = rule.authorize_execution_actor(actor_id, issue.organization_id).await?;
+            Some(refreshed)
+        } else {
+            None
+        };
+        let actor = automation_actor.as_ref().unwrap_or(actor);
         if source == IssueEditSource::SelfAssignment {
             laravel::abort_unless(
                 issue.organization_id == expected_org
@@ -207,6 +243,11 @@ async fn update_issue_inner(
             Some(project) => project.clone(),
             None => Project::find_or_fail(issue.project_id).await?,
         };
+        if automation_rule.is_some() && let Sometimes::Present(Some(assignee_id)) = params.assignee_id {
+            if !PermissionService::is_eligible_automation_assignee(&project, assignee_id).await? {
+                invalid!(assignee_id => "Choose an active, assignable user for this project.");
+            }
+        }
 
         // --- Pre-validate all inputs BEFORE mutating any rows ---
         let prepared_custom_fields = if let Sometimes::Present(ref raw_cfs) = params.custom_fields
@@ -348,11 +389,17 @@ async fn update_issue_inner(
 
         let changes_parent_or_epic = !params.parent_id.is_missing() || !params.epic_id.is_missing();
         let next_security = params.security_level_id.present().copied().unwrap_or(issue.security_level_id);
-        let resolved_hierarchy_val = if changes_parent_or_epic || (source != IssueEditSource::Internal && checks_hierarchy) {
+        let resolved_hierarchy_val = if validated_type.is_some()
+            || changes_parent_or_epic
+            || (source != IssueEditSource::Internal && checks_hierarchy)
+        {
             let current_type = IssueType::find_or_fail(issue.issue_type_id).await?;
             let issue_type = validated_type.as_ref().unwrap_or(&current_type);
             let was_subtask = current_type.is_subtask || current_type.hierarchy_level == 0;
             let is_subtask = issue_type.is_subtask || issue_type.hierarchy_level == 0;
+            let was_epic = !was_subtask && current_type.hierarchy_level >= 2;
+            let is_epic = !is_subtask && issue_type.hierarchy_level >= 2;
+            let becomes_epic = !was_epic && is_epic;
             let leaving_subtask = source != IssueEditSource::Internal && was_subtask && !is_subtask;
             let next_parent = params.parent_id.present().copied().unwrap_or(if leaving_subtask { None } else { issue.parent_id });
             let next_epic = match params.epic_id {
@@ -372,26 +419,49 @@ async fn update_issue_inner(
                     invalid!(security_level_id => "Sub-tasks must retain their parent's security level.");
                 }
             }
-            if source != IssueEditSource::Internal
-                && ((is_subtask && validated_type.is_some()) || (next_security.is_some() && next_security != issue.security_level_id))
-            {
+            if was_epic && !is_epic {
                 let id = issue.id as i64;
-                let incompatible_type = is_subtask && validated_type.is_some();
+                // A referenced Epic must keep its type even if the referring issue is in the trash.
+                let has_children = db::query!(
+                    "SELECT EXISTS (SELECT 1 FROM issues WHERE parent_id = {id} OR epic_id = {id})"
+                )
+                .scalar::<bool>()
+                .await?
+                .unwrap_or(false);
+                if has_children {
+                    invalid!(issue_type_id => "An Epic with child issues cannot change to a non-Epic type.");
+                }
+            }
+            let becomes_subtask = source != IssueEditSource::Internal && is_subtask && validated_type.is_some();
+            let changes_security = source != IssueEditSource::Internal
+                && next_security.is_some()
+                && next_security != issue.security_level_id;
+            if becomes_subtask || changes_security {
+                let id = issue.id as i64;
                 let level = next_security.map(|level| level as i64);
                 let incompatible_children = db::query!("SELECT EXISTS (
                     SELECT 1 FROM issues child JOIN issue_types t ON t.id = child.issue_type_id
                     WHERE child.parent_id = {id} AND child.deleted_at IS NULL
                     AND (t.is_subtask OR t.hierarchy_level = 0)
-                    AND ({incompatible_type} OR child.security_level_id IS DISTINCT FROM {level})
+                    AND ({becomes_subtask} OR child.security_level_id IS DISTINCT FROM {level})
                 )").scalar::<bool>().await?.unwrap_or(false);
                 if incompatible_children {
-                    if incompatible_type {
+                    if becomes_subtask {
                         invalid!(issue_type_id => "An issue with sub-tasks cannot become a sub-task.");
                     }
                     invalid!(security_level_id => "This security level would be incompatible with existing sub-tasks.");
                 }
             }
-            if is_subtask && source != IssueEditSource::Internal {
+            if becomes_epic {
+                let requested_parent = params.parent_id.present().copied().flatten();
+                let requested_epic = params.epic_id.present().copied().flatten();
+                let retains_epic = !changes_parent_or_epic && !was_subtask
+                    && (next_parent.is_some() || next_epic.is_some());
+                if requested_parent.is_some() || requested_epic.is_some() || retains_epic {
+                    invalid!(issue_type_id => "Remove the parent Epic before changing this issue to an Epic.");
+                }
+                Some((None, None))
+            } else if is_subtask && source != IssueEditSource::Internal {
                 Some(resolve_user_subtask_hierarchy(&project, &issue, actor, next_parent, next_security).await?)
             } else if changes_parent_or_epic || leaving_subtask {
                 let hierarchy_actor = (source != IssueEditSource::Internal).then_some(actor);
@@ -671,6 +741,7 @@ async fn update_issue_inner(
             })
             .await?;
             if resolved_epic != old_epic {
+                sync_active_subtask_epics(&issue).await?;
                 record_activity(
                     issue.id,
                     actor_id,
@@ -1021,6 +1092,27 @@ async fn update_issue_inner(
     .await?;
 
     Ok(updated_issue)
+}
+
+pub(crate) async fn sync_active_subtask_epics(parent: &Issue) -> laravel::Result<()> {
+    let parent_id = parent.id as i64;
+    let project_id = parent.project_id as i64;
+    let organization_id = parent.organization_id as i64;
+    let epic_id = parent.epic_id.map(|id| id as i64);
+    let now = laravel::now();
+    // The project lock serializes reparenting and recovery; the child's Epic is derived from its parent.
+    db::query!(
+        "UPDATE issues child SET epic_id = {epic_id}, updated_at = {now}
+         FROM issue_types t
+         WHERE child.parent_id = {parent_id} AND child.project_id = {project_id}
+           AND child.organization_id = {organization_id} AND child.id <> {parent_id}
+           AND child.issue_type_id = t.id AND (t.is_subtask OR t.hierarchy_level = 0)
+           AND child.deleted_at IS NULL AND child.archived_at IS NULL
+           AND child.epic_id IS DISTINCT FROM {epic_id}"
+    )
+    .update()
+    .await?;
+    Ok(())
 }
 
 pub async fn update_description_optimistic(

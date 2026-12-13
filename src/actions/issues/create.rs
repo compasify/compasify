@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use laravel::auth::Access;
 use laravel::broadcast;
 use laravel::db;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::civil::Date;
 use laravel::validation::invalid;
@@ -11,14 +11,16 @@ use serde_json::{Value, json};
 
 use crate::actions::organizations::bootstrap::ensure_organization_metadata_defaults;
 use crate::events::IssueCreated;
+use crate::http::guards::{check_token_epic_project, check_token_inherited_epic};
 use crate::models::{
     ActivityAction, Component, DefaultAssignee, Issue, IssueActivity, IssuePolicy, IssueSecurityLevel,
     IssueStatusHistory, IssueType, IssueWatcher, Label, OrganizationMember, Priority, Project, ProjectPolicy, Sprint,
     SprintEvent, SprintEventType, SprintState, Status, Team, TeamMember, User, Version,
 };
 use crate::services::custom_fields::CustomFieldService;
+use crate::services::permissions::PermissionService;
 use crate::services::tiptap;
-use crate::support::lexorank;
+use crate::support::{lexorank, provenance};
 
 #[derive(Debug)]
 pub struct CreateIssueParams {
@@ -56,7 +58,7 @@ enum IssueCreationSource<'a> {
     User { assignment_is_explicit: bool },
     UserSubtask,
     ChecklistSubtask { assignment_is_explicit: bool },
-    AutomationSubtask,
+    AutomationSubtask(u64),
     Import(&'a User),
 }
 
@@ -117,13 +119,13 @@ pub(crate) async fn create_user_subtask(params: CreateIssueParams) -> laravel::R
     .await
 }
 
-pub(crate) async fn create_automation_subtask(params: CreateIssueParams) -> laravel::Result<Issue> {
+pub(crate) async fn create_automation_subtask(rule_id: u64, params: CreateIssueParams) -> laravel::Result<Issue> {
     Box::pin(create_issue_with_options_inner(
         params,
         None,
         serde_json::Map::new(),
         None,
-        IssueCreationSource::AutomationSubtask,
+        IssueCreationSource::AutomationSubtask(rule_id),
     ))
     .await
 }
@@ -229,7 +231,7 @@ async fn create_issue_with_options_inner(
         source,
         IssueCreationSource::UserSubtask
             | IssueCreationSource::ChecklistSubtask { .. }
-            | IssueCreationSource::AutomationSubtask
+            | IssueCreationSource::AutomationSubtask(_)
     ) && !is_subtask
     {
         invalid!(issue_type_id => "Choose a sub-task issue type.");
@@ -240,7 +242,7 @@ async fn create_issue_with_options_inner(
 
     let priority = if matches!(
         source,
-        IssueCreationSource::AutomationSubtask | IssueCreationSource::ChecklistSubtask { .. }
+        IssueCreationSource::AutomationSubtask(_) | IssueCreationSource::ChecklistSubtask { .. }
     ) {
         None
     } else if let Some(pid) = params.priority_id {
@@ -349,6 +351,11 @@ async fn create_issue_with_options_inner(
     let summary = params.summary.trim().to_owned();
 
     let issue = db::transaction(async |_| {
+        let automation_rule = if let IssueCreationSource::AutomationSubtask(rule_id) = source {
+            Some(crate::models::AutomationRule::lock_for_execution(rule_id).await?)
+        } else {
+            None
+        };
         // The counter write takes the same project lock used by reorder and sprint completion.
         let counter = db::query!(
             "UPDATE projects SET issue_counter = issue_counter + 1 WHERE id = {pid} RETURNING issue_counter"
@@ -370,7 +377,7 @@ async fn create_issue_with_options_inner(
         if let Some(assignment_is_explicit) = user_assignment {
             authorize_user_creation(&params, &project, sprint_id, assignment_is_explicit).await?;
         }
-        let parent = if is_subtask && (user_assignment.is_some() || matches!(source, IssueCreationSource::AutomationSubtask)) {
+        let parent = if is_subtask && (user_assignment.is_some() || automation_rule.is_some()) {
             let Some(parent_id) = params.parent_id else {
                 invalid!(parent_id => "Sub-tasks must belong to a parent issue.");
             };
@@ -388,10 +395,25 @@ async fn create_issue_with_options_inner(
                 .await?
                 .or_abort(404)?;
         }
+        let automation_actor = if let Some(rule) = &automation_rule {
+            let actor = rule.authorize_execution_actor(params.reporter.id, project.organization_id).await?;
+            actor.authorize(ProjectPolicy::create_issues, &project).await?;
+            if params.assignee_id.is_some() {
+                actor.authorize(ProjectPolicy::assign_issues, &project).await?;
+            }
+            Some(actor)
+        } else {
+            None
+        };
         let (parent_id, epic_id) = if let Some(parent) = &parent {
             // Scheme edits can revoke visibility while creation waits for the scheme lock.
+            if let Some(actor) = &automation_actor {
+                laravel::abort_unless(parent.archived_at.is_none()
+                    && IssuePolicy::view(actor, parent).await? == Access::allow(), 404)?;
+            }
             if let Some(actor) = actor {
                 laravel::abort_unless(IssuePolicy::view(actor, parent).await? == Access::allow(), 404)?;
+                check_token_inherited_epic(org_id, parent.epic_id).await?;
             }
             if matches!(source, IssueCreationSource::ChecklistSubtask { .. }) {
                 params.reporter.authorize(IssuePolicy::update, parent).await?;
@@ -428,8 +450,17 @@ async fn create_issue_with_options_inner(
         }
         let security_level_id = inherited_level.or(security_level_id);
         let resolved_security_level_id = resolve_creation_security_level(scheme_id, security_level_id).await?;
-        let (valid_component_ids, assignee_id) =
+        let (valid_component_ids, mut assignee_id) =
             resolve_creation_assignment(&project, &params.component_ids, params.assignee_id).await?;
+        if automation_rule.is_some()
+            && let Some(user_id) = assignee_id
+            && !PermissionService::is_eligible_automation_assignee(&project, user_id).await?
+        {
+            if params.assignee_id.is_some() {
+                invalid!(assignee_id => "Choose an active, assignable user for this project.");
+            }
+            assignee_id = None;
+        }
         let assignee_display = if let Some(aid) = assignee_id {
             User::find(aid).await?.map(|u| u.name)
         } else {
@@ -641,8 +672,17 @@ async fn create_issue_with_options_inner(
         automation_depth: params.automation_depth,
     };
     let rollup_issue = issue.clone();
+    let event_provenance = provenance::current();
     db::after_commit(async move || {
-        let _ = broadcast::event(created).to_others().await;
+        provenance::with_provenance(
+            event_provenance.actor_type,
+            Some(event_provenance.correlation_id),
+            event_provenance.origin_rule_id,
+            async {
+                let _ = broadcast::event(created).to_others().await;
+            },
+        )
+        .await;
         if let Err(error) = crate::actions::goals::rollup::recalculate_for_issue(&rollup_issue).await {
             tracing::warn!(issue_id = rollup_issue.id, %error, "Could not recalculate goals after issue creation");
         }
@@ -801,12 +841,14 @@ async fn lock_visible_epic(org_id: u64, actor: &User, epic_id: u64) -> laravel::
     .select_one_as::<Issue>()
     .await?;
     if let Some(epic) = epic {
+        check_token_epic_project(epic.project_id)?;
         laravel::abort_unless(IssuePolicy::view(actor, &epic).await? == Access::allow(), 404)?;
         return Ok(epic);
     }
     let current = Issue::first_where(Issue::id.eq(epic_id) & Issue::organization_id.eq(org_id))
         .await?
         .or_abort(404)?;
+    check_token_epic_project(current.project_id)?;
     laravel::abort_unless(IssuePolicy::view(actor, &current).await? == Access::allow(), 404)?;
     Err(laravel::abort_with(
         409,
@@ -852,18 +894,32 @@ pub(crate) async fn resolve_user_subtask_hierarchy(
     }
     let parent = lock_visible_subtask_parent(project, actor, parent_id).await?;
     let hierarchy = subtask_hierarchy(&parent).await?;
+    check_token_inherited_epic(project.organization_id, hierarchy.1).await?;
     if parent.security_level_id.is_some() && parent.security_level_id != security_level_id {
         invalid!(security_level_id => "Sub-tasks must retain their parent's security level.");
     }
     Ok(hierarchy)
 }
 
-pub(crate) async fn validate_restored_subtask(issue: &Issue, project: &Project, actor: &User) -> laravel::Result<()> {
+pub(crate) async fn refresh_restored_subtask_hierarchy(
+    issue: &mut Issue,
+    project: &Project,
+    actor: &User,
+) -> laravel::Result<bool> {
     let issue_type = IssueType::find_or_fail(issue.issue_type_id).await?;
-    if issue_type.is_subtask || issue_type.hierarchy_level == 0 {
-        resolve_user_subtask_hierarchy(project, issue, actor, issue.parent_id, issue.security_level_id).await?;
+    if !issue_type.is_subtask && issue_type.hierarchy_level != 0 {
+        return Ok(false);
     }
-    Ok(())
+    let (parent_id, epic_id) =
+        resolve_user_subtask_hierarchy(project, issue, actor, issue.parent_id, issue.security_level_id).await?;
+    if let Some(epic_id) = epic_id {
+        lock_visible_epic(project.organization_id, actor, epic_id).await?;
+    }
+    if (parent_id, epic_id) == (issue.parent_id, issue.epic_id) {
+        return Ok(false);
+    }
+    update!(issue { parent_id, epic_id }).await?;
+    Ok(true)
 }
 
 async fn subtask_hierarchy(parent: &Issue) -> laravel::Result<(Option<u64>, Option<u64>)> {

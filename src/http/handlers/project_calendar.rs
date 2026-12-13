@@ -16,6 +16,7 @@ use crate::services::issue_security::IssueSecurityService;
 #[laravel::query]
 pub struct CalendarQuery {
     pub view: Option<String>,
+    pub pinned: Option<String>,
     pub date: Option<String>,
     pub q: Option<String>,
     pub assignee: Option<String>,
@@ -154,7 +155,21 @@ pub async fn show(
 
     let view = match query.view.as_deref().map(str::trim) {
         Some(v) if v.eq_ignore_ascii_case("week") => "week",
-        _ => "month",
+        Some(_) => "month",
+        None => {
+            let preferences = super::project_preferences::load(&user, &project).await?;
+            let scope = match query.pinned.as_deref() {
+                None => Some("calendar"),
+                Some(id) => preferences["pinnedViews"]
+                    .as_array()
+                    .filter(|pins| pins.iter().any(|pin| pin["id"] == id && pin["kind"] == "calendar"))
+                    .map(|_| id),
+            };
+            match scope.and_then(|scope| preferences["viewSettings"][scope]["calendarMode"].as_str()) {
+                Some("week") => "week",
+                _ => "month",
+            }
+        }
     };
 
     let today = laravel::now().date();

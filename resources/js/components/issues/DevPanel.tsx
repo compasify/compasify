@@ -1,4 +1,4 @@
-import { router } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
 import {
     Activity,
     AlertTriangle,
@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { developmentUrl, externalDevelopmentUrl } from '@/components/issues/development-links';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -38,6 +39,7 @@ export function DevPanel({
     canEdit = false,
     issueId,
     issueKey,
+    projectId,
     gitlabMappings = [],
     pipelines = [],
     deployments = [],
@@ -188,6 +190,16 @@ export function DevPanel({
                     </Badge>
                 </div>
             </div>
+            {!compact && projectId && issueKey && (
+                <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--accent-fg)]">
+                    <Link href={developmentUrl(projectId, 'development', issueKey)} className="hover:underline">
+                        {t('projects.views.development')}
+                    </Link>
+                    <Link href={developmentUrl(projectId, 'deployments', issueKey)} className="hover:underline">
+                        {t('enterpriseIntegrations.sidebar.deployments')}
+                    </Link>
+                </div>
+            )}
 
             {totalCount === 0 ? (
                 <p className="text-xs text-[var(--text-muted)]">{t('platform.devPanel.empty')}</p>
@@ -209,7 +221,7 @@ export function DevPanel({
                                 return (
                                     <a
                                         key={pr.id}
-                                        href={pr.url || '#'}
+                                        href={externalDevelopmentUrl(pr.url)}
                                         target="_blank"
                                         rel="noreferrer"
                                         className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
@@ -260,7 +272,7 @@ export function DevPanel({
                             {branches.slice(0, compact ? 2 : 6).map((b) => (
                                 <a
                                     key={b.id}
-                                    href={b.url || '#'}
+                                    href={externalDevelopmentUrl(b.url)}
                                     target="_blank"
                                     rel="noreferrer"
                                     className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
@@ -285,7 +297,7 @@ export function DevPanel({
                             {commits.slice(0, 6).map((c) => (
                                 <a
                                     key={c.id}
-                                    href={c.url || '#'}
+                                    href={externalDevelopmentUrl(c.url)}
                                     target="_blank"
                                     rel="noreferrer"
                                     className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
@@ -310,7 +322,7 @@ export function DevPanel({
                             {pipelines.slice(0, compact ? 2 : 5).map((pl) => (
                                 <a
                                     key={`pl-${pl.id}`}
-                                    href={pl.web_url || '#'}
+                                    href={externalDevelopmentUrl(pl.web_url)}
                                     target="_blank"
                                     rel="noreferrer"
                                     className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
@@ -329,7 +341,7 @@ export function DevPanel({
                             {ciRuns.slice(0, compact ? 2 : 5).map((ci) => (
                                 <a
                                     key={ci.id}
-                                    href={ci.url || '#'}
+                                    href={externalDevelopmentUrl(ci.url)}
                                     target="_blank"
                                     rel="noreferrer"
                                     className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
@@ -354,7 +366,7 @@ export function DevPanel({
                             {deployments.slice(0, 5).map((dep) => (
                                 <a
                                     key={`dep-${dep.id}`}
-                                    href={dep.web_url || '#'}
+                                    href={externalDevelopmentUrl(dep.web_url)}
                                     target="_blank"
                                     rel="noreferrer"
                                     className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"

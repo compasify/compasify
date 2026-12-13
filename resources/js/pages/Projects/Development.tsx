@@ -2,6 +2,7 @@ import { Head, Link, router } from '@inertiajs/react';
 import { Activity, ExternalLink, FolderGit2, GitBranch, GitCommit, GitPullRequest, Search } from 'lucide-react';
 import { useState } from 'react';
 import { EmptyState } from '@/components/empty/EmptyState';
+import { developmentUrl, externalDevelopmentUrl } from '@/components/issues/development-links';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -34,18 +35,6 @@ function statusVariant(status: string): 'success' | 'danger' | 'warning' | 'defa
     return 'outline';
 }
 
-function isSafeHttpUrl(raw: string | null | undefined): boolean {
-    if (!raw) return false;
-    const trimmed = raw.trim();
-    if (!trimmed) return false;
-    for (let i = 0; i < trimmed.length; i += 1) {
-        if (trimmed.charCodeAt(i) < 32) return false;
-    }
-    const lower = trimmed.toLowerCase();
-    if (lower.startsWith('https://') || lower.startsWith('http://')) return true;
-    return trimmed.startsWith('/') && !trimmed.startsWith('//');
-}
-
 function KindIcon({ kind }: { kind: DevLinkKind }) {
     if (kind === 'branch') return <GitBranch className="h-4 w-4 text-[var(--accent-fg)]" />;
     if (kind === 'commit') return <GitCommit className="h-4 w-4 text-[#904EE2]" />;
@@ -60,6 +49,7 @@ export default function ProjectDevelopment({
     repoMappings = [],
     searchQuery = '',
     kindFilter = 'all',
+    issueKey,
 }: {
     project: Project;
     devLinks?: ProjectDevLinkItem[];
@@ -67,15 +57,20 @@ export default function ProjectDevelopment({
     repoMappings?: GitLabRepoMappingDto[];
     searchQuery?: string;
     kindFilter?: KindFilter;
+    issueKey?: string | null;
 }) {
     const { t } = useTranslation();
     const [q, setQ] = useState(searchQuery);
 
     const navigateFilter = (nextKind: KindFilter, nextQuery: string) => {
         const params: Record<string, string> = {};
+        if (issueKey) params.issue = issueKey;
         if (nextKind !== 'all') params.kind = nextKind;
         if (nextQuery.trim()) params.q = nextQuery.trim();
-        router.get(`/projects/${project.id}/development`, params, { preserveState: true, replace: true });
+        router.get(`/projects/${project.id}/development`, params, {
+            preserveState: true,
+            replace: true,
+        });
     };
 
     const submitSearch = (e: React.FormEvent) => {
@@ -88,7 +83,11 @@ export default function ProjectDevelopment({
         { key: 'all', label: t('projects.developmentPage.filterAll'), count: total },
         { key: 'branch', label: t('projects.developmentPage.branches'), count: counts.branches },
         { key: 'commit', label: t('projects.developmentPage.commits'), count: counts.commits },
-        { key: 'pull_request', label: t('projects.developmentPage.pullRequests'), count: counts.pull_requests },
+        {
+            key: 'pull_request',
+            label: t('projects.developmentPage.pullRequests'),
+            count: counts.pull_requests,
+        },
         { key: 'ci_run', label: t('projects.developmentPage.ciRuns'), count: counts.ci_runs },
     ];
 
@@ -96,6 +95,25 @@ export default function ProjectDevelopment({
         <ProjectLayout project={project} activeTab="development" tabs>
             <Head title={`${project.key} · ${t('projects.developmentPage.title')}`} />
             <div className="space-y-6" data-testid="project-development-page">
+                {issueKey && (
+                    <div className="flex flex-wrap items-center gap-3 text-xs">
+                        <Link
+                            href={`/browse/${issueKey}`}
+                            className="font-mono font-semibold text-[var(--accent-fg)] hover:underline"
+                        >
+                            {issueKey}
+                        </Link>
+                        <Link href={developmentUrl(project.id, 'development')} className="hover:underline">
+                            {t('projects.developmentPage.filterAll')}
+                        </Link>
+                        <Link
+                            href={developmentUrl(project.id, 'deployments', issueKey)}
+                            className="text-[var(--accent-fg)] hover:underline"
+                        >
+                            {t('enterpriseIntegrations.sidebar.deployments')}
+                        </Link>
+                    </div>
+                )}
                 <div className="flex flex-wrap items-center gap-1.5">
                     <form onSubmit={submitSearch} className="flex max-w-full items-center gap-1.5">
                         <div className="relative">
@@ -133,7 +151,7 @@ export default function ProjectDevelopment({
                 </div>
 
                 {/* Dev Links List */}
-                {devLinks.length === 0 && (searchQuery || kindFilter !== 'all') ? (
+                {devLinks.length === 0 && (issueKey || searchQuery || kindFilter !== 'all') ? (
                     <p role="status">{t('common.noResults')}</p>
                 ) : devLinks.length === 0 ? (
                     <EmptyState
@@ -183,9 +201,17 @@ export default function ProjectDevelopment({
                                         >
                                             {link.issue_key}
                                         </Link>
-                                        {isSafeHttpUrl(link.url) && (
+                                        {!issueKey && (
+                                            <Link
+                                                href={developmentUrl(project.id, 'deployments', link.issue_key)}
+                                                className="text-[var(--accent-fg)] hover:underline"
+                                            >
+                                                {t('enterpriseIntegrations.sidebar.deployments')}
+                                            </Link>
+                                        )}
+                                        {externalDevelopmentUrl(link.url) && (
                                             <a
-                                                href={link.url.trim()}
+                                                href={externalDevelopmentUrl(link.url)}
                                                 target="_blank"
                                                 rel="noreferrer"
                                                 className="inline-flex items-center gap-1 text-[var(--accent-fg)] hover:underline"
@@ -215,10 +241,10 @@ export default function ProjectDevelopment({
                         <CardContent>
                             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                                 {repoMappings.map((repo) =>
-                                    isSafeHttpUrl(repo.web_url) ? (
+                                    externalDevelopmentUrl(repo.web_url) ? (
                                         <a
                                             key={repo.id}
-                                            href={repo.web_url.trim()}
+                                            href={externalDevelopmentUrl(repo.web_url)}
                                             target="_blank"
                                             rel="noreferrer"
                                             className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 text-xs hover:border-[var(--accent-primary)]"

@@ -264,6 +264,11 @@ impl IntegrationPlugin for ChatOpsPlugin {
         }
 
         let platform = resolve_platform(&ctx.config, payload.get("platform").and_then(Value::as_str))?;
+        if has_bot_token(ctx) && platform != resolve_platform(&ctx.config, None)? {
+            return Err(SdkError::InvalidConfig(
+                "Chat platform is not approved for this bot token".to_owned(),
+            ));
+        }
         let channel = payload
             .get("channel")
             .and_then(Value::as_str)
@@ -313,6 +318,12 @@ impl IntegrationPlugin for ChatOpsPlugin {
             .filter(|s| !s.is_empty());
 
         let target_endpoint = match explicit_url {
+            Some(url) if has_bot_token(ctx) && configured_webhook(ctx).is_none() => {
+                let configured = resolve_delivery_endpoint(ctx, platform, &channel)?;
+                ctx.ssrf_policy
+                    .require_approved_http_endpoint(url, configured.as_ref().map(|(endpoint, _)| endpoint.as_str()))?;
+                configured
+            }
             Some(url) => Some((url.to_owned(), false)),
             None => resolve_delivery_endpoint(ctx, platform, &channel)?,
         };
@@ -337,6 +348,11 @@ impl IntegrationPlugin for ChatOpsPlugin {
             });
         }
 
+        if has_bot_token(ctx) {
+            return Err(SdkError::InvalidConfig(
+                "Configure an approved ChatOps endpoint for this bot token".to_owned(),
+            ));
+        }
         Ok(AutomationActionResult {
             status: "success".to_owned(),
             detail: format!("Queued ChatOps message for {channel}"),
@@ -492,13 +508,7 @@ fn resolve_delivery_endpoint(
     platform: ChatPlatform,
     channel: &str,
 ) -> SdkResult<Option<(String, bool)>> {
-    if let Some(webhook) = ctx
-        .secrets
-        .get("webhook_url")
-        .or_else(|| ctx.config.get("webhook_url").and_then(Value::as_str))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(webhook) = configured_webhook(ctx) {
         return Ok(Some((webhook.to_owned(), false)));
     }
 
@@ -511,13 +521,24 @@ fn resolve_delivery_endpoint(
     else {
         return Ok(None);
     };
+    if has_bot_token(ctx) {
+        ctx.ssrf_policy
+            .require_approved_http_endpoint(&base_url, Some(&base_url))?;
+        if platform != ChatPlatform::MsTeams && base_url.contains('?') {
+            return Err(SdkError::InvalidConfig(
+                "Chat API base URL cannot contain a query".to_owned(),
+            ));
+        }
+    }
 
     let endpoint = match platform {
         ChatPlatform::Slack => format!("{base_url}/chat.postMessage"),
         ChatPlatform::Mattermost => format!("{base_url}/api/v4/posts"),
         ChatPlatform::Discord => {
             let clean_channel = channel.trim();
-            if clean_channel.is_empty() {
+            if clean_channel.is_empty()
+                || has_bot_token(ctx) && !clean_channel.bytes().all(|byte| byte.is_ascii_digit())
+            {
                 return Err(SdkError::InvalidConfig(
                     "Discord channel ID is required when using api_base_url".to_owned(),
                 ));
@@ -528,6 +549,20 @@ fn resolve_delivery_endpoint(
     };
 
     Ok(Some((endpoint, true)))
+}
+
+fn configured_webhook(ctx: &PluginContext) -> Option<&str> {
+    ctx.secrets
+        .get("webhook_url")
+        .or_else(|| ctx.config.get("webhook_url").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+}
+
+fn has_bot_token(ctx: &PluginContext) -> bool {
+    ctx.secrets
+        .get("bot_token")
+        .is_some_and(|token| !token.trim().is_empty())
 }
 
 async fn deliver_platform_payload(
@@ -553,6 +588,10 @@ async fn post_json_to_endpoint(
     channel: &str,
     body: &Value,
 ) -> SdkResult<ChatDeliveryReceipt> {
+    if has_bot_token(ctx) && !is_api_endpoint {
+        ctx.ssrf_policy
+            .require_approved_http_endpoint(endpoint_url, configured_webhook(ctx))?;
+    }
     let target = ctx.ssrf_policy.validate_http_url_with_dns(endpoint_url).await?;
     let client = SelfHostedHttpClient::build_client(&ctx.tls, Some(&target))?;
 
@@ -575,7 +614,7 @@ async fn post_json_to_endpoint(
         outbound_body = mm;
     }
 
-    let mut req = client.post(endpoint_url).json(&outbound_body);
+    let mut req = client.post(&target.url).json(&outbound_body);
     if let Some(token) = ctx.secrets.get("bot_token").map(str::trim).filter(|s| !s.is_empty()) {
         if platform == ChatPlatform::Discord && is_api_endpoint {
             let header_val = if token.starts_with("Bot ") || token.starts_with("Bearer ") {

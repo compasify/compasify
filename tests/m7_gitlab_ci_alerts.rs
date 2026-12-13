@@ -534,6 +534,34 @@ async fn gitlab_instance_oauth_refresh_branch_mr_smart_commits_and_bidirectional
         0
     );
 
+    let early_pipeline = json!({
+        "object_kind": "pipeline",
+        "project": {"path_with_namespace": "platform/core-api"},
+        "object_attributes": {
+            "id": 501, "ref": "private/pending", "sha": "bbb444555666", "status": "running",
+            "url": "https://ci.example.test/private", "duration": 99
+        }
+    });
+    app.post(&hook_url)
+        .header("x-gitlab-token", "gl-hook-secret")
+        .header("x-gitlab-event", "Pipeline Hook")
+        .json(early_pipeline)
+        .await
+        .assert_ok();
+    let pending_pipeline = DevPipeline::first_where(
+        DevPipeline::project_id.eq(project.id) & DevPipeline::external_id.eq("gl-pipeline:501"),
+    )
+    .await?
+    .unwrap();
+    assert_eq!(pending_pipeline.issue_association_state, "pending");
+    assert_eq!(pending_pipeline.issue_id, None);
+    let page = app
+        .get(format!("/projects/{}/deployments", project.id))
+        .acting_as(&owner)
+        .await
+        .assert_inertia();
+    assert_eq!(page.page().props["pipelines"], json!([]));
+
     // Verified org member commit email attributes worklog + comment to `dev`
     let member_push = json!({
         "object_kind": "push",
@@ -563,6 +591,159 @@ async fn gitlab_instance_oauth_refresh_branch_mr_smart_commits_and_bidirectional
     assert_eq!(wl.time_spent_minutes, 75);
     let cmt = Comment::first_where(Comment::issue_id.eq(issue.id)).await?.unwrap();
     assert_eq!(cmt.author_id, dev.id);
+
+    let other_issue = app
+        .post(format!("/projects/{}/issues", project.id))
+        .acting_as(&owner)
+        .json(json!({"issue_type_id": task_type.id, "summary": "Second GitLab issue"}))
+        .await
+        .assert_created()
+        .json();
+    let other_key = other_issue["key"].as_str().unwrap();
+    let repo = json!({"path_with_namespace": "platform/core-api", "web_url": format!("{base_url}/platform/core-api")});
+    app.post(&hook_url)
+        .header("x-gitlab-token", "gl-hook-secret")
+        .header("x-gitlab-event", "Push Hook")
+        .json(json!({
+            "object_kind": "push", "ref": "refs/heads/main", "project": repo,
+            "commits": [{"id": "badcab123", "message": format!("{} {other_key}: restricted metadata", issue.key)}]
+        }))
+        .await
+        .assert_ok();
+    for (index, key) in [issue.key.as_str(), other_key, issue.key.as_str()]
+        .into_iter()
+        .enumerate()
+    {
+        app.post(&hook_url)
+            .header("x-gitlab-token", "gl-hook-secret")
+            .header("x-gitlab-event", "Push Hook")
+            .json(json!({
+                "object_kind": "push",
+                "ref": "refs/heads/main",
+                "project": repo,
+                "commits": [{"id": "012345abcdef", "message": format!("{key}: update")}]
+            }))
+            .await
+            .assert_ok();
+        if index == 0 {
+            app.post(&hook_url)
+                .header("x-gitlab-token", "gl-hook-secret")
+                .header("x-gitlab-event", "Pipeline Hook")
+                .json(json!({
+                    "object_kind": "pipeline", "project": repo,
+                    "object_attributes": {"id": 500, "ref": "main", "sha": "012345abcdef", "status": "success"}
+                }))
+                .await
+                .assert_ok();
+            let page = app
+                .get(format!("/projects/{}/deployments?issue={}", project.id, issue.key))
+                .acting_as(&owner)
+                .await
+                .assert_inertia();
+            assert_eq!(page.page().props["pipelines"][0]["external_id"], "gl-pipeline:500");
+        }
+    }
+    for (id, sha) in [(501, "bbb444555666"), (502, "012345abcdef")] {
+        app.post(&hook_url)
+            .header("x-gitlab-token", "gl-hook-secret")
+            .header("x-gitlab-event", "Pipeline Hook")
+            .json(json!({
+                "object_kind": "pipeline",
+                "project": repo,
+                "object_attributes": {"id": id, "ref": "main", "sha": sha, "status": "success"}
+            }))
+            .await
+            .assert_ok();
+        let pipeline = DevPipeline::first_where(
+            DevPipeline::project_id.eq(project.id) & DevPipeline::external_id.eq(format!("gl-pipeline:{id}")),
+        )
+        .await?
+        .unwrap();
+        assert_eq!(pipeline.issue_id, (id == 501).then_some(issue.id));
+        assert_eq!(
+            pipeline.issue_association_state,
+            if id == 501 { "verified" } else { "quarantined" }
+        );
+        if id == 501 {
+            assert_eq!(pipeline.id, pending_pipeline.id);
+            assert_eq!(pipeline.status, "success");
+            assert_eq!(pipeline.git_ref, "main");
+            assert_ne!(pipeline.web_url, pending_pipeline.web_url);
+            assert_eq!(pipeline.duration_secs, None);
+        }
+    }
+    let page = app
+        .get(format!("/projects/{}/deployments", project.id))
+        .acting_as(&owner)
+        .await
+        .assert_inertia();
+    let pipelines = page.page().props["pipelines"].as_array().unwrap();
+    assert_eq!(pipelines.len(), 1);
+    assert_eq!(pipelines[0]["external_id"], "gl-pipeline:501");
+    let issue_page = app
+        .get(format!("/browse/{}", issue.key))
+        .acting_as(&owner)
+        .await
+        .assert_inertia();
+    let pipelines = issue_page.page().props["devPipelines"].as_array().unwrap();
+    assert_eq!(pipelines.len(), 1);
+    assert_eq!(pipelines[0]["external_id"], "gl-pipeline:501");
+    for key in [issue.key.as_str(), other_key] {
+        for (url, prop) in [
+            (format!("/projects/{}/development?issue={key}", project.id), "devLinks"),
+            (format!("/browse/{key}"), "devLinks"),
+        ] {
+            let page = app.get(&url).acting_as(&owner).await.assert_inertia();
+            let links = page.page().props[prop].as_array().unwrap();
+            assert!(
+                !links
+                    .iter()
+                    .any(|link| matches!(link["external_id"].as_str(), Some("012345abcdef" | "badcab123")))
+            );
+        }
+    }
+
+    let deployments_url = format!("/projects/{}/deployments?issue={}", project.id, issue.key);
+    for (status, expected) in [
+        ("manual", "pending"),
+        ("manual", "pending"),
+        ("waiting_for_resource", "pending"),
+        ("running", "running"),
+        ("waiting_for_resource", "running"),
+        ("success", "success"),
+        ("manual", "success"),
+    ] {
+        app.post(&hook_url)
+            .header("x-gitlab-token", "gl-hook-secret")
+            .header("x-gitlab-event", "Pipeline Hook")
+            .json(json!({
+                "object_kind": "pipeline", "project": repo,
+                "object_attributes": {"id": 503, "ref": "main", "sha": "bbb444555666", "status": status}
+            }))
+            .await
+            .assert_ok();
+        app.post(&hook_url)
+            .header("x-gitlab-token", "gl-hook-secret")
+            .header("x-gitlab-event", "Deployment Hook")
+            .json(json!({
+                "object_kind": "deployment", "project": repo, "deployment_id": 504,
+                "environment": "production", "ref": "main", "sha": "bbb444555666", "status": status
+            }))
+            .await
+            .assert_ok();
+
+        let page = app.get(&deployments_url).acting_as(&owner).await.assert_inertia();
+        for (prop, external_id) in [("pipelines", "gl-pipeline:503"), ("deployments", "gl-deploy:504")] {
+            let row = page.page().props[prop]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["external_id"] == external_id)
+                .unwrap();
+            assert_eq!(row["status"], expected, "{external_id}: {status}");
+            assert_eq!(row["issue_id"], issue.id);
+        }
+    }
 
     // 6. Bi-directional GitLab Issue Sync + SHA-256 loop suppression
     let gl_issue_hook = json!({

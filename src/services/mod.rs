@@ -21,6 +21,7 @@ pub mod openapi;
 pub mod page_search;
 pub mod permissions;
 pub mod plugin_registry;
+pub(crate) mod project_memory_sources;
 pub mod tiptap;
 pub mod two_factor;
 pub mod url_safety;

@@ -179,6 +179,29 @@ pub struct BlueprintAutomationPreset {
     pub is_enabled: bool,
 }
 
+pub(crate) fn transferable_automation_tree(tree: &Value) -> bool {
+    fn has_only_local_actions(node: &Value) -> bool {
+        node.is_object()
+            && node.get("actions").is_none_or(|actions| {
+                actions.as_array().is_some_and(|actions| {
+                    actions.iter().all(|action| {
+                        matches!(
+                            action.get("type").and_then(Value::as_str),
+                            Some("edit_issue" | "transition_issue" | "assign" | "create_subtasks" | "add_comment")
+                        )
+                    })
+                })
+            })
+    }
+
+    has_only_local_actions(tree)
+        && tree.get("branches").is_none_or(|branches| {
+            branches
+                .as_array()
+                .is_some_and(|branches| branches.iter().all(has_only_local_actions))
+        })
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BlueprintSampleSprint {
     pub name: String,
@@ -375,6 +398,7 @@ impl ProjectTemplateBlueprint {
             automation_presets: self
                 .automation_presets
                 .iter()
+                .filter(|preset| !is_custom || transferable_automation_tree(&preset.rule_tree))
                 .map(|a| BlueprintAutomationPresetDto {
                     name: a.name.clone(),
                     description: a.description.clone(),

@@ -1,6 +1,7 @@
 //! Host-independent rules and contracts for Compasify's optional agent runtime.
 //! This crate has no database, HTTP client, credentials, or issue-write authority.
 
+pub mod issue_draft;
 pub mod mcp;
 pub mod provider;
 

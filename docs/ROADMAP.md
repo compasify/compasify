@@ -363,7 +363,7 @@ flowchart TD
 ### M11 — Dual-Native Human + Agent Operating Platform (`crates/pm-mcp`, `apps/pm-cli` & Core Agent Primitives) — *(Trọng tâm chiến lược)*
 *Thiết kế Compasify từ lõi thành **nền tảng vận hành song hành cho cả Con người và AI Agent**. Không hardcode một kịch bản đơn lẻ (như chỉ viết code), mà xây dựng **bộ cơ chế nền tảng tổng quát** để mọi đội ngũ Agent (PM Agent, Coding Agent, QA/Testing Agent, Review Agent, DevOps/Deploy Agent, Sales/Support Agent…) có thể tự đọc tài liệu từ Docs, lưu Project Memory, nhận việc, phân rã task, bàn giao cho nhau và phối hợp có kiểm soát với con người trên chính các Workflows & Issues chuẩn của Compasify.*
 
-> **Tiến độ:** [Phase 1–4](../plans/261213-0226-m11-agent-runtime/plan.md) đã có trên nhánh `feat/m11-agent-runtime-phase-1`; 12/12 kiểm thử trọng tâm đều đạt. Chưa triển khai lên production, chưa kết nối provider thật. Agent vẫn không được phép ghi thay đổi vào issue hoặc thực thi bước tiếp theo sau khi được duyệt.
+> **Tiến độ:** [Phase 1–4](../plans/261213-0226-m11-agent-runtime/plan.md) đã có trên nhánh `feat/m11-agent-runtime-phase-1`. Sau khi tích hợp `main`, cấu hình mặc định đạt 50/50 kiểm thử tích hợp PostgreSQL, 7/7 kiểm thử đơn vị runtime, 30/30 kiểm thử frontend và kiểm tra kiểu TypeScript. [Soạn nháp bằng Ollama](PROJECT_MEMORY.md) tuân theo cả hai công tắc Agent Runtime; soạn thủ công vẫn hoạt động khi tắt AI. Chưa triển khai lên production, chưa kết nối provider thật. Agent vẫn không được phép ghi thay đổi vào issue hoặc thực thi bước tiếp theo sau khi được duyệt.
 
 #### Quyết định kiến trúc M11: Agent Runtime tùy chọn
 

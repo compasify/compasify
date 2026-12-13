@@ -1,6 +1,7 @@
 import { Head, Link } from '@inertiajs/react';
 import { Activity, AlertTriangle, ExternalLink, GitCommit, Rocket, Server } from 'lucide-react';
 import { EmptyState } from '@/components/empty/EmptyState';
+import { developmentUrl, externalDevelopmentUrl } from '@/components/issues/development-links';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useTranslation } from '@/i18n';
@@ -28,18 +29,34 @@ function statusVariant(status: string): 'success' | 'danger' | 'warning' | 'defa
     return 'default';
 }
 
+function TrackedIssue({ issueKey }: { issueKey?: string | null }) {
+    if (!issueKey) return null;
+    return (
+        <Link
+            href={`/browse/${issueKey}`}
+            className="rounded bg-[var(--accent-subtle)] px-2 py-0.5 font-mono font-semibold text-[var(--accent-fg)] hover:underline"
+        >
+            {issueKey}
+        </Link>
+    );
+}
+
 export default function ProjectDeployments({
     project,
     environments = [],
     pipelines: allPipelines = [],
     deployments: allDeployments = [],
     alertIncidents: allIncidents = [],
+    issueKey,
+    issueKeys = {},
 }: {
     project: Project;
     environments?: Array<string | EnvironmentItem>;
     pipelines?: DevPipelineDto[];
     deployments?: DevDeploymentDto[];
     alertIncidents?: AlertIncidentDto[];
+    issueKey?: string | null;
+    issueKeys?: Record<number, string>;
 }) {
     const { t } = useTranslation();
 
@@ -58,10 +75,27 @@ export default function ProjectDeployments({
     const deployments = allDeployments.filter(
         (d) =>
             search.includes(d.status) &&
-            search.matches(d.environment_name, d.status, d.repo_name, d.git_ref, d.commit_sha),
+            search.matches(
+                d.environment_name,
+                d.status,
+                d.repo_name,
+                d.git_ref,
+                d.commit_sha,
+                issueKeys[d.issue_id ?? 0],
+            ),
     );
     const pipelines = allPipelines.filter(
-        (p) => search.includes(p.status) && search.matches(p.status, p.external_id, p.repo_name, p.git_ref, p.provider),
+        (p) =>
+            search.includes(p.status) &&
+            search.matches(
+                p.status,
+                p.external_id,
+                p.repo_name,
+                p.git_ref,
+                p.provider,
+                p.commit_sha,
+                issueKeys[p.issue_id ?? 0],
+            ),
     );
     const alertIncidents = allIncidents.filter(
         (i) => search.includes(i.status) && search.matches(i.status, i.provider, i.severity, i.title, i.issue_key),
@@ -69,9 +103,23 @@ export default function ProjectDeployments({
     const filtering = Boolean(search.controls.query.trim() || search.controls.selected.length);
 
     return (
-        <ProjectLayout project={project} tabs>
+        <ProjectLayout project={project} activeTab="deployments" tabs>
             <Head title={`${project.key} · ${t('enterpriseIntegrations.sidebar.deployments')}`} />
             <div className="space-y-6" data-testid="project-deployments-page">
+                {issueKey && (
+                    <div className="flex flex-wrap items-center gap-3 text-xs">
+                        <TrackedIssue issueKey={issueKey} />
+                        <Link href={developmentUrl(project.id, 'deployments')} className="hover:underline">
+                            {t('projects.developmentPage.filterAll')}
+                        </Link>
+                        <Link
+                            href={developmentUrl(project.id, 'development', issueKey)}
+                            className="text-[var(--accent-fg)] hover:underline"
+                        >
+                            {t('projects.views.development')}
+                        </Link>
+                    </div>
+                )}
                 {statuses.size > 0 && (
                     <ProjectSearch
                         {...search.controls}
@@ -101,7 +149,7 @@ export default function ProjectDeployments({
                                 {normalizedEnvs.map((env, idx) => {
                                     const envName = env.name ?? env.environment_name ?? `env-${idx}`;
                                     const st = env.latest_status ?? env.status ?? 'available';
-                                    const url = env.web_url ?? env.external_url;
+                                    const url = externalDevelopmentUrl(env.web_url ?? env.external_url);
                                     return (
                                         <div
                                             key={`${envName}-${idx}`}
@@ -179,6 +227,7 @@ export default function ProjectDeployments({
                                                         {dep.commit_sha.slice(0, 7)}
                                                     </span>
                                                 )}
+                                                <TrackedIssue issueKey={issueKeys[dep.issue_id ?? 0]} />
                                             </div>
                                             <p className="text-[11px] text-[var(--text-muted)]">
                                                 {dep.provider}
@@ -186,9 +235,9 @@ export default function ProjectDeployments({
                                                 {new Date(dep.occurred_at).toLocaleString()}
                                             </p>
                                         </div>
-                                        {dep.web_url && (
+                                        {externalDevelopmentUrl(dep.web_url) && (
                                             <a
-                                                href={dep.web_url}
+                                                href={externalDevelopmentUrl(dep.web_url)}
                                                 target="_blank"
                                                 rel="noreferrer"
                                                 className="text-[var(--accent-fg)] hover:underline inline-flex items-center gap-1"
@@ -239,6 +288,7 @@ export default function ProjectDeployments({
                                                 <span className="font-mono text-[11px] text-[var(--text-muted)]">
                                                     {pl.git_ref}
                                                 </span>
+                                                <TrackedIssue issueKey={issueKeys[pl.issue_id ?? 0]} />
                                             </div>
                                             <p className="text-[11px] text-[var(--text-muted)]">
                                                 {pl.provider}
@@ -246,15 +296,17 @@ export default function ProjectDeployments({
                                                 {new Date(pl.occurred_at).toLocaleString()}
                                             </p>
                                         </div>
-                                        <a
-                                            href={pl.web_url}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="text-[var(--accent-fg)] hover:underline inline-flex items-center gap-1"
-                                        >
-                                            <span>{t('integrations.slots.openExternal')}</span>
-                                            <ExternalLink className="h-3 w-3" />
-                                        </a>
+                                        {externalDevelopmentUrl(pl.web_url) && (
+                                            <a
+                                                href={externalDevelopmentUrl(pl.web_url)}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="text-[var(--accent-fg)] hover:underline inline-flex items-center gap-1"
+                                            >
+                                                <span>{t('integrations.slots.openExternal')}</span>
+                                                <ExternalLink className="h-3 w-3" />
+                                            </a>
+                                        )}
                                     </div>
                                 ))}
                             </div>
@@ -307,17 +359,10 @@ export default function ProjectDeployments({
                                             </p>
                                         </div>
                                         <div className="flex items-center gap-2">
-                                            {inc.issue_key && (
-                                                <Link
-                                                    href={`/browse/${inc.issue_key}`}
-                                                    className="rounded bg-[var(--accent-subtle)] px-2 py-0.5 font-mono font-semibold text-[var(--accent-fg)] hover:underline"
-                                                >
-                                                    {inc.issue_key}
-                                                </Link>
-                                            )}
-                                            {inc.external_url && (
+                                            <TrackedIssue issueKey={inc.issue_key} />
+                                            {externalDevelopmentUrl(inc.external_url) && (
                                                 <a
-                                                    href={inc.external_url}
+                                                    href={externalDevelopmentUrl(inc.external_url)}
                                                     target="_blank"
                                                     rel="noreferrer"
                                                     className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"

@@ -125,3 +125,44 @@ pub(crate) async fn lock_admission(
     )
     .ok_or_else(|| laravel::abort_with(403, "Agent Runtime is disabled by project or sponsor settings."))
 }
+
+/// A single read for interactive previews. Do not create preferences on page
+/// views; absent rows have the same enabled/generation defaults as admission.
+#[cfg(feature = "agent-runtime")]
+pub(crate) async fn current_admission(
+    project_id: u64,
+    user_id: u64,
+) -> laravel::Result<Option<pm_agent_runtime::SettingsFence>> {
+    use pm_agent_runtime::{Setting, admit};
+
+    #[derive(db::FromRow)]
+    struct Settings {
+        project_enabled: bool,
+        project_generation: i64,
+        user_enabled: bool,
+        user_generation: i64,
+    }
+
+    let pid = project_id as i64;
+    let uid = user_id as i64;
+    let row = db::query!(
+        "SELECT COALESCE(p.enabled, true) AS project_enabled, COALESCE(p.generation, 0) AS project_generation,
+                COALESCE(u.enabled, true) AS user_enabled, COALESCE(u.generation, 0) AS user_generation
+         FROM (SELECT 1) defaults
+         LEFT JOIN project_agent_runtime_settings p ON p.project_id = {pid}
+         LEFT JOIN user_agent_runtime_settings u ON u.user_id = {uid}"
+    )
+    .select_one_as::<Settings>()
+    .await?
+    .or_abort(403)?;
+    Ok(admit(
+        Setting {
+            enabled: row.project_enabled,
+            generation: row.project_generation,
+        },
+        Setting {
+            enabled: row.user_enabled,
+            generation: row.user_generation,
+        },
+    ))
+}

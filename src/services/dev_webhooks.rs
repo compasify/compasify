@@ -4,7 +4,6 @@ use hmac::{Hmac, KeyInit, Mac};
 use laravel::auth::Authorizable;
 use laravel::broadcast;
 use laravel::db;
-use laravel::time::Timestamp;
 use serde_json::{Value, json};
 use sha2::Sha256;
 
@@ -14,6 +13,8 @@ use crate::models::{
     StatusCategory, User,
 };
 use crate::services::workflow_engine::{TransitionInput, WorkflowEngine};
+
+use super::enterprise_integrations::upsert_issue_dev_link;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -285,9 +286,13 @@ pub async fn process_github_webhook(
             }
         }
         "check_run" | "workflow_run" | "status" => {
+            let mut attempt = None;
             let (ext_id, title, url, status, branch, sha) = if event_name == "check_run" {
                 let cr = payload.get("check_run").unwrap_or(payload);
                 let id = cr.get("id").and_then(Value::as_u64).unwrap_or(0);
+                if id == 0 {
+                    return Ok(WebhookProcessSummary::default());
+                }
                 let name = cr.get("name").and_then(Value::as_str).unwrap_or("CI Check").to_owned();
                 let url = cr.get("html_url").and_then(Value::as_str).unwrap_or("").to_owned();
                 let conclusion = cr.get("conclusion").and_then(Value::as_str);
@@ -304,13 +309,23 @@ pub async fn process_github_webhook(
             } else if event_name == "workflow_run" {
                 let wr = payload.get("workflow_run").unwrap_or(payload);
                 let id = wr.get("id").and_then(Value::as_u64).unwrap_or(0);
+                if id == 0 {
+                    return Ok(WebhookProcessSummary::default());
+                }
                 let name = wr.get("name").and_then(Value::as_str).unwrap_or("Workflow").to_owned();
                 let url = wr.get("html_url").and_then(Value::as_str).unwrap_or("").to_owned();
                 let conclusion = wr.get("conclusion").and_then(Value::as_str);
-                let st = conclusion
+                let raw_status = conclusion
                     .or_else(|| wr.get("status").and_then(Value::as_str))
-                    .unwrap_or("queued")
-                    .to_owned();
+                    .unwrap_or("queued");
+                attempt = payload
+                    .pointer("/repository/full_name")
+                    .and_then(Value::as_str)
+                    .filter(|repo| !repo.is_empty())
+                    .and_then(|_| wr.get("run_attempt"))
+                    .and_then(Value::as_i64)
+                    .filter(|attempt| *attempt > 0);
+                let st = raw_status.to_owned();
                 let branch = wr.get("head_branch").and_then(Value::as_str).map(str::to_owned);
                 let sha = wr.get("head_sha").and_then(Value::as_str).unwrap_or("").to_owned();
                 (format!("workflow:{id}"), name, url, st, branch, sha)
@@ -352,12 +367,15 @@ pub async fn process_github_webhook(
             if let Some(desc) = payload.get("description").and_then(Value::as_str) {
                 search_texts.push(desc.to_owned());
             }
-            if let Some(msg) = payload
-                .pointer("/check_run/output/title")
-                .and_then(Value::as_str)
-                .or_else(|| payload.pointer("/commit/commit/message").and_then(Value::as_str))
-            {
-                search_texts.push(msg.to_owned());
+            for path in [
+                "/check_run/output/title",
+                "/commit/commit/message",
+                "/workflow_run/head_commit/message",
+                "/workflow_run/display_title",
+            ] {
+                if let Some(text) = payload.pointer(path).and_then(Value::as_str) {
+                    search_texts.push(text.to_owned());
+                }
             }
 
             events.push(ParsedDevEvent {
@@ -373,7 +391,7 @@ pub async fn process_github_webhook(
                     .and_then(Value::as_str)
                     .map(str::to_owned),
                 author_email: None,
-                metadata: json!({ "sha": sha, "event": event_name }),
+                metadata: json!({ "sha": sha, "event": event_name, "run_attempt": attempt }),
                 search_texts,
                 smart_target: None,
             });
@@ -522,6 +540,9 @@ pub async fn process_gitlab_webhook(
         && let Some(attrs) = payload.get("object_attributes")
     {
         let pid = attrs.get("id").and_then(Value::as_u64).unwrap_or(0);
+        if pid == 0 {
+            return Ok(WebhookProcessSummary::default());
+        }
         let branch = attrs.get("ref").and_then(Value::as_str).map(str::to_owned);
         let st = attrs
             .get("status")
@@ -551,7 +572,7 @@ pub async fn process_gitlab_webhook(
             status: st,
             author_name: payload.pointer("/user/name").and_then(Value::as_str).map(str::to_owned),
             author_email: None,
-            metadata: json!({ "pipeline_id": pid }),
+            metadata: json!({ "pipeline_id": pid, "sha": attrs.get("sha").and_then(Value::as_str) }),
             search_texts,
             smart_target: None,
         });
@@ -597,8 +618,6 @@ async fn apply_parsed_events(
     let mut summary = WebhookProcessSummary::default();
     let mut touched_issues: HashSet<u64> = HashSet::new();
     let mut seen_keys: HashSet<String> = HashSet::new();
-    let now: Timestamp = laravel::now().into();
-
     for ev in events {
         let mut keys = Vec::new();
         for text in &ev.search_texts {
@@ -608,8 +627,23 @@ async fn apply_parsed_events(
                 }
             }
         }
-        if keys.is_empty() {
+        if ev.kind == DevLinkKind::CiRun {
+            if let Some(issue) = record_ci_run(integration, &ev, &keys).await? {
+                summary.links_upserted += 1;
+                touched_issues.insert(issue.id);
+                if seen_keys.insert(issue.key.clone()) {
+                    summary.matched_issue_keys.push(issue.key);
+                }
+            }
             continue;
+        }
+        let mut metadata = ev.metadata;
+        if ev.kind == DevLinkKind::Commit {
+            let contradictory_branch = ev
+                .branch_name
+                .as_deref()
+                .is_some_and(|branch| extract_issue_keys(branch).iter().any(|key| !keys.contains(key)));
+            metadata["association_ambiguous"] = json!(keys.len() > 1 || contradictory_branch);
         }
 
         for key in keys {
@@ -620,40 +654,19 @@ async fn apply_parsed_events(
                 summary.matched_issue_keys.push(issue.key.clone());
             }
 
-            let kind_str = match ev.kind {
-                DevLinkKind::Branch => "branch",
-                DevLinkKind::Commit => "commit",
-                DevLinkKind::PullRequest => "pull_request",
-                DevLinkKind::CiRun => "ci_run",
-            };
-            let iid = issue.id as i64;
-            let did = integration.id as i64;
-            let ext_id = &ev.external_id;
-            let title: String = ev.title.chars().take(480).collect();
-            let url: String = ev.url.chars().take(980).collect();
-            let repo_name = &ev.repo_name;
-            let branch_name = ev.branch_name.as_deref();
-            let status = &ev.status;
-            let author_name = ev.author_name.as_deref();
-            let metadata = &ev.metadata;
-
-            db::query!(
-                "INSERT INTO issue_dev_links
-                    (issue_id, dev_integration_id, kind, external_id, title, url, repo_name, branch_name, status, author_name, metadata, occurred_at, created_at, updated_at)
-                 VALUES ({iid}, {did}, {kind_str}, {ext_id}, {title}, {url}, {repo_name}, {branch_name}, {status}, {author_name}, {metadata}, {now}, {now}, {now})
-                 ON CONFLICT (dev_integration_id, kind, external_id) DO UPDATE SET
-                    issue_id = EXCLUDED.issue_id,
-                    title = EXCLUDED.title,
-                    url = EXCLUDED.url,
-                    repo_name = EXCLUDED.repo_name,
-                    branch_name = EXCLUDED.branch_name,
-                    status = EXCLUDED.status,
-                    author_name = EXCLUDED.author_name,
-                    metadata = EXCLUDED.metadata,
-                    occurred_at = EXCLUDED.occurred_at,
-                    updated_at = EXCLUDED.updated_at"
+            upsert_issue_dev_link(
+                issue.id,
+                integration.id,
+                ev.kind,
+                &ev.external_id,
+                &ev.title,
+                &ev.url,
+                &ev.repo_name,
+                ev.branch_name.as_deref(),
+                &ev.status,
+                ev.author_name.as_deref(),
+                metadata.clone(),
             )
-            .insert()
             .await?;
 
             summary.links_upserted += 1;
@@ -693,6 +706,118 @@ async fn apply_parsed_events(
     }
 
     Ok(summary)
+}
+
+async fn record_ci_run(
+    integration: &DevIntegration,
+    event: &ParsedDevEvent,
+    keys: &[String],
+) -> laravel::Result<Option<Issue>> {
+    let issue = match keys {
+        [key] => resolve_issue_by_key(integration.organization_id, key).await?,
+        _ => None,
+    }
+    .filter(|issue| !issue.is_deleted() && issue.archived_at.is_none());
+    let sha = event.metadata["sha"].as_str().filter(|sha| !sha.is_empty());
+    let integration_id = integration.id as i64;
+    let issue_id = issue.as_ref().map(|issue| issue.id as i64);
+    let external_id = &event.external_id;
+    let repo = &event.repo_name;
+    let quarantined =
+        (!keys.is_empty() && issue_id.is_none()) || sha.is_none() || !repo.contains('/') || repo == "unknown/repo";
+    let organization_id = integration.organization_id as i64;
+    let attempt = event.metadata["run_attempt"].as_i64();
+    let status = integration_gitlab::ci_alerts::normalize_ci_attempt_status(&event.status);
+
+    // Older attempt-less rows may still contain raw provider status names.
+    db::transaction(async |tx| {
+        let row = db::query!(
+            tx,
+            "INSERT INTO dev_ci_run_associations
+                (dev_integration_id, external_id, repo_name, commit_sha, first_issue_id, is_quarantined,
+                 ci_attempt, ci_status, is_verified)
+             VALUES ({integration_id}, {external_id}, {repo}::varchar, {sha}::varchar, {issue_id}::bigint,
+                {quarantined} OR EXISTS (
+                    SELECT 1 FROM dev_commit_associations
+                    WHERE organization_id = {organization_id} AND repo_name = {repo}::varchar AND commit_sha = {sha}::varchar
+                      AND (is_ambiguous OR ({issue_id}::bigint IS NOT NULL AND first_issue_id <> {issue_id}))
+                ), {attempt}, {status}, NOT {quarantined} AND EXISTS (
+                    SELECT 1 FROM dev_commit_associations
+                    WHERE organization_id = {organization_id} AND repo_name = {repo}::varchar AND commit_sha = {sha}::varchar
+                      AND first_issue_id = {issue_id} AND NOT is_ambiguous
+                ))
+             ON CONFLICT (dev_integration_id, external_id) DO UPDATE SET
+                 first_issue_id = COALESCE(dev_ci_run_associations.first_issue_id, EXCLUDED.first_issue_id),
+                 is_quarantined = dev_ci_run_associations.is_quarantined OR EXCLUDED.is_quarantined
+                    OR dev_ci_run_associations.repo_name <> EXCLUDED.repo_name
+                    OR dev_ci_run_associations.commit_sha IS DISTINCT FROM EXCLUDED.commit_sha
+                    OR COALESCE(dev_ci_run_associations.first_issue_id <> EXCLUDED.first_issue_id, false)
+                    OR (dev_ci_run_associations.first_issue_id IS NOT NULL AND NOT EXISTS (
+                        SELECT 1 FROM issues WHERE id = dev_ci_run_associations.first_issue_id
+                            AND organization_id = {organization_id} AND deleted_at IS NULL AND archived_at IS NULL)),
+                 ci_attempt = GREATEST(dev_ci_run_associations.ci_attempt, EXCLUDED.ci_attempt),
+                 ci_status = CASE WHEN dev_ci_run_associations.ci_attempt IS NOT DISTINCT FROM EXCLUDED.ci_attempt
+                     THEN merge_dev_ci_status(
+                         CASE
+                           WHEN lower(trim(dev_ci_run_associations.ci_status)) IN ('succeeded', 'passed') THEN 'success'
+                           WHEN lower(trim(dev_ci_run_associations.ci_status)) IN ('failure', 'error', 'unstable', 'timed_out') THEN 'failed'
+                           WHEN lower(trim(dev_ci_run_associations.ci_status)) IN ('cancelled', 'aborted') THEN 'canceled'
+                           WHEN lower(trim(dev_ci_run_associations.ci_status)) IN ('in_progress', 'started') THEN 'running'
+                           WHEN lower(trim(dev_ci_run_associations.ci_status)) IN ('queued', 'created', 'waiting_for_resource', 'manual') THEN 'pending'
+                           ELSE lower(trim(dev_ci_run_associations.ci_status))
+                         END, EXCLUDED.ci_status)
+                     ELSE EXCLUDED.ci_status END,
+                 is_verified = EXCLUDED.is_verified OR (dev_ci_run_associations.is_verified
+                     AND dev_ci_run_associations.ci_attempt = EXCLUDED.ci_attempt) IS TRUE
+             WHERE EXCLUDED.is_quarantined OR dev_ci_run_associations.is_quarantined
+                OR dev_ci_run_associations.repo_name <> EXCLUDED.repo_name
+                OR dev_ci_run_associations.commit_sha IS DISTINCT FROM EXCLUDED.commit_sha
+                OR COALESCE(dev_ci_run_associations.first_issue_id <> EXCLUDED.first_issue_id, false)
+                OR (dev_ci_run_associations.ci_attempt IS NULL AND EXCLUDED.ci_attempt = 1 AND EXCLUDED.is_verified)
+                OR dev_ci_run_associations.ci_attempt <= EXCLUDED.ci_attempt
+                OR (dev_ci_run_associations.ci_attempt IS NULL AND EXCLUDED.ci_attempt IS NULL
+                    AND (EXCLUDED.first_issue_id IS NOT NULL OR NOT dev_ci_run_associations.is_verified))
+             RETURNING CASE WHEN is_verified AND NOT is_quarantined THEN first_issue_id END AS verified_issue_id, ci_status"
+        )
+        .insert_returning()
+        .await?;
+        if let Some(row) = row {
+            let verified_id: Option<i64> = row.try_get("verified_issue_id")?;
+            let merged_status: String = row.try_get("ci_status")?;
+            if verified_id.is_some() && let Some(issue) = issue {
+                upsert_issue_dev_link(
+                    issue.id,
+                    integration.id,
+                    DevLinkKind::CiRun,
+                    external_id,
+                    &event.title,
+                    &event.url,
+                    repo,
+                    event.branch_name.as_deref(),
+                    &merged_status,
+                    event.author_name.as_deref(),
+                    event.metadata.clone(),
+                )
+                .await?;
+                return Ok(Some(issue));
+            }
+            if let Some(verified_id) = verified_id {
+                db::query!(
+                    tx,
+                    "UPDATE issue_dev_links SET status = {merged_status}
+                     WHERE dev_integration_id = {integration_id} AND kind = 'ci_run' AND external_id = {external_id}
+                       AND issue_id = {verified_id} AND repo_name = {repo} AND metadata->>'sha' = {sha}::text
+                       AND EXISTS (SELECT 1 FROM dev_commit_associations
+                           WHERE organization_id = {organization_id} AND repo_name = {repo} AND commit_sha = {sha}::text
+                             AND first_issue_id = {verified_id} AND NOT is_ambiguous)"
+                )
+                .update()
+                .await?;
+            }
+        }
+        Ok(None)
+    })
+    .await
 }
 
 async fn resolve_issue_by_key(org_id: u64, key: &str) -> laravel::Result<Option<Issue>> {

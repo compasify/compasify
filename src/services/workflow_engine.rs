@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::actions::issues::create::{lock_issue_write_project, resolve_hierarchy, resolve_user_subtask_hierarchy};
-use crate::actions::issues::update::{record_activity, record_status_history_transition};
+use crate::actions::issues::update::{record_activity, record_status_history_transition, sync_active_subtask_epics};
 use crate::events::{BoardCardMoved, IssueCommented, IssueUpdated};
 use crate::models::{
     Comment, GroupMember, Issue, IssuePolicy, IssueType, OrganizationMember, Priority, Project, ProjectRoleAssignment,
@@ -130,6 +130,17 @@ pub struct TransitionTxOutcome {
     pub assignee_changed: bool,
     pub created_comment_id: Option<u64>,
     pub comment_excerpt: Option<String>,
+    detached_hierarchy_ids: Vec<u64>,
+}
+
+impl TransitionTxOutcome {
+    pub(crate) fn goal_rollup_issue_ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.detached_hierarchy_ids.iter().copied().chain(
+            [Some(self.issue.id), self.issue.parent_id, self.issue.epic_id]
+                .into_iter()
+                .flatten(),
+        )
+    }
 }
 
 fn map_laravel_validation_err(
@@ -495,16 +506,26 @@ impl WorkflowEngine {
             .map_err(TransitionError::from_laravel_error)
         })
         .await?;
-        Self::broadcast_transition_events(&outcome, actor_id, automation_depth).await;
-        let rollup = crate::actions::goals::rollup::recalculate_for_issue(&outcome.issue).await;
-        if user_initiated {
-            if let Err(error) = rollup {
-                tracing::warn!(issue_id = outcome.issue.id, %error, "Could not recalculate goals after issue transition");
+        let issue = outcome.issue.clone();
+        db::after_commit(async move || {
+            Self::broadcast_transition_events(&outcome, actor_id, automation_depth).await;
+            let rollup_issue_ids: Vec<_> = outcome.goal_rollup_issue_ids().collect();
+            let rollup = crate::actions::goals::rollup::recalculate_for_issue_ids_and_projects(
+                &rollup_issue_ids,
+                &[outcome.issue.project_id],
+            )
+            .await;
+            if user_initiated {
+                if let Err(error) = rollup {
+                    tracing::warn!(issue_id = outcome.issue.id, %error, "Could not recalculate goals after issue transition");
+                }
+            } else {
+                rollup?;
             }
-        } else {
-            rollup?;
-        }
-        Ok(outcome.issue)
+            Ok(())
+        })
+        .await?;
+        Ok(issue)
     }
 
     pub async fn broadcast_transition_events(outcome: &TransitionTxOutcome, actor_id: u64, automation_depth: u8) {
@@ -600,7 +621,7 @@ impl WorkflowEngine {
     ) -> Result<TransitionTxOutcome, TransitionError> {
         let resolved_parent = extract_u64_field(&input, "parent_id");
         let resolved_epic = extract_u64_field(&input, "epic_id").or(input.epic_id);
-        if user_initiated && (resolved_parent.is_some() || resolved_epic.is_some()) {
+        if resolved_parent.is_some() || resolved_epic.is_some() {
             lock_issue_write_project(snapshot.project_id).await.map_err(|err| {
                 if err.status() == StatusCode::NOT_FOUND {
                     TransitionError::NotFound
@@ -1023,14 +1044,25 @@ impl WorkflowEngine {
             updated_fields.push("team_id".to_owned());
         }
 
+        let mut detached_hierarchy_ids = Vec::new();
         if let Some((next_parent, next_epic)) = resolved_hierarchy
             && (next_parent != issue.parent_id || next_epic != issue.epic_id)
         {
+            let epic_changed = next_epic != issue.epic_id;
+            if epic_changed {
+                detached_hierarchy_ids.extend(issue.epic_id);
+            }
+            if next_parent != issue.parent_id {
+                detached_hierarchy_ids.extend(issue.parent_id);
+            }
             update!(issue {
                 parent_id: next_parent,
                 epic_id: next_epic,
             })
             .await?;
+            if epic_changed {
+                sync_active_subtask_epics(&issue).await?;
+            }
             updated_fields.push("epic_id".to_owned());
         }
 
@@ -1266,6 +1298,7 @@ impl WorkflowEngine {
             assignee_changed,
             created_comment_id,
             comment_excerpt: comment_text,
+            detached_hierarchy_ids,
         })
     }
 

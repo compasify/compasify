@@ -26,7 +26,6 @@ use crate::models::{
     IssueType, IssueWatcher, OrganizationMember, Project, ProjectPolicy, Status, User, Worklog,
 };
 use crate::services::file_storage::{self, UploadPolicy};
-use crate::services::issue_security::IssueSecurityService;
 use crate::services::jql_executor::{JqlExecError, JqlExecutor, NavigatorIssueDto};
 use crate::services::tiptap;
 use crate::services::workflow_engine::{TransitionError, TransitionInput, WorkflowEngine};
@@ -234,8 +233,15 @@ async fn issue_page(mut user: User, q: ApiIssueSearchQuery, request: Request) ->
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
-    Valid(form): Valid<ApiStoreIssueInput>,
+    input: ValidRequest<ApiStoreIssueInput>,
 ) -> laravel::Result<Created<Issue>> {
+    let (form, request) = input.into_parts();
+    if guards::token_allowed_project_ids(&request).is_some_and(|allowed| !allowed.contains(&form.project_id)) {
+        return Err(laravel::abort_with(
+            403,
+            "API token is not authorized for this project.",
+        ));
+    }
     let project = Project::find_or_fail(form.project_id).await?;
     user.authorize(ProjectPolicy::create_issues, &project).await?;
     ensure_organization_metadata_defaults(project.organization_id).await?;
@@ -1097,27 +1103,42 @@ pub async fn watchers_destroy(
 pub async fn subtasks_index(
     Authenticated(mut user): Authenticated<User>,
     Params(key): Params<String>,
+    request: Request,
 ) -> laravel::Result<Response> {
+    let scope = guards::token_allowed_project_ids(&request);
     let parent = resolve_issue_param(&mut user, &key).await?;
+    laravel::abort_unless(scope.is_none_or(|allowed| allowed.contains(&parent.project_id)), 404)?;
     user.authorize(IssuePolicy::view, &parent).await?;
 
     let children = Issue::query()
         .filter(Issue::parent_id.eq(parent.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
         .order_by(Issue::id.asc());
-    if user.is_agent() {
-        let raw = children
+    let children = if let Some(allowed) = scope {
+        children.filter(Issue::project_id.is_in(allowed))
+    } else {
+        children
+    };
+    let raw = if user.is_agent() {
+        children
             .filter(Issue::project_id.eq(parent.project_id))
             .with((Issue::assignee, Issue::reporter))
             .get()
-            .await?;
-        let visible = IssueSecurityService::filter_visible_issues(&user, parent.organization_id, raw).await?;
+            .await?
+    } else {
+        children
+            .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
+            .get()
+            .await?
+    };
+    let mut visible = Vec::new();
+    for child in raw {
+        if user.can(IssuePolicy::view, &child).await? {
+            visible.push(child);
+        }
+    }
+    if user.is_agent() {
         return Ok(Json(visible.iter().map(agent_issue).collect::<Vec<_>>()).into_response());
     }
-    let raw = children
-        .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
-        .get()
-        .await?;
-    let visible = IssueSecurityService::filter_visible_issues(&user, parent.organization_id, raw).await?;
     Ok(Json(visible).into_response())
 }
 

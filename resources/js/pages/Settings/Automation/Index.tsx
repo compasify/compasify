@@ -1,4 +1,4 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { History, Pencil, Plus, Trash2, Zap } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { EmptyState } from '@/components/empty/EmptyState';
@@ -20,6 +20,7 @@ import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { AutomationRuleDto } from '@/types/automation';
+import type { SharedPageProps } from '@/types/auth';
 import type { Project } from '@/types/org';
 
 function Wrapper({ project, children }: { project: Project | null; children: ReactNode }) {
@@ -43,10 +44,12 @@ export default function AutomationIndex({
     isGlobal: boolean;
 }) {
     const { t } = useTranslation();
+    const user = usePage<SharedPageProps>().props.auth.user;
     const basePath = project ? `/projects/${project.id}/automation` : '/admin/automation';
     const [deleteTarget, setDeleteTarget] = useState<AutomationRuleDto | null>(null);
 
     const toggleRule = (rule: AutomationRuleDto) => {
+        if (!rule.is_enabled && rule.actor_user_id !== user?.id) return;
         router.patch(`${basePath}/${rule.id}`, { is_enabled: !rule.is_enabled }, { preserveScroll: true });
     };
 
@@ -111,6 +114,7 @@ export default function AutomationIndex({
                                         <div className="flex items-center gap-2">
                                             <Switch
                                                 checked={rule.is_enabled}
+                                                disabled={!rule.is_enabled && rule.actor_user_id !== user?.id}
                                                 onCheckedChange={() => toggleRule(rule)}
                                                 aria-label={rule.name}
                                             />
@@ -139,13 +143,13 @@ export default function AutomationIndex({
                                 </CardHeader>
                                 <CardContent className="pt-0 text-xs text-[var(--text-muted)] flex flex-wrap gap-4">
                                     <span>
-                                        {t('platform.automation.conditions')}: {rule.rule_tree.conditions?.length ?? 0}
+                                        {t('platform.automation.conditions')}: {rule.condition_count}
                                     </span>
                                     <span>
-                                        {t('platform.automation.branches')}: {rule.rule_tree.branches?.length ?? 0}
+                                        {t('platform.automation.branches')}: {rule.branch_count}
                                     </span>
                                     <span>
-                                        {t('platform.automation.actions')}: {rule.rule_tree.actions?.length ?? 0}
+                                        {t('platform.automation.actions')}: {rule.action_count}
                                     </span>
                                     <span>
                                         {t('platform.automation.lastRun')}:{' '}
@@ -153,11 +157,6 @@ export default function AutomationIndex({
                                             ? new Date(rule.last_triggered_at).toLocaleString()
                                             : t('platform.automation.neverRun')}
                                     </span>
-                                    {rule.webhook_token && (
-                                        <span className="font-mono text-[11px]">
-                                            POST /api/v1/automation/webhooks/{rule.webhook_token}
-                                        </span>
-                                    )}
                                 </CardContent>
                             </Card>
                         ))}

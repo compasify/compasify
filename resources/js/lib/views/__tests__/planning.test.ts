@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { sortTimeline } from '@/components/planning/TimelineSort';
-import { workload, type CapacityData } from '../capacity';
+import { isOverloaded, workload, workloadItems, type CapacityData } from '../capacity';
+import { portfolioInsights, timelineDaysOff } from '../portfolio';
 import {
     dateChanges,
     day,
@@ -199,6 +200,97 @@ describe('planning', () => {
         );
         expect(result?.rows[0]).toMatchObject({ load: 6, capacity: null });
         expect(result?.tasks).toHaveLength(1);
+    });
+    it('explains a team’s overloaded sprint day with the exact contributing issue loads', () => {
+        const load = workload(
+            {
+                ...data,
+                tasks: [
+                    { ...task, id: 1, start: null, end: null },
+                    { ...task, id: 2, start: '2026-03-09' },
+                    { ...task, id: 3, sprint: 99 },
+                    { ...task, id: 4, done: true },
+                ],
+                rates: [{ resource: 'team:9', from: '2026-03-01', minutes: 480, points: 4, cents: null }],
+            },
+            'team',
+            { start: '2026-03-06', end: '2026-03-10', sprint: 3 },
+            'points',
+        )!;
+        const [team] = load.rows;
+        expect(team.load).toBe(12);
+        expect(team.cells.filter((cell) => isOverloaded(cell.load, cell.capacity)).map((cell) => cell.date)).toEqual([
+            '2026-03-09',
+            '2026-03-10',
+        ]);
+        const items = workloadItems(load.tasks, 'team', team.id, 'points', '2026-03-09');
+        expect(items.map(({ task, amount }) => [task.id, amount])).toEqual([
+            [1, 2],
+            [2, 3],
+        ]);
+        expect(items.reduce((total, { amount }) => total + amount, 0)).toBe(team.cells[1].load);
+        expect(isOverloaded(50, null)).toBe(false);
+        expect(isOverloaded(0.1 + 0.2, 0.3)).toBe(false);
+    });
+    it('distinguishes missing capacity on busy days from a confirmed zero or a known overload', () => {
+        const period = { start: '2026-03-06', end: '2026-03-11', sprint: null };
+        const getRow = (rates: CapacityData['rates']) =>
+            workload({ ...data, rates }, 'member', period, 'minutes')?.rows[0];
+        const rate = { resource: 'member:5', from: '2026-03-09', minutes: 120, points: 1, cents: null };
+        expect(getRow([])).toMatchObject({ overloadedDays: null, unknownDays: 3 });
+        expect(getRow([rate])).toMatchObject({ overloadedDays: 2, unknownDays: 1 });
+        expect(getRow([{ ...rate, minutes: 480 }])).toMatchObject({ overloadedDays: null, unknownDays: 1 });
+        expect(getRow([{ ...rate, from: '2026-03-06', minutes: 480 }])).toMatchObject({
+            overloadedDays: 0,
+            unknownDays: 0,
+        });
+    });
+    it('builds the same Plan schedule and scenario from projects whose personal days off differ', () => {
+        const other = { ...task, id: 42, project: 4 };
+        const source = { ...data, name: 'Release plan', links: [{ id: 1, from: task.id, to: other.id }] };
+        const base = outline([task, other]);
+        const scenario = outline([task, { ...other, end: '2026-03-11' }]);
+        const fromFirstProject = ['2026-03-06'];
+        const fromSecondProject = ['2026-03-09', '2026-03-10'];
+        for (const rows of [base, scenario]) {
+            expect(projectDocument(source, rows, undefined, timelineDaysOff(true, fromFirstProject))).toBe(
+                projectDocument(source, rows, undefined, timelineDaysOff(true, fromSecondProject)),
+            );
+            expect(projectDocument(source, rows, undefined, timelineDaysOff(false, fromFirstProject))).not.toBe(
+                projectDocument(source, rows, undefined, timelineDaysOff(false, fromSecondProject)),
+            );
+        }
+    });
+    it('only reports cross-project dependencies and critical outcomes for visible portfolio rows', () => {
+        const first = { ...task, id: 1 };
+        const second = { ...task, id: 2, key: 'APP-1', project: 4 };
+        const independent = { ...task, id: 3, key: 'APP-2', project: 4 };
+        const edges = [
+            { id: 1, from: 1, to: 2 },
+            { id: 2, from: 2, to: 3 },
+            { id: 3, from: 1, to: 4 },
+        ];
+        const outcome = { start: '2026-03-06T08:00', finish: '2026-03-06T17:00', critical: true };
+        const result = portfolioInsights(
+            [second, independent, first],
+            edges,
+            {
+                tasks: {
+                    1: outcome,
+                    2: { ...outcome, start: '2026-03-09T08:00', finish: '2026-03-09T17:00' },
+                    3: { ...outcome, critical: false },
+                    4: outcome,
+                },
+            },
+            new Map([
+                [first.id, 1],
+                [second.id, 2],
+                [independent.id, 3],
+                [4, 4],
+            ]),
+        );
+        expect(result.crossProject.map(({ edge }) => edge.id)).toEqual([1]);
+        expect(result.critical.map(({ issue }) => issue.id)).toEqual([1, 2]);
     });
     it('subtracts weekday daysOff from workdays without double-counting weekends or duplicates', () => {
         // 2026-03-06 (Fri) .. 2026-03-10 (Tue) has 3 weekdays (Fri, Mon, Tue)

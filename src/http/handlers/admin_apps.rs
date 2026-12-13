@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use integration_sdk::PluginHealthState;
-use laravel::db::Json as DbJson;
+use laravel::db::{self, Json as DbJson};
 use laravel::http::Created;
 use laravel::inertia;
 use laravel::model::{create, update};
@@ -44,6 +44,7 @@ pub struct UpdatePluginInstallationInput {
     pub ssrf_allowlist: Sometimes<Vec<String>>,
     pub custom_ca_pem: Sometimes<Option<String>>,
     pub allow_insecure_tls: Sometimes<bool>,
+    pub expected_updated_at: Sometimes<String>,
 }
 
 fn category_slug(cat: integration_sdk::PluginCategory) -> &'static str {
@@ -63,6 +64,26 @@ fn health_state_slug(state: PluginHealthState) -> &'static str {
         PluginHealthState::Degraded => "degraded",
         PluginHealthState::Unhealthy => "unhealthy",
         PluginHealthState::Unknown => "unknown",
+    }
+}
+
+fn merge_installation_config(config: &mut Value, patch: &serde_json::Map<String, Value>) {
+    if !config.is_object() {
+        *config = json!({});
+    }
+    let config = config.as_object_mut().expect("installation config is an object");
+    for (key, value) in patch {
+        match value {
+            Value::Null => {
+                config.remove(key);
+            }
+            Value::Object(nested) => {
+                merge_installation_config(config.entry(key.clone()).or_insert(Value::Null), nested)
+            }
+            _ => {
+                config.insert(key.clone(), value.clone());
+            }
+        }
     }
 }
 
@@ -182,75 +203,27 @@ pub async fn store(
 
 pub async fn update(
     Authenticated(user): Authenticated<User>,
-    mut installation: PluginInstallation,
+    installation: PluginInstallation,
     input: ValidRequest<UpdatePluginInstallationInput>,
 ) -> laravel::Result<Response> {
     user.authorize(PluginInstallationPolicy::manage, &installation).await?;
     let (form, request) = input.into_parts();
-
-    if let Sometimes::Present(name) = form.display_name {
-        let trimmed = name.trim();
-        if !trimmed.is_empty() {
-            update!(installation { display_name: trimmed }).await?;
+    let installation = db::transaction(async |_| {
+        let mut installation = PluginInstallation::query()
+            .filter(PluginInstallation::id.eq(installation.id))
+            .lock_for_update()
+            .first()
+            .await?
+            .or_abort(404)?;
+        user.authorize(PluginInstallationPolicy::manage, &installation).await?;
+        if let Sometimes::Present(expected) = &form.expected_updated_at
+            && *expected != installation.updated_at.to_string()
+        {
+            invalid!(expected_updated_at => "This installation changed. Reopen the editor and apply your changes again.");
         }
-    }
-    if let Sometimes::Present(enabled) = form.enabled {
-        update!(installation { enabled }).await?;
-    }
-    if let Sometimes::Present(cfg) = form.config_json
-        && cfg.is_object()
-    {
-        update!(installation { config_json: cfg }).await?;
-    }
-    if let Sometimes::Present(new_secrets) = form.secrets {
-        let mut merged = PluginService::decrypt_secrets(
-            installation.organization_id,
-            &installation.plugin_id,
-            installation.secrets_ciphertext.as_deref(),
-        )
-        .unwrap_or_default()
-        .into_inner();
-        for (k, v) in new_secrets {
-            let key = k.trim().to_owned();
-            if key.is_empty() {
-                continue;
-            }
-            if v.is_empty() {
-                merged.remove(&key);
-            } else {
-                merged.insert(key, v);
-            }
-        }
-        let ciphertext = PluginService::encrypt_secrets(installation.organization_id, &installation.plugin_id, &merged)
-            .map_err(|err| laravel::Error::msg(err.to_string()))?;
-        update!(installation {
-            secrets_ciphertext: ciphertext.as_deref(),
-        })
-        .await?;
-    }
-    if let Sometimes::Present(allowlist) = form.ssrf_allowlist {
-        let cleaned: Vec<String> = allowlist
-            .into_iter()
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
-            .collect();
-        update!(installation {
-            ssrf_allowlist: DbJson(cleaned),
-        })
-        .await?;
-    }
-    if let Sometimes::Present(pem) = form.custom_ca_pem {
-        update!(installation {
-            custom_ca_pem: pem.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-        })
-        .await?;
-    }
-    if let Sometimes::Present(insecure) = form.allow_insecure_tls {
-        update!(installation {
-            allow_insecure_tls: insecure,
-        })
-        .await?;
-    }
+        apply_installation_patch(&mut installation, form).await?;
+        Ok(installation)
+    }).await?;
 
     let _ = AuditLogger::record_from_request(
         &request,
@@ -273,6 +246,91 @@ pub async fn update(
 
     inertia::flash("toast", format!("Updated '{}'.", installation.display_name))?;
     Ok(Redirect::back().into_response())
+}
+
+async fn apply_installation_patch(
+    installation: &mut PluginInstallation,
+    form: UpdatePluginInstallationInput,
+) -> laravel::Result<()> {
+    if let Sometimes::Present(name) = form.display_name {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() {
+            update!(installation { display_name: trimmed }).await?;
+        }
+    }
+    if let Sometimes::Present(enabled) = form.enabled {
+        update!(installation { enabled }).await?;
+    }
+    if let Sometimes::Present(cfg) = form.config_json {
+        let Some(patch) = cfg.as_object() else {
+            invalid!(config_json => "Configuration must be a JSON object.");
+        };
+        if !patch.is_empty() {
+            let mut config = installation.config_json.clone();
+            merge_installation_config(&mut config, patch);
+            update!(installation { config_json: config }).await?;
+        }
+    }
+    if let Sometimes::Present(new_secrets) = form.secrets
+        && !new_secrets.is_empty()
+    {
+        let mut merged = PluginService::decrypt_secrets(
+            installation.organization_id,
+            &installation.plugin_id,
+            installation.secrets_ciphertext.as_deref(),
+        )
+        .map_err(|_| laravel::Error::msg("Unable to read saved integration secrets"))?
+        .into_inner();
+        for (k, v) in new_secrets {
+            let key = k.trim().to_owned();
+            if key.is_empty() {
+                continue;
+            }
+            if v.is_empty() {
+                merged.remove(&key);
+            } else {
+                merged.insert(key, v);
+            }
+        }
+        let ciphertext = PluginService::encrypt_secrets(installation.organization_id, &installation.plugin_id, &merged)
+            .map_err(|_| laravel::Error::msg("Unable to save integration secrets"))?;
+        update!(installation {
+            secrets_ciphertext: ciphertext.as_deref(),
+        })
+        .await?;
+    }
+    if let Sometimes::Present(allowlist) = form.ssrf_allowlist {
+        let cleaned: Vec<String> = allowlist
+            .into_iter()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect();
+        update!(installation {
+            ssrf_allowlist: DbJson(cleaned),
+        })
+        .await?;
+    }
+    if let Sometimes::Present(pem) = form.custom_ca_pem {
+        let pem = pem.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if let Some(certificate) = pem {
+            let tls = integration_sdk::SelfHostedTlsConfig {
+                custom_ca_pem: Some(certificate.to_owned()),
+                ..Default::default()
+            };
+            if integration_sdk::SelfHostedHttpClient::build_client(&tls, None).is_err() {
+                invalid!(custom_ca_pem => "Enter a valid CA certificate in PEM format.");
+            }
+        }
+        update!(installation { custom_ca_pem: pem }).await?;
+    }
+    if let Sometimes::Present(insecure) = form.allow_insecure_tls {
+        update!(installation {
+            allow_insecure_tls: insecure,
+        })
+        .await?;
+    }
+
+    Ok(())
 }
 
 pub async fn destroy(
@@ -315,21 +373,23 @@ pub async fn health_check(
     user.authorize(PluginInstallationPolicy::manage, &installation).await?;
     let plugin = global_registry().get(&installation.plugin_id).or_abort(404)?;
 
-    let ctx = PluginService::build_context(&installation).map_err(|err| laravel::Error::msg(err.to_string()))?;
+    let ctx = PluginService::build_context(&installation)
+        .map_err(|_| laravel::Error::msg("Unable to load integration configuration"))?;
     let now = laravel::now();
-    let (status_str, message, latency_ms, checked_at_iso) = match plugin.health_check(&ctx).await {
-        Ok(hs) => (
-            health_state_slug(hs.state),
-            hs.message,
-            hs.latency_ms,
-            hs.checked_at_iso,
-        ),
-        Err(err) => ("unhealthy", Some(err.to_string()), None, now.to_string()),
+    let (status_str, latency_ms, checked_at_iso) = match plugin.health_check(&ctx).await {
+        Ok(hs) => (health_state_slug(hs.state), hs.latency_ms, hs.checked_at_iso),
+        Err(_) => ("unhealthy", None, now.to_string()),
     };
 
+    let message = match status_str {
+        "healthy" => "Integration health check passed.",
+        "degraded" => "Integration reported degraded health.",
+        "unhealthy" => "Integration health check failed.",
+        _ => "Integration health is unknown.",
+    };
     update!(installation {
         health_status: status_str,
-        health_message: message.as_deref(),
+        health_message: None,
         last_health_at: Some(now),
     })
     .await?;
@@ -337,11 +397,11 @@ pub async fn health_check(
     let payload = json!({
         "id": installation.id,
         "state": installation.health_status,
-        "message": installation.health_message,
+        "message": message,
         "latency_ms": latency_ms,
         "checked_at_iso": checked_at_iso,
         "health_status": installation.health_status,
-        "health_message": installation.health_message,
+        "health_message": message,
         "last_health_at": installation.last_health_at,
     });
 

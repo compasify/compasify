@@ -1400,8 +1400,11 @@ impl GitLabService {
                         }
                     }
 
+                    let branch_keys = integration_gitlab::extract_issue_keys(branch);
                     for commit in commits {
                         let first_line = commit.message.lines().next().unwrap_or(&commit.message);
+                        let ambiguous = commit.issue_keys.len() > 1
+                            || branch_keys.iter().any(|key| !commit.issue_keys.contains(key));
                         for key in &commit.issue_keys {
                             if let Some(issue) =
                                 resolve_project_issue(inst.organization_id, mapping.project_id, key).await?
@@ -1417,7 +1420,11 @@ impl GitLabService {
                                     (!branch.is_empty()).then_some(branch.as_str()),
                                     "committed",
                                     commit.author_name.as_deref(),
-                                    json!({ "sha": commit.sha, "message": commit.message }),
+                                    json!({
+                                        "sha": commit.sha,
+                                        "message": commit.message,
+                                        "association_ambiguous": ambiguous,
+                                    }),
                                 )
                                 .await?;
                                 links_upserted += 1;
@@ -1557,17 +1564,24 @@ impl GitLabService {
                     web_url,
                     jobs,
                 } => {
-                    let matched_issue = match event.issue_keys.first() {
-                        Some(k) => resolve_project_issue(inst.organization_id, mapping.project_id, k).await?,
-                        None => None,
-                    };
+                    let association = resolve_ci_issue(
+                        inst.organization_id,
+                        mapping.project_id,
+                        &event.issue_keys,
+                        &event.repo_path,
+                        Some(sha),
+                        Some(dev_int_id),
+                    )
+                    .await?;
                     let jobs_val = serde_json::to_value(jobs).unwrap_or_else(|_| json!([]));
                     upsert_dev_pipeline(
                         inst.organization_id,
                         mapping.project_id,
-                        matched_issue.as_ref().map(|i| i.id),
+                        association,
                         "gitlab_ci",
                         &format!("gl-pipeline:{pipeline_id}"),
+                        &format!("gitlab-instance:{}", inst.id),
+                        None,
                         &event.repo_path,
                         git_ref,
                         (!sha.is_empty()).then_some(sha.as_str()),
@@ -1588,16 +1602,23 @@ impl GitLabService {
                     deployable_url,
                     ..
                 } => {
-                    let matched_issue = match event.issue_keys.first() {
-                        Some(k) => resolve_project_issue(inst.organization_id, mapping.project_id, k).await?,
-                        None => None,
-                    };
+                    let association = resolve_ci_issue(
+                        inst.organization_id,
+                        mapping.project_id,
+                        &event.issue_keys,
+                        &event.repo_path,
+                        Some(sha),
+                        Some(dev_int_id),
+                    )
+                    .await?;
                     upsert_dev_deployment(
                         inst.organization_id,
                         mapping.project_id,
-                        matched_issue.as_ref().map(|i| i.id),
+                        association,
                         "gitlab_ci",
                         &format!("gl-deploy:{deployment_id}"),
+                        &format!("gitlab-instance:{}", inst.id),
+                        None,
                         &event.repo_path,
                         environment_name,
                         git_ref,
@@ -1797,20 +1818,28 @@ impl GitLabService {
         let kind = CiProviderKind::from_slug(&receiver.provider);
         let event = normalize_ci_webhook(kind, headers, body).map_err(|err| laravel::Error::msg(err.to_string()))?;
 
-        let matched_issue = match event.issue_keys.first() {
-            Some(key) => resolve_project_issue(receiver.organization_id, receiver.project_id, key).await?,
-            None => None,
-        };
-        let issue_id = matched_issue.as_ref().map(|i| i.id);
+        let association = resolve_ci_issue(
+            receiver.organization_id,
+            receiver.project_id,
+            &event.issue_keys,
+            &event.repo_name,
+            event.commit_sha.as_deref(),
+            None,
+        )
+        .await?;
         let occurred_at = Timestamp::from_str(&event.occurred_at_iso).unwrap_or_else(|_| laravel::now().into());
+        let ci_source = format!("receiver:{}", receiver.id);
+        let ci_attempt = event.status_attempt.and_then(|attempt| i64::try_from(attempt).ok());
 
-        if let Some(ref env_name) = event.environment_name {
+        let issue_id = if let Some(ref env_name) = event.environment_name {
             upsert_dev_deployment(
                 receiver.organization_id,
                 receiver.project_id,
-                issue_id,
+                association,
                 kind.as_str(),
                 &event.external_id,
+                &ci_source,
+                ci_attempt,
                 &event.repo_name,
                 env_name,
                 &event.git_ref,
@@ -1820,14 +1849,16 @@ impl GitLabService {
                 event.actor_name.as_deref(),
                 occurred_at,
             )
-            .await?;
+            .await?
         } else {
             upsert_dev_pipeline(
                 receiver.organization_id,
                 receiver.project_id,
-                issue_id,
+                association,
                 kind.as_str(),
                 &event.external_id,
+                &ci_source,
+                ci_attempt,
                 &event.repo_name,
                 &event.git_ref,
                 event.commit_sha.as_deref(),
@@ -1837,8 +1868,8 @@ impl GitLabService {
                 json!([]),
                 occurred_at,
             )
-            .await?;
-        }
+            .await?
+        };
 
         Ok(json!({
             "ok": true,
@@ -2347,7 +2378,7 @@ async fn map_severity_to_priority_id(org_id: u64, severity: &str) -> laravel::Re
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn upsert_issue_dev_link(
+pub(super) async fn upsert_issue_dev_link(
     issue_id: u64,
     dev_integration_id: u64,
     kind: DevLinkKind,
@@ -2371,20 +2402,33 @@ async fn upsert_issue_dev_link(
     let title_t: String = title.chars().take(480).collect();
     let url_t: String = url.chars().take(980).collect();
     let now: Timestamp = laravel::now().into();
+    let ambiguous = metadata["association_ambiguous"].as_bool().unwrap_or(false);
 
     db::query!(
-        "INSERT INTO issue_dev_links
+        "WITH claim AS (
+            INSERT INTO dev_commit_associations (organization_id, repo_name, commit_sha, first_issue_id, is_ambiguous)
+            SELECT issue.organization_id, {repo_name}::varchar, {external_id}::varchar, COALESCE(link.issue_id, issue.id),
+                {ambiguous} OR (link.issue_id IS NOT NULL AND link.issue_id <> issue.id)
+            FROM issues issue
+            LEFT JOIN issue_dev_links link ON link.dev_integration_id = {did}
+                AND link.kind = 'commit' AND link.external_id = {external_id}::varchar AND link.repo_name = {repo_name}::varchar
+            WHERE issue.id = {iid} AND {kind_str}::varchar = 'commit'
+            ON CONFLICT (organization_id, repo_name, commit_sha) DO UPDATE SET
+                is_ambiguous = dev_commit_associations.is_ambiguous OR EXCLUDED.is_ambiguous
+                    OR dev_commit_associations.first_issue_id <> EXCLUDED.first_issue_id
+         )
+         INSERT INTO issue_dev_links
             (issue_id, dev_integration_id, kind, external_id, title, url, repo_name, branch_name, status, author_name, metadata, occurred_at, created_at, updated_at)
          VALUES ({iid}, {did}, {kind_str}, {external_id}, {title_t}, {url_t}, {repo_name}, {branch_name}, {status}, {author_name}, {metadata}, {now}, {now}, {now})
          ON CONFLICT (dev_integration_id, kind, external_id) DO UPDATE SET
-            issue_id = EXCLUDED.issue_id,
-            title = EXCLUDED.title,
-            url = EXCLUDED.url,
-            repo_name = EXCLUDED.repo_name,
-            branch_name = EXCLUDED.branch_name,
+            issue_id = CASE WHEN EXCLUDED.kind = 'commit' THEN issue_dev_links.issue_id ELSE EXCLUDED.issue_id END,
+            title = CASE WHEN EXCLUDED.kind = 'commit' THEN issue_dev_links.title ELSE EXCLUDED.title END,
+            url = CASE WHEN EXCLUDED.kind = 'commit' THEN issue_dev_links.url ELSE EXCLUDED.url END,
+            repo_name = CASE WHEN EXCLUDED.kind = 'commit' THEN issue_dev_links.repo_name ELSE EXCLUDED.repo_name END,
+            branch_name = CASE WHEN EXCLUDED.kind = 'commit' THEN issue_dev_links.branch_name ELSE EXCLUDED.branch_name END,
             status = EXCLUDED.status,
-            author_name = EXCLUDED.author_name,
-            metadata = EXCLUDED.metadata,
+            author_name = CASE WHEN EXCLUDED.kind = 'commit' THEN issue_dev_links.author_name ELSE EXCLUDED.author_name END,
+            metadata = CASE WHEN EXCLUDED.kind = 'commit' THEN issue_dev_links.metadata ELSE EXCLUDED.metadata END,
             occurred_at = EXCLUDED.occurred_at,
             updated_at = EXCLUDED.updated_at"
     )
@@ -2397,9 +2441,11 @@ async fn upsert_issue_dev_link(
 async fn upsert_dev_pipeline(
     organization_id: u64,
     project_id: u64,
-    issue_id: Option<u64>,
+    association: CiIssueAssociation,
     provider: &str,
     external_id: &str,
+    ci_source: &str,
+    ci_attempt: Option<i64>,
     repo_name: &str,
     git_ref: &str,
     commit_sha: Option<&str>,
@@ -2408,38 +2454,81 @@ async fn upsert_dev_pipeline(
     duration_secs: Option<i32>,
     jobs_json: Value,
     occurred_at: Timestamp,
-) -> laravel::Result<()> {
+) -> laravel::Result<Option<u64>> {
     let oid = organization_id as i64;
     let pid = project_id as i64;
-    let iid = issue_id.map(|v| v as i64);
+    let (association_state, iid) = association.persisted();
     let url_t: String = web_url.chars().take(980).collect();
     let now: Timestamp = laravel::now().into();
 
-    db::query!(
+    let row = db::query!(
         "INSERT INTO dev_pipelines
-            (organization_id, project_id, issue_id, provider, external_id, repo_name, git_ref, commit_sha, status, web_url, duration_secs, jobs_json, occurred_at, created_at, updated_at)
-         VALUES ({oid}, {pid}, {iid}, {provider}, {external_id}, {repo_name}, {git_ref}, {commit_sha}, {status}, {url_t}, {duration_secs}, {jobs_json}, {occurred_at}, {now}, {now})
+            (organization_id, project_id, issue_id, issue_association_state, provider, external_id, ci_source, ci_attempt, ci_issue_anchor, repo_name, git_ref, commit_sha, status, web_url, duration_secs, jobs_json, occurred_at, created_at, updated_at)
+         VALUES ({oid}, {pid}, {iid}, {association_state}, {provider}, {external_id}, {ci_source}, {ci_attempt}, {iid}, {repo_name}, {git_ref}, {commit_sha}, {status}, {url_t}, {duration_secs}, {jobs_json}, {occurred_at}, {now}, {now})
          ON CONFLICT (project_id, provider, external_id) DO UPDATE SET
-            issue_id = COALESCE(EXCLUDED.issue_id, dev_pipelines.issue_id),
-            status = EXCLUDED.status,
-            web_url = EXCLUDED.web_url,
-            duration_secs = COALESCE(EXCLUDED.duration_secs, dev_pipelines.duration_secs),
-            jobs_json = EXCLUDED.jobs_json,
-            occurred_at = EXCLUDED.occurred_at,
-            updated_at = EXCLUDED.updated_at"
+            (issue_id, issue_association_state) = (
+                SELECT CASE WHEN next.state = 'verified' THEN COALESCE(EXCLUDED.issue_id, dev_pipelines.issue_id) END, next.state
+                FROM (SELECT CASE
+                    WHEN dev_pipelines.issue_association_state = 'quarantined'
+                      OR EXCLUDED.issue_association_state = 'quarantined'
+                      OR dev_pipelines.repo_name <> EXCLUDED.repo_name
+                      OR dev_pipelines.commit_sha IS DISTINCT FROM EXCLUDED.commit_sha
+                      OR (dev_pipelines.ci_issue_anchor IS NOT NULL AND NOT EXISTS (
+                          SELECT 1 FROM issues WHERE id = dev_pipelines.ci_issue_anchor
+                            AND organization_id = {oid} AND project_id = {pid} AND deleted_at IS NULL AND archived_at IS NULL))
+                 OR COALESCE(dev_pipelines.ci_issue_anchor <> EXCLUDED.issue_id, false)
+                    THEN 'quarantined'
+                    WHEN dev_pipelines.issue_association_state = 'verified' AND EXCLUDED.issue_association_state = 'pending'
+                         AND dev_pipelines.ci_attempt = EXCLUDED.ci_attempt THEN 'verified'
+                    WHEN dev_pipelines.issue_association_state = 'verified' AND
+                         (dev_pipelines.issue_id IS NULL OR COALESCE(dev_pipelines.issue_id <> EXCLUDED.issue_id, false))
+                    THEN 'quarantined' ELSE EXCLUDED.issue_association_state END AS state) next
+            ),
+            git_ref = CASE WHEN EXCLUDED.issue_association_state = 'pending' THEN dev_pipelines.git_ref ELSE EXCLUDED.git_ref END,
+            status = CASE WHEN dev_pipelines.ci_attempt IS NOT DISTINCT FROM EXCLUDED.ci_attempt
+                AND (dev_pipelines.ci_attempt IS NOT NULL OR (dev_pipelines.issue_association_state = 'verified'
+                    AND EXCLUDED.issue_association_state = 'verified'))
+                THEN merge_dev_ci_status(dev_pipelines.status, EXCLUDED.status) ELSE EXCLUDED.status END,
+            ci_attempt = GREATEST(dev_pipelines.ci_attempt, EXCLUDED.ci_attempt),
+            ci_issue_anchor = COALESCE(dev_pipelines.ci_issue_anchor, dev_pipelines.issue_id, EXCLUDED.issue_id),
+            web_url = CASE WHEN EXCLUDED.issue_association_state = 'pending' THEN dev_pipelines.web_url ELSE EXCLUDED.web_url END,
+            duration_secs = CASE WHEN EXCLUDED.issue_association_state = 'pending' THEN dev_pipelines.duration_secs ELSE EXCLUDED.duration_secs END,
+            jobs_json = CASE WHEN EXCLUDED.issue_association_state = 'pending' THEN dev_pipelines.jobs_json ELSE EXCLUDED.jobs_json END,
+            occurred_at = CASE WHEN EXCLUDED.issue_association_state = 'pending' THEN dev_pipelines.occurred_at ELSE EXCLUDED.occurred_at END,
+            updated_at = CASE WHEN EXCLUDED.issue_association_state = 'pending' THEN dev_pipelines.updated_at ELSE EXCLUDED.updated_at END
+         WHERE (dev_pipelines.ci_source IS NULL OR dev_pipelines.ci_source = EXCLUDED.ci_source)
+           AND (EXCLUDED.issue_association_state = 'quarantined' OR dev_pipelines.issue_association_state = 'quarantined'
+                OR dev_pipelines.repo_name <> EXCLUDED.repo_name OR dev_pipelines.commit_sha IS DISTINCT FROM EXCLUDED.commit_sha
+                 OR COALESCE(dev_pipelines.ci_issue_anchor <> EXCLUDED.issue_id, false)
+                 OR (dev_pipelines.ci_source = EXCLUDED.ci_source AND dev_pipelines.ci_attempt IS NULL
+                     AND EXCLUDED.ci_attempt = 1 AND EXCLUDED.issue_association_state = 'verified'
+                     AND EXCLUDED.commit_sha IS NOT NULL AND EXCLUDED.commit_sha <> '')
+                 OR (dev_pipelines.ci_attempt IS NULL AND EXCLUDED.ci_attempt IS NULL
+                    AND (EXCLUDED.issue_association_state <> 'pending' OR dev_pipelines.issue_association_state <> 'verified'))
+                OR (dev_pipelines.ci_attempt <= EXCLUDED.ci_attempt AND (
+                    EXCLUDED.issue_association_state <> 'pending'
+                    OR (EXCLUDED.commit_sha IS NOT NULL AND EXCLUDED.commit_sha <> ''
+                        AND NOT EXISTS (SELECT 1 FROM dev_commit_associations WHERE organization_id = {oid}
+                            AND repo_name = dev_pipelines.repo_name AND commit_sha = dev_pipelines.commit_sha
+                            AND (is_ambiguous OR first_issue_id <> dev_pipelines.ci_issue_anchor))))))
+         RETURNING CASE WHEN {association_state}::varchar = 'verified' THEN issue_id END AS issue_id"
     )
-    .insert()
+    .insert_returning()
     .await?;
-    Ok(())
+    let Some(row) = row else { return Ok(None) };
+    let issue_id: Option<i64> = row.try_get("issue_id")?;
+    Ok(issue_id.map(|id| id as u64))
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn upsert_dev_deployment(
     organization_id: u64,
     project_id: u64,
-    issue_id: Option<u64>,
+    association: CiIssueAssociation,
     provider: &str,
     external_id: &str,
+    ci_source: &str,
+    ci_attempt: Option<i64>,
     repo_name: &str,
     environment_name: &str,
     git_ref: &str,
@@ -2448,29 +2537,71 @@ async fn upsert_dev_deployment(
     web_url: Option<&str>,
     actor_name: Option<&str>,
     occurred_at: Timestamp,
-) -> laravel::Result<()> {
+) -> laravel::Result<Option<u64>> {
     let oid = organization_id as i64;
     let pid = project_id as i64;
-    let iid = issue_id.map(|v| v as i64);
+    let (association_state, iid) = association.persisted();
     let url_t = web_url.map(|u| u.chars().take(980).collect::<String>());
     let now: Timestamp = laravel::now().into();
 
-    db::query!(
+    let row = db::query!(
         "INSERT INTO dev_deployments
-            (organization_id, project_id, issue_id, provider, external_id, repo_name, environment_name, git_ref, commit_sha, status, web_url, actor_name, occurred_at, created_at, updated_at)
-         VALUES ({oid}, {pid}, {iid}, {provider}, {external_id}, {repo_name}, {environment_name}, {git_ref}, {commit_sha}, {status}, {url_t}, {actor_name}, {occurred_at}, {now}, {now})
+            (organization_id, project_id, issue_id, issue_association_state, provider, external_id, ci_source, ci_attempt, ci_issue_anchor, repo_name, environment_name, git_ref, commit_sha, status, web_url, actor_name, occurred_at, created_at, updated_at)
+         VALUES ({oid}, {pid}, {iid}, {association_state}, {provider}, {external_id}, {ci_source}, {ci_attempt}, {iid}, {repo_name}, {environment_name}, {git_ref}, {commit_sha}, {status}, {url_t}, {actor_name}, {occurred_at}, {now}, {now})
          ON CONFLICT (project_id, provider, external_id) DO UPDATE SET
-            issue_id = COALESCE(EXCLUDED.issue_id, dev_deployments.issue_id),
-            environment_name = EXCLUDED.environment_name,
-            status = EXCLUDED.status,
-            web_url = COALESCE(EXCLUDED.web_url, dev_deployments.web_url),
-            actor_name = COALESCE(EXCLUDED.actor_name, dev_deployments.actor_name),
-            occurred_at = EXCLUDED.occurred_at,
-            updated_at = EXCLUDED.updated_at"
+            (issue_id, issue_association_state) = (
+                SELECT CASE WHEN next.state = 'verified' THEN COALESCE(EXCLUDED.issue_id, dev_deployments.issue_id) END, next.state
+                FROM (SELECT CASE
+                    WHEN dev_deployments.issue_association_state = 'quarantined'
+                      OR EXCLUDED.issue_association_state = 'quarantined'
+                      OR dev_deployments.repo_name <> EXCLUDED.repo_name
+                      OR dev_deployments.environment_name <> EXCLUDED.environment_name
+                      OR dev_deployments.commit_sha IS DISTINCT FROM EXCLUDED.commit_sha
+                      OR (dev_deployments.ci_issue_anchor IS NOT NULL AND NOT EXISTS (
+                          SELECT 1 FROM issues WHERE id = dev_deployments.ci_issue_anchor
+                            AND organization_id = {oid} AND project_id = {pid} AND deleted_at IS NULL AND archived_at IS NULL))
+                 OR COALESCE(dev_deployments.ci_issue_anchor <> EXCLUDED.issue_id, false)
+                    THEN 'quarantined'
+                    WHEN dev_deployments.issue_association_state = 'verified' AND EXCLUDED.issue_association_state = 'pending'
+                         AND dev_deployments.ci_attempt = EXCLUDED.ci_attempt THEN 'verified'
+                    WHEN dev_deployments.issue_association_state = 'verified' AND
+                         (dev_deployments.issue_id IS NULL OR COALESCE(dev_deployments.issue_id <> EXCLUDED.issue_id, false))
+                    THEN 'quarantined' ELSE EXCLUDED.issue_association_state END AS state) next
+            ),
+            git_ref = CASE WHEN EXCLUDED.issue_association_state = 'pending' THEN dev_deployments.git_ref ELSE EXCLUDED.git_ref END,
+            status = CASE WHEN dev_deployments.ci_attempt IS NOT DISTINCT FROM EXCLUDED.ci_attempt
+                AND (dev_deployments.ci_attempt IS NOT NULL OR (dev_deployments.issue_association_state = 'verified'
+                    AND EXCLUDED.issue_association_state = 'verified'))
+                THEN merge_dev_ci_status(dev_deployments.status, EXCLUDED.status) ELSE EXCLUDED.status END,
+            ci_attempt = GREATEST(dev_deployments.ci_attempt, EXCLUDED.ci_attempt),
+            ci_issue_anchor = COALESCE(dev_deployments.ci_issue_anchor, dev_deployments.issue_id, EXCLUDED.issue_id),
+            web_url = CASE WHEN EXCLUDED.issue_association_state = 'pending' THEN dev_deployments.web_url ELSE EXCLUDED.web_url END,
+            actor_name = CASE WHEN EXCLUDED.issue_association_state = 'pending' THEN dev_deployments.actor_name ELSE EXCLUDED.actor_name END,
+            occurred_at = CASE WHEN EXCLUDED.issue_association_state = 'pending' THEN dev_deployments.occurred_at ELSE EXCLUDED.occurred_at END,
+            updated_at = CASE WHEN EXCLUDED.issue_association_state = 'pending' THEN dev_deployments.updated_at ELSE EXCLUDED.updated_at END
+         WHERE (dev_deployments.ci_source IS NULL OR dev_deployments.ci_source = EXCLUDED.ci_source)
+           AND (EXCLUDED.issue_association_state = 'quarantined' OR dev_deployments.issue_association_state = 'quarantined'
+                OR dev_deployments.repo_name <> EXCLUDED.repo_name OR dev_deployments.environment_name <> EXCLUDED.environment_name
+                OR dev_deployments.commit_sha IS DISTINCT FROM EXCLUDED.commit_sha
+                 OR COALESCE(dev_deployments.ci_issue_anchor <> EXCLUDED.issue_id, false)
+                 OR (dev_deployments.ci_source = EXCLUDED.ci_source AND dev_deployments.ci_attempt IS NULL
+                     AND EXCLUDED.ci_attempt = 1 AND EXCLUDED.issue_association_state = 'verified'
+                     AND EXCLUDED.commit_sha IS NOT NULL AND EXCLUDED.commit_sha <> '')
+                 OR (dev_deployments.ci_attempt IS NULL AND EXCLUDED.ci_attempt IS NULL
+                    AND (EXCLUDED.issue_association_state <> 'pending' OR dev_deployments.issue_association_state <> 'verified'))
+                OR (dev_deployments.ci_attempt <= EXCLUDED.ci_attempt AND (
+                    EXCLUDED.issue_association_state <> 'pending'
+                    OR (EXCLUDED.commit_sha IS NOT NULL AND EXCLUDED.commit_sha <> ''
+                        AND NOT EXISTS (SELECT 1 FROM dev_commit_associations WHERE organization_id = {oid}
+                            AND repo_name = dev_deployments.repo_name AND commit_sha = dev_deployments.commit_sha
+                            AND (is_ambiguous OR first_issue_id <> dev_deployments.ci_issue_anchor))))))
+         RETURNING CASE WHEN {association_state}::varchar = 'verified' THEN issue_id END AS issue_id"
     )
-    .insert()
+    .insert_returning()
     .await?;
-    Ok(())
+    let Some(row) = row else { return Ok(None) };
+    let issue_id: Option<i64> = row.try_get("issue_id")?;
+    Ok(issue_id.map(|id| id as u64))
 }
 
 async fn resolve_project_issue(org_id: u64, project_id: u64, key: &str) -> laravel::Result<Option<Issue>> {
@@ -2495,6 +2626,90 @@ async fn resolve_project_issue(org_id: u64, project_id: u64, key: &str) -> larav
         return Ok(Some(issue));
     }
     Ok(None)
+}
+
+enum CiIssueAssociation {
+    Pending,
+    Verified(u64),
+    Quarantined,
+}
+
+impl CiIssueAssociation {
+    fn persisted(self) -> (&'static str, Option<i64>) {
+        match self {
+            Self::Pending => ("pending", None),
+            Self::Verified(issue_id) => ("verified", Some(issue_id as i64)),
+            Self::Quarantined => ("quarantined", None),
+        }
+    }
+}
+
+async fn resolve_ci_issue(
+    organization_id: u64,
+    project_id: u64,
+    keys: &[String],
+    repo: &str,
+    sha: Option<&str>,
+    integration_id: Option<u64>,
+) -> laravel::Result<CiIssueAssociation> {
+    use CiIssueAssociation::{Pending, Quarantined, Verified};
+
+    let explicit_issue = match keys {
+        [] => None,
+        [key] => match resolve_project_issue(organization_id, project_id, key).await? {
+            Some(issue) => Some(issue.id),
+            None => return Ok(Quarantined),
+        },
+        _ => return Ok(Quarantined),
+    };
+    let Some(sha) = sha.filter(|sha| !sha.is_empty()) else {
+        return Ok(explicit_issue.map_or(Quarantined, Verified));
+    };
+    let organization_id = organization_id as i64;
+    let project_id = project_id as i64;
+    let integration_id = integration_id.map(|id| id as i64);
+    let claim = db::query!(
+        "SELECT first_issue_id, is_ambiguous FROM dev_commit_associations
+         WHERE organization_id = {organization_id} AND repo_name = {repo} AND commit_sha = {sha}"
+    )
+    .select_one()
+    .await?;
+    let Some(claim) = claim else {
+        return Ok(explicit_issue.map_or(Pending, Verified));
+    };
+    let is_ambiguous: bool = claim.try_get("is_ambiguous")?;
+    let first_issue_id: i64 = claim.try_get("first_issue_id")?;
+    if is_ambiguous || explicit_issue.is_some_and(|issue_id| issue_id != first_issue_id as u64) {
+        return Ok(Quarantined);
+    }
+    let link = db::query!(
+        "SELECT issue.id
+         FROM issue_dev_links link
+         JOIN issues issue ON issue.id = link.issue_id
+         JOIN dev_integrations integration ON integration.id = link.dev_integration_id
+         WHERE issue.id = {first_issue_id} AND issue.organization_id = {organization_id} AND issue.project_id = {project_id}
+           AND issue.deleted_at IS NULL
+           AND integration.organization_id = {organization_id}
+           AND ({integration_id}::bigint IS NULL OR integration.id = {integration_id})
+           AND link.kind = 'commit' AND link.external_id = {sha} AND link.repo_name = {repo}"
+    )
+    .select_one()
+    .await?;
+    Ok(link.map_or(Quarantined, |_| Verified(first_issue_id as u64)))
+}
+
+pub(crate) fn verified_ci_association(table: &str) -> db::Condition {
+    use db::col;
+
+    col(format!("{table}.issue_id")).is_not_null()
+        & col(format!("{table}.issue_association_state")).eq("verified")
+        & !db::exists(db::table("dev_commit_associations").filter(
+            col("dev_commit_associations.organization_id").eq(col(format!("{table}.organization_id")))
+                & col("dev_commit_associations.repo_name").eq(col(format!("{table}.repo_name")))
+                & col("dev_commit_associations.commit_sha").eq(col(format!("{table}.commit_sha")))
+                & (col("dev_commit_associations.is_ambiguous").eq(true)
+                    | col("dev_commit_associations.first_issue_id").ne(col(format!("{table}.issue_id")))),
+        ))
 }
 
 async fn resolve_strict_org_member_by_email(org_id: u64, raw_email: Option<&str>) -> laravel::Result<Option<User>> {

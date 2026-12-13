@@ -713,7 +713,10 @@ pub async fn tree_items(
     project: Option<&Project>,
     include_archived: bool,
 ) -> laravel::Result<Vec<Value>> {
-    let visibility = DocsVisibility::for_user(user, organization_id).await?;
+    let visibility = match project {
+        Some(project) => DocsVisibility::for_project(user, project).await?,
+        None => DocsVisibility::for_user(user, organization_id).await?,
+    };
     let scope = if project.is_some() {
         PageScope::Project
     } else {

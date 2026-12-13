@@ -230,6 +230,78 @@ async fn setup_calendar_fixture(app: &Application) -> laravel::Result<CalendarFi
 }
 
 #[laravel::test]
+async fn calendar_restores_the_saved_mode_for_its_scope_unless_the_url_overrides_it(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = setup_calendar_fixture(&app).await?;
+    let preferences_url = format!("/projects/{}/preferences", f.proj_a1.id);
+    let calendar_url = format!("/projects/{}/calendar?date=2026-12-14", f.proj_a1.id);
+    let monthly_pin = "01000000000000000000000000000000";
+    let weekly_pin = "02000000000000000000000000000000";
+    let board_pin = "03000000000000000000000000000000";
+
+    app.patch(&preferences_url)
+        .acting_as(&f.dev)
+        .json(json!({
+            "expected_revision": 0,
+            "settings": {
+                "pinnedViews": [
+                    {"id": monthly_pin, "kind": "calendar", "name": "Monthly"},
+                    {"id": weekly_pin, "kind": "calendar", "name": "Weekly"},
+                    {"id": board_pin, "kind": "board", "name": "Board"},
+                ],
+                "viewSettings": {(monthly_pin): {"calendarMode": "month"}},
+            },
+        }))
+        .await
+        .assert_ok();
+    for scope in ["calendar", weekly_pin] {
+        app.patch(&preferences_url)
+            .acting_as(&f.dev)
+            .json(json!({"settings": {"viewSettings": {(scope): {"calendarMode": "week"}}}}))
+            .await
+            .assert_ok();
+    }
+
+    for (query, expected_mode, expected_start, expected_end) in [
+        (String::new(), "week", "2026-12-14", "2026-12-20"),
+        ("&view=month".to_owned(), "month", "2026-11-30", "2027-01-03"),
+        (format!("&pinned={monthly_pin}"), "month", "2026-11-30", "2027-01-03"),
+        (format!("&pinned={monthly_pin}&view=week"), "week", "2026-12-14", "2026-12-20"),
+        (format!("&pinned={weekly_pin}"), "week", "2026-12-14", "2026-12-20"),
+        (format!("&pinned={weekly_pin}&view=month"), "month", "2026-11-30", "2027-01-03"),
+        (format!("&pinned={board_pin}"), "month", "2026-11-30", "2027-01-03"),
+        ("&pinned=invalid".to_owned(), "month", "2026-11-30", "2027-01-03"),
+    ] {
+        app.get(format!("{calendar_url}{query}"))
+            .acting_as(&f.dev)
+            .await
+            .assert_inertia()
+            .component("Projects/Calendar")
+            .equals("view", expected_mode)
+            .equals("rangeStart", expected_start)
+            .equals("rangeEnd", expected_end);
+    }
+
+    app.get(&calendar_url)
+        .acting_as(&f.viewer)
+        .await
+        .assert_inertia()
+        .equals("view", "month");
+
+    let other_calendar = format!("/projects/{}/calendar?date=2026-12-14", f.proj_a2.id);
+    for url in [other_calendar.clone(), format!("{other_calendar}&pinned={weekly_pin}")] {
+        app.get(url)
+            .acting_as(&f.dev)
+            .await
+            .assert_inertia()
+            .equals("view", "month");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn enabled_views_toggles_calendar_goals_forms_tabs(app: Application) -> laravel::Result<()> {
     let f = setup_calendar_fixture(&app).await?;
 

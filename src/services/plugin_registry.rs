@@ -68,12 +68,12 @@ impl PluginService {
     }
 
     pub fn decrypt_secrets(organization_id: u64, plugin_id: &str, ciphertext: Option<&str>) -> SdkResult<SecretMap> {
-        let Some(envelope) = ciphertext.map(str::trim).filter(|s| !s.is_empty()) else {
+        let Some(envelope) = ciphertext else {
             return Ok(SecretMap::new());
         };
         let cipher = app_secret_cipher()?;
         let aad = Self::plugin_aad(organization_id, plugin_id);
-        let map: HashMap<String, String> = cipher.decrypt_json(envelope, &aad)?;
+        let map: HashMap<String, String> = cipher.decrypt_json(envelope.trim(), &aad)?;
         Ok(SecretMap::from_map(map))
     }
 
@@ -105,18 +105,17 @@ impl PluginService {
             installation.organization_id,
             &installation.plugin_id,
             installation.secrets_ciphertext.as_deref(),
-        )
-        .unwrap_or_default();
+        );
 
-        let secret_fields_set: Vec<String> = descriptor
-            .map(|d| {
-                d.secret_fields
-                    .iter()
-                    .filter(|field| decrypted.get(field.as_str()).is_some_and(|v| !v.is_empty()))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_else(|| decrypted.keys().cloned().collect());
+        let secret_fields_set: Vec<String> = match (&decrypted, descriptor) {
+            (Ok(secrets), Some(d)) => d
+                .secret_fields
+                .iter()
+                .filter(|field| secrets.get(field.as_str()).is_some_and(|v| !v.is_empty()))
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
 
         json!({
             "id": installation.id,
@@ -126,18 +125,16 @@ impl PluginService {
             "display_name": installation.display_name,
             "category": installation.category,
             "enabled": installation.enabled,
-            "config_json": installation.config_json,
-            "has_secrets": !secret_fields_set.is_empty(),
+            "has_secrets": installation.secrets_ciphertext.is_some(),
+            "secrets_unreadable": decrypted.is_err(),
             "secret_fields_set": secret_fields_set,
             "ssrf_allowlist": installation.ssrf_allowlist.0,
             "has_custom_ca_pem": installation.custom_ca_pem.as_deref().is_some_and(|s| !s.trim().is_empty()),
-            "custom_ca_pem": installation.custom_ca_pem,
             "allow_insecure_tls": installation.allow_insecure_tls,
             "health_status": installation.health_status,
-            "health_message": installation.health_message,
             "last_health_at": installation.last_health_at,
             "created_at": installation.created_at,
-            "updated_at": installation.updated_at,
+            "updated_at": installation.updated_at.to_string(),
         })
     }
 
@@ -299,52 +296,24 @@ impl PluginService {
 
         let ctx = Self::build_context(&installation).map_err(|err| laravel::Error::msg(err.to_string()))?;
         let started = Instant::now();
-        let res = plugin.execute_automation_action(&ctx, action_id, params.clone()).await;
+        let res = plugin.execute_automation_action(&ctx, action_id, params).await;
         let duration_ms = started.elapsed().as_millis() as i32;
-
-        let target_url = params
-            .get("url")
-            .and_then(Value::as_str)
-            .or_else(|| installation.config_json.get("base_url").and_then(Value::as_str))
-            .map(|s| s.chars().take(1000).collect::<String>());
-
-        match res {
-            Ok(outcome) => {
-                let _ = create!(IntegrationDeliveryLog {
-                    organization_id,
-                    plugin_installation_id: Some(installation.id),
-                    plugin_id: plugin_id.to_owned(),
-                    direction: "outbound",
-                    event_name: format!("automation.{action_id}"),
-                    target_url,
-                    status_code: Some(200),
-                    duration_ms: Some(duration_ms),
-                    payload_excerpt: json!({ "status": outcome.status, "detail": outcome.detail }),
-                    error_message: None,
-                    created_at: laravel::now(),
-                })
-                .await;
-                Ok(outcome)
-            }
-            Err(err) => {
-                let err_msg = err.to_string();
-                let _ = create!(IntegrationDeliveryLog {
-                    organization_id,
-                    plugin_installation_id: Some(installation.id),
-                    plugin_id: plugin_id.to_owned(),
-                    direction: "outbound",
-                    event_name: format!("automation.{action_id}"),
-                    target_url,
-                    status_code: None,
-                    duration_ms: Some(duration_ms),
-                    payload_excerpt: json!({ "action_id": action_id }),
-                    error_message: Some(err_msg.clone()),
-                    created_at: laravel::now(),
-                })
-                .await;
-                Err(laravel::Error::msg(err_msg))
-            }
-        }
+        let succeeded = res.as_ref().is_ok_and(|outcome| outcome.status != "failed");
+        let _ = create!(IntegrationDeliveryLog {
+            organization_id,
+            plugin_installation_id: Some(installation.id),
+            plugin_id: plugin_id.to_owned(),
+            direction: "outbound",
+            event_name: "automation.action",
+            target_url: None,
+            status_code: succeeded.then_some(200),
+            duration_ms: Some(duration_ms),
+            payload_excerpt: json!({}),
+            error_message: (!succeeded).then_some("Plugin automation action failed"),
+            created_at: laravel::now(),
+        })
+        .await;
+        res.map_err(|_| laravel::Error::msg("Plugin automation action failed"))
     }
 }
 
@@ -558,7 +527,7 @@ impl IntegrationPlugin for DevGithubPlugin {
                 },
             ) => {
                 let dev_links = IssueDevLink::query()
-                    .filter(IssueDevLink::issue_id.eq(issue_id))
+                    .filter(IssueDevLink::issue_id.eq(issue_id) & IssueDevLink::verified_source_association())
                     .with(IssueDevLink::dev_integration)
                     .order_by(IssueDevLink::occurred_at.desc())
                     .get()
@@ -705,21 +674,27 @@ impl IntegrationPlugin for DevGithubPlugin {
                 action_id: action_id.to_owned(),
             });
         }
+        let approved = ctx.config.get("base_url").and_then(Value::as_str);
+        let token = ctx.secrets.get("api_token").filter(|token| !token.trim().is_empty());
         let target_url = payload
             .get("url")
             .and_then(Value::as_str)
-            .or_else(|| ctx.config.get("base_url").and_then(Value::as_str))
+            .or(approved)
             .map(str::trim)
             .filter(|s| !s.is_empty());
 
+        if token.is_some() {
+            ctx.ssrf_policy
+                .require_approved_http_endpoint(target_url.unwrap_or_default(), approved)?;
+        }
         if let Some(url) = target_url {
             let target = ctx.ssrf_policy.validate_http_url_with_dns(url).await?;
             let client = SelfHostedHttpClient::build_client(&ctx.tls, Some(&target))?;
-            let mut req = client.post(url).json(&json!({
+            let mut req = client.post(&target.url).json(&json!({
                 "event_type": payload.get("event_type").and_then(Value::as_str).unwrap_or("compasify_automation"),
                 "client_payload": payload,
             }));
-            if let Some(token) = ctx.secrets.get("api_token") {
+            if let Some(token) = token {
                 req = req.bearer_auth(token);
             }
             let resp = req
@@ -803,19 +778,26 @@ impl IntegrationPlugin for OutboundWebhooksPlugin {
                 action_id: action_id.to_owned(),
             });
         }
+        let approved = ctx.config.get("base_url").and_then(Value::as_str);
         let target_url = payload
             .get("url")
             .and_then(Value::as_str)
-            .or_else(|| ctx.config.get("base_url").and_then(Value::as_str))
+            .or(approved)
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| {
                 SdkError::InvalidConfig("Missing webhook URL in action params or plugin config".to_owned())
             })?;
 
+        if ["bearer_token", "signing_secret"]
+            .iter()
+            .any(|name| ctx.secrets.get(name).is_some_and(|secret| !secret.trim().is_empty()))
+        {
+            ctx.ssrf_policy.require_approved_http_endpoint(target_url, approved)?;
+        }
         let target = ctx.ssrf_policy.validate_http_url_with_dns(target_url).await?;
         let client = SelfHostedHttpClient::build_client(&ctx.tls, Some(&target))?;
-        let mut req = client.post(target_url).json(&payload);
+        let mut req = client.post(&target.url).json(&payload);
         if let Some(bearer) = ctx.secrets.get("bearer_token") {
             req = req.bearer_auth(bearer);
         }

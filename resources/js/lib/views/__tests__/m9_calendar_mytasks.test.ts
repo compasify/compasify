@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vite-plus/test';
 
 import { EMPTY_FILTERS } from '../../../components/boards/boardView';
+import type { ProjectPreferences } from '../../../hooks/useProjectPreferences';
 import type { CalendarIssueDto, CalendarReleaseDto, CalendarSprintDto } from '../../../types/views';
 import {
     buildCalendarGrid,
+    captureCalendarPinSettings,
     clipRangeToWeek,
     computeDroppedIssueDates,
     resizeIssueDates,
@@ -19,6 +21,32 @@ import {
     normalizeIssueDateRange,
     queryParamsToFilters,
 } from '../calendarUtils';
+import { canCapturePinSnapshot, latestPreferences } from '../preferenceWrites';
+
+describe('Calendar pin snapshots', () => {
+    it('captures the displayed mode after the preference PATCH and before the Calendar GET settles', () => {
+        const oldPage = { view: 'month', preferences: { _revision: 1 } };
+        const displayedMode = 'week';
+        const confirmed: ProjectPreferences = {
+            _revision: 2,
+            viewSettings: { calendar: { calendarMode: 'week', showKey: false } },
+        };
+        const preferences = latestPreferences<ProjectPreferences>(oldPage.preferences, confirmed);
+        expect(canCapturePinSnapshot(preferences, confirmed, false)).toBe(true);
+
+        const snapshot = captureCalendarPinSettings(displayedMode, preferences.viewSettings?.calendar);
+
+        expect(snapshot.calendarMode).toBe('week');
+        expect(snapshot.calendarMode).not.toBe(oldPage.view);
+        expect(snapshot.showKey).toBe(false);
+    });
+
+    it('captures a URL-selected mode even when it differs from the saved setting', () => {
+        const snapshot = captureCalendarPinSettings('month', { calendarMode: 'week' }, { weekends: true });
+
+        expect(snapshot).toMatchObject({ calendarMode: 'month', weekends: true });
+    });
+});
 
 function makeCalendarIssue(overrides: Partial<CalendarIssueDto> = {}): CalendarIssueDto {
     return {

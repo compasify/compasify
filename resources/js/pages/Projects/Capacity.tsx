@@ -1,16 +1,29 @@
-import { Head, router } from '@inertiajs/react';
-import { useMemo, useState } from 'react';
+import { Head, Link, router } from '@inertiajs/react';
+import { useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { ProjectSearch, useProjectSearch } from '@/components/shell/ProjectSearch';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
-import { effectiveRate, workload, type CapacityData, type Group, type Period, type Unit } from '@/lib/views/capacity';
+import {
+    effectiveRate,
+    isOverloaded,
+    workload,
+    workloadItems,
+    type CapacityData,
+    type Group,
+    type Period,
+    type Unit,
+} from '@/lib/views/capacity';
 import { calculate } from '@/lib/views/planningEngine';
 import { day, iso, outline, previewLinks, projectDocument, type Preview } from '@/lib/views/scheduling';
 import type { Project } from '@/types/org';
 
 const field = 'max-w-56 rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] p-1.5';
+const drillDown =
+    'cursor-pointer rounded px-1 underline decoration-[var(--border-strong)] underline-offset-2 hover:decoration-current focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]';
 
 export default function Capacity({ project, capacity }: { project: Project; capacity: CapacityData }) {
     const { t, locale } = useTranslation();
@@ -25,10 +38,15 @@ export default function Capacity({ project, capacity }: { project: Project; capa
     const [preview, setPreview] = useState<Preview>();
     const [resource, setResource] = useState('');
     const [date, setDate] = useState(capacity.today);
+    const [detail, setDetail] = useState<{ resource: string; date: string }>();
+    const detailTrigger = useRef<HTMLButtonElement>(null);
     const load = useMemo(() => workload(capacity, group, period, unit), [capacity, group, period, unit]);
     const search = useProjectSearch();
     const visible = load?.rows.filter((row) => search.matches(row.name)) ?? [];
     const selected = load?.rows.find((row) => row.id === resource) ?? load?.rows[0];
+    const detailRow = load?.rows.find((row) => row.id === detail?.resource);
+    const detailCell = detailRow?.cells.find((cell) => cell.date === detail?.date);
+    const items = detail && load ? workloadItems(load.tasks, group, detail.resource, unit, detail.date) : [];
     const rate = effectiveRate(capacity.rates, selected?.id ?? '', date);
     const rows = outline((load?.tasks ?? []).map((task) => ({ ...task, parent: null })));
     const dependencies = useMemo(() => {
@@ -39,6 +57,10 @@ export default function Capacity({ project, capacity }: { project: Project; capa
         value === null
             ? '—'
             : (value / (unit === 'minutes' ? 60 : 1)).toLocaleString(locale, { maximumFractionDigits: 2 });
+    const detailsLabel = locale === 'vi' ? 'Chi tiết tải công việc' : 'Workload details';
+    const overloadLabel = locale === 'vi' ? 'Ngày quá tải' : 'Overloaded days';
+    const unknownDaysLabel = (count: number) =>
+        locale === 'vi' ? `${count} ngày có tải chưa rõ năng lực` : `Days with work and unknown capacity: ${count}`;
     const canLevel =
         rows.length > 0 &&
         rows.every((task) => effectiveRate(capacity.rates, `${group}:${task[group]}`, period.start)?.[unit]);
@@ -75,30 +97,41 @@ export default function Capacity({ project, capacity }: { project: Project; capa
                     className="flex flex-wrap items-center gap-2"
                     onChange={() => setPreview(undefined)}
                 >
-                    <select
-                        aria-label={t('planning.group')}
-                        className={field}
+                    <Select
                         value={group}
-                        onChange={(e) => setGroup(e.target.value as Group)}
+                        onValueChange={(value) => {
+                            setGroup(value as Group);
+                            setPreview(undefined);
+                        }}
                     >
-                        <option value="member">{t('planning.members')}</option>
-                        <option value="team">{t('planning.teams')}</option>
-                    </select>
-                    <select
-                        aria-label={t('planning.unit')}
-                        className={field}
+                        <SelectTrigger aria-label={t('planning.group')} className="w-auto">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value="member">{t('planning.members')}</SelectItem>
+                            <SelectItem value="team">{t('planning.teams')}</SelectItem>
+                        </SelectContent>
+                    </Select>
+                    <Select
                         value={unit}
-                        onChange={(e) => setUnit(e.target.value as Unit)}
+                        onValueChange={(value) => {
+                            setUnit(value as Unit);
+                            setPreview(undefined);
+                        }}
                     >
-                        <option value="minutes">{t('planning.hours')}</option>
-                        <option value="points">{t('planning.points')}</option>
-                    </select>
-                    <select
-                        aria-label={t('planning.period')}
-                        className={field}
-                        value={period.sprint ?? ''}
-                        onChange={(e) => {
-                            const sprint = capacity.sprints.find((s) => s.id === Number(e.target.value));
+                        <SelectTrigger aria-label={t('planning.unit')} className="w-auto">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value="minutes">{t('planning.hours')}</SelectItem>
+                            <SelectItem value="points">{t('planning.points')}</SelectItem>
+                        </SelectContent>
+                    </Select>
+                    <Select
+                        value={period.sprint?.toString() ?? 'range'}
+                        onValueChange={(value) => {
+                            const sprint = capacity.sprints.find((s) => s.id === Number(value));
+                            setPreview(undefined);
                             setPeriod({
                                 start: sprint?.start ?? period.start,
                                 end: sprint?.end ?? period.end,
@@ -106,13 +139,18 @@ export default function Capacity({ project, capacity }: { project: Project; capa
                             });
                         }}
                     >
-                        <option value="">{t('planning.range')}</option>
-                        {capacity.sprints.map((s) => (
-                            <option key={s.id} value={s.id}>
-                                {s.name}
-                            </option>
-                        ))}
-                    </select>
+                        <SelectTrigger aria-label={t('planning.period')} className="w-auto max-w-56">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value="range">{t('planning.range')}</SelectItem>
+                            {capacity.sprints.map((s) => (
+                                <SelectItem key={s.id} value={s.id.toString()}>
+                                    {s.name}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
                     {(['start', 'end'] as const).map((key) => (
                         <label key={key}>
                             {t(`planning.${key}`)}{' '}
@@ -141,6 +179,7 @@ export default function Capacity({ project, capacity }: { project: Project; capa
                                             {t(group === 'member' ? 'planning.members' : 'planning.teams')}
                                         </th>
                                         <th className="p-3">{t('planning.load')}</th>
+                                        <th className="p-3">{overloadLabel}</th>
                                         {capacity.admin && unit === 'minutes' && (
                                             <th className="p-3">{t('planning.cost')}</th>
                                         )}
@@ -158,9 +197,17 @@ export default function Capacity({ project, capacity }: { project: Project; capa
                                                 {row.name}
                                             </th>
                                             <td
-                                                className={`px-3 ${row.capacity !== null && row.load > row.capacity ? 'font-bold text-red-600' : ''}`}
+                                                className={`px-3 ${isOverloaded(row.load, row.capacity) ? 'font-bold text-red-600' : ''}`}
                                             >
                                                 {display(row.load)} / {display(row.capacity)}
+                                            </td>
+                                            <td className="px-3">
+                                                {row.overloadedDays ?? '—'}
+                                                {row.unknownDays > 0 && (
+                                                    <span className="block text-[var(--text-muted)]">
+                                                        {unknownDaysLabel(row.unknownDays)}
+                                                    </span>
+                                                )}
                                             </td>
                                             {capacity.admin && unit === 'minutes' && (
                                                 <td className="px-3">
@@ -171,9 +218,23 @@ export default function Capacity({ project, capacity }: { project: Project; capa
                                                 <td
                                                     title={`${row.name} · ${c.date}: ${display(c.load)} / ${display(c.capacity)}`}
                                                     key={c.date}
-                                                    className={`p-2 ${c.capacity === null ? 'bg-slate-400/15' : c.load > c.capacity ? 'bg-red-500/30 font-bold' : c.load ? 'bg-emerald-500/20' : ''}`}
+                                                    className={`p-2 ${c.capacity === null ? 'bg-slate-400/15' : isOverloaded(c.load, c.capacity) ? 'bg-red-500/30 font-bold' : c.load ? 'bg-emerald-500/20' : ''}`}
                                                 >
-                                                    {display(c.load)} / {display(c.capacity)}
+                                                    {c.load > 0 ? (
+                                                        <button
+                                                            type="button"
+                                                            className={drillDown}
+                                                            aria-label={`${detailsLabel}: ${row.name} · ${c.date} · ${display(c.load)} / ${display(c.capacity)}`}
+                                                            onClick={(event) => {
+                                                                detailTrigger.current = event.currentTarget;
+                                                                setDetail({ resource: row.id, date: c.date });
+                                                            }}
+                                                        >
+                                                            {display(c.load)} / {display(c.capacity)}
+                                                        </button>
+                                                    ) : (
+                                                        `${display(c.load)} / ${display(c.capacity)}`
+                                                    )}
                                                 </td>
                                             ))}
                                         </tr>
@@ -182,6 +243,35 @@ export default function Capacity({ project, capacity }: { project: Project; capa
                             </table>
                         </div>
                         <p className="text-xs">{t('planning.legend')}</p>
+                        <Dialog open={!!detailCell} onOpenChange={(open) => !open && setDetail(undefined)}>
+                            <DialogContent
+                                onCloseAutoFocus={(event) => {
+                                    event.preventDefault();
+                                    detailTrigger.current?.focus();
+                                }}
+                                header={
+                                    <div className="pb-3">
+                                        <DialogTitle>{detailsLabel}</DialogTitle>
+                                        <DialogDescription>
+                                            {detailRow?.name} · {detail?.date} · {t('planning.load')}:{' '}
+                                            {display(detailCell?.load ?? 0)} / {display(detailCell?.capacity ?? null)} ·{' '}
+                                            {t(unit === 'minutes' ? 'planning.hours' : 'planning.points')}
+                                        </DialogDescription>
+                                    </div>
+                                }
+                            >
+                                <ul className="divide-y divide-[var(--border-default)] text-sm">
+                                    {items.map(({ task, amount }) => (
+                                        <li className="flex items-start justify-between gap-3 py-2" key={task.id}>
+                                            <Link href={`/browse/${task.key}`} className="hover:underline">
+                                                <strong>{task.key}</strong> · {task.summary}
+                                            </Link>
+                                            <span className="tabular-nums">{display(amount)}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </DialogContent>
+                        </Dialog>
                         {capacity.admin && selected && (
                             <form
                                 className="flex flex-wrap items-end gap-3"
@@ -205,21 +295,21 @@ export default function Capacity({ project, capacity }: { project: Project; capa
                                     );
                                 }}
                             >
-                                <label>
-                                    {t('planning.resource')}
-                                    <br />
-                                    <select
-                                        className={field}
-                                        value={selected.id}
-                                        onChange={(e) => setResource(e.target.value)}
-                                    >
-                                        {load.rows.map((r) => (
-                                            <option key={r.id} value={r.id}>
-                                                {r.name}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </label>
+                                <div>
+                                    <label htmlFor="capacity-rate-resource">{t('planning.resource')}</label>
+                                    <Select value={selected.id} onValueChange={setResource}>
+                                        <SelectTrigger id="capacity-rate-resource" className="max-w-56">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {load.rows.map((r) => (
+                                                <SelectItem key={r.id} value={r.id}>
+                                                    {r.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                </div>
                                 <label>
                                     {t('planning.from')}
                                     <br />

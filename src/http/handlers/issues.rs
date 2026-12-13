@@ -599,7 +599,7 @@ pub async fn show_by_key(
     Err(laravel::abort(404))
 }
 
-async fn render_issue_show(user: &User, issue: Issue) -> laravel::Result<Page> {
+pub(super) async fn render_issue_show(user: &User, issue: Issue) -> laravel::Result<Page> {
     Box::pin(render_issue_show_inner(user, issue)).await
 }
 
@@ -1134,7 +1134,7 @@ async fn render_issue_relations(
     let is_watching = watchers.iter().any(|w| w.id == user.id);
     let has_voted = voters.iter().any(|v| v.id == user.id);
     let dev_links = IssueDevLink::query()
-        .filter(IssueDevLink::issue_id.eq(issue.id))
+        .filter(IssueDevLink::issue_id.eq(issue.id) & IssueDevLink::verified_source_association())
         .with(IssueDevLink::dev_integration)
         .order_by(IssueDevLink::occurred_at.desc())
         .get()
@@ -1175,13 +1175,23 @@ async fn render_issue_relations(
         })
         .collect();
     let dev_pipelines = DevPipeline::query()
-        .filter(DevPipeline::issue_id.eq(issue.id))
+        .filter(
+            DevPipeline::issue_id.eq(issue.id)
+                & DevPipeline::project_id.eq(issue.project_id)
+                & DevPipeline::organization_id.eq(issue.organization_id)
+                & crate::services::enterprise_integrations::verified_ci_association("dev_pipelines"),
+        )
         .order_by(DevPipeline::occurred_at.desc())
         .limit(20)
         .get()
         .await?;
     let dev_deployments = DevDeployment::query()
-        .filter(DevDeployment::issue_id.eq(issue.id))
+        .filter(
+            DevDeployment::issue_id.eq(issue.id)
+                & DevDeployment::project_id.eq(issue.project_id)
+                & DevDeployment::organization_id.eq(issue.organization_id)
+                & crate::services::enterprise_integrations::verified_ci_association("dev_deployments"),
+        )
         .order_by(DevDeployment::occurred_at.desc())
         .limit(20)
         .get()

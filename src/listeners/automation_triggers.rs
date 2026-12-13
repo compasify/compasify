@@ -232,29 +232,8 @@ pub async fn trigger_matching_rules(
             continue;
         }
 
-        if trigger_type == "issue_transitioned"
-            && let Some(req_to_status_id) = rule.trigger_config.get("to_status_id").and_then(Value::as_u64)
-            && Some(req_to_status_id) != to_status_id
-        {
+        if !matches_trigger_config(trigger_type, &rule.trigger_config, &trigger_payload, to_status_id) {
             continue;
-        }
-
-        if trigger_type == "field_value_changed"
-            && let Some(watched_fields) = rule.trigger_config.get("fields").and_then(Value::as_array)
-            && !watched_fields.is_empty()
-        {
-            let changed = trigger_payload
-                .get("updated_fields")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let any_match = watched_fields.iter().any(|wf| {
-                wf.as_str()
-                    .is_some_and(|w| changed.iter().any(|c| c.as_str() == Some(w)))
-            });
-            if !any_match {
-                continue;
-            }
         }
 
         dispatch_single_automation_rule(
@@ -269,6 +248,94 @@ pub async fn trigger_matching_rules(
     }
 
     Ok(started)
+}
+
+pub(crate) fn matches_trigger_config(
+    trigger_type: &str,
+    config: &Value,
+    payload: &Value,
+    to_status_id: Option<u64>,
+) -> bool {
+    if !valid_trigger_config(trigger_type, config) {
+        return false;
+    }
+    match trigger_type {
+        "issue_transitioned" => config
+            .get("to_status_id")
+            .and_then(Value::as_u64)
+            .is_none_or(|status_id| Some(status_id) == to_status_id),
+        "field_value_changed" => config.get("fields").and_then(Value::as_array).is_none_or(|watched| {
+            watched.is_empty()
+                || payload
+                    .get("updated_fields")
+                    .and_then(Value::as_array)
+                    .is_some_and(|changed| {
+                        watched
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .any(|field| changed.iter().any(|value| value.as_str() == Some(field)))
+                    })
+        }),
+        _ => true,
+    }
+}
+
+pub(crate) fn valid_trigger_config(trigger_type: &str, config: &Value) -> bool {
+    const MAX_DEPTH: usize = 6;
+    const MAX_VALUES: usize = 256;
+    const MAX_TEXT_BYTES: usize = 16 * 1024;
+    const MAX_WATCHED_FIELDS: usize = 64;
+    const MAX_FIELD_BYTES: usize = 128;
+    const MAX_JQL_BYTES: usize = 4096;
+    const CURSOR: &str = "round_robin_cursor";
+
+    let cursor = config.get(CURSOR);
+    if cursor.is_some_and(|value| !value.is_u64()) {
+        return false;
+    }
+    let cursor_values = usize::from(cursor.is_some());
+
+    if !config.is_object()
+        || !AutomationRule::within_json_budget(
+            config,
+            MAX_DEPTH,
+            MAX_VALUES + cursor_values,
+            MAX_TEXT_BYTES + CURSOR.len() * cursor_values,
+        )
+        || ["allow_sync_actor", "allow_agent_actor"]
+            .iter()
+            .any(|key| config.get(key).is_some_and(|value| !value.is_boolean()))
+    {
+        return false;
+    }
+    match trigger_type {
+        "issue_transitioned" => {
+            config
+                .get("to_status_id")
+                .is_none_or(|value| value.as_u64().is_some_and(|id| id > 0))
+                && config.get("to_status_slug").is_none()
+        }
+        "field_value_changed" => config.get("fields").is_none_or(|value| {
+            value.as_array().is_some_and(|fields| {
+                fields.len() <= MAX_WATCHED_FIELDS
+                    && fields.iter().all(|field| {
+                        field
+                            .as_str()
+                            .is_some_and(|name| name.len() <= MAX_FIELD_BYTES && !name.trim().is_empty())
+                    })
+            })
+        }),
+        "scheduled" => {
+            config
+                .get("cron")
+                .is_none_or(|value| value.as_str().is_some_and(|cron| cron.len() <= 128))
+                && config
+                    .get("jql")
+                    .is_none_or(|value| value.as_str().is_some_and(|jql| jql.len() <= MAX_JQL_BYTES))
+        }
+        "issue_created" | "comment_added" | "sprint_started" | "sprint_completed" | "incoming_webhook" => true,
+        _ => false,
+    }
 }
 
 async fn anti_loop_reason(
@@ -368,6 +435,7 @@ pub async fn dispatch_single_automation_rule(
             attempts: 1,
             steps_log: json!([{
                 "step": "cycle_guard",
+                "trigger_issue_id": trigger_issue_id,
                 "status": "skipped_cycle_guard",
                 "actor_type": actor_type.as_str(),
                 "correlation_id": &correlation_id,

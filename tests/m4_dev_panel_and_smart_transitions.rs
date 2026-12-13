@@ -1,14 +1,19 @@
 use app::actions::issues::create::{CreateIssueParams, create_issue};
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{
-    DevIntegration, DevLinkKind, DevProvider, Issue, IssueDevLink, IssueType, OrgRole, OrganizationMember, Project,
-    Status, User,
+    AlertIncident, DevDeployment, DevIntegration, DevLinkKind, DevPipeline, DevProvider, Issue, IssueDevLink,
+    IssueSecurityLevel, IssueSecurityLevelMember, IssueSecurityScheme, IssueType, OrgRole, OrganizationMember, Project,
+    ProjectRole, ProjectRoleAssignment, SecurityMemberType, Status, SubjectType, User,
 };
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::json;
 use sha2::Sha256;
+
+#[allow(dead_code)]
+#[path = "../database/migrations/2026_12_13_000013_create_dev_commit_associations.rs"]
+mod dev_commit_migration;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -48,7 +53,7 @@ async fn github_and_gitlab_webhooks_dev_links_smart_transitions_and_dev_panel(ap
         .await?
         .unwrap();
 
-    let issue = create_issue(CreateIssueParams {
+    let mut issue = create_issue(CreateIssueParams {
         project,
         reporter: owner.clone(),
         issue_type_id: task_type.id,
@@ -215,6 +220,7 @@ async fn github_and_gitlab_webhooks_dev_links_smart_transitions_and_dev_panel(ap
         "repository": { "full_name": "acme/api", "html_url": "https://github.com/acme/api" },
         "check_run": {
             "id": 9001,
+            "head_sha": "abcdef1234567890",
             "name": "cargo-test",
             "conclusion": "success",
             "html_url": "https://github.com/acme/api/runs/9001",
@@ -341,6 +347,651 @@ async fn github_and_gitlab_webhooks_dev_links_smart_transitions_and_dev_panel(ap
         .assert_inertia()
         .component("Issues/Show")
         .has("devLinks");
+
+    let receiver = app
+        .post("/admin/ci-alert-receivers")
+        .acting_as(&owner)
+        .json(json!({
+            "name": "Jenkins", "kind": "ci", "provider": "jenkins",
+            "project_id": issue.project_id, "secret": "jenkins-secret"
+        }))
+        .await
+        .assert_created()
+        .json();
+    let token = receiver["endpoint_token"].as_str().unwrap();
+    let ci_hook = format!("/webhooks/ci/jenkins/{token}");
+
+    let other_issue = app
+        .post(format!("/projects/{}/issues", issue.project_id))
+        .acting_as(&owner)
+        .json(json!({"issue_type_id": task_type.id, "summary": "Second issue"}))
+        .await
+        .assert_created()
+        .json();
+    let ambiguous_message = format!("{} {}", issue.key, other_issue["key"].as_str().unwrap());
+    let legacy_deployment = create!(DevDeployment {
+        organization_id: org.id,
+        project_id: issue.project_id,
+        issue_id: Some(issue.id),
+        provider: "jenkins",
+        external_id: "jenkins:acme/api:106",
+        repo_name: "acme/api",
+        git_ref: "private/legacy",
+        commit_sha: Some("abcdef1234567890"),
+        environment_name: "private-legacy",
+        status: "success",
+        web_url: Some("https://ci.example.test/private"),
+        actor_name: Some("legacy actor"),
+        occurred_at: laravel::now(),
+    })
+    .await?;
+
+    for (repo, number, environment, message, linked) in [
+        ("acme/api", 101, None, "", true),
+        ("acme/api", 102, Some("production"), "", true),
+        ("acme/api", 102, Some("production"), "", true),
+        ("acme/other", 103, Some("staging"), "", false),
+        ("acme/api", 104, Some("quarantine"), "", true),
+        ("acme/api", 104, Some("quarantine"), ambiguous_message.as_str(), false),
+        ("acme/api", 104, Some("quarantine"), "", false),
+        ("acme/api", 105, None, ambiguous_message.as_str(), false),
+        ("acme/api", 105, None, "", false),
+        ("acme/api", 106, Some("replayed"), "", false),
+    ] {
+        let body = serde_json::to_vec(&json!({
+            "name": repo, "environment": environment,
+            "commit_message": message,
+            "build": {
+                "number": number, "status": "SUCCESS",
+                "full_url": format!("https://ci.example.test/build/{number}"),
+                "scm": {"branch": "main", "commit": "abcdef1234567890"}
+            }
+        }))
+        .unwrap();
+        let response = app
+            .post(&ci_hook)
+            .header("content-type", "application/json")
+            .header("x-hub-signature-256", sign_github("jenkins-secret", &body))
+            .body(body)
+            .await
+            .assert_ok()
+            .json();
+        let expected = if linked { json!(issue.id) } else { json!(null) };
+        assert_eq!(response["issue_id"], expected);
+    }
+    let legacy_deployment = DevDeployment::find_or_fail(legacy_deployment.id).await?;
+    assert_eq!(legacy_deployment.issue_association_state, "quarantined");
+    assert_eq!(legacy_deployment.issue_id, None);
+    assert_eq!(legacy_deployment.git_ref, "main");
+    assert_eq!(
+        legacy_deployment.web_url.as_deref(),
+        Some("https://ci.example.test/build/106")
+    );
+    assert_eq!(legacy_deployment.actor_name, None);
+
+    let development = format!("/projects/{}/development", issue.project_id);
+    let deployments = format!("/projects/{}/deployments", issue.project_id);
+    let scoped_development = format!("{development}?issue={}", issue.key);
+    let scoped_deployments = format!("{deployments}?issue={}", issue.key);
+
+    create!(IssueDevLink {
+        issue_id: issue.id,
+        dev_integration_id: gh.id,
+        kind: DevLinkKind::Commit,
+        external_id: "deadbeef9999",
+        title: "Legacy commit title",
+        url: "https://github.com/acme/api/commit/deadbeef9999",
+        repo_name: "acme/api",
+        status: "committed",
+        occurred_at: laravel::now(),
+    })
+    .await?;
+    laravel::db::transaction(async |tx| dev_commit_migration::backfill_commit_associations(tx).await).await?;
+
+    create!(DevPipeline {
+        organization_id: org.id,
+        project_id: issue.project_id,
+        issue_id: Some(issue.id),
+        provider: "jenkins",
+        external_id: "legacy-unverified",
+        repo_name: "acme/api",
+        git_ref: "main",
+        status: "success",
+        web_url: "https://ci.example.test/build/legacy",
+        occurred_at: laravel::now(),
+    })
+    .await?;
+
+    let development_page = app.get(&scoped_development).acting_as(&owner).await.assert_inertia();
+    let props = &development_page.page().props;
+    assert_eq!(props["issueKey"], issue.key);
+    for kind in ["branch", "commit", "pull_request", "ci_run"] {
+        assert!(
+            props["devLinks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|link| link["kind"] == kind)
+        );
+    }
+
+    create!(AlertIncident {
+        organization_id: org.id,
+        project_id: issue.project_id,
+        receiver_id: receiver["id"].as_u64().unwrap(),
+        issue_id: Some(issue.id),
+        provider: "sentry",
+        fingerprint: "deployment-alert",
+        severity: "error",
+        status: "firing",
+        title: "Production regression",
+        first_seen_at: laravel::now(),
+        last_seen_at: laravel::now(),
+    })
+    .await?;
+
+    let deployments_page = app.get(&scoped_deployments).acting_as(&owner).await.assert_inertia();
+    let props = &deployments_page.page().props;
+    assert_eq!(props["issueKey"], issue.key);
+    assert_eq!(props["issueKeys"][issue.id.to_string().as_str()], issue.key);
+    assert_eq!(props["pipelines"].as_array().unwrap().len(), 1);
+    assert_eq!(props["pipelines"][0]["git_ref"], "main");
+    assert_eq!(props["deployments"].as_array().unwrap().len(), 1);
+    assert_eq!(props["deployments"][0]["commit_sha"], "abcdef1234567890");
+    assert_eq!(props["environments"][0]["name"], "production");
+    assert_eq!(props["alertIncidents"][0]["issue_key"], issue.key);
+
+    let filtered = app
+        .get(format!("{scoped_development}&kind=commit&q=wire"))
+        .acting_as(&owner)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(filtered["issueKey"], issue.key);
+    assert_eq!(filtered["devLinks"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["devLinks"][0]["kind"], "commit");
+    let commits = app
+        .get(format!("{scoped_development}&kind=commit"))
+        .acting_as(&owner)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert!(
+        commits["devLinks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|link| link["external_id"] != "deadbeef9999")
+    );
+    let other_scope = format!("{deployments}?issue={}", other_issue["key"].as_str().unwrap());
+    let other_page = app.get(&other_scope).acting_as(&owner).await.assert_inertia();
+    assert_eq!(other_page.page().props["pipelines"], json!([]));
+    assert_eq!(other_page.page().props["deployments"], json!([]));
+
+    let gitlab_hook = format!("/webhooks/gitlab/{}", gl.id);
+    let gitlab_repo = json!({"path_with_namespace": "acme/web", "web_url": "https://gitlab.example.test/acme/web"});
+    let sha = "gitlab-ci-sha";
+    let other_key = other_issue["key"].as_str().unwrap();
+    let gitlab_pipeline = |id, reference: &str, commit_sha| {
+        app.post(&gitlab_hook)
+            .header("X-Gitlab-Event", "Pipeline Hook")
+            .header("X-Gitlab-Token", "gl-token-456")
+            .json(json!({"project": gitlab_repo, "object_attributes": {"id": id, "ref": reference, "sha": commit_sha}}))
+    };
+    gitlab_pipeline(80, "main", Some(sha)).await.assert_ok();
+    let page = app.get(&scoped_development).acting_as(&owner).await.assert_inertia();
+    assert!(
+        page.page().props["devLinks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|link| link["external_id"] != "pipeline:80")
+    );
+    app.post(&gitlab_hook)
+        .header("X-Gitlab-Event", "Push Hook")
+        .header("X-Gitlab-Token", "gl-token-456")
+        .json(json!({"project": gitlab_repo, "ref": "refs/heads/main", "commits": [
+            {"id": sha, "message": format!("{} verified GitLab commit", issue.key)}
+        ]}))
+        .await
+        .assert_ok();
+    let issue_url = format!("/browse/{}", issue.key);
+    let other_issue_url = format!("/browse/{other_key}");
+    let other_development = format!("{development}?issue={other_key}");
+    for (id, reference, commit_sha, visible) in [
+        (80, issue.key.as_str(), Some(sha), true),
+        (80, "main", Some(sha), true),
+        (81, issue.key.as_str(), None, false),
+        (80, ambiguous_message.as_str(), Some(sha), false),
+        (80, issue.key.as_str(), Some(sha), false),
+        (82, issue.key.as_str(), Some(sha), true),
+        (82, other_key, Some(sha), false),
+        (83, issue.key.as_str(), Some(sha), true),
+        (83, issue.key.as_str(), Some("conflicting-sha"), false),
+        (83, issue.key.as_str(), Some(sha), false),
+    ] {
+        gitlab_pipeline(id, reference, commit_sha).await.assert_ok();
+        for (url, expected_visible) in [
+            (&issue_url, visible),
+            (&scoped_development, visible),
+            (&other_issue_url, false),
+            (&other_development, false),
+        ] {
+            let page = app.get(url).acting_as(&owner).await.assert_inertia();
+            let link = page.page().props["devLinks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|link| link["external_id"] == format!("pipeline:{id}"));
+            assert_eq!(link.is_some(), expected_visible);
+            if let Some(link) = link {
+                assert_eq!(link["metadata"]["sha"], sha);
+                assert_eq!(link["branch_name"], issue.key);
+            }
+        }
+    }
+    let github_run = |id| {
+        json!({
+            "repository": {"full_name": "acme/api"},
+            "check_run": {"id": id, "head_sha": "abcdef1234567890", "check_suite": {"head_branch": &issue.key}}
+        })
+    };
+    let body = serde_json::to_vec(&github_run(9002)).unwrap();
+    app.post(format!("/webhooks/github/{}", gh.id))
+        .header("X-GitHub-Event", "check_run")
+        .header("X-Hub-Signature-256", sign_github("gh-secret-123", &body))
+        .header("Content-Type", "application/json")
+        .body(body)
+        .await
+        .assert_ok();
+
+    for url in [&issue_url, &scoped_development] {
+        let page = app.get(url).acting_as(&owner).await.assert_inertia();
+        let links = page.page().props["devLinks"].as_array().unwrap();
+        assert!(links.iter().any(|link| link["kind"] == "ci_run"
+            && link["repo_name"] == "acme/api"
+            && link["metadata"]["sha"] == "abcdef1234567890"));
+    }
+
+    let original_issue_key = issue.key.clone();
+    let issue_key = original_issue_key.as_str();
+    for (run_id, attempt, message, title, raw_status, conclusion, expected) in [
+        (
+            9010,
+            None,
+            issue_key,
+            issue_key,
+            "completed",
+            Some("success"),
+            Some("success"),
+        ),
+        (9010, Some(1), "", "", "in_progress", None, Some("success")),
+        (9010, Some(1), issue_key, "", "in_progress", None, Some("running")),
+        (9010, None, issue_key, "", "completed", Some("failure"), Some("running")),
+        (9010, Some(1), "", "", "completed", Some("success"), Some("success")),
+        (9010, Some(2), "", "", "completed", Some("failure"), None),
+        (9010, Some(1), issue_key, "", "completed", Some("success"), None),
+        (9010, Some(2), issue_key, "", "in_progress", None, Some("failed")),
+        (9010, Some(2), "", "", "completed", Some("success"), Some("conflicting")),
+        (9010, Some(2), issue_key, other_key, "completed", Some("failure"), None),
+        (9010, Some(2), issue_key, "", "completed", Some("failure"), None),
+        (9011, None, issue_key, "", "completed", Some("success"), Some("success")),
+        (9011, None, "", "", "completed", Some("failure"), Some("success")),
+        (9011, None, issue_key, "", "in_progress", None, Some("success")),
+        (
+            9011,
+            None,
+            issue_key,
+            "",
+            "completed",
+            Some("failure"),
+            Some("conflicting"),
+        ),
+        (
+            9011,
+            None,
+            issue_key,
+            "",
+            "completed",
+            Some("success"),
+            Some("conflicting"),
+        ),
+        (9012, None, issue_key, "", "completed", Some("failure"), Some("failed")),
+        (
+            9012,
+            None,
+            issue_key,
+            "",
+            "completed",
+            Some("success"),
+            Some("conflicting"),
+        ),
+    ] {
+        let body = serde_json::to_vec(&json!({"repository": {"full_name": "acme/api"},
+            "workflow_run": {"id": run_id, "run_attempt": attempt, "head_sha": "abcdef1234567890", "display_title": title,
+                "head_commit": {"message": message}, "status": raw_status, "conclusion": conclusion,
+                "html_url": if message.is_empty() { "https://ci.example.test/unverified" } else { "https://ci.example.test/verified" }}})).unwrap();
+        app.post(format!("/webhooks/github/{}", gh.id))
+            .header("X-GitHub-Event", "workflow_run")
+            .header("X-Hub-Signature-256", sign_github("gh-secret-123", &body))
+            .header("Content-Type", "application/json")
+            .body(body)
+            .await
+            .assert_ok();
+        for url in [&issue_url, &scoped_development] {
+            let page = app.get(url).acting_as(&owner).await.assert_inertia();
+            let link = page.page().props["devLinks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|link| link["external_id"] == format!("workflow:{run_id}"));
+            assert_eq!(link.and_then(|link| link["status"].as_str()), expected);
+            if let Some(link) = link {
+                assert_eq!(link["url"], "https://ci.example.test/verified");
+            }
+        }
+    }
+
+    let body = serde_json::to_vec(
+        &json!({"repository": {"full_name": "acme/api"}, "ref": "refs/heads/main",
+        "commits": [{"id": "abcdef1234567890", "message": format!("{other_key} conflicting commit")}] }),
+    )
+    .unwrap();
+    app.post(format!("/webhooks/github/{}", gh.id))
+        .header("X-GitHub-Event", "push")
+        .header("X-Hub-Signature-256", sign_github("gh-secret-123", &body))
+        .header("Content-Type", "application/json")
+        .body(body)
+        .await
+        .assert_ok();
+    for url in [&issue_url, &scoped_development] {
+        let page = app.get(url).acting_as(&owner).await.assert_inertia();
+        assert!(
+            page.page().props["devLinks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|link| { link["kind"] != "ci_run" || link["repo_name"] != "acme/api" })
+        );
+    }
+
+    let another_receiver = app.post("/admin/ci-alert-receivers")
+        .acting_as(&owner)
+        .json(json!({"name": "Other Jenkins", "kind": "ci", "provider": "jenkins", "project_id": issue.project_id, "secret": "other-jenkins-secret"}))
+        .await.assert_created().json();
+    let other_ci_hook = format!(
+        "/webhooks/ci/jenkins/{}",
+        another_receiver["endpoint_token"].as_str().unwrap()
+    );
+    let deliver_jenkins =
+        |hook: &str, secret: &str, number, environment, message: &str, status: &str, verified_metadata| {
+            let (git_ref, url, actor, timestamp) = if verified_metadata {
+                (
+                    "verified-ref",
+                    "https://ci.example.test/verified",
+                    "verified-actor",
+                    "2026-12-12T00:00:00Z",
+                )
+            } else {
+                (
+                    "unverified-ref",
+                    "https://ci.example.test/unverified",
+                    "unverified-actor",
+                    "2026-12-11T00:00:00Z",
+                )
+            };
+            let body = serde_json::to_vec(&json!({
+                "name": "acme/api", "environment": environment, "commit_message": message,
+                "timestamp": timestamp, "actor": actor,
+                "build": {"number": number, "status": status, "full_url": url,
+                    "scm": {"branch": git_ref, "commit": "new-sha-no-push"}}
+            }))
+            .unwrap();
+            app.post(hook.to_owned())
+                .header("content-type", "application/json")
+                .header("x-hub-signature-256", sign_github(secret, &body))
+                .body(body)
+        };
+    for (number, environment) in [(108, None), (109, Some("race-production"))] {
+        let first = deliver_jenkins(
+            &ci_hook,
+            "jenkins-secret",
+            number,
+            environment,
+            &issue.key,
+            "RUNNING",
+            true,
+        )
+        .await
+        .assert_ok()
+        .json();
+        assert_eq!(first["issue_id"], issue.id);
+        for (hook, secret, status) in [
+            (&other_ci_hook, "other-jenkins-secret", "FAILURE"),
+            (&ci_hook, "jenkins-secret", "SUCCESS"),
+            (&ci_hook, "jenkins-secret", "RUNNING"),
+            (&ci_hook, "jenkins-secret", "FAILURE"),
+        ] {
+            let update = deliver_jenkins(hook, secret, number, environment, "", status, false)
+                .await
+                .assert_ok()
+                .json();
+            assert_eq!(update["issue_id"], json!(null));
+        }
+    }
+    let race_page = app.get(&scoped_deployments).acting_as(&owner).await.assert_inertia();
+    for key in ["pipelines", "deployments"] {
+        let rows = race_page.page().props[key].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["status"], "conflicting");
+        assert_eq!(rows[0]["git_ref"], "verified-ref");
+        assert_eq!(rows[0]["web_url"], "https://ci.example.test/verified");
+    }
+    assert_eq!(race_page.page().props["deployments"][0]["actor_name"], "verified-actor");
+    for (number, environment) in [(110, None), (111, Some("race-production"))] {
+        deliver_jenkins(
+            &ci_hook,
+            "jenkins-secret",
+            number,
+            environment,
+            &issue.key,
+            "RUNNING",
+            true,
+        )
+        .await
+        .assert_ok();
+        let advance = deliver_jenkins(&ci_hook, "jenkins-secret", number, environment, "", "SUCCESS", false);
+        let conflict = deliver_jenkins(
+            &ci_hook,
+            "jenkins-secret",
+            number,
+            environment,
+            &ambiguous_message,
+            "SUCCESS",
+            false,
+        );
+        let (advance, conflict) = tokio::join!(advance, conflict);
+        advance.assert_ok();
+        conflict.assert_ok();
+    }
+    let race_page = app.get(&scoped_deployments).acting_as(&owner).await.assert_inertia();
+    assert_eq!(race_page.page().props["pipelines"].as_array().unwrap().len(), 1);
+    assert_eq!(race_page.page().props["deployments"].as_array().unwrap().len(), 1);
+
+    let scheme = create!(IssueSecurityScheme {
+        organization_id: org.id,
+        name: "Deployment access"
+    })
+    .await?;
+    let level = create!(IssueSecurityLevel {
+        issue_security_scheme_id: scheme.id,
+        name: "Release owners",
+        is_default: false,
+    })
+    .await?;
+    create!(IssueSecurityLevelMember {
+        issue_security_level_id: level.id,
+        member_type: SecurityMemberType::User,
+        member_id: Some(owner.id),
+    })
+    .await?;
+    let mut project = Project::find_or_fail(issue.project_id).await?;
+    update!(project {
+        issue_security_scheme_id: Some(scheme.id)
+    })
+    .await?;
+    update!(issue {
+        security_level_id: Some(level.id)
+    })
+    .await?;
+    let viewers = ProjectRole::first_where(ProjectRole::organization_id.eq(org.id) & ProjectRole::name.eq("Viewers"))
+        .await?
+        .expect("default Viewers role");
+    create!(ProjectRoleAssignment {
+        project_id: project.id,
+        project_role_id: viewers.id,
+        subject_type: SubjectType::User,
+        subject_id: member.id,
+    })
+    .await?;
+
+    for url in [&scoped_development, &scoped_deployments] {
+        app.get(url).acting_as(&member).await.assert_not_found();
+    }
+    let deployments_page = app.get(&deployments).acting_as(&member).await.assert_inertia();
+    let props = &deployments_page.page().props;
+    assert_eq!(props["pipelines"], json!([]));
+    assert_eq!(props["alertIncidents"], json!([]));
+    assert_eq!(props["issueKeys"], json!({}));
+    assert_eq!(props["deployments"], json!([]));
+    assert_eq!(props["environments"], json!([]));
+    app.get(&deployments).acting_as(&other_owner).await.assert_not_found();
+
+    app.delete(format!("/issues/{}", issue.id))
+        .acting_as(&owner)
+        .header("accept", "application/json")
+        .await
+        .assert_ok();
+    app.delete(format!(
+        "/projects/{}/trash/purge?kind=issue&id={}",
+        project.id, issue.id
+    ))
+    .acting_as(&owner)
+    .header("accept", "application/json")
+    .await
+    .assert_ok();
+    assert!(Issue::find(issue.id).await?.is_none());
+    assert!(
+        DevPipeline::first_where(DevPipeline::external_id.eq("jenkins:acme/api:101"))
+            .await?
+            .unwrap()
+            .issue_id
+            .is_none()
+    );
+    assert!(
+        DevDeployment::first_where(DevDeployment::external_id.eq("jenkins:acme/api:102"))
+            .await?
+            .unwrap()
+            .issue_id
+            .is_none()
+    );
+    let deployments_page = app.get(&deployments).acting_as(&member).await.assert_inertia();
+    for key in ["pipelines", "deployments", "environments", "alertIncidents"] {
+        assert_eq!(deployments_page.page().props[key], json!([]));
+    }
+    app.get(&scoped_deployments).acting_as(&owner).await.assert_not_found();
+
+    let body = serde_json::to_vec(&json!({
+        "name": "acme/api", "environment": "production", "commit_message": other_issue["key"],
+        "build": {"number": 107, "status": "SUCCESS", "scm": {"branch": "main", "commit": "deadbeef9999"}}
+    }))
+    .unwrap();
+    let response = app
+        .post(&ci_hook)
+        .header("content-type", "application/json")
+        .header("x-hub-signature-256", sign_github("jenkins-secret", &body))
+        .body(body)
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(response["issue_id"], json!(null));
+    let page = app.get(&other_scope).acting_as(&member).await.assert_inertia();
+    assert_eq!(page.page().props["deployments"], json!([]));
+
+    let github_receiver = app
+        .post("/admin/ci-alert-receivers")
+        .acting_as(&owner)
+        .json(
+            json!({"name": "GitHub Actions", "kind": "ci", "provider": "github_actions",
+            "project_id": project.id, "secret": "actions-secret"}),
+        )
+        .await
+        .assert_created()
+        .json();
+    let actions_hook = format!(
+        "/webhooks/ci/github_actions/{}",
+        github_receiver["endpoint_token"].as_str().unwrap()
+    );
+    for (run_id, environment) in [(201, None), (202, Some("rerun-production"))] {
+        for (attempt, message, title, raw_status, conclusion, expected) in [
+            (None, "", "", "completed", Some("failure"), None),
+            (
+                None,
+                other_key,
+                other_key,
+                "completed",
+                Some("success"),
+                Some("success"),
+            ),
+            (None, "", "", "completed", Some("failure"), Some("success")),
+            (None, other_key, "", "in_progress", None, Some("success")),
+            (None, other_key, "", "completed", Some("failure"), Some("conflicting")),
+            (None, other_key, "", "completed", Some("success"), Some("conflicting")),
+            (Some(1), "", "", "completed", Some("failure"), Some("conflicting")),
+            (Some(1), other_key, "", "in_progress", None, Some("running")),
+            (Some(2), "", "", "completed", None, None),
+            (Some(1), other_key, "", "completed", Some("failure"), None),
+            (Some(2), other_key, "", "unknown", None, Some("completed")),
+            (None, other_key, "", "completed", Some("failure"), Some("completed")),
+            (Some(2), "", "", "completed", Some("success"), Some("success")),
+            (Some(2), "", "", "completed", Some("failure"), Some("conflicting")),
+            (Some(2), other_key, "", "in_progress", None, Some("conflicting")),
+            (Some(3), other_key, "", "in_progress", None, Some("running")),
+            (Some(3), other_key, issue_key, "completed", Some("failure"), None),
+            (Some(4), other_key, "", "completed", Some("success"), None),
+        ] {
+            let body = serde_json::to_vec(&json!({"repository": {"full_name": "acme/api"}, "environment": environment,
+                "workflow_run": {"id": run_id, "run_attempt": attempt, "head_sha": "actions-rerun-sha",
+                    "head_branch": "main", "head_commit": {"message": message}, "display_title": title,
+                    "status": raw_status, "conclusion": conclusion,
+                    "html_url": if message.is_empty() { "https://ci.example.test/unverified" } else { "https://ci.example.test/verified" },
+                    "updated_at": if attempt == Some(1) { "2026-12-12T00:00:00Z" } else { "2026-12-11T00:00:00Z" }}})).unwrap();
+            app.post(&actions_hook)
+                .header("content-type", "application/json")
+                .header("X-GitHub-Event", "workflow_run")
+                .header("x-hub-signature-256", sign_github("actions-secret", &body))
+                .body(body)
+                .await
+                .assert_ok();
+            let page = app.get(&other_scope).acting_as(&owner).await.assert_inertia();
+            let prop = if environment.is_some() {
+                "deployments"
+            } else {
+                "pipelines"
+            };
+            let row = page.page().props[prop]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["external_id"] == format!("gh-workflow:{run_id}"));
+            assert_eq!(row.and_then(|row| row["status"].as_str()), expected);
+            if let Some(row) = row {
+                assert_eq!(row["web_url"], "https://ci.example.test/verified");
+            }
+        }
+    }
 
     Ok(())
 }
