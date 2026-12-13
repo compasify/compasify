@@ -150,3 +150,6 @@ pub use workflow::{
     Workflow, WorkflowFactory, WorkflowScheme, WorkflowSchemeEntry, WorkflowSchemeFactory, WorkflowStatus,
     WorkflowTransition, WorkflowTransitionFactory,
 };
+
+mod sync;
+pub use sync::{ExternalEntityMapping, SyncCheckpoint, SyncConnection, SyncPolicy};

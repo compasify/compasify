@@ -1156,6 +1156,7 @@ dependencies = [
  "integration-ldap",
  "integration-mail-ingest",
  "integration-sdk",
+ "integration-sync",
  "jql",
  "jsonwebtoken",
  "krilla",
@@ -2656,6 +2657,17 @@ dependencies = [
  "tokio-rustls",
  "url",
  "webpki-roots",
+]
+
+[[package]]
+name = "integration-sync"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "jiff 1.1.1",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

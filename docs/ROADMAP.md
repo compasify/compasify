@@ -412,6 +412,8 @@ flowchart TD
 ### M12 — Redmine Project Sync & Universal Competitor Migration/Sync Hub (`crates/integration-sync` + `crates/sync-redmine`)
 *Giải quyết rào cản chuyển đổi lớn nhất của doanh nghiệp: đưa dự án từ **Redmine** (ưu tiên #1) và các nền tảng PM đối thủ sang Compasify an toàn, giữ trọn lịch sử, hỗ trợ chạy song song trước khi cắt chuyển hoàn toàn.*
 
+> **Tiến độ 2026-12-13:** [Pha 01](../plans/261213-1134-m12-redmine-sync-migration-hub/phase-01-start.md) đã có lõi đồ thị, quyết định preview/apply, ledger giao dịch và worker với nguồn giả. Review độc lập đạt, 4/4 unit test và 6/6 test ledger trên PostgreSQL 18 đạt. Chưa triển khai connector, chưa rollout hay nghiệm thu Redmine.
+
 - [ ] **Unified Migration & Bi-Directional Sync Engine (`crates/integration-sync`):**
   - **Canonical Sync Graph & ID Translation Ledger (`external_entity_mappings`):** Lưu ánh xạ bền vững `(connection_id, source_entity_type, source_id) ↔ compasify_entity_id` kèm `source_updated_at` và checksum nội dung để chạy **Idempotent Incremental Sync** (đồng bộ tăng trưởng định kỳ, tuyệt đối không tạo bản ghi trùng).
   - **3 Chế độ vận hành linh hoạt:**
