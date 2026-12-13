@@ -106,6 +106,7 @@ pub async fn index(
         "Projects/Agents",
         props! {
             "project" => project, "agents" => agents, "roles" => roles, "scopes" => AgentAccount::SCOPES,
+            "agentRunConsole" => cfg!(feature = "agent-runtime"),
         },
     )
     .into_response()

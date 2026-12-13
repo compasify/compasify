@@ -121,6 +121,13 @@ pub(crate) async fn command(
     Ok(match result {
         CommandResult::Disabled => (StatusCode::LOCKED, Json(json!({"code":"execution_disabled"}))),
         CommandResult::Applied => (StatusCode::OK, Json(json!({"code":"applied"}))),
+        CommandResult::Preview(preview) => (StatusCode::OK, Json(json!({"code":"preview","preview":preview}))),
+        CommandResult::Approval { id, state } => (
+            StatusCode::ACCEPTED,
+            Json(json!({
+                "code":"approval_required","approval_id":id,"state":state
+            })),
+        ),
     })
 }
 

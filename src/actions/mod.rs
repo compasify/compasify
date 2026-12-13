@@ -1,4 +1,6 @@
 #[cfg(feature = "agent-runtime")]
+pub(crate) mod agent_approvals;
+#[cfg(feature = "agent-runtime")]
 pub(crate) mod agent_runs;
 pub mod directory;
 pub mod forms;

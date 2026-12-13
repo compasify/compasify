@@ -796,6 +796,24 @@ pub fn routes(route: &mut Router) {
         route.get("/docs/{page}/print", page_exports::print_view);
         route.get("/projects/{project}/docs", pages::project_index);
         route.get("/projects/{project}/memory", project_memories::index);
+        #[cfg(feature = "agent-runtime")]
+        {
+            use crate::http::handlers::agent_approvals;
+            route.get("/projects/{project}/agent-runs", agent_approvals::index);
+            route.patch("/projects/{project}/agent-runs/policy", agent_approvals::policy);
+            route.post(
+                "/projects/{project}/agent-runs/approvals/{approval_id}",
+                agent_approvals::decide,
+            );
+            route.post(
+                "/projects/{project}/agent-runs/{run_id}/control",
+                agent_approvals::control,
+            );
+            route.post(
+                "/projects/{project}/agent-runs/{run_id}/rollback-summary",
+                agent_approvals::rollback,
+            );
+        }
         route.get("/projects/{project}/agents", agent_accounts::index);
         route.post("/projects/{project}/agents", agent_accounts::store);
         route.delete("/projects/{project}/agents/{agent_account}", agent_accounts::destroy);

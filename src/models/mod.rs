@@ -1,4 +1,6 @@
 mod agent_account;
+#[cfg(feature = "agent-runtime")]
+mod agent_approval;
 mod agent_delivery;
 #[cfg(feature = "agent-runtime")]
 mod agent_run;
@@ -44,6 +46,8 @@ mod work_lease;
 mod workflow;
 
 pub use agent_account::AgentAccount;
+#[cfg(feature = "agent-runtime")]
+pub(crate) use agent_approval::{ApprovalRow, ControlRow, PolicyRow, PolicyView};
 pub use agent_delivery::{AgentDelivery, AgentSubscription};
 #[cfg(feature = "agent-runtime")]
 pub(crate) use agent_run::AgentRun;

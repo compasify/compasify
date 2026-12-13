@@ -92,6 +92,22 @@ async fn assigned_agent_run_binds_lease_and_keeps_domain_execution_closed(app: A
 
     let command = json!({"operation_key":"summary-1","expected_revision":run["issue_revision"],
         "action":{"kind":"summary","summary":"Never store this command body"}});
+    let preview: Value = app
+        .post(&cmd_path)
+        .token(token)
+        .json(command.clone())
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(preview["code"], "preview");
+    assert_eq!(preview["preview"]["before"], "Original");
+    for target in [Value::Null, agent["agent"]["id"].clone()] {
+        app.patch(format!("/projects/{}/agent-runs/policy", project.id))
+            .acting_as(&owner)
+            .json(json!({"agent_account_id":target,"action":"summary","mode":"automatic","version":0}))
+            .await
+            .assert_redirect();
+    }
     for _ in 0..2 {
         app.post(&cmd_path)
             .token(token)

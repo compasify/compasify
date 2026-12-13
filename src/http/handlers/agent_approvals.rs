@@ -1,0 +1,161 @@
+use laravel::inertia::{self, props};
+use laravel::prelude::*;
+use laravel::validation::Valid;
+use pm_agent_runtime::ActionMode;
+use serde_json::json;
+
+use crate::actions::agent_approvals;
+use crate::models::{AgentAccount, Project, User};
+
+#[laravel::query]
+pub struct QueueQuery {
+    pub approval_before: Option<i64>,
+    pub run_before: Option<i64>,
+    pub focus_run: Option<i64>,
+    pub event_before: Option<i64>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct PolicyInput {
+    pub agent_account_id: Option<u64>,
+    pub action: String,
+    pub mode: ActionMode,
+    pub version: i64,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct DecisionInput {
+    pub version: i64,
+    pub decision: String,
+    #[validate(required, max_length(500))]
+    pub reason: String,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ControlInput {
+    pub version: i64,
+    pub command: String,
+}
+
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    Query(query): Query<QueueQuery>,
+    request: Request,
+) -> laravel::Result<Response> {
+    agent_approvals::require_admin(&user, &project, false).await?;
+    let can_edit_policy = agent_approvals::require_admin(&user, &project, true).await.is_ok();
+    let (approvals, approval_next) = agent_approvals::queue(&user, &project, query.approval_before).await?;
+    let (runs, run_next) = agent_approvals::console(&user, &project, query.run_before).await?;
+    let (events, event_next) = if let Some(id) = query.focus_run {
+        agent_approvals::event_page(&user, &project, id, query.event_before).await?
+    } else {
+        (Vec::new(), None)
+    };
+    let policies = if can_edit_policy {
+        agent_approvals::policies(project.id).await?
+    } else {
+        Vec::new()
+    };
+    let accounts = if can_edit_policy {
+        AgentAccount::query()
+            .filter(AgentAccount::project_id.eq(project.id) & AgentAccount::revoked_at.is_null())
+            .order_by(AgentAccount::id.asc())
+            .limit(100)
+            .get()
+            .await?
+            .into_iter()
+            .map(|row| row.id)
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(
+            Json(json!({"approvals":approvals,"approvalNext":approval_next,"runs":runs,
+            "runNext":run_next,"policies":policies,"accounts":accounts,"events":events,"eventNext":event_next}))
+            .into_response()
+            .with_header("cache-control", "private, no-store"),
+        );
+    }
+    Ok(inertia::render(
+        "Projects/AgentRuns",
+        props! {
+            "project" => project, "approvals" => approvals, "approvalNext" => approval_next, "runs" => runs,
+            "runNext" => run_next, "policies" => policies, "accounts" => accounts, "canEditPolicy" => can_edit_policy,
+            "events" => events, "eventNext" => event_next, "focusRun" => query.focus_run,
+        },
+    )
+    .into_response()
+    .with_header("cache-control", "private, no-store"))
+}
+
+pub async fn policy(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    Valid(input): Valid<PolicyInput>,
+) -> laravel::Result<Redirect> {
+    agent_approvals::save_policy(
+        &user,
+        &project,
+        input.agent_account_id,
+        &input.action,
+        input.mode,
+        input.version,
+    )
+    .await?;
+    Ok(Redirect::back())
+}
+
+pub async fn decide(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    request: Request,
+    Valid(input): Valid<DecisionInput>,
+) -> laravel::Result<Response> {
+    let id = request
+        .route("approval_id")
+        .and_then(|id| id.parse::<i64>().ok())
+        .filter(|id| *id > 0)
+        .or_abort(404)?;
+    let state =
+        agent_approvals::decide(&user, &project, id, input.version, &input.decision, input.reason.trim()).await?;
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(json!({"state":state}))
+            .into_response()
+            .with_header("cache-control", "private, no-store"));
+    }
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn control(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    request: Request,
+    Valid(input): Valid<ControlInput>,
+) -> laravel::Result<Redirect> {
+    let id = request
+        .route("run_id")
+        .and_then(|id| id.parse::<i64>().ok())
+        .filter(|id| *id > 0)
+        .or_abort(404)?;
+    agent_approvals::update_control(&user, &project, id, input.version, &input.command).await?;
+    Ok(Redirect::back())
+}
+
+pub async fn rollback(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let id = request
+        .route("run_id")
+        .and_then(|id| id.parse::<i64>().ok())
+        .filter(|id| *id > 0)
+        .or_abort(404)?;
+    agent_approvals::rollback_summary(&user, &project, id).await?;
+    Ok(Redirect::back())
+}

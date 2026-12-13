@@ -58,8 +58,8 @@ fn agent_run_paths() -> Value {
             "responses":{"200":{"description":"Authorized memory content"},"404":{"description":"Memory or run is not visible"},"409":{"description":"Run or lease is stale"}}
         }},
         "/agent-runs/{run_id}/commands": {"post": {
-            "summary":"Check a fenced command; domain execution is disabled",
-            "description":"Requires explicit write:issues and, for comments, write:comments, in addition to the run scopes. This phase records a bounded denial receipt (not the payload), reauthorizes every retry, and never mutates an issue.",
+            "summary":"Preview a fenced command or request independent approval",
+            "description":"Requires explicit write:issues and, for comments, write:comments, in addition to the run scopes. Preview has no domain effect. The stricter project/agent policy may require approval; approval creates a blocked continuation. Automatic issue execution remains disabled.",
             "parameters":[run_id],
             "requestBody":{"required":true,"content":{"application/json":{"schema":{
                 "type":"object","additionalProperties":false,"required":["operation_key","expected_revision","action"],
@@ -72,7 +72,7 @@ fn agent_run_paths() -> Value {
                     ]}
                 }
             }}}},
-            "responses":{"423":{"description":"Execution disabled; no issue was changed"},"409":{"description":"Stale authority or revision, or operation key already used with different content"},"422":{"description":"Invalid command"},"429":{"description":"Run command limit reached"}}
+            "responses":{"200":{"description":"Server preview"},"202":{"description":"Review required; proposal is pending or already decided"},"423":{"description":"Execution or delivery-backed approval is disabled; no issue was changed"},"409":{"description":"Stale authority or revision, or operation key already used with different content"},"422":{"description":"Invalid command"},"429":{"description":"Run command limit reached"}}
         }}
     })
 }

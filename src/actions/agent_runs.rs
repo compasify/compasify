@@ -1,15 +1,16 @@
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::{broadcast, db};
-use pm_agent_runtime::{Command, MAX_COMMANDS_PER_RUN, MAX_CONTEXT_READS, SettingsFence};
+use pm_agent_runtime::{ActionMode, Command, MAX_COMMANDS_PER_RUN, MAX_CONTEXT_READS, SettingsFence};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::agent_approvals;
 use crate::events::{IssueCommented, IssueUpdated};
 use crate::models::{
-    AgentAccount, AgentRun, Issue, IssueActivity, IssuePolicy, Page, PagePolicy, PersonalApiToken, ProjectMemory,
-    ProjectPolicy, User, WorkLease,
+    AgentAccount, AgentRun, Issue, IssueActivity, IssuePolicy, Page, PagePolicy, PersonalApiToken, Project,
+    ProjectMemory, ProjectPolicy, User, WorkLease, WorkflowTransition,
 };
 use crate::services::audit_logger::AuditLogger;
 use crate::services::workflow_engine::{TransitionTxOutcome, WorkflowEngine};
@@ -22,6 +23,8 @@ const ISSUE_EFFECTS_ADMITTED: bool = false;
 pub(crate) enum CommandResult {
     Disabled,
     Applied,
+    Preview(Value),
+    Approval { id: i64, state: String },
 }
 
 enum Notification {
@@ -87,7 +90,7 @@ pub(crate) struct Principal {
     pub user_id: u64,
 }
 
-async fn authorize_command(command: &Command, actor: &User, issue: &Issue) -> laravel::Result<()> {
+pub(crate) async fn authorize_command(command: &Command, actor: &User, issue: &Issue) -> laravel::Result<()> {
     match command {
         Command::Summary { .. } => actor.authorize(IssuePolicy::update, issue).await,
         Command::Comment { .. } => actor.authorize(IssuePolicy::comment, issue).await,
@@ -166,7 +169,7 @@ fn require_delivery_settings(delivery: &DeliveryFence, settings: SettingsFence) 
     )
 }
 
-fn require_run_settings(run: &AgentRun, settings: SettingsFence) -> laravel::Result<()> {
+pub(crate) fn require_run_settings(run: &AgentRun, settings: SettingsFence) -> laravel::Result<()> {
     laravel::abort_unless(
         run.project_runtime_generation == settings.project_generation
             && run.sponsor_runtime_generation == settings.sponsor_generation,
@@ -245,6 +248,7 @@ pub(crate) struct RunView {
     trigger_kind: String,
     state: String,
     admission_current: bool,
+    control_state: Option<String>,
     version: i64,
     issue_revision: String,
     started_at: i64,
@@ -297,7 +301,7 @@ async fn current_epoch(issue: &Issue, user_id: u64) -> laravel::Result<i64> {
         .ok_or_else(|| laravel::abort_with(409, "A current explicit human assignment is required."))
 }
 
-async fn lock_issue(issue_id: u64) -> laravel::Result<Issue> {
+pub(crate) async fn lock_issue(issue_id: u64) -> laravel::Result<Issue> {
     let id = i64::try_from(issue_id).map_err(|_| laravel::abort(404))?;
     db::query!("SELECT * FROM issues WHERE id = {id} AND archived_at IS NULL AND deleted_at IS NULL FOR UPDATE")
         .select_one_as::<Issue>()
@@ -367,7 +371,7 @@ async fn require_lease(issue: &Issue, actor: &User, lease_id: i64, digest: &str)
     )
 }
 
-async fn revision(issue_id: i64) -> laravel::Result<String> {
+pub(crate) async fn revision(issue_id: i64) -> laravel::Result<String> {
     // The app's timestamps can have second-level precision. Include the entire
     // current row and latest activity ID, but never persist or return this snapshot.
     let row = db::query!(
@@ -381,7 +385,7 @@ async fn revision(issue_id: i64) -> laravel::Result<String> {
     Ok(hex::encode(Sha256::digest(row.snapshot.as_bytes())))
 }
 
-async fn append_event(run_id: i64, kind: &str, reason: &str, now: i64) -> laravel::Result<()> {
+pub(crate) async fn append_event(run_id: i64, kind: &str, reason: &str, now: i64) -> laravel::Result<()> {
     // All appends are under the run's row lock, or happen in its create transaction.
     db::query!(
         "INSERT INTO agent_run_events (run_id, sequence, event_kind, reason_code, created_at)
@@ -411,6 +415,7 @@ async fn to_view(run: AgentRun, settings: SettingsFence) -> laravel::Result<RunV
         trigger_kind: run.trigger_kind,
         admission_current: run.project_runtime_generation == settings.project_generation
             && run.sponsor_runtime_generation == settings.sponsor_generation,
+        control_state: agent_approvals::control(run.id).await?,
         state: run.state,
         version: run.version,
         issue_revision: revision(run.issue_id).await?,
@@ -441,7 +446,7 @@ async fn run_issue(run_id: i64, principal: Principal) -> laravel::Result<u64> {
     Ok(row.id as u64)
 }
 
-async fn lock_run(id: i64) -> laravel::Result<AgentRun> {
+pub(crate) async fn lock_run(id: i64) -> laravel::Result<AgentRun> {
     db::query!("SELECT * FROM agent_runs WHERE id = {id} FOR UPDATE")
         .select_one_as::<AgentRun>()
         .await?
@@ -459,6 +464,7 @@ pub(crate) async fn start(
         let issue = lock_issue(issue_id).await?;
         let scopes: &[&str] = if claim.is_some() { &["work:events"] } else { &[] };
         let (actor, settings) = authorize_locked(principal, &issue, scopes).await?;
+        laravel::abort_unless(!agent_approvals::blocked_issue(issue.id).await?, 409)?;
         let fence = if let Some(claim) = claim {
             let delivery = lock_delivery_fence(&issue, principal, claim.id).await?;
             let receipt_digest = hex::encode(Sha256::digest(claim.receipt.as_bytes()));
@@ -566,6 +572,30 @@ pub(crate) async fn show(principal: Principal, id: i64) -> laravel::Result<RunVi
     .await
 }
 
+pub(crate) async fn command_preview(actor: &User, issue: &Issue, command: &Command) -> laravel::Result<Value> {
+    match command {
+        Command::Summary { summary } => Ok(json!({"kind":"summary","before":issue.summary,"after":summary})),
+        Command::Comment { body } => Ok(json!({"kind":"comment","body":body})),
+        Command::Transition { transition_id } => {
+            let project = Project::find(issue.project_id).await?.or_abort(404)?;
+            let transitions = WorkflowEngine::available_transitions(actor, &project, issue).await?;
+            let transition = transitions
+                .into_iter()
+                .find(|row| {
+                    row.id == *transition_id
+                        && row.allowed
+                        && !row.requires_screen
+                        && !row.requires_comment
+                        && row.handoff.is_none()
+                })
+                .or_abort(422)?;
+            let stored = WorkflowTransition::find(*transition_id).await?.or_abort(422)?;
+            laravel::abort_unless(stored.post_functions.as_array().is_some_and(Vec::is_empty), 422)?;
+            Ok(json!({"kind":"transition","from_status_id":issue.status_id,"to_status_id":transition.to_status_id}))
+        }
+    }
+}
+
 pub(crate) async fn submit_command(
     principal: Principal,
     id: i64,
@@ -593,6 +623,11 @@ pub(crate) async fn submit_command(
         laravel::abort_unless(run.state == "running", 409)?;
         verify_epoch(&run, &actor, &issue, delivery.as_ref(), settings).await?;
         authorize_command(command, &actor, &issue).await?;
+        if let Some(prior) = agent_approvals::prior_proposal(run.id, operation_key).await? {
+            laravel::abort_unless(prior.payload_digest == payload_digest, 409)?;
+            return Ok((CommandResult::Approval { id: prior.id, state: prior.state }, None));
+        }
+        laravel::abort_unless(agent_approvals::control(run.id).await?.is_none(), 409)?;
         require_lease(&issue, &actor, run.lease_id, digest).await?;
 
         if let Some(receipt) = db::query!(
@@ -610,6 +645,19 @@ pub(crate) async fn submit_command(
             return Ok((result, None));
         }
         laravel::abort_unless(revision(run.issue_id).await? == expected_revision, 409)?;
+        let preview = command_preview(&actor, &issue, command).await?;
+        let policy = agent_approvals::policy_snapshot(run.project_id, run.agent_account_id, kind).await?;
+        match policy.mode {
+            ActionMode::Preview => return Ok((CommandResult::Preview(preview), None)),
+            ActionMode::Approval => {
+                require_lease(&issue, &actor, run.lease_id, digest).await?;
+                let approval_id = agent_approvals::propose(
+                    &run, &actor, operation_key, expected_revision, &payload_digest, command, policy,
+                ).await?;
+                return Ok((CommandResult::Approval { id: approval_id, state: "pending".to_owned() }, None));
+            }
+            ActionMode::Automatic => {}
+        }
         let count = db::query!("SELECT COUNT(*) AS id FROM agent_run_commands WHERE run_id = {id}")
             .select_one_as::<IdRow>()
             .await?
@@ -622,12 +670,21 @@ pub(crate) async fn submit_command(
             if let Some(delivery) = &delivery {
                 verify_delivery(delivery, run.delivery_attempt.or_abort(409)?)?;
             }
+            let preimage = matches!(command, Command::Summary { .. }).then(|| issue.summary.clone());
             let origin = format!("runline_{}", laravel::str::random(36));
             db::query!("INSERT INTO agent_run_effect_origins (correlation_id, run_id) VALUES ({origin}, {id})")
                 .insert().await?;
             let notification = provenance::with_provenance(
                 ActorType::Agent, Some(origin.clone()), None, execute_in_tx(issue, &actor, command),
             ).await?.map(|event| (event, origin));
+            if let Some(preimage) = preimage.filter(|_| notification.is_some()) {
+                let post_revision = revision(run.issue_id).await?;
+                let time = laravel::now().timestamp().as_second();
+                db::query!(
+                    "INSERT INTO agent_summary_compensations (run_id,operation_key,preimage,post_revision,created_at)
+                     VALUES ({id},{operation_key},{preimage},{post_revision},{time})"
+                ).insert().await?;
+            }
             AuditLogger::record(
                 org_id, Some(actor.id), "agents", "agent.run_command", Some("agent_run"), Some(id as u64),
                 "Applied fenced agent command",
@@ -681,6 +738,7 @@ pub(crate) async fn read_context(
         laravel::abort_unless(belongs_to(&run, principal, &issue), 404)?;
         laravel::abort_unless(run.state == "running", 409)?;
         verify_epoch(&run, &actor, &issue, delivery.as_ref(), settings).await?;
+        laravel::abort_unless(agent_approvals::control(run.id).await?.is_none(), 409)?;
         let count = db::query!(
             "SELECT COUNT(*) AS id FROM agent_run_events
              WHERE run_id = {id} AND event_kind IN ('doc_read', 'memory_read')"

@@ -142,3 +142,57 @@ mod tests {
         assert!(!handoff_allowed(-1, 0));
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionMode {
+    Preview,
+    Approval,
+    Automatic,
+}
+
+impl ActionMode {
+    pub fn from_storage(value: i16) -> Option<Self> {
+        match value {
+            0 => Some(Self::Preview),
+            1 => Some(Self::Approval),
+            2 => Some(Self::Automatic),
+            _ => None,
+        }
+    }
+
+    pub const fn storage(self) -> i16 {
+        match self {
+            Self::Preview => 0,
+            Self::Approval => 1,
+            Self::Automatic => 2,
+        }
+    }
+}
+
+pub fn effective_action_mode(project: Option<ActionMode>, agent: Option<ActionMode>) -> ActionMode {
+    project
+        .unwrap_or(ActionMode::Preview)
+        .min(agent.unwrap_or(ActionMode::Preview))
+}
+
+#[cfg(test)]
+mod approval_policy_tests {
+    use super::*;
+
+    #[test]
+    fn both_levels_have_to_grant_each_escalation() {
+        use ActionMode::{Approval, Automatic, Preview};
+        for (project, agent, result) in [
+            (None, Some(Automatic), Preview),
+            (Some(Automatic), None, Preview),
+            (Some(Preview), Some(Automatic), Preview),
+            (Some(Automatic), Some(Approval), Approval),
+            (Some(Approval), Some(Automatic), Approval),
+            (Some(Automatic), Some(Automatic), Automatic),
+        ] {
+            assert_eq!(effective_action_mode(project, agent), result);
+        }
+        assert_eq!(ActionMode::from_storage(3), None);
+    }
+}

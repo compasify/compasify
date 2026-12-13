@@ -401,6 +401,11 @@ export default function ProjectSettings({
                     </div>
                     {canAdminister && (
                         <div className="flex flex-wrap items-center gap-2">
+                            {agentRuntime?.available && (
+                                <Button variant="outline" size="sm" asChild>
+                                    <Link href={`/projects/${project.id}/agent-runs`}>{t('agentConsole.title')}</Link>
+                                </Button>
+                            )}
                             {canManageAgents && (
                                 <Button variant="outline" size="sm" asChild>
                                     <Link href={`/projects/${project.id}/agents`}>{t('projects.agents.title')}</Link>

@@ -1,4 +1,4 @@
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -20,9 +20,10 @@ interface Props {
     agents: Agent[];
     roles: { id: number; name: string }[];
     scopes: string[];
+    agentRunConsole?: boolean;
 }
 
-export default function ProjectAgents({ project, agents, roles, scopes }: Props) {
+export default function ProjectAgents({ project, agents, roles, scopes, agentRunConsole }: Props) {
     const { t } = useTranslation();
     const [name, setName] = useState('');
     const [role, setRole] = useState('');
@@ -83,6 +84,11 @@ export default function ProjectAgents({ project, agents, roles, scopes }: Props)
             <section className="mx-auto max-w-4xl space-y-5 p-6">
                 <h1 className="text-xl font-semibold">{t('projects.agents.title')}</h1>
                 <p>{t('projects.agents.description')}</p>
+                {agentRunConsole && (
+                    <Button variant="outline" asChild>
+                        <Link href={`/projects/${project.id}/agent-runs`}>{t('agentConsole.title')}</Link>
+                    </Button>
+                )}
                 {error && (
                     <p role="alert" className="text-destructive">
                         {error}

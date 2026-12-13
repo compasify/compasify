@@ -4,6 +4,8 @@ pub mod admin_oauth_apps;
 pub mod admin_oidc_providers;
 pub mod admin_user_suspensions;
 pub mod agent_accounts;
+#[cfg(feature = "agent-runtime")]
+pub mod agent_approvals;
 pub mod agent_runtime_settings;
 pub mod api_tokens;
 pub mod api_v1;
