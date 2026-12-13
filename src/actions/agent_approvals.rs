@@ -4,10 +4,10 @@ use pm_agent_runtime::{ActionMode, Command, effective_action_mode};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::agent_runs::{append_event, lock_issue, lock_run, revision};
+use super::agent_runs::{EventRow, append_event, lock_issue, lock_run, revision, visible_events};
 use crate::models::{
-    AgentAccount, AgentDelivery, AgentRun, ApprovalRow, ControlRow, Issue, IssuePolicy, OrganizationMember, Page,
-    PagePolicy, PersonalApiToken, PolicyRow, PolicyView, Project, ProjectMemory, ProjectPolicy, User,
+    AgentAccount, AgentDelivery, AgentRun, ApprovalRow, ControlRow, Issue, IssuePolicy, OrganizationMember,
+    PersonalApiToken, PolicyRow, PolicyView, Project, ProjectPolicy, User,
 };
 use crate::services::audit_logger::AuditLogger;
 
@@ -117,6 +117,9 @@ pub(crate) async fn save_policy(
     let time = now();
     db::transaction(async |_| {
         lock_policy(pid).await?;
+        let current_user = User::find(user.id).await?.or_abort(403)?;
+        let current_project = Project::find(project.id).await?.or_abort(404)?;
+        require_admin(&current_user, &current_project, true).await?;
         let prior = db::query!(
             "SELECT agent_account_id, mode, version FROM agent_action_policies
              WHERE project_id = {pid} AND action_kind = {action} AND agent_account_id = {account}"
@@ -160,7 +163,7 @@ pub(crate) async fn blocked_issue(issue_id: u64) -> laravel::Result<bool> {
     let Some(run) = row else {
         return Ok(false);
     };
-    Ok(!expire_waiting(&run, 0).await?)
+    Ok(!retire_if_stale(&run).await?)
 }
 
 async fn set_control(id: i64, actor: u64, state: &str) -> laravel::Result<()> {
@@ -260,6 +263,7 @@ pub(crate) async fn propose(
     revision: &str,
     digest: &str,
     command: &Command,
+    preview: &Value,
     policy: PolicySnapshot,
 ) -> laravel::Result<i64> {
     let run_id = run.id;
@@ -276,12 +280,20 @@ pub(crate) async fn propose(
     let expires = time + APPROVAL_TTL_SECONDS;
     let project_policy = policy.project;
     let agent_policy = policy.agent;
+    let (from_status, to_status) = if matches!(command, Command::Transition { .. }) {
+        (
+            Some(preview["from_status_id"].as_i64().or_abort(422)?),
+            Some(preview["to_status_id"].as_i64().or_abort(422)?),
+        )
+    } else {
+        (None, None)
+    };
     let proposal = db::query!(
         "INSERT INTO agent_run_approvals (run_id,project_id,issue_id,requesting_user_id,sponsor_id,
             operation_key,action_kind,payload_digest,issue_revision,project_policy_version,agent_policy_version,
-            state,opened_at,expires_at)
+            state,opened_at,expires_at,transition_from_status_id,transition_to_status_id)
          VALUES ({run_id},{project},{issue},{user},{sponsor},{operation_key},{kind},{digest},{revision},
-            {project_policy},{agent_policy},'pending',{time},{expires}) RETURNING id"
+            {project_policy},{agent_policy},'pending',{time},{expires},{from_status},{to_status}) RETURNING id"
     )
     .select_one_as::<IdRow>()
     .await?
@@ -330,6 +342,39 @@ pub(crate) async fn can_review(
     }
 }
 
+#[derive(db::FromRow, Serialize)]
+struct TransitionDiff {
+    from_name: String,
+    to_name: String,
+}
+
+async fn transition_diff(id: i64, transition: u64, issue: &Issue) -> laravel::Result<Option<TransitionDiff>> {
+    let transition = transition as i64;
+    let issue_id = issue.id as i64;
+    let org = issue.organization_id as i64;
+    let from = issue.status_id as i64;
+    db::query!(
+        "SELECT src.name AS from_name, dst.name AS to_name
+         FROM agent_run_approvals a
+         JOIN workflow_transitions t ON t.id = {transition} AND t.to_status_id = a.transition_to_status_id
+           AND (t.from_status_id IS NULL OR t.from_status_id = a.transition_from_status_id)
+         JOIN statuses src ON src.id = a.transition_from_status_id AND src.organization_id = {org}
+         JOIN statuses dst ON dst.id = a.transition_to_status_id AND dst.organization_id = {org}
+         WHERE a.id = {id} AND a.issue_id = {issue_id} AND a.transition_from_status_id = {from}"
+    )
+    .select_one_as::<TransitionDiff>()
+    .await
+}
+
+/// A transition ID by itself is not the change the reviewer agreed to.
+/// Proposals predating the status snapshot cannot be approved or resumed.
+pub(crate) async fn transition_matches(id: i64, command: &Command, issue: &Issue) -> laravel::Result<bool> {
+    match command {
+        Command::Transition { transition_id } => Ok(transition_diff(id, *transition_id, issue).await?.is_some()),
+        _ => Ok(true),
+    }
+}
+
 #[derive(Serialize)]
 pub(crate) struct ApprovalView {
     id: i64,
@@ -338,6 +383,7 @@ pub(crate) struct ApprovalView {
     expires_at: i64,
     action_kind: String,
     current_summary: Option<String>,
+    transition: Option<TransitionDiff>,
     stale_revision: bool,
     payload: Value,
 }
@@ -377,6 +423,9 @@ pub(crate) async fn queue(
                 continue;
             };
             let run = lockless_run(row.run_id).await?;
+            if run.state != "running" || !obsolete_runs(Some(run.id)).await?.is_empty() {
+                continue;
+            }
             let sponsor = AgentAccount::find(run.agent_account_id as u64)
                 .await?
                 .and_then(|a| a.sponsor_id);
@@ -394,16 +443,33 @@ pub(crate) async fn queue(
             else {
                 continue;
             };
-            let stale_revision = revision(row.issue_id).await? != row.issue_revision;
+            let Ok(command) = serde_json::from_value::<Command>(payload.payload) else {
+                continue;
+            };
+            if command.kind() != row.action_kind
+                || !command
+                    .digest(&row.issue_revision)
+                    .is_ok_and(|d| d == row.payload_digest)
+            {
+                continue;
+            }
+            let transition = if let Command::Transition { transition_id } = &command {
+                transition_diff(id, *transition_id, &issue).await?
+            } else {
+                None
+            };
+            let stale_revision = revision(row.issue_id).await? != row.issue_revision
+                || (row.action_kind == "transition" && transition.is_none());
             visible.push(ApprovalView {
                 id,
                 issue_key: issue.key,
                 version: row.version,
                 expires_at: row.expires_at,
                 current_summary: (row.action_kind == "summary").then_some(issue.summary),
+                transition,
                 stale_revision,
                 action_kind: row.action_kind,
-                payload: payload.payload,
+                payload: serde_json::to_value(command).map_err(|_| laravel::abort(500))?,
             });
         }
     }
@@ -490,15 +556,24 @@ pub(crate) async fn decide(
             let scoped = ["work:runs", "read:issues", "write:issues"]
                 .iter()
                 .all(|required| token.scopes.0.iter().any(|actual| actual == *required))
-                && (!needs_comment || token.scopes.0.iter().any(|actual| actual == "write:comments"));
-            account.sponsor_id == Some(row.sponsor_id as u64)
+                && (!needs_comment || token.scopes.0.iter().any(|actual| actual == "write:comments"))
+                && (run.delivery_id.is_none() || token.scopes.0.iter().any(|actual| actual == "work:events"));
+            let principal = super::agent_runs::Principal {
+                account_id: account.id,
+                credential_id: token.id,
+                user_id: actor.id,
+            };
+            run.state == "running"
+                && account.sponsor_id == Some(row.sponsor_id as u64)
                 && issue.assignee_id == Some(actor.id)
                 && token.expires_at.is_some_and(|v| !v.is_past())
                 && scoped
                 && account.accepts(actor, token).await?
                 && actor.can(IssuePolicy::view, &issue).await?
                 && actor.can(IssuePolicy::work, &issue).await?
+                && super::agent_runs::require_parked(&run, principal, &issue).await.is_ok()
                 && row.action_kind == command.kind()
+                && transition_matches(id, command, &issue).await?
                 && command
                     .digest(&row.issue_revision)
                     .is_ok_and(|digest| digest == row.payload_digest)
@@ -519,6 +594,7 @@ pub(crate) async fn decide(
         let state = if time >= row.expires_at {
             "expired"
         } else if !active_authority
+            || !obsolete_runs(Some(run.id)).await?.is_empty()
             || !settings.is_ok_and(|f| super::agent_runs::require_run_settings(&run, f).is_ok())
             || policy.mode != ActionMode::Approval
             || policy.project != row.project_policy_version
@@ -568,24 +644,93 @@ pub(crate) async fn decide(
     .await
 }
 
-pub(crate) async fn expire_waiting(run: &AgentRun, actor: u64) -> laravel::Result<bool> {
-    let id = run.id;
+#[derive(db::FromRow)]
+struct ObsoleteRun {
+    id: i64,
+    issue_id: i64,
+    expired: bool,
+}
+
+/// Select only work whose persisted authority is obsolete. The same query is
+/// rechecked under the issue and run locks, including on synchronous admission.
+async fn obsolete_runs(run_id: Option<i64>) -> laravel::Result<Vec<ObsoleteRun>> {
     let time = now();
-    let expired = db::query!(
-        "UPDATE agent_run_approvals SET state = 'expired', version = version + 1, decided_at = {time}
-         WHERE run_id = {id} AND state = 'pending' AND expires_at <= {time} RETURNING id"
+    let at = laravel::now().timestamp();
+    db::query!(
+        "SELECT r.id, r.issue_id, COALESCE(ap.expires_at <= {time}, false) AS expired
+         FROM agent_runs r
+         LEFT JOIN issues i ON i.id = r.issue_id
+         LEFT JOIN projects p ON p.id = r.project_id
+         LEFT JOIN agent_accounts a ON a.id = r.agent_account_id
+         LEFT JOIN personal_api_tokens t ON t.id = r.credential_id
+         LEFT JOIN project_agent_runtime_settings ps ON ps.project_id = r.project_id
+         LEFT JOIN user_agent_runtime_settings us ON us.user_id = a.sponsor_id
+         LEFT JOIN agent_run_approvals ap ON ap.run_id = r.id AND ap.state IN ('pending','approved')
+         WHERE r.state = 'running' AND ({run_id}::bigint IS NULL OR r.id = {run_id}) AND (
+            ap.expires_at <= {time} OR i.id IS NULL OR i.deleted_at IS NOT NULL OR i.archived_at IS NOT NULL
+            OR i.project_id <> r.project_id OR i.organization_id <> r.organization_id
+            OR p.id IS NULL OR p.archived_at IS NOT NULL OR a.id IS NULL OR a.revoked_at IS NOT NULL
+            OR a.token_id IS DISTINCT FROM r.credential_id OR a.sponsor_id IS NULL
+            OR t.expires_at IS NULL OR t.expires_at <= {at}
+            OR i.assignee_id IS DISTINCT FROM a.user_id
+            OR NOT COALESCE(ps.enabled, true) OR NOT COALESCE(us.enabled, true)
+            OR r.project_runtime_generation <> COALESCE(ps.generation, 0)
+            OR r.sponsor_runtime_generation <> COALESCE(us.generation, 0)
+            OR r.assignment_activity_id IS DISTINCT FROM (SELECT MAX(h.id) FROM issue_activities h
+                WHERE h.issue_id = r.issue_id AND h.field_name = 'assignee_id')
+            OR (r.delivery_id IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM agent_run_delivery_lineage l
+                JOIN agent_runs source ON source.id = l.parent_run_id
+                JOIN agent_accounts sa ON sa.id = source.agent_account_id
+                LEFT JOIN project_agent_runtime_settings sp ON sp.project_id = source.project_id
+                LEFT JOIN user_agent_runtime_settings su ON su.user_id = sa.sponsor_id
+                WHERE l.delivery_id = r.delivery_id AND l.parent_run_id = r.parent_run_id
+                  AND l.root_run_id = r.root_run_id AND l.hop = r.hop
+                  AND sa.revoked_at IS NULL AND sa.sponsor_id IS NOT NULL
+                  AND COALESCE(sp.enabled,true) AND COALESCE(su.enabled,true)
+                  AND COALESCE(sp.generation,0) = source.project_runtime_generation
+                  AND COALESCE(su.generation,0) = source.sponsor_runtime_generation
+            ))
+         ) ORDER BY r.id LIMIT 50"
     )
-    .select_one_as::<IdRow>()
+    .select_as::<ObsoleteRun>()
+    .await
+}
+
+async fn retire_if_stale(run: &AgentRun) -> laravel::Result<bool> {
+    let id = run.id;
+    let Some(obsolete) = obsolete_runs(Some(id)).await?.into_iter().next() else {
+        return Ok(false);
+    };
+    let state = if obsolete.expired { "expired" } else { "stale" };
+    let time = now();
+    db::query!(
+        "UPDATE agent_run_approvals SET state = {state}, version = version + 1,
+            decided_at = COALESCE(decided_at, {time})
+         WHERE run_id = {id} AND state IN ('pending','approved')"
+    )
+    .update()
     .await?;
-    if let Some(row) = expired {
-        let id = row.id;
-        db::query!("DELETE FROM agent_run_approval_payloads WHERE approval_id = {id}")
-            .delete()
-            .await?;
-        stop_run(run, actor, "expired").await?;
-        return Ok(true);
+    stop_run(run, 0, state).await?;
+    Ok(true)
+}
+
+/// Expired reviews are not necessarily polled again. Close their checkpoints
+/// and erase executable payloads even when the issue has moved or disappeared.
+pub(crate) async fn sweep_stale() -> laravel::Result<()> {
+    for candidate in obsolete_runs(None).await? {
+        db::transaction(async |_| {
+            let issue = candidate.issue_id;
+            db::query!("SELECT id FROM issues WHERE id = {issue} FOR UPDATE")
+                .scalar::<i64>()
+                .await?;
+            let run = lock_run(candidate.id).await?;
+            retire_if_stale(&run).await?;
+            Ok(())
+        })
+        .await?;
     }
-    Ok(false)
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -671,6 +816,9 @@ pub(crate) async fn update_control(
         require_admin(user, project, false).await?;
         let run = lock_run(id).await?;
         laravel::abort_unless(run.state == "running" && version == run.version, 409)?;
+        if command != "cancel" {
+            laravel::abort_unless(obsolete_runs(Some(id)).await?.is_empty(), 409)?;
+        }
         let current = control(id).await?;
         let time = now();
         match command {
@@ -723,21 +871,12 @@ pub(crate) async fn update_control(
     .await
 }
 
-#[derive(db::FromRow, Serialize)]
-pub(crate) struct ConsoleEvent {
-    sequence: i64,
-    event_kind: String,
-    reason_code: Option<String>,
-    reference_id: Option<i64>,
-    created_at: i64,
-}
-
 pub(crate) async fn event_page(
     user: &User,
     project: &Project,
     id: i64,
     before: Option<i64>,
-) -> laravel::Result<(Vec<ConsoleEvent>, Option<i64>)> {
+) -> laravel::Result<(Vec<EventRow>, Option<i64>)> {
     require_admin(user, project, false).await?;
     let run = lockless_run(id).await?;
     laravel::abort_unless(run.project_id == project.id as i64, 404)?;
@@ -751,47 +890,7 @@ pub(crate) async fn event_page(
         })
         .or_abort(404)?;
     user.authorize(IssuePolicy::view, &issue).await?;
-    let mut cursor = before.unwrap_or(i64::MAX);
-    let mut visible = Vec::new();
-    loop {
-        let rows = db::query!(
-            "SELECT sequence,event_kind,reason_code,reference_id,created_at FROM agent_run_events
-             WHERE run_id = {id} AND sequence < {cursor} ORDER BY sequence DESC LIMIT 50"
-        )
-        .select_as::<ConsoleEvent>()
-        .await?;
-        if rows.is_empty() {
-            break;
-        }
-        for event in rows {
-            cursor = event.sequence;
-            if let Some(reference) = event.reference_id {
-                let allowed = match event.event_kind.as_str() {
-                    "doc_read" => match Page::find(reference as u64).await? {
-                        Some(page) if !page.is_deleted() && page.project_id().await? == Some(project.id) => {
-                            user.can(PagePolicy::view, &page).await?
-                        }
-                        _ => false,
-                    },
-                    "memory_read" => ProjectMemory::find(reference as u64).await?.is_some_and(|memory| {
-                        memory.project_id == project.id
-                            && memory.state == "approved"
-                            && memory.expires_at.is_none_or(|expires| !expires.is_past())
-                    }),
-                    _ => false,
-                };
-                if !allowed {
-                    continue;
-                }
-            }
-            if visible.len() == 25 {
-                let next = visible.last().map(|previous: &ConsoleEvent| previous.sequence);
-                return Ok((visible, next));
-            }
-            visible.push(event);
-        }
-    }
-    Ok((visible, None))
+    visible_events(user, &run, before, 25).await
 }
 
 #[derive(db::FromRow)]

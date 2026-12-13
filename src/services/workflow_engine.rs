@@ -987,7 +987,7 @@ impl WorkflowEngine {
                 None => None,
             };
             let new_name = User::find(aid).await?.map(|u| u.name);
-            record_activity(
+            let assignment = record_activity(
                 issue.id,
                 actor_id,
                 "assignee_id",
@@ -997,6 +997,12 @@ impl WorkflowEngine {
                 new_name,
             )
             .await?;
+            #[cfg(feature = "agent-runtime")]
+            if user_initiated {
+                crate::actions::agent_runs::record_human_assignment(&assignment, actor, aid).await?;
+            }
+            #[cfg(not(feature = "agent-runtime"))]
+            let _ = assignment;
             assignee_changed = true;
             updated_fields.push("assignee_id".to_owned());
         }

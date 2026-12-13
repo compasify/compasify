@@ -597,7 +597,7 @@ async fn create_issue_with_options_inner(
         .await?;
 
         #[cfg(feature = "agent-runtime")]
-        if matches!(source, IssueCreationSource::User { assignment_is_explicit: true })
+        if matches!(source, IssueCreationSource::User { assignment_is_explicit: true } | IssueCreationSource::UserSubtask)
             && params.automation_depth == 0
             && params.assignee_id == assignee_id
             && let Some(assignee) = assignee_id

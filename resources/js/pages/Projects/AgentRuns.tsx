@@ -20,6 +20,7 @@ type Approval = {
     expires_at: number;
     action_kind: Action;
     current_summary: string | null;
+    transition: { from_name: string; to_name: string } | null;
     stale_revision: boolean;
     payload: { summary?: string; body?: string; transition_id?: number };
 };
@@ -54,7 +55,17 @@ function ApprovalCard({ item, endpoint }: { item: Approval; endpoint: string }) 
                 ) : item.action_kind === 'comment' ? (
                     <p className="whitespace-pre-wrap break-words">{item.payload.body}</p>
                 ) : (
-                    <p>{t('agentConsole.transitionId', { id: String(item.payload.transition_id ?? '') })}</p>
+                    <div>
+                        <p>{t('agentConsole.transitionId', { id: String(item.payload.transition_id ?? '') })}</p>
+                        {item.transition && (
+                            <p className="break-words">
+                                {t('agentConsole.transitionChange', {
+                                    from: item.transition.from_name,
+                                    to: item.transition.to_name,
+                                })}
+                            </p>
+                        )}
+                    </div>
                 )}
                 <Label htmlFor={`review-reason-${item.id}`}>{t('agentConsole.reason')}</Label>
                 <Input id={`review-reason-${item.id}`} value={form.data.reason} maxLength={500}
@@ -76,9 +87,14 @@ function ApprovalCard({ item, endpoint }: { item: Approval; endpoint: string }) 
 function DeadLetterCard({ item, endpoint }: { item: DeadLetter; endpoint: string }) {
     const { t } = useTranslation();
     const form = useForm({ attempts: item.attempts, reason: '' });
-    const reason = item.reason === 'checkpoint_closed'
-        ? t('agentConsole.checkpointClosed')
-        : t('agentConsole.attemptsExhausted');
+    const reasons: Record<string, string> = {
+        checkpoint_closed: t('agentConsole.checkpointClosed'),
+        runner_stopped: t('agentConsole.runnerStopped'),
+        runner_unknown: t('agentConsole.runnerUnknown'),
+        attempts_exhausted: t('agentConsole.attemptsExhausted'),
+        last_retry: t('agentConsole.attemptsExhausted'),
+    };
+    const reason = reasons[item.reason] ?? t('agentConsole.notRedrivable');
     return (
         <Card>
             <CardHeader><CardTitle>{item.issue_key} · {reason}</CardTitle></CardHeader>

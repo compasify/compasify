@@ -68,7 +68,7 @@ async fn approval_requires_independent_reviewer_and_only_queues_one_continuation
         .acting_as(&owner)
         .json(json!({
             "name":"Approval agent","project_role_id":developers.id,"skills":[],"expires_in_days":30,
-            "scopes":["read:issues","work:runs","write:issues"]
+            "scopes":["read:issues","work:runs","work:events","write:issues"]
         }))
         .await
         .assert_status(201)
@@ -145,5 +145,111 @@ async fn approval_requires_independent_reviewer_and_only_queues_one_continuation
     assert_eq!(blocked, Some(1));
     let unchanged: Value = app.get(&issue_path).token(&owner_token).await.assert_ok().json();
     assert_eq!(unchanged["summary"], "Before");
+    // An unused approval must not hold the issue forever. The next start
+    // retires expired work even if the scheduler is not running.
+    let approval = proposed["approval_id"].as_i64().unwrap();
+    let now = laravel::now().timestamp().as_second();
+    laravel::db::query!(
+        "UPDATE agent_run_approvals SET opened_at = {now} - 100, expires_at = {now} - 1 WHERE id = {approval}"
+    )
+    .update()
+    .await?;
+    let next_lease: Value = app
+        .post(format!("{issue_path}/lease"))
+        .token(agent_token)
+        .json(json!({"lease_ttl":180}))
+        .await
+        .assert_ok()
+        .json();
+    let next: Value = app
+        .post("/api/v1/agent-runs")
+        .token(agent_token)
+        .json(json!({"issue_id":issue["id"],"lease_id":next_lease["id"]}))
+        .await
+        .assert_ok()
+        .json();
+    assert_ne!(next["id"], run["id"]);
+    assert_eq!(next["root_run_id"], run["root_run_id"]);
+    app.assert_database_has("agent_run_approvals", json!({"id":approval, "state":"expired"}))
+        .await;
+    app.assert_database_missing("agent_run_approval_payloads", json!({"approval_id":approval}))
+        .await;
+    app.assert_database_has(
+        "agent_run_continuations",
+        json!({"run_id":run["id"], "state":"cancelled"}),
+    )
+    .await;
+
+    // Seed only the trusted lineage, as issue effects are intentionally not enabled.
+    app.post("/api/v1/agent-events/subscriptions")
+        .token(agent_token)
+        .json(json!({"event_kind":"issue.assigned","enabled":true}))
+        .await
+        .assert_ok();
+    let target: Value = app.post("/api/v1/issues").token(&owner_token).json(json!({
+        "project_id":project.id,"issue_type_id":issue_type.id,"summary":"Handoff","assignee_id":issued["agent"]["user_id"]
+    })).await.assert_status(201).json();
+    let ready: Value = app
+        .get("/api/v1/agent-events/ready")
+        .token(agent_token)
+        .await
+        .assert_ok()
+        .json();
+    let delivery = ready["data"][0]["delivery_id"].as_i64().unwrap();
+    let root = next["root_run_id"].as_i64().unwrap();
+    let parent = next["id"].as_i64().unwrap();
+    laravel::db::query!(
+        "INSERT INTO agent_run_delivery_lineage(delivery_id,activity_id,root_run_id,parent_run_id,hop)
+         SELECT id,issue_activity_id,{root},{parent},1 FROM agent_deliveries WHERE id = {delivery}"
+    )
+    .insert()
+    .await?;
+    let claimed: Value = app
+        .post("/api/v1/agent-events/claim")
+        .token(agent_token)
+        .json(json!({"delivery_id":delivery,"attempts":0}))
+        .await
+        .assert_ok()
+        .json();
+    let path = format!("/api/v1/issues/{}/lease", target["key"].as_str().unwrap());
+    let lease: Value = app
+        .post(&path)
+        .token(agent_token)
+        .json(json!({"lease_ttl":180}))
+        .await
+        .assert_ok()
+        .json();
+    let handoff: Value = app
+        .post("/api/v1/agent-runs")
+        .token(agent_token)
+        .json(json!({"issue_id":target["id"],"lease_id":lease["id"],
+                    "delivery":{"id":delivery,"receipt":claimed["receipt"]}}))
+        .await
+        .assert_ok()
+        .json();
+    let commands = format!("/api/v1/agent-runs/{}/commands", handoff["id"]);
+    let mut body = json!({"operation_key":"handoff-edit","expected_revision":handoff["issue_revision"],
+        "action":{"kind":"summary","summary":"Proposal"}});
+    let first: Value = app
+        .post(&commands)
+        .token(agent_token)
+        .json(body.clone())
+        .await
+        .assert_status(202)
+        .json();
+    let second: Value = app
+        .post(&commands)
+        .token(agent_token)
+        .json(body.clone())
+        .await
+        .assert_status(202)
+        .json();
+    assert_eq!(first, second);
+    body["action"]["summary"] = json!("Different payload");
+    app.post(&commands)
+        .token(agent_token)
+        .json(body)
+        .await
+        .assert_status(409);
     Ok(())
 }

@@ -1,9 +1,9 @@
 #![cfg(feature = "agent-runtime")]
 
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
-use app::models::{IssueType, PersonalApiToken, Project, ProjectRole, User};
+use app::models::{IssueType, PersonalApiToken, Project, ProjectMemory, ProjectRole, User};
 use laravel::db::Json as DbJson;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -44,7 +44,7 @@ async fn assigned_agent_run_binds_lease_and_keeps_domain_execution_closed(app: A
         .acting_as(&owner)
         .json(
             json!({"name":"Ledger agent","project_role_id":role.id,"skills":[],"expires_in_days":30,
-            "scopes":["work:runs","read:issues","write:issues"]}),
+            "scopes":["work:runs","read:issues","read:projects","write:issues"]}),
         )
         .await
         .assert_status(201)
@@ -90,6 +90,27 @@ async fn assigned_agent_run_binds_lease_and_keeps_domain_execution_closed(app: A
     let run_path = format!("/api/v1/agent-runs/{}", run["id"]);
     let cmd_path = format!("{run_path}/commands");
 
+    let mut memory = create!(ProjectMemory {
+        project_id: project.id,
+        author_id: Some(owner.id),
+        category: "runbook",
+        content: "Approved context",
+        source_ref: "test",
+        confidence: 100,
+        version: 1,
+        state: "approved",
+        pinned: false,
+        expires_at: None,
+    })
+    .await?;
+    let context_path = format!("{run_path}/memories/{}", memory.id);
+    let context: Value = app.get(&context_path).token(token).await.assert_ok().json();
+    assert_eq!(context["content"], "Approved context");
+    let before_revoke: Value = app.get(&run_path).token(token).await.assert_ok().json();
+    assert_eq!(before_revoke["events"][0]["reference_id"], memory.id);
+    update!(memory { state: "revoked" }).await?;
+    app.get(&context_path).token(token).await.assert_not_found();
+
     let command = json!({"operation_key":"summary-1","expected_revision":run["issue_revision"],
         "action":{"kind":"summary","summary":"Never store this command body"}});
     let preview: Value = app
@@ -132,6 +153,38 @@ async fn assigned_agent_run_binds_lease_and_keeps_domain_execution_closed(app: A
         1
     );
     assert!(!detail.to_string().contains("Never store this command body"));
+    let visible = detail["events"].as_array().unwrap();
+    assert!(visible.iter().all(|event| event["event_kind"] != "memory_read"));
+    assert_eq!(visible[0]["sequence"], visible.len());
+    let timeline: Value = app
+        .get(format!("/projects/{}/agent-runs?focus_run={}", project.id, run["id"]))
+        .acting_as(&owner)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(timeline["events"], detail["events"]);
+
+    let child: Value = app
+        .post(format!("{path}/subtasks"))
+        .token(&owner_token)
+        .json(json!({"summary":"Explicitly assigned subtask","assignee_id":agent["agent"]["user_id"]}))
+        .await
+        .assert_status(201)
+        .json();
+    let sublease: Value = app
+        .post(format!("/api/v1/issues/{}/lease", child["key"].as_str().unwrap()))
+        .token(token)
+        .json(json!({"lease_ttl":180}))
+        .await
+        .assert_ok()
+        .json();
+    app.post("/api/v1/agent-runs")
+        .token(token)
+        .json(json!({"issue_id":child["id"],"lease_id":sublease["id"]}))
+        .await
+        .assert_ok();
+
     let unchanged: Value = app.get(&path).token(&owner_token).await.assert_ok().json();
     assert_eq!(unchanged["summary"], "Original");
     let project_preference = format!("/projects/{}/settings/agent-runtime", project.id);

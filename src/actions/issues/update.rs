@@ -621,7 +621,7 @@ async fn update_issue_inner(
             )
             .await?;
             #[cfg(feature = "agent-runtime")]
-            if matches!(source, IssueEditSource::Web | IssueEditSource::Api)
+            if matches!(source, IssueEditSource::Web | IssueEditSource::Api | IssueEditSource::Bulk)
                 && automation_depth == 0
                 && let Some(assignee) = new_assignee_id
             {

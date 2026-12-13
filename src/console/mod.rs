@@ -44,7 +44,10 @@ async fn prune_agent_deliveries() -> laravel::Result<()> {
     crate::models::AgentDelivery::sweep_exhausted().await?;
     crate::services::agent_limits::settle_unknown_batch().await?;
     #[cfg(feature = "agent-runtime")]
-    crate::actions::agent_continuations::sweep_exhausted().await?;
+    {
+        crate::actions::agent_approvals::sweep_stale().await?;
+        crate::actions::agent_continuations::sweep_exhausted().await?;
+    }
     crate::models::AgentDelivery::prune_batch().await?;
     Ok(())
 }
