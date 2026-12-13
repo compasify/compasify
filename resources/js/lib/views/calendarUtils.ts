@@ -1,4 +1,5 @@
 import type { BoardFilters } from '../../components/boards/boardView';
+import type { ProjectViewSettings } from '../../hooks/useProjectPreferences';
 import type {
     CalendarIssueDto,
     CalendarReleaseDto,
@@ -6,6 +7,21 @@ import type {
     CalendarViewMode,
     DueDateBucket,
 } from '../../types/views';
+
+export function captureCalendarPinSettings(
+    viewMode: CalendarViewMode,
+    settings?: ProjectViewSettings,
+    defaults?: Pick<ProjectViewSettings, 'weekends' | 'showKey' | 'showSprints' | 'showReleases'>,
+): ProjectViewSettings {
+    return {
+        ...settings,
+        weekends: settings?.weekends ?? defaults?.weekends,
+        showKey: settings?.showKey ?? defaults?.showKey,
+        showSprints: settings?.showSprints ?? defaults?.showSprints,
+        showReleases: settings?.showReleases ?? defaults?.showReleases,
+        calendarMode: viewMode,
+    };
+}
 
 export interface DateRange {
     start: string;

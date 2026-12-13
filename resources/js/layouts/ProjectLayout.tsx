@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import type { Project } from '@/types/org';
+import type { CalendarViewMode } from '@/types/views';
 
 interface ProjectFullscreenContextValue {
     isFullscreen: boolean;
@@ -30,12 +31,14 @@ export function ProjectLayout({
     wide = false,
     tabs = false,
     activeTab,
+    calendarViewMode,
     children,
 }: {
     project: Project;
     wide?: boolean;
     tabs?: boolean;
     activeTab?: string;
+    calendarViewMode?: CalendarViewMode;
     children: ReactNode;
 }) {
     const { t } = useTranslation();
@@ -114,7 +117,13 @@ export function ProjectLayout({
                         }
                     >
                         <main style={backdropStyle} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-                            {tabs && <ProjectTabs project={project} activeTab={activeTab} />}
+                            {tabs && (
+                                <ProjectTabs
+                                    project={project}
+                                    activeTab={activeTab}
+                                    calendarViewMode={calendarViewMode}
+                                />
+                            )}
                             {isFullscreen && !tabs && (
                                 <div className="flex justify-end px-4 pt-5 sm:px-6 sm:pt-6">
                                     <Button

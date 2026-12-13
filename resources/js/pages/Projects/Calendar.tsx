@@ -794,7 +794,7 @@ function CalendarView({
     const minCellHeightClass = 'min-h-[max(5rem,calc((100dvh-20.25rem)/var(--week-count)))]';
 
     return (
-        <ProjectLayout project={project} wide tabs activeTab="calendar">
+        <ProjectLayout project={project} wide tabs activeTab="calendar" calendarViewMode={viewMode}>
             <Head title={`${project.key} · ${t('views.calendar.title')}`} />
 
             <div className="space-y-4">
