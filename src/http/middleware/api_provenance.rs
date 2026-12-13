@@ -116,7 +116,11 @@ fn correlation_id(request: &Request) -> String {
     request
         .header("x-correlation-id")
         .and_then(provenance::sanitize_correlation_id)
-        .filter(|id| !["jca_", "jco_", "jc_", "jcr_"].iter().any(|prefix| id.contains(prefix)))
+        .filter(|id| {
+            !["jca_", "jco_", "jc_", "jcr_", "runline_"]
+                .iter()
+                .any(|prefix| id.contains(prefix))
+        })
         .unwrap_or_else(provenance::generate_correlation_id)
 }
 

@@ -1,3 +1,4 @@
+pub(crate) mod agent_runs;
 pub mod directory;
 pub mod forms;
 pub mod goals;

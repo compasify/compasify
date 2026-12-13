@@ -61,6 +61,10 @@ pub fn required_scope_for_route(method: &Method, uri: &str) -> Option<&'static s
         return Some("work:events");
     }
 
+    if normalized == "/agent-runs" || normalized.starts_with("/agent-runs/") {
+        return Some("work:runs");
+    }
+
     if normalized == "/me" && is_read {
         return Some("read:user");
     }
@@ -419,6 +423,9 @@ fn agent_route_allowed(request: &Request) -> bool {
             "/me"
                 | "/agent-events/ready"
                 | "/agent-events/subscriptions"
+                | "/agent-runs/{run_id}"
+                | "/agent-runs/{run_id}/docs/{doc_id}"
+                | "/agent-runs/{run_id}/memories/{memory_id}"
                 | "/projects"
                 | "/projects/{project}"
                 | "/projects/{project}/context"
@@ -438,6 +445,8 @@ fn agent_route_allowed(request: &Request) -> bool {
                 | "/agent-events/subscriptions"
                 | "/agent-events/claim"
                 | "/agent-events/settle"
+                | "/agent-runs"
+                | "/agent-runs/{run_id}/commands"
         ),
         Method::PATCH => path == "/issues/{key}/lease",
         _ => false,

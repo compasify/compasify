@@ -4,6 +4,22 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 
 use super::{ActivityAction, IssueActivity};
+use crate::services::audit_logger::AuditLogger;
+use crate::support::provenance::{self, ActorType};
+
+#[derive(db::FromRow)]
+struct DeliveryId {
+    id: i64,
+}
+
+#[derive(db::FromRow)]
+struct DeliveryOrigin {
+    parent: i64,
+    root: i64,
+    hop: i32,
+    organization_id: i64,
+    handoffs: i32,
+}
 
 #[model]
 pub struct AgentSubscription {
@@ -95,7 +111,47 @@ impl AgentDelivery {
         let id = activity.id as i64;
         let now = laravel::now();
         let cutoff = Self::replay_cutoff();
-        db::query!(
+        let lineage = trusted_delivery_origin(activity).await?;
+        if let Some(origin) = &lineage {
+            let root = origin.root;
+            if db::query!(
+                "SELECT delivery_id AS id FROM agent_run_delivery_lineage WHERE root_run_id = {root} AND activity_id = {id}"
+            )
+            .select_one_as::<DeliveryId>()
+            .await?
+            .is_some()
+            {
+                return Ok(());
+            }
+        }
+
+        if let Some(origin) = &lineage
+            && (origin.hop >= 8 || origin.handoffs >= 8)
+        {
+            let root = origin.root;
+            let rows = db::query!(
+                "INSERT INTO agent_run_blocked_handoffs (root_run_id, activity_id)
+                 VALUES ({root}, {id}) ON CONFLICT DO NOTHING"
+            )
+            .insert()
+            .await?;
+            if rows > 0 {
+                AuditLogger::record(
+                    origin.organization_id as u64,
+                    None,
+                    "agents",
+                    "agent.handoff_stopped",
+                    Some("agent_run"),
+                    Some(root as u64),
+                    "Stopped a run handoff at the chain limit",
+                    serde_json::json!({"reason":"max_handoff_hops","activity_id":id}),
+                    None,
+                )
+                .await?;
+            }
+            return Ok(());
+        }
+        let created = db::query!(
             "INSERT INTO agent_deliveries
             (agent_subscription_id, issue_activity_id, issue_id, attempts, available_at, created_at, updated_at)
             SELECT s.id, h.id, i.id, 0, {now}, {now}, {now}
@@ -107,10 +163,51 @@ impl AgentDelivery {
                 AND NOT EXISTS (SELECT 1 FROM issue_activities later WHERE later.issue_id = i.id
                     AND later.field_name = 'assignee_id' AND later.id > h.id)
             FOR KEY SHARE OF s
-            ON CONFLICT (agent_subscription_id, issue_activity_id) DO NOTHING"
+            ON CONFLICT (agent_subscription_id, issue_activity_id) DO NOTHING RETURNING id"
         )
-        .insert()
+        .select_one_as::<DeliveryId>()
         .await?;
+        if let (Some(row), Some(origin)) = (created, lineage) {
+            let delivery = row.id;
+            let root = origin.root;
+            let parent = origin.parent;
+            let hop = origin.hop + 1;
+            db::query!(
+                "INSERT INTO agent_run_delivery_lineage (delivery_id, activity_id, root_run_id, parent_run_id, hop)
+                 VALUES ({delivery}, {id}, {root}, {parent}, {hop})"
+            )
+            .insert()
+            .await?;
+            db::query!("UPDATE agent_runs SET handoffs = handoffs + 1 WHERE id = {root}")
+                .update()
+                .await?;
+        }
         Ok(())
     }
+}
+
+async fn trusted_delivery_origin(activity: &IssueActivity) -> laravel::Result<Option<DeliveryOrigin>> {
+    if !matches!(
+        provenance::current_actor_type(),
+        ActorType::Agent | ActorType::Automation
+    ) {
+        return Ok(None);
+    }
+    let Some(correlation) = provenance::current_correlation_id().filter(|x| x.starts_with("runline_")) else {
+        // Existing delivery behavior is unchanged, but this is not proof of a run lineage.
+        return Ok(None);
+    };
+    let issue = activity.issue_id as i64;
+    let row = db::query!(
+        "SELECT p.id AS parent, r.id AS root, p.hop, p.organization_id, r.handoffs
+         FROM agent_run_effect_origins o JOIN agent_runs p ON p.id = o.run_id
+         JOIN agent_runs r ON r.id = COALESCE(p.root_run_id, p.id)
+         JOIN issues i ON i.id = {issue}
+         WHERE o.correlation_id = {correlation} AND i.organization_id = p.organization_id
+         AND r.organization_id = p.organization_id FOR UPDATE OF r"
+    )
+    .select_one_as::<DeliveryOrigin>()
+    .await?;
+    row.map(Some)
+        .ok_or_else(|| laravel::abort_with(409, "Agent delivery lineage is unavailable."))
 }

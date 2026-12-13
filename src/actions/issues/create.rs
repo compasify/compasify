@@ -596,6 +596,13 @@ async fn create_issue_with_options_inner(
         })
         .await?;
 
+        if matches!(source, IssueCreationSource::User { assignment_is_explicit: true })
+            && params.automation_depth == 0
+            && params.assignee_id == assignee_id
+            && let Some(assignee) = assignee_id
+        {
+            crate::actions::agent_runs::record_human_assignment(&assignment, &params.reporter, assignee).await?;
+        }
         crate::models::AgentDelivery::enqueue(&assignment).await?;
 
         create!(IssueStatusHistory {

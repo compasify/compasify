@@ -1,5 +1,6 @@
 mod agent_account;
 mod agent_delivery;
+mod agent_run;
 mod api_idempotency_key;
 mod automation;
 mod board;
@@ -43,6 +44,7 @@ mod workflow;
 
 pub use agent_account::AgentAccount;
 pub use agent_delivery::{AgentDelivery, AgentSubscription};
+pub(crate) use agent_run::AgentRun;
 pub use api_idempotency_key::ApiIdempotencyKey;
 pub use automation::{
     AutomationRule, AutomationRuleFactory, AutomationRulePolicy, AutomationRuleRun, AutomationRunStatus,

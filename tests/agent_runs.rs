@@ -1,0 +1,126 @@
+use app::actions::organizations::bootstrap::create_organization_with_defaults;
+use app::models::{IssueType, PersonalApiToken, Project, ProjectRole, User};
+use laravel::db::Json as DbJson;
+use laravel::model::create;
+use laravel::testing::prelude::*;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+#[laravel::test(app = app::testing::create)]
+async fn assigned_agent_run_binds_lease_and_keeps_domain_execution_closed(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let org = create_organization_with_defaults(&owner, "Run Ledger Org", None).await?;
+    let owner_token = format!("jc_test_{}", laravel::str::random(32));
+    let hash = hex::encode(Sha256::digest(owner_token.as_bytes()));
+    create!(PersonalApiToken {
+        user_id: owner.id,
+        name: "Run ledger owner test token",
+        token_prefix: &owner_token[..12],
+        token_hash: &hash,
+        scopes: DbJson(vec!["read".to_owned(), "write".to_owned(), "work:runs".to_owned()]),
+        last_used_at: None,
+        expires_at: None,
+    })
+    .await?;
+
+    app.post("/projects")
+        .acting_as(&owner)
+        .json(json!({"key":"RUN","name":"Run Ledger","template":"scrum"}))
+        .await
+        .assert_redirect();
+    let project = Project::first_where(Project::organization_id.eq(org.id) & Project::key.eq("RUN"))
+        .await?
+        .unwrap();
+    let role = ProjectRole::first_where(ProjectRole::organization_id.eq(org.id) & ProjectRole::name.eq("Developers"))
+        .await?
+        .unwrap();
+    let issue_type = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::name.eq("Task"))
+        .await?
+        .unwrap();
+    let agent: Value = app
+        .post(format!("/projects/{}/agents", project.id))
+        .acting_as(&owner)
+        .json(
+            json!({"name":"Ledger agent","project_role_id":role.id,"skills":[],"expires_in_days":30,
+            "scopes":["work:runs","read:issues","write:issues"]}),
+        )
+        .await
+        .assert_status(201)
+        .json();
+    let token = agent["plaintext_token"].as_str().unwrap();
+    let issue: Value = app
+        .post("/api/v1/issues")
+        .token(&owner_token)
+        .json(json!({"project_id":project.id,"issue_type_id":issue_type.id,
+            "summary":"Original","assignee_id":agent["agent"]["user_id"]}))
+        .await
+        .assert_status(201)
+        .json();
+    let path = format!("/api/v1/issues/{}", issue["key"].as_str().unwrap());
+    let lease: Value = app
+        .post(format!("{path}/lease"))
+        .token(token)
+        .json(json!({"lease_ttl":3600}))
+        .await
+        .assert_ok()
+        .json();
+    let start = json!({"issue_id":issue["id"],"lease_id":lease["id"]});
+    app.post("/api/v1/agent-runs")
+        .token(&owner_token)
+        .json(start.clone())
+        .await
+        .assert_status(403);
+    let run: Value = app
+        .post("/api/v1/agent-runs")
+        .token(token)
+        .json(start.clone())
+        .await
+        .assert_ok()
+        .json();
+    let replay: Value = app
+        .post("/api/v1/agent-runs")
+        .token(token)
+        .json(start)
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(replay["id"], run["id"]);
+    let run_path = format!("/api/v1/agent-runs/{}", run["id"]);
+    let cmd_path = format!("{run_path}/commands");
+
+    let command = json!({"operation_key":"summary-1","expected_revision":run["issue_revision"],
+        "action":{"kind":"summary","summary":"Never store this command body"}});
+    for _ in 0..2 {
+        app.post(&cmd_path)
+            .token(token)
+            .json(command.clone())
+            .await
+            .assert_status(423);
+    }
+    let mut changed = command.clone();
+    changed["action"]["summary"] = json!("Different summary");
+    app.post(&cmd_path).token(token).json(changed).await.assert_status(409);
+    let mut comment = command.clone();
+    comment["action"] = json!({"kind":"comment","body":"No comment scope"});
+    app.post(&cmd_path).token(token).json(comment).await.assert_status(403);
+    let detail: Value = app.get(&run_path).token(token).await.assert_ok().json();
+    assert_eq!(
+        detail["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["reason_code"] == "execution_disabled")
+            .count(),
+        1
+    );
+    assert!(!detail.to_string().contains("Never store this command body"));
+    let unchanged: Value = app.get(&path).token(&owner_token).await.assert_ok().json();
+    assert_eq!(unchanged["summary"], "Original");
+    app.patch(format!("{path}/lease"))
+        .token(token)
+        .json(json!({"lease_ttl":0,"lease_id":lease["id"]}))
+        .await
+        .assert_ok();
+    app.post(&cmd_path).token(token).json(command).await.assert_status(409);
+    Ok(())
+}

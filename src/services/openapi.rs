@@ -26,6 +26,56 @@ fn agent_event_paths() -> Value {
     })
 }
 
+fn agent_run_paths() -> Value {
+    let run_id = json!({"name":"run_id","in":"path","required":true,"schema":{"type":"integer","minimum":1}});
+    let doc_id = json!({"name":"doc_id","in":"path","required":true,"schema":{"type":"integer","minimum":1}});
+    let memory_id = json!({"name":"memory_id","in":"path","required":true,"schema":{"type":"integer","minimum":1}});
+    json!({
+        "/agent-runs": {"post": {
+            "summary":"Start or retrieve the run for a current issue lease",
+            "description":"Agent bearer only, with explicit work:runs and read:issues scopes. Requires an explicit current human assignment recorded after migration or a current claimed delivery with trusted lineage. A new lease on the same assignment preserves the original run root. Does not enable issue writes.",
+            "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,
+                "required":["issue_id","lease_id"],"properties":{"issue_id":{"type":"integer","minimum":1},"lease_id":{"type":"integer","minimum":1},
+                "delivery":{"type":"object","additionalProperties":false,"required":["id","receipt"],"properties":{
+                    "id":{"type":"integer","minimum":1},"receipt":{"type":"string","writeOnly":true,"minLength":52,"maxLength":52}
+                }}}
+            }}}},
+            "responses":{"200":{"description":"Redacted run, issue_revision, and up to 50 latest events"},"403":{"description":"Denied"},"409":{"description":"Assignment or lease is no longer eligible"}}
+        }},
+        "/agent-runs/{run_id}": {"get": {
+            "summary":"Read your run ledger", "parameters":[run_id.clone()],
+            "responses":{"200":{"description":"Redacted run and latest events"},"404":{"description":"Run or issue is not visible"}}
+        }},
+        "/agent-runs/{run_id}/docs/{doc_id}": {"get": {
+            "summary":"Read and record an authorized document reference for a current run", "parameters":[run_id.clone(),doc_id],
+            "description":"Requires explicit read:projects and read:docs in addition to work:runs and read:issues. Same-project documents only; private access policy still applies.",
+            "responses":{"200":{"description":"Redacted document"},"404":{"description":"Document or run is not visible"},"409":{"description":"Run or lease is stale"}}
+        }},
+        "/agent-runs/{run_id}/memories/{memory_id}": {"get": {
+            "summary":"Read and record an approved memory reference for a current run", "parameters":[run_id.clone(),memory_id],
+            "description":"Requires explicit read:projects in addition to work:runs and read:issues. Only approved, unexpired memory in the run project is readable.",
+            "responses":{"200":{"description":"Authorized memory content"},"404":{"description":"Memory or run is not visible"},"409":{"description":"Run or lease is stale"}}
+        }},
+        "/agent-runs/{run_id}/commands": {"post": {
+            "summary":"Check a fenced command; domain execution is disabled",
+            "description":"Requires explicit write:issues and, for comments, write:comments, in addition to the run scopes. This phase records a bounded denial receipt (not the payload), reauthorizes every retry, and never mutates an issue.",
+            "parameters":[run_id],
+            "requestBody":{"required":true,"content":{"application/json":{"schema":{
+                "type":"object","additionalProperties":false,"required":["operation_key","expected_revision","action"],
+                "properties":{"operation_key":{"type":"string","pattern":"^[a-zA-Z0-9._-]{1,96}$"},
+                    "expected_revision":{"type":"string","pattern":"^[0-9a-f]{64}$"},
+                    "action":{"oneOf":[
+                        {"type":"object","additionalProperties":false,"required":["kind","summary"],"properties":{"kind":{"const":"summary"},"summary":{"type":"string","maxLength":255}}},
+                        {"type":"object","additionalProperties":false,"required":["kind","body"],"properties":{"kind":{"const":"comment"},"body":{"type":"string","maxLength":8000}}},
+                        {"type":"object","additionalProperties":false,"required":["kind","transition_id"],"properties":{"kind":{"const":"transition"},"transition_id":{"type":"integer","minimum":1}}}
+                    ]}
+                }
+            }}}},
+            "responses":{"423":{"description":"Execution disabled; no issue was changed"},"409":{"description":"Stale authority or revision, or operation key already used with different content"},"422":{"description":"Invalid command"},"429":{"description":"Run command limit reached"}}
+        }}
+    })
+}
+
 fn core_and_issue_paths() -> Value {
     let idem = json!({ "$ref": "#/components/parameters/IdempotencyKey" });
     let corr = json!({ "$ref": "#/components/parameters/CorrelationId" });
@@ -783,6 +833,7 @@ pub fn build_openapi_spec(server_url: &str) -> Value {
     let mut paths = Map::new();
     insert_paths(&mut paths, core_and_issue_paths());
     insert_paths(&mut paths, agent_event_paths());
+    insert_paths(&mut paths, agent_run_paths());
     insert_paths(&mut paths, issue_extras_paths());
     insert_paths(&mut paths, docs_paths());
     insert_paths(&mut paths, goals_forms_calendar_paths());

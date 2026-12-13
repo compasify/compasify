@@ -62,12 +62,7 @@ async fn change(mut user: User, key: String, request: &Request, input: LeaseInpu
     }
     let id = resolve_issue_param(&mut user, &key).await?.id as i64;
     // Keep lease fingerprints distinct from the token hashes used for authentication.
-    let credential_digest = hex::encode(
-        Sha256::new()
-            .chain_update(b"compasify:work-lease:v1\0")
-            .chain_update(request.bearer_token().or_abort(401)?.as_bytes())
-            .finalize(),
-    );
+    let credential_digest = lease_credential_digest(request.bearer_token().or_abort(401)?);
     db::transaction(async |_| {
         // Lock the parent even on the first claim, when no lease row exists yet.
         let issue = db::query!("SELECT * FROM issues WHERE id = {id} AND deleted_at IS NULL FOR UPDATE")
@@ -131,4 +126,13 @@ async fn change(mut user: User, key: String, request: &Request, input: LeaseInpu
         Ok(Json(lease))
     })
     .await
+}
+
+pub(crate) fn lease_credential_digest(bearer: &str) -> String {
+    hex::encode(
+        Sha256::new()
+            .chain_update(b"compasify:work-lease:v1\0")
+            .chain_update(bearer.as_bytes())
+            .finalize(),
+    )
 }
