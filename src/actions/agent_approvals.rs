@@ -236,16 +236,15 @@ pub(crate) async fn stop_run(run: &AgentRun, actor: u64, reason: &str) -> larave
     .delete()
     .await?;
     release_lease(run).await?;
-    if let Some(delivery_id) = run.delivery_id {
-        if let Some(delivery) =
+    if let Some(delivery_id) = run.delivery_id
+        && let Some(delivery) =
             db::query!("SELECT * FROM agent_deliveries WHERE id = {delivery_id} AND parked_run_id = {id} FOR UPDATE")
                 .select_one_as::<AgentDelivery>()
                 .await?
-        {
-            delivery
-                .dead_letter("checkpoint_closed", laravel::now().timestamp())
-                .await?;
-        }
+    {
+        delivery
+            .dead_letter("checkpoint_closed", laravel::now().timestamp())
+            .await?;
     }
     append_event(id, "state", reason, time).await
 }
@@ -256,16 +255,27 @@ pub(crate) async fn prior_proposal(run_id: i64, operation_key: &str) -> laravel:
         .await
 }
 
-pub(crate) async fn propose(
+pub(super) struct Proposal<'a> {
+    pub operation_key: &'a str,
+    pub revision: &'a str,
+    pub digest: &'a str,
+    pub command: &'a Command,
+    pub preview: &'a Value,
+}
+
+pub(super) async fn propose(
     run: &AgentRun,
     actor: &User,
-    operation_key: &str,
-    revision: &str,
-    digest: &str,
-    command: &Command,
-    preview: &Value,
+    proposal: Proposal<'_>,
     policy: PolicySnapshot,
 ) -> laravel::Result<i64> {
+    let Proposal {
+        operation_key,
+        revision,
+        digest,
+        command,
+        preview,
+    } = proposal;
     let run_id = run.id;
     let project = run.project_id;
     let issue = run.issue_id;

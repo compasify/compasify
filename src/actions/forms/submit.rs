@@ -141,8 +141,12 @@ pub async fn execute_form_submission(
         .map(|field| (field.id, field.field_key))
         .collect();
 
-    let (resolved_standard, whitelisted_custom_fields, sanitized_payload, assignment_is_explicit) =
-        resolve_whitelisted_fields(channel, &fields, &supplied_map, &custom_field_key_map)?;
+    let ResolvedFields {
+        standard: resolved_standard,
+        custom: whitelisted_custom_fields,
+        payload: sanitized_payload,
+        assignment_is_explicit,
+    } = resolve_whitelisted_fields(channel, &fields, &supplied_map, &custom_field_key_map)?;
 
     let summary = resolved_standard
         .get("summary")
@@ -340,12 +344,19 @@ fn normalize_multipart_value(key: &str, val: &Value) -> Value {
     val.clone()
 }
 
+struct ResolvedFields {
+    standard: Map<String, Value>,
+    custom: Map<String, Value>,
+    payload: Map<String, Value>,
+    assignment_is_explicit: bool,
+}
+
 fn resolve_whitelisted_fields(
     channel: FormChannel,
     fields: &[FormFieldConfig],
     supplied_map: &Map<String, Value>,
     custom_field_keys: &HashMap<u64, String>,
-) -> laravel::Result<(Map<String, Value>, Map<String, Value>, Map<String, Value>, bool)> {
+) -> laravel::Result<ResolvedFields> {
     let mut standard_values = Map::new();
     let mut custom_values = Map::new();
     let mut payload = Map::new();
@@ -440,7 +451,12 @@ fn resolve_whitelisted_fields(
         return Err(errors.into());
     }
 
-    Ok((standard_values, custom_values, payload, assignment_is_explicit))
+    Ok(ResolvedFields {
+        standard: standard_values,
+        custom: custom_values,
+        payload,
+        assignment_is_explicit,
+    })
 }
 
 fn find_supplied_for_field<'a>(

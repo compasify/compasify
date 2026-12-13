@@ -819,9 +819,14 @@ pub(crate) async fn submit_command(
             ActionMode::Preview => return Ok((CommandResult::Preview(preview), None)),
             ActionMode::Approval => {
                 require_lease(&issue, &actor, run.lease_id, digest).await?;
-                let approval_id = agent_approvals::propose(
-                    &run, &actor, operation_key, expected_revision, &payload_digest, command, &preview, policy,
-                ).await?;
+                let proposal = agent_approvals::Proposal {
+                    operation_key,
+                    revision: expected_revision,
+                    digest: &payload_digest,
+                    command,
+                    preview: &preview,
+                };
+                let approval_id = agent_approvals::propose(&run, &actor, proposal, policy).await?;
                 return Ok((CommandResult::Approval { id: approval_id, state: "pending".to_owned() }, None));
             }
             ActionMode::Automatic => {}

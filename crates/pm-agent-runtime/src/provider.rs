@@ -100,10 +100,10 @@ pub fn decode(provider: Provider, bytes: &[u8]) -> Result<Suggestion, &'static s
     }
     let source = message["content"].as_str().ok_or("missing provider content")?;
     let mut answer: Decision = serde_json::from_str(source).map_err(|_| "invalid suggestion")?;
-    if let Some(action) = &mut answer.command {
-        if matches!(action, Command::Transition { .. }) || !action.normalize_and_validate() {
-            return Err("unsupported suggestion");
-        }
+    if let Some(action) = &mut answer.command
+        && (matches!(action, Command::Transition { .. }) || !action.normalize_and_validate())
+    {
+        return Err("unsupported suggestion");
     }
     Ok(Suggestion {
         command: answer.command,

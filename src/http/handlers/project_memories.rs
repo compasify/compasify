@@ -399,7 +399,7 @@ async fn entries(
     let legacy_source = !(ProjectMemory::source_ref.like("issue:%") | ProjectMemory::source_ref.like("doc:%"));
     // Use one parameter so projects with many visible sources do not hit the driver's bind limit.
     let allowed = json!(sources.keys().collect::<Vec<_>>()).to_string();
-    Ok(query
+    query
         .filter(
             legacy_source
                 | db::raw!("source_ref IN (SELECT value FROM jsonb_array_elements_text(CAST({allowed} AS jsonb)))"),
@@ -408,7 +408,7 @@ async fn entries(
         .order_by(ProjectMemory::id.desc())
         .paginate(per_page)
         .page(Some(page))
-        .await?)
+        .await
 }
 
 async fn source_scopes(request: &Request, user: &User) -> laravel::Result<SourceScopes> {

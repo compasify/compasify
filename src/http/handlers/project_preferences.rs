@@ -333,12 +333,11 @@ async fn save_view_settings(
                     merged.retain(|key, _| matches!(key.as_str(), "filters" | "boardVersion" | "boardFilters"));
                 } else {
                     let mut fields = fields.clone();
-                    if let Some(Value::Object(layout)) = fields.get_mut("cardLayout") {
-                        if let Some(previous) = merged.remove("cardLayout").and_then(|value| value.as_object().cloned())
-                        {
-                            for (key, value) in previous {
-                                layout.entry(key).or_insert(value);
-                            }
+                    if let Some(Value::Object(layout)) = fields.get_mut("cardLayout")
+                        && let Some(previous) = merged.remove("cardLayout").and_then(|value| value.as_object().cloned())
+                    {
+                        for (key, value) in previous {
+                            layout.entry(key).or_insert(value);
                         }
                     }
                     merged.extend(fields);
@@ -348,14 +347,14 @@ async fn save_view_settings(
         }
         settings["viewSettings"] = Value::Object(configs);
         let patch = settings.to_string();
-        Ok(db::query!(
+        db::query!(
             "UPDATE project_preferences SET settings = settings || CAST({patch} AS jsonb)
             || jsonb_build_object('_revision', COALESCE((settings->>'_revision')::bigint, 0) + 1)
             WHERE project_id = {pid} AND user_id = {uid} RETURNING settings"
         )
         .scalar::<Value>()
         .await?
-        .or_abort(404)?)
+        .or_abort(404)
     })
     .await
 }

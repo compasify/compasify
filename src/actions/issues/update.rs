@@ -243,10 +243,11 @@ async fn update_issue_inner(
             Some(project) => project.clone(),
             None => Project::find_or_fail(issue.project_id).await?,
         };
-        if automation_rule.is_some() && let Sometimes::Present(Some(assignee_id)) = params.assignee_id {
-            if !PermissionService::is_eligible_automation_assignee(&project, assignee_id).await? {
-                invalid!(assignee_id => "Choose an active, assignable user for this project.");
-            }
+        if automation_rule.is_some()
+            && let Sometimes::Present(Some(assignee_id)) = params.assignee_id
+            && !PermissionService::is_eligible_automation_assignee(&project, assignee_id).await?
+        {
+            invalid!(assignee_id => "Choose an active, assignable user for this project.");
         }
 
         // --- Pre-validate all inputs BEFORE mutating any rows ---
@@ -580,10 +581,10 @@ async fn update_issue_inner(
             board_moved = true;
         }
 
-        if let Sometimes::Present(ref summary) = params.summary {
-            if update_summary_in_tx(&mut issue, actor_id, summary).await? {
-                updated_fields.push("summary".into());
-            }
+        if let Sometimes::Present(ref summary) = params.summary
+            && update_summary_in_tx(&mut issue, actor_id, summary).await?
+        {
+            updated_fields.push("summary".into());
         }
 
         if let Some(new_type) = validated_type

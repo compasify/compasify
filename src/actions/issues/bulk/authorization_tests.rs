@@ -237,12 +237,7 @@ async fn issue_writes_recheck_contextual_permissions_on_locked_rows() -> laravel
                 run_bulk_watch(&editor, snapshots.clone(), true).await,
                 Err(BulkError::NotFound)
             ));
-            assert!(
-                !IssueWatcher::query()
-                    .filter(IssueWatcher::issue_id.eq(eligible_id) & IssueWatcher::user_id.eq(editor.id))
-                    .exists()
-                    .await?
-            );
+            assert!(!IssueWatcher::watcher_ids(eligible_id).await?.contains(&editor.id));
         }
         if contextual_permission == ProjectPermission::EditIssues {
             assert!(matches!(
