@@ -9,6 +9,7 @@ description = "Read-only Redmine REST transport, capabilities and bounded increm
 [dependencies]
 async-trait = "0.1"
 httpdate = "1"
+jiff = "1"
 integration-sdk = { path = "../integration-sdk" }
 integration-sync = { path = "../integration-sync" }
 rand = "0.10"

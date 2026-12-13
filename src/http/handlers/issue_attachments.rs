@@ -3,7 +3,6 @@ use laravel::db;
 use laravel::http::{Created, Response, UploadedFile};
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::storage::FileResponse;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::json;
 
@@ -112,7 +111,7 @@ pub async fn show(
     Authenticated(user): Authenticated<User>,
     attachment: Attachment,
     Query(q): Query<AttachmentQuery>,
-) -> laravel::Result<FileResponse> {
+) -> laravel::Result<Response> {
     if attachment.is_deleted() {
         return Err(laravel::abort(404));
     }
@@ -120,7 +119,7 @@ pub async fn show(
     user.authorize(IssuePolicy::view, &issue).await?;
 
     let download_name = (q.download.as_deref() == Some("1")).then_some(attachment.filename.as_str());
-    file_storage::response_for_stored(&attachment.storage_disk, &attachment.storage_path, download_name).await
+    file_storage::imported::issue_response(&attachment, download_name).await
 }
 
 pub async fn destroy(

@@ -1,7 +1,6 @@
 use laravel::http::{Created, Response, UploadedFile};
 use laravel::model::create;
 use laravel::prelude::*;
-use laravel::storage::FileResponse;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::json;
 
@@ -76,7 +75,7 @@ pub async fn show(
     page: Page,
     page_asset: PageAsset,
     Query(query): Query<PageAssetQuery>,
-) -> laravel::Result<FileResponse> {
+) -> laravel::Result<Response> {
     if page_asset.page_id != page.id {
         return Err(laravel::abort(404));
     }
@@ -86,7 +85,7 @@ pub async fn show(
     let download_name =
         (wants_download || page_asset.kind == PageAssetKind::File || page_asset.mime_type.contains("svg"))
             .then_some(page_asset.filename.as_str());
-    file_storage::response_for_stored(&page_asset.storage_disk, &page_asset.storage_path, download_name).await
+    file_storage::imported::page_response(&page_asset, download_name).await
 }
 
 pub async fn destroy(

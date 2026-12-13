@@ -190,12 +190,13 @@ export interface AttachmentDto {
     created_at: string;
 }
 
-export type IssueLinkType = 'blocks' | 'clones' | 'duplicates' | 'relates_to' | 'causes';
+export type IssueLinkType = 'blocks' | 'precedes' | 'copied_to' | 'clones' | 'duplicates' | 'relates_to' | 'causes';
 
 export interface IssueLinkDto {
     id: number;
     direction: 'inward' | 'outward';
     link_type: IssueLinkType;
+    delay_days?: number;
     label: string;
     related_issue: IssueSummaryDto;
 }

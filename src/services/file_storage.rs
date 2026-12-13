@@ -1,3 +1,5 @@
+pub(crate) mod imported;
+
 use laravel::config::filesystems::S3Disk;
 use laravel::db;
 use laravel::storage::{self, Disk, FileResponse};
@@ -218,6 +220,11 @@ pub async fn response_for_stored(
 }
 
 pub async fn delete_stored(disk_name: &str, storage_path: &str) -> laravel::Result<()> {
+    if disk_name == imported::DISK {
+        // Same lifecycle as the physical native row, including trash recovery.
+        // Its FK cascades only when the owner has actually been purged.
+        return Ok(());
+    }
     let disk = disk_for_stored(disk_name).await?;
     disk.delete(storage_path).await
 }
@@ -310,7 +317,7 @@ pub async fn store_validated_bytes(
     }))
 }
 
-async fn enforce_limits(
+pub(crate) async fn enforce_limits(
     organization_id: u64,
     file_size: u64,
     policy: UploadPolicy,

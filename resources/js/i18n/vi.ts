@@ -5,9 +5,11 @@ export const vi: TranslationDict = {
         source: 'Redmine REST · Chỉ đọc',
         note: 'Lượt quét lưu tạm bản sao các công việc đang mở và đã đóng để kiểm tra. Không sửa Redmine hay nhập dữ liệu vào dự án Compasify.',
         renew: 'Xác thực lại',
-        renewHint: 'Nhập đúng địa chỉ Redmine cũ và thông tin xác thực mới. Danh sách ID đã duyệt vẫn giữ nguyên. Thao tác này không tự quét tiếp hay bật lịch quét.',
+        renewHint:
+            'Nhập đúng địa chỉ Redmine cũ và thông tin xác thực mới. Danh sách ID đã duyệt vẫn giữ nguyên. Thao tác này không tự quét tiếp hay bật lịch quét.',
         cancel: 'Hủy',
-        unverified: 'Không xác minh được một số ID từng xuất hiện. Dữ liệu và mốc đã lưu được giữ nguyên. Hệ thống không coi các mục này là đã bị xóa.',
+        unverified:
+            'Không xác minh được một số ID từng xuất hiện. Dữ liệu và mốc đã lưu được giữ nguyên. Hệ thống không coi các mục này là đã bị xóa.',
         listFailed: 'Không tải được danh sách kết nối đã lưu. Bạn vẫn có thể tìm kết nối theo ID.',
         checking: 'Đang kiểm tra kết nối…',
         saved: 'ID kết nối đã lưu',
@@ -20,14 +22,17 @@ export const vi: TranslationDict = {
         username: 'Tên đăng nhập',
         password: 'Mật khẩu',
         badUrl: 'Nhập URL gốc HTTP hoặc HTTPS, không kèm thông tin đăng nhập, tham số truy vấn hoặc phần sau dấu #.',
-        plaintext: 'HTTP truyền thông tin đăng nhập và dữ liệu dự án không mã hóa. Chỉ máy chủ được quản trị viên hệ thống cho phép rõ ràng mới dùng được HTTP.',
+        plaintext:
+            'HTTP truyền thông tin đăng nhập và dữ liệu dự án không mã hóa. Chỉ máy chủ được quản trị viên hệ thống cho phép rõ ràng mới dùng được HTTP.',
         ack: 'Tôi chấp nhận rủi ro khi gửi thông tin đăng nhập đến máy chủ này qua HTTP.',
         ca: 'Chứng chỉ CA riêng (không bắt buộc, chỉ PEM, không kèm khóa riêng)',
-        disclose: 'Hãy dùng tài khoản chỉ đọc. Bước kiểm tra sẽ kết nối đến Redmine, đọc danh sách dự án có quyền xem và lưu kết nối với thông tin đăng nhập đã mã hóa trên máy chủ.',
+        disclose:
+            'Hãy dùng tài khoản chỉ đọc. Bước kiểm tra sẽ kết nối đến Redmine, đọc danh sách dự án có quyền xem và lưu kết nối với thông tin đăng nhập đã mã hóa trên máy chủ.',
         connect: 'Kiểm tra và lưu kết nối',
         noProjects: 'Không tìm thấy dự án nào có quyền đọc qua kết nối này.',
         scope: 'Duyệt dự án cần quét',
-        scopeHint: 'Chọn từng dự án hoặc thêm cả cây dự án. Sau khi duyệt, danh sách ID bên dưới sẽ cố định. Dự án con mới sẽ không được thêm tự động.',
+        scopeHint:
+            'Chọn từng dự án hoặc thêm cả cây dự án. Sau khi duyệt, danh sách ID bên dưới sẽ cố định. Dự án con mới sẽ không được thêm tự động.',
         parent: 'Dự án cha',
         tree: 'Thêm cả cây',
         selected: 'ID dự án đã chọn',

@@ -31,6 +31,19 @@ impl std::ops::Deref for Scheduled {
     }
 }
 
+/// Convert a signed, whole-day finish-to-start delay into a validated engine
+/// lag. The planning document models one working day as 480 working minutes.
+pub fn working_day_lag(days: i32) -> Result<core::Lag, String> {
+    core::Lag::new(
+        core::TimeBasis::Working,
+        core::LagValue::Time {
+            minutes: core::Minutes::new(i64::from(days) * 480),
+            unit: core::DurationUnit::Day,
+        },
+    )
+    .map_err(|e| e.to_string())
+}
+
 /// Reject invalid model references and calculation errors (including dependency cycles).
 /// Non-fatal diagnostics remain available to the caller, including fallback warnings.
 pub fn schedule(project: &Project) -> Result<Scheduled, String> {

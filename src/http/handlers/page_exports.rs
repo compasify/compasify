@@ -7,7 +7,7 @@ use laravel::storage;
 use laravel::validation::invalid;
 
 use crate::models::{Page, PageAsset, PageAssetKind, PagePolicy, User};
-use crate::services::{docs, docs_export, tiptap};
+use crate::services::{docs, docs_export, file_storage::imported, tiptap};
 
 #[laravel::query]
 pub struct ExportQuery {
@@ -94,14 +94,22 @@ async fn pdf_images(page: &Page) -> laravel::Result<HashMap<String, Image>> {
         if asset.kind != PageAssetKind::Image || asset.size_bytes > limit as i64 || limit == 0 {
             continue;
         }
-        let Ok(bytes) = storage::disk(&asset.storage_disk)?
-            .get_with_limit(&asset.storage_path, limit as u64)
-            .await
-        else {
-            continue;
+        let bytes = if asset.storage_disk == imported::DISK {
+            let Ok(bytes) = imported::page_bytes(&asset).await else {
+                continue;
+            };
+            bytes
+        } else {
+            let Ok(bytes) = storage::disk(&asset.storage_disk)?
+                .get_with_limit(&asset.storage_path, limit as u64)
+                .await
+            else {
+                continue;
+            };
+            bytes.to_vec()
         };
         remaining_bytes -= bytes.len();
-        let Some(image) = docs_export::pdf_image(bytes.to_vec()) else {
+        let Some(image) = docs_export::pdf_image(bytes) else {
             continue;
         };
         let (width, height) = image.size();

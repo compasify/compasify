@@ -16,6 +16,8 @@ pub struct Project {
     pub id: i64,
     pub name: String,
     pub parent_id: Option<i64>,
+    #[serde(default)]
+    pub is_public: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -103,6 +105,7 @@ impl Client {
                 return Err(Failure::InvalidResponse);
             }
             projects.push(Project {
+                is_public: row["is_public"].as_bool(),
                 id,
                 name: name.to_owned(),
                 parent_id,

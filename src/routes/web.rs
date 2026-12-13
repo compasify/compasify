@@ -264,6 +264,10 @@ pub fn routes(route: &mut Router) {
         route.get("/projects/{project}/issue-create-fields", issues::create_fields);
         route.get("/issues/{issue}/activity", issues::activity);
         route.get("/browse/{key}", issues::show_by_key);
+        route.get(
+            "/legacy/redmine/{connection_id}/issues/{source_id}",
+            issues::legacy_redmine,
+        );
         route.get("/issues/preview/{key}", issue_previews::show);
         route.get(
             "/projects/{project}/issues/{issue}/preview",

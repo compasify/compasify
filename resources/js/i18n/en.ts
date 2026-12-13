@@ -3,9 +3,11 @@ export const en = {
         source: 'Redmine REST · Read only',
         note: 'Scans stage a copy of open and closed issues for review. They do not change Redmine or import records into Compasify projects.',
         renew: 'Reauthenticate',
-        renewHint: 'Enter the same Redmine URL and replacement credentials. The approved IDs stay locked. This will not restart scans or enable a schedule.',
+        renewHint:
+            'Enter the same Redmine URL and replacement credentials. The approved IDs stay locked. This will not restart scans or enable a schedule.',
         cancel: 'Cancel',
-        unverified: 'Previously seen IDs could not be verified. The saved records and checkpoint are retained. No deletions were inferred.',
+        unverified:
+            'Previously seen IDs could not be verified. The saved records and checkpoint are retained. No deletions were inferred.',
         listFailed: 'Could not list saved connections. You can still look up a connection by ID.',
         checking: 'Checking connection…',
         saved: 'Saved connection ID',
@@ -18,14 +20,17 @@ export const en = {
         username: 'Username',
         password: 'Password',
         badUrl: 'Enter an HTTP or HTTPS base URL without credentials, query parameters or a fragment.',
-        plaintext: 'HTTP exposes credentials and project data in transit. Only servers explicitly allowed by the operator can use HTTP.',
+        plaintext:
+            'HTTP exposes credentials and project data in transit. Only servers explicitly allowed by the operator can use HTTP.',
         ack: 'I accept the risk of sending credentials to this server over HTTP.',
         ca: 'Custom CA certificates (optional, PEM only, no private keys)',
-        disclose: 'Use a read-only account. This check contacts Redmine, reads accessible projects and saves the connection with encrypted credentials on the server.',
+        disclose:
+            'Use a read-only account. This check contacts Redmine, reads accessible projects and saves the connection with encrypted credentials on the server.',
         connect: 'Check and save connection',
         noProjects: 'No readable projects were found for this connection.',
         scope: 'Approve projects for scanning',
-        scopeHint: 'Choose individual projects or add a project and its descendants. Approval fixes the exact IDs below. New subprojects will not be added automatically.',
+        scopeHint:
+            'Choose individual projects or add a project and its descendants. Approval fixes the exact IDs below. New subprojects will not be added automatically.',
         parent: 'Parent',
         tree: 'Add tree',
         selected: 'Selected project IDs',
@@ -47,7 +52,8 @@ export const en = {
         watermark: 'Checkpoint',
         noCheckpoints: 'No checkpoints yet.',
         forbidden: 'Access denied. Check the connection ID, credentials and permissions.',
-        existing: 'This server is already connected or a retry must wait. Open the saved connection or try again later.',
+        existing:
+            'This server is already connected or a retry must wait. Open the saved connection or try again later.',
         stale: 'The connection changed or a retry must wait. Refresh the status before continuing.',
         invalid: 'Check the URL, allowed origins, authentication, CA certificates and project selection.',
         unreachable: 'Could not read Redmine. Check server availability, credentials and certificate trust.',

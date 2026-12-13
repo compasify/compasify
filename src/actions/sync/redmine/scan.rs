@@ -145,7 +145,7 @@ impl Worker {
         })
         .await?;
         let mut remaining = 50;
-        for project in projects {
+        for &project in &projects {
             let (client, watermark, staged) = db::transaction(async |_| {
                 let client = self.check().await?.client()?.guarded(Permit {
                     actor: self.actor,
@@ -203,6 +203,37 @@ impl Worker {
                 }
             }
         }
+        // A public project may have gone private since connection setup even
+        // though the scanning service account can still read it. Bind fresh
+        // discovery to this generation; never expand the approved IDs.
+        let generation = self.generation;
+        let client = db::transaction(async |_| {
+            Ok(self.check().await?.client()?.guarded(Permit {
+                actor: self.actor,
+                id,
+                generation,
+            }))
+        })
+        .await?;
+        let latest = match client.discover().await {
+            Ok(latest) if latest.approve(&projects).is_ok() => latest,
+            Ok(_) => return Ok(Err(Failure::Denied)),
+            Err(error) => return Ok(Err(error)),
+        };
+        db::transaction(async |_| {
+            let conn = self.check().await?;
+            let sealed = vault()?
+                .encrypt_json(&latest, conn.aad("discovery").as_bytes())
+                .map_err(|_| laravel::abort(503))?;
+            db::query!(
+                "UPDATE sync_redmine_connections SET discovery_cipher={sealed},
+                graph_generation={generation},graph_checked_at=clock_timestamp() WHERE connection_id={id}"
+            )
+            .update()
+            .await?;
+            Ok(())
+        })
+        .await?;
         Ok(Ok(true))
     }
 

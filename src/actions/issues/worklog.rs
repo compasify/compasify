@@ -202,3 +202,31 @@ pub async fn delete_worklog(mut issue: Issue, worklog: Worklog, actor: &User) ->
 
     Ok(issue)
 }
+
+/// Historical time was already accounted for in the imported estimate. Unlike
+/// log_work this must not decrement remaining, broadcast, or emit a new activity.
+/// The caller holds the issue lock and owns the source identity and transaction.
+pub(crate) async fn import_work(
+    issue: i64,
+    author: i64,
+    minutes: i32,
+    started: Timestamp,
+    created: Timestamp,
+    description: &str,
+) -> laravel::Result<i64> {
+    laravel::abort_unless(minutes > 0 && description.chars().count() <= 2000, 422)?;
+    let updated = db::query!(
+        "UPDATE issues SET time_spent_minutes=time_spent_minutes+{minutes}
+         WHERE id={issue} AND time_spent_minutes <= 2147483647-{minutes} AND deleted_at IS NULL"
+    )
+    .update()
+    .await?;
+    laravel::abort_unless(updated == 1, 409)?;
+    db::query!(
+        "INSERT INTO worklogs (issue_id,author_id,time_spent_minutes,started_at,description,created_at,updated_at)
+         VALUES ({issue},{author},{minutes},{started},NULLIF({description},''),{created},{created}) RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .ok_or_else(|| laravel::abort(409))
+}

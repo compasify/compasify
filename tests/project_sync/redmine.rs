@@ -22,9 +22,10 @@ const BUSY: usize = 3;
 const WRONG_SCOPE: usize = 4;
 const BOTH: usize = 5;
 const MOVED: usize = 6;
+const GRAPH: usize = 7;
 
-struct Server {
-    app: Application,
+pub(super) struct Server {
+    pub(super) app: Application,
     url: String,
     mode: Arc<AtomicUsize>,
     details: Arc<AtomicUsize>,
@@ -38,7 +39,7 @@ impl Drop for Server {
 }
 
 impl Server {
-    async fn start() -> Self {
+    pub(super) async fn start() -> Self {
         let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", socket.local_addr().unwrap());
         let app = app::testing::configure()
@@ -64,17 +65,26 @@ impl Server {
                 let path = request.split_whitespace().nth(1).unwrap().split('?').next().unwrap();
                 let mode = control.load(Ordering::SeqCst);
                 let row = |id: i64| {
+                    if mode == GRAPH {
+                        return super::graph::rest_issue(id);
+                    }
                     json!({"id":id, "project":{"id":if mode==MOVED && id==71 {8} else {7}},"updated_on":updated,
                     "subject":"Private fixture title","status":{"is_closed":id==72}})
                 };
                 let mut status = "200 OK";
-                let mut extra = "";
+                let mut extra = if mode == GRAPH {
+                    "X-Redmine-Version: 6.1.7\r\n"
+                } else {
+                    ""
+                };
                 let body = match path {
                     "/users/current.json" => json!({"user":{"id":9,"mail":"private@example.invalid"}}),
+                    "/projects.json" if mode==GRAPH =>json!({"total_count":2,"limit":100,"offset":0,
+                        "projects":[{"id":8,"name":"Child","is_public":true,"parent":{"id":7}},{"id":7,"name":"Fixture project","is_public":true}]}),
                     "/projects.json" if matches!(mode, BOTH | MOVED) => json!({"total_count":2,"limit":100,"offset":0,
                         "projects":[{"id":7,"name":"First"},{"id":8,"name":"Second"}]}),
                     "/projects.json" => json!({"total_count":1,"limit":100,"offset":0,
-                        "projects":[{"id":if mode==WRONG_SCOPE {8} else {7},"name":"Fixture project"}]}),
+                        "projects":[{"id":if mode==WRONG_SCOPE {8} else {7},"name":"Fixture project","is_public":true}]}),
                     "/trackers.json" => json!({"trackers":[]}),
                     "/issue_statuses.json" => json!({"issue_statuses":[]}),
                     "/issues.json" if mode == MOVED => json!({"total_count":1,"limit":100,"offset":0,
@@ -125,6 +135,13 @@ impl Server {
             "acknowledge_http":true,"reauthenticate_id":renew})
     }
 
+    pub(super) async fn approved_graph(&self) -> laravel::Result<(User, i64)> {
+        self.set(GRAPH);
+        let f = self.approved().await?;
+        assert_eq!(f.do_action("scan").await["state"], "complete");
+        Ok((f.actor, f.id))
+    }
+
     async fn approved(&self) -> laravel::Result<Fixture<'_>> {
         let actor = User::factory().create().await?;
         create_organization_with_defaults(&actor, "Redmine fixture", None).await?;
@@ -145,7 +162,7 @@ impl Server {
             actor,
             id,
         };
-        let both = self.mode.load(Ordering::SeqCst) == BOTH;
+        let both = matches!(self.mode.load(Ordering::SeqCst), BOTH | GRAPH);
         let ids = if both { vec![7, 8, 7] } else { vec![7, 7] };
         let status: Value = self
             .app

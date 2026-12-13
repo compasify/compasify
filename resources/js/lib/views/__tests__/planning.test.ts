@@ -5,6 +5,7 @@ import { portfolioInsights, timelineDaysOff } from '../portfolio';
 import {
     dateChanges,
     day,
+    delayLabel,
     draggedDateRange,
     moveDates,
     outline,
@@ -130,6 +131,23 @@ describe('planning', () => {
             duration: { minutes: 1440 },
         });
         expect(document.tasks[2].predecessors).toEqual([{ kind: 'finish_to_start', predecessor: 2 }]);
+    });
+    it('preserves signed Redmine lag and projects only the strongest parallel scheduling constraint', () => {
+        const rows = outline([task, { ...task, id: 42, project: 4 }]);
+        const lag = { basis: 'working', value: { kind: 'time', minutes: 960, unit: 'day' } };
+        const dependency = { id: 1, from: task.id, to: 42, kind: 'precedes' as const, delayDays: 2, lag };
+        const block = { id: 2, from: task.id, to: 42 };
+        for (const links of [
+            [dependency, block],
+            [block, dependency],
+        ]) {
+            const doc = JSON.parse(projectDocument({ ...data, links }, rows));
+            expect(doc.tasks[1].predecessors).toEqual([{ kind: 'finish_to_start', predecessor: 1, lag }]);
+            expect(links).toHaveLength(2);
+        }
+        expect(delayLabel(2)).toBe('+2d');
+        expect(delayLabel(-2)).toBe('-2d');
+        expect(delayLabel()).toBe('');
     });
     it('drags across a daylight saving boundary and clamps resizing at a single day', () => {
         expect(moveDates(task, 3, 'move', data.today)).toEqual({ start: '2026-03-09', end: '2026-03-13' });

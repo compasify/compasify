@@ -192,9 +192,23 @@ pub(crate) async fn create_historical_issue(
     starter: &User,
     fields: serde_json::Map<String, Value>,
 ) -> laravel::Result<Issue> {
+    create_historical_issue_in_sprint(params, starter, fields, None).await
+}
+
+pub(crate) async fn create_historical_issue_in_sprint(
+    params: CreateIssueParams,
+    starter: &User,
+    fields: serde_json::Map<String, Value>,
+    sprint_id: Option<u64>,
+) -> laravel::Result<Issue> {
+    if sprint_id.is_some() {
+        starter
+            .authorize(ProjectPolicy::manage_sprints, &params.project)
+            .await?;
+    }
     Box::pin(create_issue_with_options_inner(
         params,
-        None,
+        sprint_id,
         fields,
         None,
         IssueCreationSource::Historical(starter),
@@ -468,8 +482,14 @@ async fn create_issue_with_options_inner(
         }
         let security_level_id = inherited_level.or(security_level_id);
         let resolved_security_level_id = resolve_creation_security_level(scheme_id, security_level_id).await?;
-        let (valid_component_ids, mut assignee_id) = if matches!(source, IssueCreationSource::Historical(_)) {
-            (Vec::new(), None)
+        let (valid_component_ids, mut assignee_id) = if let IssueCreationSource::Historical(starter) = source {
+            if let Some(assigned) = params.assignee_id {
+                starter.authorize(ProjectPolicy::assign_issues, &project).await?;
+                laravel::abort_unless(PermissionService::is_eligible_automation_assignee(&project, assigned).await?, 403)?;
+            }
+            // Validate explicit components without importing their default assignees.
+            let (ids, _) = resolve_creation_assignment(&project, &params.component_ids, params.assignee_id).await?;
+            (ids, params.assignee_id)
         } else {
             resolve_creation_assignment(&project, &params.component_ids, params.assignee_id).await?
         };

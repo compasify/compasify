@@ -408,6 +408,8 @@ pub async fn insert_issue_link_if_missing(
     }
     let lt_str = match link_type {
         crate::models::IssueLinkType::Blocks => "blocks",
+        crate::models::IssueLinkType::Precedes => "precedes",
+        crate::models::IssueLinkType::CopiedTo => "copied_to",
         crate::models::IssueLinkType::Clones => "clones",
         crate::models::IssueLinkType::Duplicates => "duplicates",
         crate::models::IssueLinkType::RelatesTo => "relates_to",

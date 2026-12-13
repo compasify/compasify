@@ -157,6 +157,7 @@ pub struct IssueLinkDto {
     pub id: u64,
     pub direction: &'static str,
     pub link_type: IssueLinkType,
+    pub delay_days: i32,
     pub label: &'static str,
     pub related_issue: IssueSummaryDto,
 }
@@ -548,6 +549,40 @@ pub async fn create_fields(
     ))
 }
 
+/// Only accept a connection-qualified alias. The ledger and the original target
+/// must agree; issue keys are mutable and are read only from the live issue.
+pub async fn legacy_redmine(
+    Authenticated(user): Authenticated<User>,
+    Params((connection, source)): Params<(i64, i64)>,
+) -> laravel::Result<Response> {
+    laravel::abort_unless(connection > 0 && source > 0 && user.suspended_at.is_none(), 404)?;
+    let org = crate::actions::organizations::bootstrap::find_user_active_organization(&user)
+        .await?
+        .or_abort(404)?
+        .id as i64;
+    let source = source.to_string();
+    let issue = db::query!(
+        "SELECT i.* FROM sync_redmine_issue_redirects r
+         JOIN sync_connections c ON c.id=r.connection_id AND c.organization_id={org} AND c.provider='redmine'
+         JOIN external_entity_mappings m ON m.connection_id=c.id AND m.organization_id=c.organization_id
+           AND m.source_entity_type='issue' AND m.source_id=r.source_id
+           AND m.compasify_entity_type='issue' AND m.compasify_entity_id=r.issue_id
+         JOIN issues i ON i.id=r.issue_id AND i.organization_id=c.organization_id
+         JOIN projects p ON p.id=i.project_id AND p.organization_id=c.organization_id
+         WHERE r.connection_id={connection} AND r.source_id={source} AND i.deleted_at IS NULL"
+    )
+    .select_one_as::<Issue>()
+    .await?
+    .or_abort(404)?;
+    laravel::abort_unless(
+        IssuePolicy::view(&user, &issue).await? == laravel::auth::Access::allow(),
+        404,
+    )?;
+    Ok(Redirect::to(format!("/browse/{}", issue.key))
+        .into_response()
+        .with_header("cache-control", "private, no-store"))
+}
+
 pub async fn show_by_key(
     Authenticated(mut user): Authenticated<User>,
     Params(key): Params<String>,
@@ -599,6 +634,20 @@ pub async fn show_by_key(
     }
 
     Err(laravel::abort(404))
+}
+
+// A second-pass import can attach a child or a link in another project.
+// Security levels alone do not establish BrowseProjects in that project.
+async fn visible_related(user: &User, org: u64, candidates: Vec<Issue>) -> laravel::Result<Vec<Issue>> {
+    let mut visible = Vec::new();
+    for candidate in candidates {
+        if candidate.organization_id == org
+            && IssuePolicy::view(user, &candidate).await? == laravel::auth::Access::allow()
+        {
+            visible.push(candidate);
+        }
+    }
+    Ok(visible)
 }
 
 pub(super) async fn render_issue_show(user: &User, issue: Issue) -> laravel::Result<Page> {
@@ -660,7 +709,7 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
         None
     };
 
-    let subtasks_raw = IssueSecurityService::filter_visible_issues(
+    let subtasks_raw = visible_related(
         user,
         issue.organization_id,
         Issue::query()
@@ -673,7 +722,7 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
     .await?;
     let subtasks: Vec<IssueSummaryDto> = subtasks_raw.into_iter().map(to_summary_dto).collect();
 
-    let epic_children_raw = IssueSecurityService::filter_visible_issues(
+    let epic_children_raw = visible_related(
         user,
         issue.organization_id,
         Issue::query()
@@ -703,10 +752,12 @@ pub async fn activity(
 }
 
 async fn load_issue_activity(user: &User, issue: &Issue, project: &Project) -> laravel::Result<IssueActivityPanel> {
+    let imported = crate::actions::sync::graph::content::Authors::for_issue(issue).await?;
     let raw_comments = Comment::query()
         .filter(Comment::issue_id.eq(issue.id))
         .with((Comment::author, Comment::reactions))
         .order_by(Comment::created_at)
+        .order_by(Comment::id)
         .get()
         .await?;
 
@@ -761,7 +812,7 @@ async fn load_issue_activity(user: &User, issue: &Issue, project: &Project) -> l
             CommentDto {
                 id: c.id,
                 issue_id: c.issue_id,
-                author: c.author.to_summary(),
+                author: imported.display("comment", c.id, &c.author),
                 body_json: c.body_json,
                 body_text: c.body_text,
                 edited_at: c.edited_at,
@@ -785,7 +836,7 @@ async fn load_issue_activity(user: &User, issue: &Issue, project: &Project) -> l
         .into_iter()
         .map(|a| ActivityDto {
             id: a.id,
-            actor: a.actor.as_ref().map(User::to_summary),
+            actor: a.actor.as_ref().map(|u| imported.display("detail", a.id, u)),
             action: a.action,
             field_name: a.field_name,
             old_display: a.old_display,
@@ -807,7 +858,7 @@ async fn load_issue_activity(user: &User, issue: &Issue, project: &Project) -> l
             filename: att.filename,
             mime_type: att.mime_type,
             size_bytes: att.size_bytes,
-            uploader: att.uploader.to_summary(),
+            uploader: imported.display("attachment", att.id, &att.uploader),
             url: format!("/attachments/{}", att.id),
             download_url: format!("/attachments/{}?download=1", att.id),
             created_at: att.created_at,
@@ -828,7 +879,7 @@ async fn load_issue_activity(user: &User, issue: &Issue, project: &Project) -> l
             let can_del = can_administer || (w.author_id == user.id && can_work);
             WorklogDto {
                 id: w.id,
-                author: w.author.to_summary(),
+                author: imported.display("worklog", w.id, &w.author),
                 time_spent_minutes: w.time_spent_minutes,
                 started_at: w.started_at,
                 description: w.description,
@@ -889,7 +940,7 @@ async fn render_issue_relations(
             .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
             .get()
             .await?;
-        IssueSecurityService::filter_visible_issues(user, issue.organization_id, raw_linked)
+        visible_related(user, issue.organization_id, raw_linked)
             .await?
             .into_iter()
             .map(|i| (i.id, i))
@@ -901,6 +952,8 @@ async fn render_issue_relations(
         if let Some(target) = linked_map.get(&l.target_issue_id).cloned() {
             let label = match l.link_type {
                 IssueLinkType::Blocks => "blocks",
+                IssueLinkType::Precedes => "precedes",
+                IssueLinkType::CopiedTo => "copied to",
                 IssueLinkType::Clones => "clones",
                 IssueLinkType::Duplicates => "duplicates",
                 IssueLinkType::RelatesTo => "relates to",
@@ -910,6 +963,7 @@ async fn render_issue_relations(
                 id: l.id,
                 direction: "outward",
                 link_type: l.link_type,
+                delay_days: l.delay_days,
                 label,
                 related_issue: to_summary_dto(target),
             });
@@ -919,6 +973,8 @@ async fn render_issue_relations(
         if let Some(source) = linked_map.get(&l.source_issue_id).cloned() {
             let label = match l.link_type {
                 IssueLinkType::Blocks => "is blocked by",
+                IssueLinkType::Precedes => "follows",
+                IssueLinkType::CopiedTo => "copied from",
                 IssueLinkType::Clones => "is cloned by",
                 IssueLinkType::Duplicates => "is duplicated by",
                 IssueLinkType::RelatesTo => "relates to",
@@ -928,6 +984,7 @@ async fn render_issue_relations(
                 id: l.id,
                 direction: "inward",
                 link_type: l.link_type,
+                delay_days: l.delay_days,
                 label,
                 related_issue: to_summary_dto(source),
             });
@@ -1094,7 +1151,7 @@ async fn render_issue_relations(
         "assignee_id": issue.assignee_id,
         "team_id": issue.team_id,
         "reporter_id": issue.reporter_id,
-        "parent_id": issue.parent_id,
+        "parent_id": parent_dto.as_ref().map(|p| p.id),
         "epic_id": issue.epic_id,
         "story_points": issue.story_points,
         "original_estimate_minutes": issue.original_estimate_minutes,

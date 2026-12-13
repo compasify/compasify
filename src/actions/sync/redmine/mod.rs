@@ -379,3 +379,83 @@ pub async fn status(actor: Actor, id: i64) -> laravel::Result<Value> {
             "streams":streams}))
     }).await
 }
+
+/// Read only the current generation of a successfully verified, approved scope.
+/// Caller holds the graph transaction. No HTTP or untrusted endpoint here.
+pub(super) async fn graph_rows(
+    actor: Actor,
+    id: i64,
+    manifest: &sync_redmine::graph::Manifest,
+    projects: &[i64],
+    rest: bool,
+) -> laravel::Result<Vec<Value>> {
+    let has = db::query!("SELECT connection_id FROM sync_redmine_connections WHERE connection_id={id}")
+        .scalar::<i64>()
+        .await?
+        .is_some();
+    if !has {
+        // An offline-only snapshot connection has no REST credential.
+        abort_unless(!rest, 409)?;
+        return Ok(vec![]);
+    }
+    let conn = lock(actor, id).await?;
+    abort_unless(!conn.reauth_required && !conn.live && ids(id).await? == projects, 409)?;
+    db::query!(
+        "SELECT connection_id FROM sync_redmine_connections WHERE connection_id={id}
+        AND graph_generation=generation AND graph_checked_at>clock_timestamp()-interval '10 minutes'
+        AND state='complete'"
+    )
+    .scalar::<i64>()
+    .await?
+    .or_abort(409)?;
+    let discovery = conn.discovery()?;
+    abort_unless(discovery.version.as_deref().is_none_or(|v| v == manifest.version), 409)?;
+    manifest
+        .verify_scope(&discovery.projects)
+        .map_err(|_| laravel::abort(403))?;
+    if !rest {
+        return Ok(vec![]);
+    }
+    abort_unless(conn.state == "complete" && discovery.version.is_some(), 409)?;
+    #[derive(db::FromRow)]
+    struct Row {
+        project_id: i64,
+        source_id: i64,
+        detail_cipher: String,
+    }
+    let bounded = db::query!(
+        "SELECT count(*)<=10000 AND COALESCE(sum(octet_length(detail_cipher)),0)<=67108864
+        FROM sync_redmine_inventory WHERE connection_id={id} AND verified"
+    )
+    .scalar::<bool>()
+    .await?
+    .unwrap_or(false);
+    abort_unless(bounded, 413)?;
+    let rows = db::query!(
+        "SELECT i.project_id,i.source_id,i.detail_cipher FROM sync_redmine_inventory i
+         JOIN sync_redmine_projects p USING(connection_id,project_id)
+         WHERE i.connection_id={id} AND i.verified AND NOT i.pending_detail
+           AND i.detail_updated_at=i.source_updated_at ORDER BY i.source_id FOR SHARE OF i,p"
+    )
+    .select_as::<Row>()
+    .await?;
+    let count = db::query!("SELECT count(DISTINCT source_id) FROM sync_redmine_inventory WHERE connection_id={id}")
+        .scalar::<i64>()
+        .await?
+        .or_abort(409)?;
+    abort_unless(count as usize == rows.len(), 409)?;
+    let cipher = vault()?;
+    let mut bodies = Vec::with_capacity(rows.len());
+    for row in rows {
+        let aad = conn.aad(&format!("issue_details:{}:{}", row.project_id, row.source_id));
+        let body: Value = cipher
+            .decrypt_json(&row.detail_cipher, aad.as_bytes())
+            .map_err(|_| laravel::abort(409))?;
+        abort_unless(
+            body["id"] == row.source_id && body["project"]["id"] == row.project_id,
+            409,
+        )?;
+        bodies.push(body);
+    }
+    Ok(bodies)
+}

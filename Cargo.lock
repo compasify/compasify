@@ -5385,6 +5385,7 @@ dependencies = [
  "httpdate",
  "integration-sdk",
  "integration-sync",
+ "jiff 1.1.1",
  "rand 0.10.5",
  "reqwest",
  "rustls",
