@@ -61,7 +61,7 @@ pub fn required_scope_for_route(method: &Method, uri: &str) -> Option<&'static s
         return Some("work:events");
     }
 
-    if normalized == "/agent-runs" || normalized.starts_with("/agent-runs/") {
+    if normalized == "/mcp" || normalized == "/agent-runs" || normalized.starts_with("/agent-runs/") {
         return Some("work:runs");
     }
 
@@ -442,6 +442,7 @@ fn agent_route_allowed(request: &Request) -> bool {
         Method::POST => matches!(
             path,
             "/issues/{key}/lease"
+                | "/mcp"
                 | "/projects/{project}/memories"
                 | "/agent-events/subscriptions"
                 | "/agent-events/claim"

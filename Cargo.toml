@@ -29,10 +29,12 @@ name = "app"
 
 [features]
 default = ["agent-runtime"]
-agent-runtime = ["dep:pm-agent-runtime"]
+agent-runtime = ["dep:pm-agent-runtime", "dep:reqwest", "dep:rustls"]
 
 [dependencies]
 pm-agent-runtime = { path = "crates/pm-agent-runtime", optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 async-trait = "0.1"
 base64 = "0.22"
 cronexpr = "1"

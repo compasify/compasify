@@ -25,6 +25,9 @@ pub fn configure() -> ApplicationBuilder {
                 .channels(routes::channels::routes)
                 .health("/up");
 
+            #[cfg(feature = "agent-runtime")]
+            routing.routes(routes::mcp::routes);
+
             if config.app.debug {
                 routing.routes(routes::dev::routes);
             }

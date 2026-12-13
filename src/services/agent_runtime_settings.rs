@@ -1,4 +1,5 @@
 use laravel::db;
+#[cfg(feature = "agent-runtime")]
 use laravel::prelude::*;
 use serde::Serialize;
 

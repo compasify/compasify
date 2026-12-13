@@ -12,6 +12,12 @@ use crate::services::jql_executor::JqlExecutor;
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
     schedule.command("inspire").hourly();
+    #[cfg(feature = "agent-runtime")]
+    schedule
+        .call(crate::services::agent_runner::tick)
+        .name("agent-runner-deliveries")
+        .every_minute();
+
     schedule
         .call(prune_agent_deliveries)
         .name("prune-agent-deliveries")

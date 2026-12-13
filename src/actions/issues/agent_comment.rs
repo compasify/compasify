@@ -1,5 +1,4 @@
 use laravel::model::create;
-use laravel::prelude::*;
 use serde_json::json;
 
 use crate::events::IssueCommented;

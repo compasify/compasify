@@ -1,6 +1,8 @@
 use laravel::prelude::*;
-use pm_agent_runtime::CommandInput;
-use serde::Deserialize;
+use pm_agent_runtime::{
+    CommandInput,
+    mcp::{ClaimContinuation, StartInput},
+};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -9,7 +11,7 @@ use crate::actions::agent_runs::{self, CommandResult, ContextReference, Delivery
 use crate::http::guards::{TokenScopeContext, VerifiedAgent};
 use crate::models::User;
 
-fn principal(user: &User, request: &Request) -> laravel::Result<Principal> {
+pub(crate) fn principal(user: &User, request: &Request) -> laravel::Result<Principal> {
     let account = request
         .extension::<VerifiedAgent>()
         .and_then(VerifiedAgent::account)
@@ -51,21 +53,6 @@ fn run_id(raw: &str) -> laravel::Result<i64> {
     raw.parse::<i64>().ok().filter(|id| *id > 0).or_abort(404)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StartInput {
-    issue_id: u64,
-    lease_id: i64,
-    delivery: Option<StartDelivery>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StartDelivery {
-    id: i64,
-    receipt: String,
-}
-
 pub(crate) async fn store(
     Authenticated(user): Authenticated<User>,
     mut request: Request,
@@ -75,10 +62,7 @@ pub(crate) async fn store(
     laravel::abort_unless(input.issue_id > 0 && input.lease_id > 0, 422)?;
     let digest = lease_credential_digest(request.bearer_token().or_abort(401)?);
     let claim = if let Some(delivery) = &input.delivery {
-        laravel::abort_unless(
-            delivery.id > 0 && delivery.receipt.starts_with("jcr_") && delivery.receipt.len() == 52,
-            422,
-        )?;
+        laravel::abort_unless(delivery.valid(), 422)?;
         Some(DeliveryClaim {
             id: delivery.id,
             receipt: &delivery.receipt,
@@ -87,7 +71,7 @@ pub(crate) async fn store(
         None
     };
     Ok(Json(
-        agent_runs::start(principal, input.issue_id, input.lease_id, &digest, claim).await?,
+        agent_runs::start(principal, input.issue_id as u64, input.lease_id, &digest, claim).await?,
     ))
 }
 
@@ -157,13 +141,6 @@ pub(crate) async fn read_memory(
     ))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ClaimContinuation {
-    lease_id: i64,
-    observed_claims: i32,
-}
-
 pub(crate) async fn continuations(
     Authenticated(user): Authenticated<User>,
     request: Request,
@@ -181,7 +158,7 @@ pub(crate) async fn claim_continuation(
 ) -> laravel::Result<Json<Value>> {
     let principal = principal(&user, &request)?;
     let form: ClaimContinuation = input(&mut request).await?;
-    laravel::abort_unless(form.lease_id > 0 && (0..=5).contains(&form.observed_claims), 422)?;
+    laravel::abort_unless(form.valid(), 422)?;
     let digest = lease_credential_digest(request.bearer_token().or_abort(401)?);
     Ok(Json(
         crate::actions::agent_continuations::claim(

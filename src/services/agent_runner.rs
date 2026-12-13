@@ -1,0 +1,559 @@
+//! Opt-in built-in worker with durable, at-most-one outbound step per delivery.
+//! A model suggestion is stored separately and never applies an issue mutation.
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::time::Duration;
+
+use laravel::db;
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use pm_agent_runtime::{
+    SettingsFence,
+    provider::{self, Provider, Suggestion},
+};
+use reqwest::Url;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+
+use crate::actions::{
+    agent_approvals,
+    agent_runs::{self, lock_issue, revision},
+};
+use crate::models::{AgentAccount, AgentDelivery, Issue, IssuePolicy, PersonalApiToken, Project, User, WorkLease};
+use crate::services::{
+    agent_limits::{self, Admission, Outcome},
+    agent_runtime_settings,
+};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BindingInput {
+    pub subscription_id: i64,
+    pub enabled: bool,
+    pub provider: Provider,
+    pub model: String,
+    pub api_key: Option<String>,
+    pub expected_version: i64,
+}
+
+#[derive(db::FromRow)]
+struct Binding {
+    subscription_id: i64,
+    organization_id: i64,
+    project_id: i64,
+    account_id: i64,
+    provider: String,
+    model: String,
+    secret_ciphertext: Option<String>,
+    enabled: bool,
+    version: i64,
+}
+
+#[derive(db::FromRow)]
+struct Candidate {
+    id: i64,
+    issue_id: i64,
+    subscription_id: i64,
+    account_id: i64,
+}
+
+#[derive(db::FromRow)]
+struct IdRow {
+    id: i64,
+}
+
+struct Step {
+    id: i64,
+    issue: u64,
+    credential: u64,
+    lease: u64,
+    attempt: i32,
+    settings: SettingsFence,
+    revision: String,
+    summary: String,
+    binding: Binding,
+}
+
+fn flag(key: &str) -> bool {
+    std::env::var(key).is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
+fn global_enabled() -> bool {
+    flag("COMPASIFY_AGENT_RUNNER_ENABLED")
+}
+
+fn time() -> i64 {
+    laravel::now().timestamp().as_second()
+}
+
+fn credential_aad(org: i64, project: i64, account: i64, subscription: i64) -> String {
+    format!("compasify.agent-runner.v1:{org}:{project}:{account}:{subscription}")
+}
+
+fn endpoint(provider: Provider) -> Result<Url, &'static str> {
+    let (port_key, default_port, path) = match provider {
+        Provider::Openai => {
+            if !flag("COMPASIFY_AGENT_OPENAI_ALLOWED") {
+                return Err("cloud provider not enabled");
+            }
+            return Url::parse("https://api.openai.com/v1/chat/completions").map_err(|_| "invalid provider endpoint");
+        }
+        Provider::Ollama => ("COMPASIFY_OLLAMA_PORT", 11434, "/api/chat"),
+        Provider::Vllm => ("COMPASIFY_VLLM_PORT", 8000, "/v1/chat/completions"),
+    };
+    let port = match std::env::var(port_key) {
+        Ok(raw) => raw
+            .parse::<u16>()
+            .ok()
+            .filter(|v| *v > 0)
+            .ok_or("invalid operator port")?,
+        Err(std::env::VarError::NotPresent) => default_port,
+        Err(_) => return Err("invalid operator port"),
+    };
+    // The server accepts ports, not caller-controlled URLs, hosts or IP ranges.
+    let socket = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
+    Url::parse(&format!("http://{socket}{path}")).map_err(|_| "invalid provider endpoint")
+}
+
+fn valid_model(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 128
+        && model
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/'))
+}
+
+pub(crate) async fn configure(user: &User, project: &Project, input: BindingInput) -> laravel::Result<()> {
+    agent_approvals::require_admin(user, project, true).await?;
+    laravel::abort_unless(
+        input.subscription_id > 0 && input.expected_version >= 0 && (!input.enabled || valid_model(&input.model)),
+        422,
+    )?;
+    if let Some(raw) = input.api_key.as_deref() {
+        laravel::abort_unless(
+            input.provider == Provider::Openai
+                && (8..=512).contains(&raw.len())
+                && raw.bytes().all(|b| b.is_ascii_graphic()),
+            422,
+        )?;
+    }
+    if input.enabled {
+        laravel::abort_unless(global_enabled() && endpoint(input.provider).is_ok(), 403)?;
+    }
+    let org = project.organization_id as i64;
+    let pid = project.id as i64;
+    let id = input.subscription_id;
+    db::transaction(async |_| {
+        let account = db::query!(
+            "SELECT a.id FROM agent_subscriptions s JOIN agent_accounts a ON a.id = s.agent_account_id
+             WHERE s.id = {id} AND a.project_id = {pid} AND a.organization_id = {org} AND a.revoked_at IS NULL
+             FOR UPDATE OF a"
+        ).select_one_as::<IdRow>().await?.or_abort(404)?.id;
+        let current=db::query!("SELECT * FROM agent_runner_bindings WHERE subscription_id = {id} FOR UPDATE")
+            .select_one_as::<Binding>().await?;
+        spawnable_configuration(&input,current.as_ref())?;
+        laravel::abort_unless(current.as_ref().map_or(0,|b|b.version)==input.expected_version,409)?;
+        if input.enabled && !current.as_ref().is_some_and(|b|b.enabled) {
+            let at=laravel::now();
+            let busy=db::query!(
+                "SELECT id FROM agent_deliveries WHERE agent_subscription_id = {id} AND acked_at IS NULL
+                 AND terminal_at IS NULL AND (parked_run_id IS NOT NULL OR
+                 (receipt_hash IS NOT NULL AND available_at > {at})) LIMIT 1"
+            ).scalar::<i64>().await?;
+            laravel::abort_unless(busy.is_none(),409)?;
+        }
+        let provider=input.provider.name();
+        let model=input.model.as_str();
+        let enabled=input.enabled;
+        let secret=if let Some(key)=input.api_key.as_deref() {
+            Some(crate::config::services::app_secret_cipher().and_then(|c|
+                c.encrypt_str(key,credential_aad(org,pid,account,id).as_bytes())
+            ).map_err(|_|laravel::abort(422))?)
+        } else if input.provider==Provider::Openai {
+            current.filter(|b|b.provider==provider).and_then(|b|b.secret_ciphertext)
+        } else { None };
+        db::query!(
+            "INSERT INTO agent_runner_bindings (subscription_id,organization_id,project_id,account_id,provider,
+                 model,secret_ciphertext,enabled) VALUES ({id},{org},{pid},{account},{provider},{model},{secret},{enabled})
+             ON CONFLICT (subscription_id) DO UPDATE SET provider=EXCLUDED.provider,model=EXCLUDED.model,
+               secret_ciphertext=EXCLUDED.secret_ciphertext,enabled=EXCLUDED.enabled,version=agent_runner_bindings.version+1"
+        ).insert().await?;
+        crate::services::audit_logger::AuditLogger::record(project.organization_id,Some(user.id),"agents","agent.runner_binding_changed",
+            Some("project"),Some(project.id),"Changed an agent runner binding",
+            serde_json::json!({"subscription_id":id,"provider":provider,"enabled":enabled}),None).await?;
+        Ok(())
+    }).await
+}
+
+fn spawnable_configuration(input: &BindingInput, current: Option<&Binding>) -> laravel::Result<()> {
+    laravel::abort_unless(
+        !input.enabled
+            || input.provider != Provider::Openai
+            || input.api_key.is_some()
+            || current.is_some_and(|b| b.provider == "openai" && b.secret_ciphertext.is_some()),
+        422,
+    )
+}
+
+fn runner_lease_digest(project: i64, account: i64, delivery: i64, binding_version: i64) -> String {
+    hex::encode(Sha256::digest(
+        format!("compasify:runner:v1\0{project}:{account}:{delivery}:{binding_version}").as_bytes(),
+    ))
+}
+
+async fn current_agent(issue: &Issue, account: i64) -> laravel::Result<(User, PersonalApiToken, SettingsFence)> {
+    let account = db::query!("SELECT * FROM agent_accounts WHERE id = {account} FOR UPDATE")
+        .select_one_as::<AgentAccount>()
+        .await?
+        .or_abort(404)?;
+    let token_id = account.token_id.or_abort(403)? as i64;
+    let token = db::query!("SELECT * FROM personal_api_tokens WHERE id = {token_id} FOR UPDATE")
+        .select_one_as::<PersonalApiToken>()
+        .await?
+        .or_abort(403)?;
+    let actor = User::find(account.user_id).await?.or_abort(403)?;
+    laravel::abort_unless(
+        account.project_id == issue.project_id
+            && account.organization_id == issue.organization_id
+            && issue.assignee_id == Some(actor.id)
+            && account.accepts(&actor, &token).await?
+            && token.expires_at.is_some_and(|t| !t.is_past())
+            && ["read:issues", "work:events", "work:runs"]
+                .iter()
+                .all(|name| token.scopes.0.iter().any(|scope| scope == *name)),
+        403,
+    )?;
+    actor.authorize(IssuePolicy::view, issue).await?;
+    actor.authorize(IssuePolicy::work, issue).await?;
+    let fence = agent_runtime_settings::lock_admission(issue.project_id, account.sponsor_id.or_abort(403)?).await?;
+    Ok((actor, token, fence))
+}
+
+fn operation(id: i64) -> String {
+    format!("runner-delivery-{id}")
+}
+
+async fn claim(row: &Candidate) -> laravel::Result<Option<Step>> {
+    db::transaction(async |_| {
+        let issue=lock_issue(row.issue_id as u64).await?;
+        let (actor,token,settings)=current_agent(&issue,row.account_id).await?;
+        let subscription=row.subscription_id;
+        let binding=db::query!("SELECT * FROM agent_runner_bindings WHERE subscription_id = {subscription} FOR UPDATE")
+            .select_one_as::<Binding>().await?.or_abort(404)?;
+        laravel::abort_unless(binding.enabled && binding.project_id==issue.project_id as i64
+            && binding.organization_id==issue.organization_id as i64 && binding.account_id==row.account_id,403)?;
+        let provider=Provider::parse(&binding.provider).or_abort(422)?;
+        laravel::abort_unless(endpoint(provider).is_ok() && valid_model(&binding.model),403)?;
+        agent_runs::current_epoch(&issue,actor.id).await?;
+        laravel::abort_unless(!agent_approvals::blocked_issue(issue.id).await?,409)?;
+        let id=row.id;
+        let stored_issue=issue.id as i64;
+        let mut d=db::query!(
+            "SELECT d.* FROM agent_deliveries d JOIN agent_subscriptions s ON s.id = d.agent_subscription_id
+             WHERE d.id = {id} AND s.id = {subscription} AND d.issue_id = {stored_issue}
+               AND s.event_kind IN ('issue.assigned','issue.transitioned')
+               AND NOT EXISTS (SELECT 1 FROM issue_activities a WHERE a.issue_id = d.issue_id
+                 AND a.field_name = 'assignee_id' AND a.id > d.issue_activity_id)
+             FOR UPDATE OF d"
+        ).select_one_as::<AgentDelivery>().await?.or_abort(404)?;
+        let now: Timestamp=laravel::now().into();
+        laravel::abort_unless(d.available_at<=now && d.acked_at.is_none() && d.terminal_at.is_none() && d.parked_run_id.is_none(),409)?;
+        if d.exhausted() {
+            d.dead_letter("attempts_exhausted",now).await?;
+            return Ok(None);
+        }
+        let latest=WorkLease::query().filter(WorkLease::issue_id.eq(issue.id)).order_by(WorkLease::id.desc()).first().await?;
+        laravel::abort_unless(latest.is_none_or(|lease|lease.expires_at<=now),409)?;
+        let op=operation(id);
+        if agent_limits::reserve(binding.project_id,binding.account_id,&op,provider::RESERVED_TOKENS).await? != Admission::Reserved {
+            return Ok(None);
+        }
+        let digest=runner_lease_digest(binding.project_id,binding.account_id,id,binding.version);
+        let lease=create!(WorkLease{issue_id:issue.id,user_id:actor.id,credential_digest:&digest,expires_at:now+120.seconds()}).await?;
+        let attempt=d.attempts.checked_add(1).ok_or_else(||laravel::abort(409))?;
+        update!(d { attempts:attempt, available_at:now+120.seconds(), receipt_hash:None }).await?;
+        let credential=token.id as i64;
+        let lease_id=lease.id as i64;
+        let project=binding.project_id;
+        let account=binding.account_id;
+        let version=binding.version;
+        let project_generation=settings.project_generation;
+        let sponsor_generation=settings.sponsor_generation;
+        let revision=revision(stored_issue).await?;
+        let time=time();
+        db::query!(
+            "INSERT INTO agent_runner_steps(delivery_id,subscription_id,project_id,account_id,credential_id,work_lease_id,
+                delivery_attempt,settings_project_generation,settings_sponsor_generation,binding_version,issue_revision,phase,started_at)
+             VALUES ({id},{subscription},{project},{account},{credential},{lease_id},{attempt},{project_generation},
+                {sponsor_generation},{version},{revision},'reserved',{time})"
+        ).insert().await?;
+        let summary=issue.summary.chars().take(450).collect();
+        Ok(Some(Step{id,issue:issue.id,credential:token.id,lease:lease.id,attempt,settings,revision,summary,binding}))
+    }).await
+}
+
+async fn model(step: &Step) -> Result<Suggestion, &'static str> {
+    let provider = Provider::parse(&step.binding.provider).ok_or("invalid provider")?;
+    let url = endpoint(provider)?;
+    let payload = provider::request_body(provider, &step.binding.model, &step.summary)?;
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let client = reqwest::Client::builder()
+        .tls_backend_rustls()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(25))
+        .build()
+        .map_err(|_| "provider transport unavailable")?;
+    let mut req = client.post(url).json(&payload);
+    if provider == Provider::Openai {
+        let b = &step.binding;
+        let raw = b.secret_ciphertext.as_deref().ok_or("missing cloud configuration")?;
+        let key = crate::config::services::app_secret_cipher()
+            .and_then(|c| {
+                c.decrypt_str(
+                    raw,
+                    credential_aad(b.organization_id, b.project_id, b.account_id, b.subscription_id).as_bytes(),
+                )
+            })
+            .map_err(|_| "invalid credential reference")?;
+        req = req.bearer_auth(&key);
+    }
+    let mut response = req.send().await.map_err(|_| "provider I/O uncertain")?;
+    if !response.status().is_success() {
+        return Err("provider declined the request");
+    }
+    if response
+        .content_length()
+        .is_some_and(|x| x > provider::MAX_RESPONSE_BYTES as u64)
+    {
+        return Err("provider response too large");
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| "provider I/O uncertain")? {
+        if bytes.len().saturating_add(chunk.len()) > provider::MAX_RESPONSE_BYTES {
+            return Err("provider response too large");
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    provider::decode(provider, &bytes)
+}
+
+async fn check_before_io(step: &Step) -> laravel::Result<()> {
+    laravel::abort_unless(global_enabled(), 403)?;
+    db::transaction(async |_| {
+        let issue = lock_issue(step.issue).await?;
+        let (user, credential, settings) = current_agent(&issue, step.binding.account_id).await?;
+        laravel::abort_unless(credential.id == step.credential && settings == step.settings, 409)?;
+        let id = step.id;
+        let subscription = step.binding.subscription_id;
+        let now: Timestamp = laravel::now().into();
+        let current =
+            db::query!("SELECT * FROM agent_runner_bindings WHERE subscription_id = {subscription} FOR UPDATE")
+                .select_one_as::<Binding>()
+                .await?
+                .or_abort(409)?;
+        let delivery = db::query!("SELECT * FROM agent_deliveries WHERE id = {id} FOR UPDATE")
+            .select_one_as::<AgentDelivery>()
+            .await?
+            .or_abort(409)?;
+        let d = runner_lease_digest(current.project_id, current.account_id, id, current.version);
+        crate::actions::agent_runs::require_lease(&issue, &user, step.lease as i64, &d).await?;
+        laravel::abort_unless(
+            current.enabled
+                && current.version == step.binding.version
+                && delivery.attempts == step.attempt
+                && delivery.terminal_at.is_none()
+                && delivery.acked_at.is_none()
+                && delivery.available_at > now
+                && revision(step.issue as i64).await? == step.revision,
+            409,
+        )
+    })
+    .await
+}
+
+async fn finish(step: &Step, response: Result<Suggestion, &'static str>) -> laravel::Result<()> {
+    let op = operation(step.id);
+    let used = response.as_ref().ok().and_then(|v| v.reported_tokens);
+    let outcome = match &response {
+        Ok(_) => used.map_or(Outcome::Unknown, |actual| Outcome::Success { actual }),
+        Err(_) => Outcome::Unknown,
+    };
+    agent_limits::settle(step.binding.project_id, step.binding.account_id, &op, outcome).await?;
+    let id = step.id;
+    let result=db::transaction(async |_| {
+        let issue=lock_issue(step.issue).await?;
+        let (user,credential,settings)=current_agent(&issue,step.binding.account_id).await?;
+        let subscription=step.binding.subscription_id;
+        let current=db::query!("SELECT * FROM agent_runner_bindings WHERE subscription_id = {subscription} FOR UPDATE")
+            .select_one_as::<Binding>().await?.or_abort(409)?;
+        let delivery=db::query!("SELECT * FROM agent_deliveries WHERE id = {id} FOR UPDATE")
+            .select_one_as::<AgentDelivery>().await?.or_abort(409)?;
+        let now: Timestamp=laravel::now().into();
+        let digest=runner_lease_digest(current.project_id,current.account_id,id,current.version);
+        crate::actions::agent_runs::require_lease(&issue,&user,step.lease as i64,&digest).await?;
+        laravel::abort_unless(current.enabled && current.version==step.binding.version && credential.id==step.credential
+            && settings==step.settings && delivery.attempts==step.attempt && delivery.terminal_at.is_none()
+            && delivery.acked_at.is_none() && delivery.available_at>now && revision(step.issue as i64).await?==step.revision,409)?;
+        let state=match response {
+            Ok(suggestion) => {
+                if let Some(command)=suggestion.command {
+                    // Validate against actual domain policy, then retain a suggestion only.
+                    if crate::actions::agent_runs::authorize_command(&command,&user,&issue).await.is_ok()
+                        && crate::actions::agent_runs::command_preview(&user,&issue,&command).await.is_ok()
+                    {
+                        let payload=serde_json::to_value(&command).map_err(|_|laravel::abort(500))?;
+                        let policy = agent_approvals::policy_snapshot(current.project_id,current.account_id,command.kind()).await?;
+                        let mode = policy.mode.storage();
+                        db::query!("INSERT INTO agent_runner_suggestions(delivery_id,payload,admission_mode) VALUES ({id},{payload},{mode})")
+                            .insert().await?;
+                        "suggested"
+                    } else { "no_action" }
+                } else { "no_action" }
+            }
+            Err(_) => "unknown",
+        };
+        if state=="unknown" {
+            delivery.dead_letter("runner_unknown",now).await?;
+        } else {
+            db::query!("UPDATE agent_deliveries SET acked_at = {now} WHERE id = {id}").update().await?;
+        }
+        let lease=step.lease as i64;
+        db::query!("UPDATE work_leases SET expires_at = {now} WHERE id = {lease}").update().await?;
+        let end=time();
+        db::query!(
+            "UPDATE agent_runner_steps SET phase = {state},finished_at = {end},reported_tokens = {used}
+             WHERE delivery_id = {id} AND phase = 'reserved'"
+        ).update().await?;
+        Ok(())
+    }).await;
+    match result {
+        Ok(()) => Ok(()),
+        Err(err) if matches!(err.status().as_u16(), 403 | 404 | 409) => stop_step(step).await,
+        Err(err) => Err(err),
+    }
+}
+
+async fn stop_step(step: &Step) -> laravel::Result<()> {
+    let id = step.id;
+    let lease = step.lease as i64;
+    let attempt = step.attempt;
+    let issue_id = step.issue as i64;
+    db::transaction(async |_| {
+        // The issue may have been deleted; its cascaded delivery needs no update.
+        db::query!("SELECT id FROM issues WHERE id = {issue_id} FOR UPDATE").scalar::<i64>().await?;
+        let delivery=db::query!("SELECT * FROM agent_deliveries WHERE id = {id} AND attempts = {attempt} FOR UPDATE")
+            .select_one_as::<AgentDelivery>().await?;
+        let at=laravel::now().timestamp();
+        if let Some(row)=delivery {
+            row.dead_letter("runner_stopped",at).await?;
+        }
+        db::query!("UPDATE work_leases SET expires_at = {at} WHERE id = {lease} AND expires_at > {at}")
+            .update().await?;
+        let now=time();
+        db::query!("UPDATE agent_runner_steps SET phase = 'stopped',finished_at = {now} WHERE delivery_id = {id} AND phase = 'reserved'")
+            .update().await?;
+        Ok(())
+    }).await
+}
+
+async fn recover_unknown() -> laravel::Result<()> {
+    let before = time() - 180;
+    let rows = db::query!(
+        "SELECT delivery_id AS id FROM agent_runner_steps WHERE phase='reserved'
+         AND started_at <= {before} ORDER BY started_at,delivery_id LIMIT 30"
+    )
+    .select_as::<IdRow>()
+    .await?;
+    for step in rows {
+        let id = step.id;
+        db::transaction(async |_| {
+            db::query!(
+                "SELECT i.id FROM issues i JOIN agent_deliveries d ON d.issue_id=i.id WHERE d.id = {id} FOR UPDATE OF i"
+            )
+            .scalar::<i64>()
+            .await?;
+            let delivery = db::query!("SELECT * FROM agent_deliveries WHERE id = {id} FOR UPDATE")
+                .select_one_as::<AgentDelivery>()
+                .await?;
+            let now = time();
+            let attempt = db::query!(
+                "UPDATE agent_runner_steps SET phase='unknown',finished_at={now}
+                 WHERE delivery_id={id} AND phase='reserved' AND started_at <= {before} RETURNING delivery_attempt"
+            )
+            .scalar::<i32>()
+            .await?;
+            if let (Some(delivery), Some(attempt)) = (delivery, attempt)
+                && delivery.attempts == attempt
+            {
+                delivery
+                    .dead_letter("runner_unknown", laravel::now().timestamp())
+                    .await?;
+            }
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn tick() -> laravel::Result<()> {
+    recover_unknown().await?;
+    if !global_enabled() {
+        return Ok(());
+    }
+    let now = laravel::now().timestamp();
+    let candidates = db::query!(
+        "SELECT d.id,d.issue_id,s.id AS subscription_id,b.account_id
+         FROM agent_deliveries d JOIN agent_subscriptions s ON s.id=d.agent_subscription_id
+         JOIN agent_runner_bindings b ON b.subscription_id=s.id AND b.enabled
+         WHERE d.acked_at IS NULL AND d.terminal_at IS NULL AND d.parked_run_id IS NULL AND d.available_at <= {now}
+         AND NOT EXISTS(SELECT 1 FROM agent_runner_steps r WHERE r.delivery_id=d.id)
+         ORDER BY d.available_at,d.id LIMIT 4"
+    )
+    .select_as::<Candidate>()
+    .await?;
+    for row in candidates {
+        match claim(&row).await {
+            Ok(Some(step)) => match check_before_io(&step).await {
+                Ok(()) => {
+                    let response = model(&step).await;
+                    finish(&step, response).await?;
+                }
+                Err(err) if matches!(err.status().as_u16(), 403 | 404 | 409) => {
+                    agent_limits::settle(
+                        step.binding.project_id,
+                        step.binding.account_id,
+                        &operation(step.id),
+                        Outcome::AbortedBeforeIo,
+                    )
+                    .await?;
+                    stop_step(&step).await?;
+                }
+                Err(err) => return Err(err),
+            },
+            Ok(None) => {}
+            Err(err) if matches!(err.status().as_u16(), 403 | 404 | 409 | 429) => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runner_identity_and_local_endpoint_are_not_client_controlled() {
+        assert_ne!(runner_lease_digest(1, 2, 3, 4), runner_lease_digest(1, 2, 3, 5));
+        for kind in [Provider::Ollama, Provider::Vllm] {
+            let url = endpoint(kind).unwrap();
+            assert_eq!(url.host_str(), Some("127.0.0.1"));
+            assert_eq!(url.scheme(), "http");
+        }
+        assert!(!valid_model("model\nheader"));
+    }
+}

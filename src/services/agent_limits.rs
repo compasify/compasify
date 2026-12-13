@@ -47,6 +47,7 @@ pub enum Outcome {
     Success { actual: i64 },
     Failed { actual: Option<i64> },
     Unknown,
+    AbortedBeforeIo,
 }
 
 fn time() -> i64 {
@@ -204,6 +205,7 @@ pub async fn settle(project: i64, account: i64, key: &str, outcome: Outcome) -> 
             Outcome::Success { actual } => ("success", actual),
             Outcome::Failed { actual } => ("failed", actual.unwrap_or(row.upper_bound)),
             Outcome::Unknown => ("unknown", row.upper_bound),
+            Outcome::AbortedBeforeIo => ("aborted", 0),
         };
         laravel::abort_unless((0..=1_000_000).contains(&actual), 422)?;
         lock_window(project, 0, row.window_start).await?;
@@ -221,6 +223,17 @@ pub async fn settle(project: i64, account: i64, key: &str, outcome: Outcome) -> 
             && circuit.probe_until.is_some_and(|until| until > now);
         if row.is_probe && !owns_probe || circuit.open_until.is_some() && !row.is_probe {
             // A late completion cannot touch newer breaker authority.
+            return Ok(true);
+        }
+        if kind == "aborted" {
+            if owns_probe {
+                db::query!(
+                    "UPDATE agent_circuits SET probe_until = NULL,probe_key = NULL
+                     WHERE project_id = {project} AND account_id = {account}"
+                )
+                .update()
+                .await?;
+            }
             return Ok(true);
         }
         if kind == "success" {

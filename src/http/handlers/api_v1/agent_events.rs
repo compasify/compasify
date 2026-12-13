@@ -120,7 +120,7 @@ struct ReadyEvent {
 
 pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Json<Value>> {
     let (agent, project) = consumer(&user, &request).await?;
-    let mut next = 6;
+    let mut next = 7;
     let (security, binds) =
         IssueSecurityService::sql_filter_for_user(user.id, agent.organization_id, &[project], &mut next).await?;
     let sql = format!(
@@ -128,7 +128,9 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
         FROM agent_deliveries d JOIN agent_subscriptions s ON s.id = d.agent_subscription_id
         JOIN issues i ON i.id = d.issue_id WHERE {ELIGIBLE} AND d.acked_at IS NULL AND d.terminal_at IS NULL
         AND d.parked_run_id IS NULL AND (d.attempts::bigint - d.attempt_base) < d.attempt_cap
-        AND d.available_at <= $5 AND {security} ORDER BY d.available_at, d.id LIMIT 25"
+        AND d.available_at <= $5 AND (NOT $6 OR NOT EXISTS
+            (SELECT 1 FROM agent_runner_bindings b WHERE b.subscription_id=d.agent_subscription_id AND b.enabled))
+        AND {security} ORDER BY d.available_at, d.id LIMIT 25"
     );
     let conn = db::default_connection()?;
     let mut query = conn
@@ -137,7 +139,8 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
         .bind(agent.organization_id as i64)
         .bind(agent.project_id as i64)
         .bind(user.id as i64)
-        .bind(laravel::now().timestamp());
+        .bind(laravel::now().timestamp())
+        .bind(cfg!(feature = "agent-runtime"));
     for value in binds {
         query = query.bind(value);
     }
@@ -166,43 +169,52 @@ pub async fn claim(
 ) -> laravel::Result<Json<Value>> {
     let (input, request) = form.into_parts();
     let (agent, _) = consumer(&user, &request).await?;
-    let response = db::transaction(async |_| {
-        let mut row = lock_delivery(&user, agent, input.delivery_id).await?;
-        let now: Timestamp = laravel::now().into();
-        laravel::abort_unless(
-            row.acked_at.is_none()
-                && row.terminal_at.is_none()
-                && row.parked_run_id.is_none()
-                && row.available_at <= now,
-            409,
-        )?;
-        // Commit the terminal tombstone before returning the conflict to the client.
-        if row.exhausted() {
-            row.dead_letter("attempts_exhausted", now).await?;
-            return Ok(None);
-        }
-        laravel::abort_unless(row.attempts == input.attempts, 409)?;
-        crate::services::agent_limits::admit_consumer(agent.project_id, agent.id).await?;
-        let receipt = format!("jcr_{}", laravel::str::random(48));
-        let digest = hex::encode(Sha256::digest(receipt.as_bytes()));
-        let attempts = row.attempts.checked_add(1).ok_or_else(|| laravel::abort(409))?;
-        update!(row {
-            receipt_hash: Some(digest),
-            attempts,
-            available_at: now + 120.seconds()
+    let response =
+        db::transaction(async |_| {
+            let mut row = lock_delivery(&user, agent, input.delivery_id).await?;
+            let now: Timestamp = laravel::now().into();
+            laravel::abort_unless(
+                row.acked_at.is_none()
+                    && row.terminal_at.is_none()
+                    && row.parked_run_id.is_none()
+                    && row.available_at <= now,
+                409,
+            )?;
+            // Commit the terminal tombstone before returning the conflict to the client.
+            if row.exhausted() {
+                row.dead_letter("attempts_exhausted", now).await?;
+                return Ok(None);
+            }
+            laravel::abort_unless(row.attempts == input.attempts, 409)?;
+            #[cfg(feature = "agent-runtime")]
+            {
+                let subscription = row.agent_subscription_id as i64;
+                let assigned_to_runner = db::query!(
+                "SELECT subscription_id FROM agent_runner_bindings WHERE subscription_id = {subscription} AND enabled"
+            ).scalar::<i64>().await?.is_some();
+                laravel::abort_unless(!assigned_to_runner, 409)?;
+            }
+            crate::services::agent_limits::admit_consumer(agent.project_id, agent.id).await?;
+            let receipt = format!("jcr_{}", laravel::str::random(48));
+            let digest = hex::encode(Sha256::digest(receipt.as_bytes()));
+            let attempts = row.attempts.checked_add(1).ok_or_else(|| laravel::abort(409))?;
+            update!(row {
+                receipt_hash: Some(digest),
+                attempts,
+                available_at: now + 120.seconds()
+            })
+            .await?;
+            audit(
+                agent,
+                "agent.delivery_claimed",
+                json!({"delivery_id":row.id,"attempts":attempts}),
+            )
+            .await?;
+            Ok(Some(Json(
+                json!({"delivery_id":row.id,"receipt":receipt,"attempts":attempts,"expires_at":row.available_at}),
+            )))
         })
         .await?;
-        audit(
-            agent,
-            "agent.delivery_claimed",
-            json!({"delivery_id":row.id,"attempts":attempts}),
-        )
-        .await?;
-        Ok(Some(Json(
-            json!({"delivery_id":row.id,"receipt":receipt,"attempts":attempts,"expires_at":row.available_at}),
-        )))
-    })
-    .await?;
     response.ok_or_else(|| laravel::abort_with(409, "Delivery attempts exhausted."))
 }
 

@@ -114,3 +114,6 @@ pub mod welcome;
 pub mod workflow_schemes;
 pub mod workflows;
 pub mod your_work;
+
+#[cfg(feature = "agent-runtime")]
+pub(crate) mod mcp;

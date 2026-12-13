@@ -93,7 +93,10 @@ pub(crate) async fn list(
                 return Ok((visible, next));
             }
             let may_redrive = row.redrive_generation == 0
-                && row.terminal_reason != "checkpoint_closed"
+                && !matches!(
+                    row.terminal_reason.as_str(),
+                    "checkpoint_closed" | "runner_unknown" | "runner_stopped"
+                )
                 && eligible(&row, &issue).await?;
             visible.push(DeadLetter {
                 id: row.id,
@@ -154,7 +157,10 @@ pub(crate) async fn redrive(
                 && row.redrive_generation == 0
                 && row.acked_at.is_none()
                 && row.parked_run_id.is_none()
-                && row.terminal_reason.as_deref() != Some("checkpoint_closed"),
+                && !matches!(
+                    row.terminal_reason.as_deref(),
+                    Some("checkpoint_closed" | "runner_unknown" | "runner_stopped")
+                ),
             409,
         )?;
         let actor = user.id as i64;

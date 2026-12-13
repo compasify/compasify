@@ -1,6 +1,9 @@
 //! Host-independent rules and contracts for Compasify's optional agent runtime.
 //! This crate has no database, HTTP client, credentials, or issue-write authority.
 
+pub mod mcp;
+pub mod provider;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

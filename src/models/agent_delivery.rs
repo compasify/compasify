@@ -150,7 +150,7 @@ impl AgentDelivery {
              SELECT d.id,d.redrive_generation,i.organization_id,i.project_id,d.issue_id,d.attempts,'attempts_exhausted',{now}
              FROM dead d JOIN issues i ON i.id = d.issue_id ON CONFLICT DO NOTHING"
         ).insert().await?;
-        Ok(count)
+        Ok(count.rows_affected())
     }
 
     /// Use the activity written by the domain transaction, not the best-effort
@@ -199,7 +199,7 @@ impl AgentDelivery {
             )
             .insert()
             .await?;
-            if rows > 0 {
+            if rows.rows_affected() > 0 {
                 AuditLogger::record(
                     origin.organization_id as u64,
                     None,
@@ -260,7 +260,7 @@ impl AgentDelivery {
                  LEFT JOIN user_agent_runtime_settings us ON us.user_id = a.sponsor_id
                  WHERE d.id = {delivery} AND a.sponsor_id IS NOT NULL AND COALESCE(ps.enabled,true) AND COALESCE(us.enabled,true)"
             ).insert().await?;
-            if inserted == 0 {
+            if inserted.rows_affected() == 0 {
                 db::query!("DELETE FROM agent_deliveries WHERE id = {delivery}")
                     .delete()
                     .await?;

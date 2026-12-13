@@ -14,7 +14,15 @@ fn token_key(token: &str) -> String {
     format!("token:{}", &digest[..24])
 }
 
+#[cfg(feature = "agent-runtime")]
+#[derive(Clone, Copy)]
+pub(crate) struct McpOperationClass(pub(crate) bool);
+
 fn is_write(request: &Request) -> bool {
+    #[cfg(feature = "agent-runtime")]
+    if let Some(class) = request.extension::<McpOperationClass>() {
+        return class.0;
+    }
     matches!(
         *request.method(),
         Method::POST | Method::PATCH | Method::PUT | Method::DELETE

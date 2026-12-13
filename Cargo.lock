@@ -1165,6 +1165,8 @@ dependencies = [
  "pm-format",
  "pm-sched",
  "rand 0.10.5",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
@@ -4277,6 +4279,7 @@ name = "pm-mcp"
 version = "0.1.0"
 dependencies = [
  "integration-sdk",
+ "pm-agent-runtime",
  "reqwest",
  "serde_json",
  "tokio",

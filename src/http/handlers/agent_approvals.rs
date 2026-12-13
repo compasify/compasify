@@ -1,6 +1,6 @@
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
-use laravel::validation::Valid;
+use laravel::validation::{Valid, ValidRequest};
 use pm_agent_runtime::ActionMode;
 use serde_json::json;
 
@@ -21,7 +21,7 @@ pub struct QueueQuery {
 pub struct PolicyInput {
     pub agent_account_id: Option<u64>,
     pub action: String,
-    pub mode: ActionMode,
+    pub mode: String,
     pub version: i64,
 }
 
@@ -105,7 +105,12 @@ pub async fn policy(
         &project,
         input.agent_account_id,
         &input.action,
-        input.mode,
+        match input.mode.as_str() {
+            "preview" => ActionMode::Preview,
+            "approval" => ActionMode::Approval,
+            "automatic" => ActionMode::Automatic,
+            _ => return Err(laravel::abort(422)),
+        },
         input.version,
     )
     .await?;
@@ -115,9 +120,9 @@ pub async fn policy(
 pub async fn decide(
     Authenticated(user): Authenticated<User>,
     project: Project,
-    request: Request,
-    Valid(input): Valid<DecisionInput>,
+    form: ValidRequest<DecisionInput>,
 ) -> laravel::Result<Response> {
+    let (input, request) = form.into_parts();
     let id = request
         .route("approval_id")
         .and_then(|id| id.parse::<i64>().ok())
@@ -136,9 +141,9 @@ pub async fn decide(
 pub async fn control(
     Authenticated(user): Authenticated<User>,
     project: Project,
-    request: Request,
-    Valid(input): Valid<ControlInput>,
+    form: ValidRequest<ControlInput>,
 ) -> laravel::Result<Redirect> {
+    let (input, request) = form.into_parts();
     let id = request
         .route("run_id")
         .and_then(|id| id.parse::<i64>().ok())
@@ -173,9 +178,9 @@ pub struct RedriveInput {
 pub async fn redrive(
     Authenticated(user): Authenticated<User>,
     project: Project,
-    request: Request,
-    Valid(input): Valid<RedriveInput>,
+    form: ValidRequest<RedriveInput>,
 ) -> laravel::Result<Redirect> {
+    let (input, request) = form.into_parts();
     let id = request
         .route("delivery_id")
         .and_then(|id| id.parse::<i64>().ok())

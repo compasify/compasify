@@ -182,6 +182,14 @@ pub fn routes(route: &mut Router) {
             "/projects/{project}/settings/agent-runtime",
             agent_runtime_settings::update_project,
         );
+        #[cfg(feature = "agent-runtime")]
+        route
+            .patch(
+                "/projects/{project}/settings/agent-runtime/runner",
+                agent_runtime_settings::update_runner,
+            )
+            .middleware(laravel::http::middleware::LimitBody::bytes(8192));
+
         route.post("/projects/{project}/templates", project_templates::store);
         route.post("/projects/{project}/roles", project_roles::store);
         route.delete("/projects/{project}/roles", project_roles::destroy);
