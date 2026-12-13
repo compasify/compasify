@@ -75,9 +75,13 @@ pub async fn reorder_issues(
 
     let mut issues = Vec::with_capacity(outcomes.len());
     let mut board_changed_issue = None;
+    let mut rollup_issue_ids = Vec::new();
     for (issue, transition, sprint_changed, rank_changed) in outcomes {
         if transition.is_some() || sprint_changed || rank_changed {
             board_changed_issue.get_or_insert(issues.len());
+        }
+        if let Some(outcome) = &transition {
+            rollup_issue_ids.extend(outcome.goal_rollup_issue_ids());
         }
         broadcast_move(&issue, actor.id, transition, sprint_changed).await;
         issues.push(issue);
@@ -95,6 +99,20 @@ pub async fn reorder_issues(
         })
         .to_others()
         .await;
+    }
+    if !rollup_issue_ids.is_empty() {
+        db::after_commit(async move || {
+            if let Err(error) = crate::actions::goals::rollup::recalculate_for_issue_ids_and_projects(
+                &rollup_issue_ids,
+                &[project_id],
+            )
+            .await
+            {
+                tracing::warn!(project_id, %error, "Could not recalculate goals after board transitions");
+            }
+            Ok(())
+        })
+        .await?;
     }
     Ok(issues)
 }

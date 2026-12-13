@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use laravel::auth::Access;
 use laravel::broadcast;
 use laravel::db;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::civil::Date;
 use laravel::validation::invalid;
@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::actions::organizations::bootstrap::ensure_organization_metadata_defaults;
 use crate::events::IssueCreated;
+use crate::http::guards::{check_token_epic_project, check_token_inherited_epic};
 use crate::models::{
     ActivityAction, Component, DefaultAssignee, Issue, IssueActivity, IssuePolicy, IssueSecurityLevel,
     IssueStatusHistory, IssueType, IssueWatcher, Label, OrganizationMember, Priority, Project, ProjectPolicy, Sprint,
@@ -392,6 +393,7 @@ async fn create_issue_with_options_inner(
             // Scheme edits can revoke visibility while creation waits for the scheme lock.
             if let Some(actor) = actor {
                 laravel::abort_unless(IssuePolicy::view(actor, parent).await? == Access::allow(), 404)?;
+                check_token_inherited_epic(org_id, parent.epic_id).await?;
             }
             if matches!(source, IssueCreationSource::ChecklistSubtask { .. }) {
                 params.reporter.authorize(IssuePolicy::update, parent).await?;
@@ -793,12 +795,14 @@ async fn lock_visible_epic(org_id: u64, actor: &User, epic_id: u64) -> laravel::
     .select_one_as::<Issue>()
     .await?;
     if let Some(epic) = epic {
+        check_token_epic_project(epic.project_id)?;
         laravel::abort_unless(IssuePolicy::view(actor, &epic).await? == Access::allow(), 404)?;
         return Ok(epic);
     }
     let current = Issue::first_where(Issue::id.eq(epic_id) & Issue::organization_id.eq(org_id))
         .await?
         .or_abort(404)?;
+    check_token_epic_project(current.project_id)?;
     laravel::abort_unless(IssuePolicy::view(actor, &current).await? == Access::allow(), 404)?;
     Err(laravel::abort_with(
         409,
@@ -844,18 +848,32 @@ pub(crate) async fn resolve_user_subtask_hierarchy(
     }
     let parent = lock_visible_subtask_parent(project, actor, parent_id).await?;
     let hierarchy = subtask_hierarchy(&parent).await?;
+    check_token_inherited_epic(project.organization_id, hierarchy.1).await?;
     if parent.security_level_id.is_some() && parent.security_level_id != security_level_id {
         invalid!(security_level_id => "Sub-tasks must retain their parent's security level.");
     }
     Ok(hierarchy)
 }
 
-pub(crate) async fn validate_restored_subtask(issue: &Issue, project: &Project, actor: &User) -> laravel::Result<()> {
+pub(crate) async fn refresh_restored_subtask_hierarchy(
+    issue: &mut Issue,
+    project: &Project,
+    actor: &User,
+) -> laravel::Result<bool> {
     let issue_type = IssueType::find_or_fail(issue.issue_type_id).await?;
-    if issue_type.is_subtask || issue_type.hierarchy_level == 0 {
-        resolve_user_subtask_hierarchy(project, issue, actor, issue.parent_id, issue.security_level_id).await?;
+    if !issue_type.is_subtask && issue_type.hierarchy_level != 0 {
+        return Ok(false);
     }
-    Ok(())
+    let (parent_id, epic_id) =
+        resolve_user_subtask_hierarchy(project, issue, actor, issue.parent_id, issue.security_level_id).await?;
+    if let Some(epic_id) = epic_id {
+        lock_visible_epic(project.organization_id, actor, epic_id).await?;
+    }
+    if (parent_id, epic_id) == (issue.parent_id, issue.epic_id) {
+        return Ok(false);
+    }
+    update!(issue { parent_id, epic_id }).await?;
+    Ok(true)
 }
 
 async fn subtask_hierarchy(parent: &Issue) -> laravel::Result<(Option<u64>, Option<u64>)> {

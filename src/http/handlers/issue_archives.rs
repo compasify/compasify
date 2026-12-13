@@ -5,7 +5,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::actions::issues::create::validate_restored_subtask;
+use crate::actions::issues::create::refresh_restored_subtask_hierarchy;
 use crate::actions::sprints::restore_issue::{lock_issue_for_restore, return_incomplete_issue_to_backlog};
 use crate::events::{BoardCardMoved, IssueUpdated};
 use crate::models::{ActivityAction, Issue, IssueActivity, IssuePolicy, Project, User};
@@ -77,10 +77,12 @@ pub async fn destroy(
             return Ok((issue, Vec::new()));
         }
         let project = Project::find_or_fail(issue.project_id).await?;
-        validate_restored_subtask(&issue, &project, &user).await?;
         let now = laravel::now();
         let uid = user.id;
         let mut changed_fields = vec!["archived".into()];
+        if refresh_restored_subtask_hierarchy(&mut issue, &project, &user).await? {
+            changed_fields.push("hierarchy".into());
+        }
         if return_incomplete_issue_to_backlog(&mut issue, uid).await? {
             changed_fields.push("sprint_id".into());
         }

@@ -3,6 +3,7 @@ use std::sync::{Arc, OnceLock};
 use integration_sdk::hash_secret_sha256;
 use laravel::auth::RequestGuard;
 use laravel::container::singleton;
+use laravel::db;
 use laravel::http::{Method, Next, Request, Response, middleware};
 use laravel::model::update;
 use laravel::prelude::*;
@@ -47,6 +48,60 @@ pub fn token_allowed_project_ids(request: &Request) -> Option<&[u64]> {
         .extension::<TokenScopeContext>()
         .and_then(|ctx| ctx.project_ids.as_deref())
         .filter(|ids| !ids.is_empty())
+}
+
+tokio::task_local! {
+    static ISSUE_HIERARCHY_PROJECT_IDS: Vec<u64>;
+}
+
+fn writes_issue_hierarchy(request: &Request) -> bool {
+    let Some(route) = request.current_route() else {
+        return false;
+    };
+    let path = route.uri().strip_prefix("/api/v1").unwrap_or(route.uri());
+    matches!(
+        (request.method(), path),
+        (
+            &Method::POST,
+            "/issues" | "/issues/{key}/subtasks" | "/issues/{key}/transitions"
+        ) | (&Method::PATCH, "/issues/{key}")
+    )
+}
+
+pub(crate) fn check_token_epic_project(project_id: u64) -> laravel::Result<()> {
+    let allowed = ISSUE_HIERARCHY_PROJECT_IDS.try_with(|projects| projects.contains(&project_id));
+    laravel::abort_unless(allowed.unwrap_or(true), 404)
+}
+
+pub(crate) async fn check_token_inherited_epic(organization_id: u64, epic_id: Option<u64>) -> laravel::Result<()> {
+    let Some(epic_id) = epic_id else {
+        return Ok(());
+    };
+    if ISSUE_HIERARCHY_PROJECT_IDS.try_with(|_| ()).is_err() {
+        return Ok(());
+    }
+    let eid = epic_id as i64;
+    let oid = organization_id as i64;
+    // The parent is already locked; keep the inherited Epic's project stable until the write commits.
+    let project = db::query!(
+        "SELECT project_id FROM issues WHERE id = {eid} AND organization_id = {oid} AND deleted_at IS NULL FOR SHARE SKIP LOCKED"
+    )
+    .scalar::<i64>()
+    .await?;
+    if let Some(project_id) = project {
+        return check_token_epic_project(project_id as u64);
+    }
+
+    let epic = Issue::first_where(
+        Issue::id.eq(epic_id) & Issue::organization_id.eq(organization_id) & Issue::deleted_at.is_null(),
+    )
+    .await?
+    .or_abort(404)?;
+    check_token_epic_project(epic.project_id)?;
+    Err(laravel::abort_with(
+        409,
+        "Epic changed or is being edited. Refresh and retry.",
+    ))
 }
 
 pub fn required_oauth_scope_for_route(method: &Method, uri: &str) -> Option<&'static str> {
@@ -397,11 +452,18 @@ pub async fn require_oauth_scope(mut request: Request, next: Next, scope: &'stat
                 }
             }
 
+            let project_ids = record.restricted_project_ids();
+            let hierarchy_scope = project_ids.filter(|_| writes_issue_hierarchy(&request));
             request.extensions_mut().insert(TokenScopeContext {
                 token_id: Some(record.id),
                 scopes: record.scopes.0.clone(),
-                project_ids: record.restricted_project_ids().map(|s| s.to_vec()),
+                project_ids: project_ids.map(<[u64]>::to_vec),
             });
+            if let Some(project_ids) = hierarchy_scope {
+                return Ok(ISSUE_HIERARCHY_PROJECT_IDS
+                    .scope(project_ids.to_vec(), next.run(request))
+                    .await);
+            }
         }
     }
 

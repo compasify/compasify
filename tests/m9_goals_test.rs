@@ -1,8 +1,10 @@
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{
-    Goal, GoalLink, IssueType, KeyResult, OrgRole, Organization, OrganizationMember, Priority, Project, ProjectRole,
+    Goal, GoalLink, Issue, IssueType, KeyResult, OrgRole, Organization, OrganizationMember, Priority, Project, ProjectRole,
     ProjectRoleAssignment, Status, StatusCategory, SubjectType, User, Workflow, WorkflowTransition,
 };
+use app::services::workflow_engine::{TransitionError, TransitionInput, WorkflowEngine};
+use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -413,6 +415,147 @@ async fn goals_hierarchy_cycle_prevention_and_authorization_work(app: Applicatio
         .assert_successful();
     assert!(Goal::find(proj_goal_id).await?.is_none());
 
+    Ok(())
+}
+
+struct EpicTransitionFixture {
+    owner: User,
+    done_status_id: u64,
+    story_id: u64,
+    subtask_id: u64,
+    original_epic_id: u64,
+    destination_epic_id: u64,
+    original_goal_id: u64,
+    destination_goal_id: u64,
+}
+
+async fn setup_epic_transition(app: &Application) -> laravel::Result<EpicTransitionFixture> {
+    let f = setup_goals_fixture(app).await?;
+    let mut epic_ids = Vec::new();
+    for title in ["Original Epic", "Destination Epic"] {
+        let epic = create_issue_json(
+            app,
+            &f.owner,
+            f.project.id,
+            json!({"issue_type_id": f.epic_type.id, "summary": title}),
+        )
+        .await;
+        epic_ids.push(epic["id"].as_u64().unwrap());
+    }
+    let original_epic_id = epic_ids[0];
+    let destination_epic_id = epic_ids[1];
+
+    create_issue_json(
+        app,
+        &f.owner,
+        f.project.id,
+        json!({
+            "issue_type_id": f.story_type.id, "summary": "Completed work stays",
+            "epic_id": original_epic_id, "status_id": f.done_status.id,
+        }),
+    )
+    .await;
+    let story = create_issue_json(
+        app,
+        &f.owner,
+        f.project.id,
+        json!({"issue_type_id": f.story_type.id, "summary": "Story moves", "epic_id": original_epic_id}),
+    )
+    .await;
+    let story_id = story["id"].as_u64().unwrap();
+    let subtask = create_issue_json(
+        app,
+        &f.owner,
+        f.project.id,
+        json!({"issue_type_id": f.subtask_type.id, "summary": "Subtask moves", "parent_id": story_id}),
+    )
+    .await;
+    let subtask_id = subtask["id"].as_u64().unwrap();
+
+    let mut goal_ids = Vec::new();
+    for (epic_id, title) in [(original_epic_id, "Original Epic goal"), (destination_epic_id, "Destination Epic goal")] {
+        let goal = app
+            .post(format!("/projects/{}/goals", f.project.id))
+            .acting_as(&f.owner)
+            .json(json!({"title": title, "level": "project", "auto_calculate": true}))
+            .await
+            .assert_created()
+            .json();
+        let goal_id = goal["id"].as_u64().unwrap();
+        app.post(format!("/goals/{goal_id}/links"))
+            .acting_as(&f.owner)
+            .json(json!({"entity_type": "epic", "entity_id": epic_id}))
+            .await
+            .assert_created();
+        goal_ids.push(goal_id);
+    }
+    Ok(EpicTransitionFixture {
+        owner: f.owner,
+        done_status_id: f.done_status.id,
+        story_id,
+        subtask_id,
+        original_epic_id,
+        destination_epic_id,
+        original_goal_id: goal_ids[0],
+        destination_goal_id: goal_ids[1],
+    })
+}
+
+#[laravel::test]
+async fn board_transition_recalculates_goals_for_both_epics(app: Application) -> laravel::Result<()> {
+    let f = setup_epic_transition(&app).await?;
+    assert_eq!(Goal::find_or_fail(f.original_goal_id).await?.progress_percent, 33.3);
+    assert_eq!(Goal::find_or_fail(f.destination_goal_id).await?.progress_percent, 0.0);
+
+    app.patch(format!("/issues/{}/rank", f.story_id))
+        .acting_as(&f.owner)
+        .json(json!({"target_status_id": f.done_status_id, "epic_id": f.destination_epic_id}))
+        .await
+        .assert_ok();
+
+    let subtask = Issue::find_or_fail(f.subtask_id).await?;
+    assert_eq!((subtask.parent_id, subtask.epic_id), (Some(f.story_id), Some(f.destination_epic_id)));
+    assert_eq!(Goal::find_or_fail(f.original_goal_id).await?.progress_percent, 100.0);
+    assert_eq!(Goal::find_or_fail(f.destination_goal_id).await?.progress_percent, 50.0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn workflow_transition_recalculates_goals_only_after_outer_commit(app: Application) -> laravel::Result<()> {
+    let f = setup_epic_transition(&app).await?;
+    for should_commit in [false, true] {
+        let result = db::transaction(async |_| {
+            let story = Issue::find_or_fail(f.story_id).await?;
+            let moved = WorkflowEngine::execute_transition(
+                story,
+                &f.owner,
+                TransitionInput {
+                    to_status_id: Some(f.done_status_id),
+                    epic_id: Some(f.destination_epic_id),
+                    ..Default::default()
+                },
+                0,
+            )
+            .await
+            .map_err(TransitionError::into_laravel_error)?;
+            assert_eq!(moved.epic_id, Some(f.destination_epic_id));
+            assert_eq!(Goal::find_or_fail(f.original_goal_id).await?.progress_percent, 33.3);
+            assert_eq!(Goal::find_or_fail(f.destination_goal_id).await?.progress_percent, 0.0);
+            laravel::abort_unless(should_commit, 409)
+        })
+        .await;
+        if should_commit {
+            result?;
+        } else {
+            assert_eq!(result.unwrap_err().status().as_u16(), 409);
+            assert_eq!(Issue::find_or_fail(f.subtask_id).await?.epic_id, Some(f.original_epic_id));
+            assert_eq!(Goal::find_or_fail(f.original_goal_id).await?.progress_percent, 33.3);
+            assert_eq!(Goal::find_or_fail(f.destination_goal_id).await?.progress_percent, 0.0);
+        }
+    }
+
+    assert_eq!(Goal::find_or_fail(f.original_goal_id).await?.progress_percent, 100.0);
+    assert_eq!(Goal::find_or_fail(f.destination_goal_id).await?.progress_percent, 50.0);
     Ok(())
 }
 

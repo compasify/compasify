@@ -8,7 +8,7 @@ use laravel::prelude::*;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::json;
 
-use crate::actions::issues::create::validate_restored_subtask;
+use crate::actions::issues::create::refresh_restored_subtask_hierarchy;
 use crate::actions::sprints::restore_issue::{lock_issue_for_restore, return_incomplete_issue_to_backlog};
 use crate::models::{
     Attachment, Issue, Page, PageAccess, PageAsset, PagePolicy, Project, ProjectPage, ProjectPermission, ProjectPolicy,
@@ -269,9 +269,10 @@ pub async fn restore(
                 let current_project = Project::find_or_fail(project.id).await?;
                 user.authorize(ProjectPolicy::browse, &current_project).await?;
                 laravel::abort_unless(can_restore_issue(&user, &current_project, &issue).await?, 403)?;
-                validate_restored_subtask(&issue, &current_project, &user).await?;
-
                 let mut changed_fields = vec!["deleted_at".into()];
+                if refresh_restored_subtask_hierarchy(&mut issue, &current_project, &user).await? {
+                    changed_fields.push("hierarchy".into());
+                }
                 if issue.archived_at.is_none() && return_incomplete_issue_to_backlog(&mut issue, user.id).await? {
                     changed_fields.push("sprint_id".into());
                 }

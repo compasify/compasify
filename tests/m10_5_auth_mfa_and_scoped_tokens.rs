@@ -2,10 +2,11 @@ use app::actions::issues::create::{CreateIssueParams, create_issue};
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::actions::projects::create::{CreateProjectParams, create_project};
 use app::models::{
-    DefaultAssignee, IssueType, OrgRole, Organization, OrganizationMember, PersonalApiToken, ProjectTemplate, User,
+    DefaultAssignee, GranteeType, Issue, IssueType, OrgRole, Organization, OrganizationMember, PermissionScheme,
+    PermissionSchemeGrant, PersonalApiToken, Project, ProjectPermission, ProjectTemplate, Status, User,
 };
 use app::services::two_factor;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
 #[laravel::test]
@@ -357,6 +358,281 @@ async fn active_sessions_list_revoke_single_and_revoke_all_others(app: Applicati
 }
 
 #[laravel::test]
+async fn api_issue_hierarchy_writes_require_scope_for_the_epic_project(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let org = create_organization_with_defaults(&owner, "Epic project scopes", None).await?;
+    for key in ["WORK", "EPIC"] {
+        app.post("/projects")
+            .acting_as(&owner)
+            .json(json!({"key": key, "name": format!("{key} Project"), "template": "scrum"}))
+            .await
+            .assert_redirect();
+    }
+    let work = Project::first_where(Project::organization_id.eq(org.id) & Project::key.eq("WORK"))
+        .await?
+        .unwrap();
+    let epics = Project::first_where(Project::organization_id.eq(org.id) & Project::key.eq("EPIC"))
+        .await?
+        .unwrap();
+    let epic_type = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::slug.eq("epic"))
+        .await?
+        .unwrap();
+    let task = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::slug.eq("task"))
+        .await?
+        .unwrap();
+    let in_progress = Status::first_where(Status::organization_id.eq(org.id) & Status::slug.eq("in-progress"))
+        .await?
+        .unwrap();
+    let epic = app
+        .post(format!("/projects/{}/issues", epics.id))
+        .acting_as(&owner)
+        .json(json!({"issue_type_id": epic_type.id, "summary": "Cross-project Epic"}))
+        .await
+        .assert_created()
+        .json()["id"]
+        .as_u64()
+        .unwrap();
+
+    let issue = app
+        .post(format!("/projects/{}/issues", work.id))
+        .acting_as(&owner)
+        .json(json!({"issue_type_id": task.id, "summary": "Task to update"}))
+        .await
+        .assert_created()
+        .json();
+    let issue = Issue::find_or_fail(issue["id"].as_u64().unwrap()).await?;
+    let issue_url = format!("/api/v1/issues/{}", issue.key);
+    let transition_url = format!("{issue_url}/transitions");
+    let create_payload = json!({
+        "project_id": work.id, "issue_type_id": task.id, "summary": "Task under Epic", "parent_id": epic,
+    });
+    let transition_payload = json!({"to_status_id": in_progress.id, "fields": {"parent_id": epic.to_string()}});
+
+    let restricted = app
+        .post("/profile/api-tokens")
+        .acting_as(&owner)
+        .json(json!({"name": "Work only", "project_ids": [work.id], "scopes": ["write:issues"]}))
+        .await
+        .assert_created()
+        .json();
+    let restricted = restricted["plaintext_token"].as_str().unwrap();
+    app.post("/api/v1/issues")
+        .token(restricted)
+        .json(create_payload.clone())
+        .await
+        .assert_not_found();
+    app.patch(&issue_url)
+        .token(restricted)
+        .json(json!({"epic_id": epic}))
+        .await
+        .assert_not_found();
+    app.post(&transition_url)
+        .token(restricted)
+        .json(transition_payload.clone())
+        .await
+        .assert_not_found();
+    app.assert_database_missing("issues", json!({"project_id": work.id, "summary": "Task under Epic"}))
+        .await;
+    let unchanged = Issue::find_or_fail(issue.id).await?;
+    assert_eq!(
+        (unchanged.parent_id, unchanged.epic_id, unchanged.status_id),
+        (None, None, issue.status_id)
+    );
+
+    let allowed = app
+        .post("/profile/api-tokens")
+        .acting_as(&owner)
+        .json(json!({
+            "name": "Work and Epics", "project_ids": [work.id, epics.id], "scopes": ["read:issues", "write:issues"],
+        }))
+        .await
+        .assert_created()
+        .json();
+    let allowed = allowed["plaintext_token"].as_str().unwrap();
+    let linked = app
+        .post("/api/v1/issues")
+        .token(allowed)
+        .json(create_payload)
+        .await
+        .assert_created()
+        .assert_json_path("epic_id", epic)
+        .json();
+    let subtasks_url = format!("/api/v1/issues/{}/subtasks", linked["key"].as_str().unwrap());
+    let subtask_payload = json!({"summary": "Subtask inheriting the Epic"});
+    app.post(&subtasks_url)
+        .token(restricted)
+        .json(subtask_payload.clone())
+        .await
+        .assert_not_found();
+    app.post(&subtasks_url)
+        .token(allowed)
+        .json(subtask_payload)
+        .await
+        .assert_created()
+        .assert_json_path("epic_id", epic);
+    app.patch(&issue_url)
+        .token(allowed)
+        .json(json!({"epic_id": epic}))
+        .await
+        .assert_ok()
+        .assert_json_path("epic_id", epic);
+    app.post(&transition_url)
+        .token(allowed)
+        .json(transition_payload)
+        .await
+        .assert_ok()
+        .assert_json_path("epic_id", epic)
+        .assert_json_path("status_id", in_progress.id);
+
+    let local_child = app
+        .post(format!("/projects/{}/issues", epics.id))
+        .acting_as(&owner)
+        .json(json!({"issue_type_id": task.id, "summary": "Task in the Epic project", "parent_id": epic}))
+        .await
+        .assert_created()
+        .json();
+    let epic_reader = app
+        .post("/profile/api-tokens")
+        .acting_as(&owner)
+        .json(json!({"name": "Epics only", "project_ids": [epics.id], "scopes": ["read:issues"]}))
+        .await
+        .assert_created()
+        .json();
+    let epic_reader = epic_reader["plaintext_token"].as_str().unwrap();
+    let epic_children_url = format!("/api/v1/issues/{epic}/subtasks");
+    let restricted_children = app.get(&epic_children_url).token(epic_reader).await.assert_ok().json();
+    let restricted_ids: Vec<_> = restricted_children
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|child| &child["id"])
+        .collect();
+    assert_eq!(restricted_ids, vec![&local_child["id"]]);
+    let all_children = app.get(&epic_children_url).token(allowed).await.assert_ok().json();
+    let all_ids: Vec<_> = all_children
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|child| &child["id"])
+        .collect();
+    assert_eq!(all_ids, vec![&json!(issue.id), &linked["id"], &local_child["id"]]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn api_epic_children_require_issue_specific_browse_permission(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let reader = User::factory().create().await?;
+    let org = create_organization_with_defaults(&owner, "Epic child permissions", None).await?;
+    create!(OrganizationMember {
+        organization_id: org.id,
+        user_id: reader.id,
+        role: OrgRole::Member,
+        joined_at: laravel::now(),
+    })
+    .await?;
+    let open_scheme = create!(PermissionScheme {
+        organization_id: org.id,
+        name: "Open browsing",
+    })
+    .await?;
+    create!(PermissionSchemeGrant {
+        permission_scheme_id: open_scheme.id,
+        permission: ProjectPermission::BrowseProjects,
+        grantee_type: GranteeType::AnyLoggedIn,
+    })
+    .await?;
+    for key in ["EPIC", "WORK"] {
+        app.post("/projects")
+            .acting_as(&owner)
+            .json(json!({
+                "key": key, "name": format!("{key} Project"), "template": "scrum",
+                "permission_scheme_id": open_scheme.id,
+            }))
+            .await
+            .assert_redirect();
+    }
+    let epics = Project::first_where(Project::organization_id.eq(org.id) & Project::key.eq("EPIC"))
+        .await?
+        .unwrap();
+    let mut work = Project::first_where(Project::organization_id.eq(org.id) & Project::key.eq("WORK"))
+        .await?
+        .unwrap();
+    let epic_type = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::slug.eq("epic"))
+        .await?
+        .unwrap();
+    let task = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::slug.eq("task"))
+        .await?
+        .unwrap();
+    let epic = app
+        .post(format!("/projects/{}/issues", epics.id))
+        .acting_as(&owner)
+        .json(json!({"issue_type_id": epic_type.id, "summary": "Visible Epic"}))
+        .await
+        .assert_created()
+        .json();
+    let epic_id = epic["id"].as_u64().unwrap();
+    let mut child_ids = Vec::new();
+    for assignee_id in [reader.id, owner.id] {
+        let child = app
+            .post(format!("/projects/{}/issues", work.id))
+            .acting_as(&owner)
+            .json(json!({
+                "issue_type_id": task.id, "summary": "Epic child", "parent_id": epic_id,
+                "assignee_id": assignee_id,
+            }))
+            .await
+            .assert_created()
+            .json();
+        let child = Issue::find_or_fail(child["id"].as_u64().unwrap()).await?;
+        assert_eq!(child.assignee_id, Some(assignee_id));
+        assert_eq!(child.parent_id, Some(epic_id));
+        child_ids.push(child.id);
+    }
+    let token = app
+        .post("/profile/api-tokens")
+        .acting_as(&reader)
+        .json(json!({"name": "Read Epic children", "project_ids": [epics.id, work.id], "scopes": ["read:issues"]}))
+        .await
+        .assert_created()
+        .json();
+    let token = token["plaintext_token"].as_str().unwrap();
+    let children_url = format!("/api/v1/issues/{epic_id}/subtasks");
+    app.get(&children_url)
+        .token(token)
+        .await
+        .assert_ok()
+        .assert_json_count(2)
+        .assert_json_path("0.id", child_ids[0])
+        .assert_json_path("1.id", child_ids[1]);
+
+    let restricted_scheme = create!(PermissionScheme {
+        organization_id: org.id,
+        name: "Assignee browsing",
+    })
+    .await?;
+    create!(PermissionSchemeGrant {
+        permission_scheme_id: restricted_scheme.id,
+        permission: ProjectPermission::BrowseProjects,
+        grantee_type: GranteeType::Assignee,
+    })
+    .await?;
+    update!(work {
+        permission_scheme_id: restricted_scheme.id
+    })
+    .await?;
+
+    app.get(&children_url)
+        .token(token)
+        .await
+        .assert_ok()
+        .assert_json_count(1)
+        .assert_json_path("0.id", child_ids[0]);
+    Ok(())
+}
+
+#[laravel::test]
 async fn project_scoped_and_capability_scoped_api_tokens_enforce_boundaries(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
     let outsider = User::factory().create().await?;
@@ -551,6 +827,37 @@ async fn project_scoped_and_capability_scoped_api_tokens_enforce_boundaries(app:
         }))
         .await
         .assert_forbidden();
+
+    app.post("/api/v1/issues")
+        .token(&scoped_token)
+        .json(json!({"project_id": project_b.id.to_string(), "summary": "Blocked JSON string project"}))
+        .await
+        .assert_forbidden();
+    let project_b_id = project_b.id.to_string();
+    app.post("/api/v1/issues")
+        .token(&scoped_token)
+        .header("Accept", "application/json")
+        .form([
+            ("project_id", project_b_id.as_str()),
+            ("summary", "Blocked form project"),
+        ])
+        .await
+        .assert_forbidden();
+    for summary in ["Blocked JSON string project", "Blocked form project"] {
+        app.assert_database_missing("issues", json!({"project_id": project_b.id, "summary": summary}))
+            .await;
+    }
+    let project_a_id = project_a.id.to_string();
+    app.post("/api/v1/issues")
+        .token(&scoped_token)
+        .header("Accept", "application/json")
+        .form([
+            ("project_id", project_a_id.as_str()),
+            ("summary", "Allowed form project"),
+        ])
+        .await
+        .assert_created()
+        .assert_json_path("project_id", project_a.id);
 
     // Rejected (403): missing write:projects capability & creating new project with project-scoped token
     app.patch(format!("/api/v1/projects/{}", project_a.id))
