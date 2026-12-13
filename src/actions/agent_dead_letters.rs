@@ -47,7 +47,17 @@ async fn eligible(candidate: &DeadCandidate, issue: &Issue) -> laravel::Result<b
     let Some(token) = PersonalApiToken::find(token_id).await? else {
         return Ok(false);
     };
-    Ok(token.expires_at.is_some_and(|expiry| !expiry.is_past())
+    let id = candidate.id;
+    let redrivable = db::query!(
+        "SELECT d.id FROM agent_deliveries d WHERE d.id = {id}
+           AND NOT EXISTS (SELECT 1 FROM agent_runner_steps r WHERE r.delivery_id = d.id)
+           AND NOT EXISTS (SELECT 1 FROM issue_activities a WHERE a.issue_id = d.issue_id
+             AND a.field_name = 'assignee_id' AND a.id > d.issue_activity_id)"
+    )
+    .scalar::<i64>()
+    .await?;
+    Ok(redrivable.is_some()
+        && token.expires_at.is_some_and(|expiry| !expiry.is_past())
         && ["work:events", "read:issues"]
             .iter()
             .all(|scope| token.scopes.0.iter().any(|s| s == *scope))
@@ -146,6 +156,7 @@ pub(crate) async fn redrive(
         let row = db::query!(
             "SELECT d.* FROM agent_deliveries d JOIN agent_subscriptions s ON s.id = d.agent_subscription_id
              WHERE d.id = {id} AND s.agent_account_id = {account} AND d.terminal_at IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM agent_runner_steps r WHERE r.delivery_id = d.id)
              AND NOT EXISTS (SELECT 1 FROM issue_activities a WHERE a.issue_id = d.issue_id
                AND a.field_name = 'assignee_id' AND a.id > d.issue_activity_id) FOR UPDATE OF d"
         )
@@ -165,9 +176,10 @@ pub(crate) async fn redrive(
         )?;
         let actor = user.id as i64;
         let now = laravel::now().timestamp();
+        let recorded_at = now.as_second();
         db::query!(
             "INSERT INTO agent_delivery_redrive_audit (delivery_id,project_id,actor_id,reason,recorded_at)
-             VALUES ({id},{project_id},{actor},{reason},{now})"
+             VALUES ({id},{project_id},{actor},{reason},{recorded_at})"
         )
         .insert()
         .await?;

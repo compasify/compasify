@@ -48,7 +48,8 @@ pub struct AgentDelivery {
     pub attempt_base: i32,
     #[default]
     pub redrive_generation: i16,
-    pub terminal_at: Option<Timestamp>,
+    // Terminal/audit columns are epoch seconds; delivery availability is a native timestamp.
+    pub terminal_at: Option<i64>,
     pub terminal_reason: Option<String>,
     pub parked_run_id: Option<u64>,
     pub available_at: Timestamp,
@@ -74,7 +75,7 @@ impl AgentDelivery {
     pub async fn prune_batch() -> laravel::Result<u64> {
         let now = laravel::now();
         let cutoff = Self::replay_cutoff();
-        let dead_cutoff = laravel::now().minus(720.hours()).timestamp();
+        let dead_cutoff = now.clone().minus(720.hours()).timestamp().as_second();
         let removed = db::query!(
             "WITH sweep AS (
                 SELECT after_id, CASE WHEN through_id = 0 THEN
@@ -96,7 +97,9 @@ impl AgentDelivery {
                 SELECT d.id FROM page JOIN agent_deliveries d ON d.id = page.id
                 JOIN agent_subscriptions s ON s.id = d.agent_subscription_id
                 JOIN agent_accounts a ON a.id = s.agent_account_id
-                WHERE d.parked_run_id IS NULL AND d.available_at <= {now} AND (
+                WHERE d.parked_run_id IS NULL AND d.available_at <= {now}
+                  AND NOT EXISTS (SELECT 1 FROM agent_runner_steps r WHERE r.delivery_id = d.id AND r.phase = 'reserved')
+                  AND (
                     d.terminal_at <= {dead_cutoff} OR (d.terminal_at IS NULL AND d.acked_at <= {cutoff}) OR
                     (d.terminal_at IS NULL AND d.acked_at IS NULL AND (
                         a.revoked_at IS NOT NULL OR EXISTS (
@@ -119,6 +122,7 @@ impl AgentDelivery {
     /// Caller owns the row lock (after the issue lock on request paths).
     pub async fn dead_letter(&self, reason: &str, at: Timestamp) -> laravel::Result<()> {
         let id = self.id as i64;
+        let at = at.as_second();
         db::query!(
             "WITH dead AS (
                UPDATE agent_deliveries SET terminal_at = {at}, terminal_reason = {reason},
@@ -137,17 +141,20 @@ impl AgentDelivery {
     /// Expire bounded batches without waiting on a currently running settlement.
     pub async fn sweep_exhausted() -> laravel::Result<u64> {
         let now = laravel::now().timestamp();
+        let terminal_at = now.as_second();
         let count = db::query!(
             "WITH due AS (
                SELECT id FROM agent_deliveries WHERE acked_at IS NULL AND terminal_at IS NULL
                AND parked_run_id IS NULL AND (attempts::bigint - attempt_base) >= attempt_cap AND available_at <= {now}
                ORDER BY available_at,id LIMIT 100 FOR UPDATE SKIP LOCKED
              ), dead AS (
-               UPDATE agent_deliveries d SET terminal_at = {now}, terminal_reason = 'attempts_exhausted', receipt_hash = NULL
+               UPDATE agent_deliveries d SET terminal_at = {terminal_at}, receipt_hash = NULL,
+                  terminal_reason = CASE WHEN EXISTS (SELECT 1 FROM agent_runner_steps r WHERE r.delivery_id = d.id)
+                      THEN 'runner_unknown' ELSE 'attempts_exhausted' END
                FROM due WHERE d.id = due.id RETURNING d.*
              ) INSERT INTO agent_delivery_terminal_audit
                (delivery_id,generation,organization_id,project_id,issue_id,queue_attempts,kind,recorded_at)
-             SELECT d.id,d.redrive_generation,i.organization_id,i.project_id,d.issue_id,d.attempts,'attempts_exhausted',{now}
+             SELECT d.id,d.redrive_generation,i.organization_id,i.project_id,d.issue_id,d.attempts,d.terminal_reason,{terminal_at}
              FROM dead d JOIN issues i ON i.id = d.issue_id ON CONFLICT DO NOTHING"
         ).insert().await?;
         Ok(count.rows_affected())

@@ -17,7 +17,7 @@ pub async fn attach_correlation(mut request: Request, next: Next) -> laravel::Re
     let route = request.current_route().map(|r| r.uri().to_owned());
     let method = request.method().to_string();
     let response = next.run(request).await;
-    let status = response.status().as_u16();
+    let status = super::api_rate_limit::operation_status(&response);
     if (400..500).contains(&status)
         && let Some(agent) = verified.account()
     {

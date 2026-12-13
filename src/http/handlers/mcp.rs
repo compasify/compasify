@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::actions::{agent_continuations, agent_runs};
 use crate::http::guards::TokenScopeContext;
 use crate::http::handlers::api_v1::{agent_runs::principal, work_leases::lease_credential_digest};
-use crate::http::middleware::api_rate_limit::McpOperationClass;
+use crate::http::middleware::api_rate_limit::{McpDenial, McpOperationClass};
 use crate::models::User;
 
 pub(crate) const MAX_MESSAGE_BYTES: usize = 64 * 1024;
@@ -86,15 +86,22 @@ fn check_channel(request: &Request) -> laravel::Result<()> {
         && request.ip().is_loopback()
         && matches!(request.host().as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]");
     laravel::abort_unless(request.is_secure() || loopback, 403)?;
+    let mut origins = request.headers().get_all("origin").iter();
+    let origin = origins
+        .next()
+        .map(|value| value.to_str())
+        .transpose()
+        .map_err(|_| laravel::abort(403))?;
     laravel::abort_unless(
-        allowed_origin(
-            request.header("origin"),
-            &std::env::var("COMPASIFY_MCP_ALLOWED_ORIGINS").unwrap_or_default(),
-        ),
+        origins.next().is_none()
+            && allowed_origin(
+                origin,
+                &std::env::var("COMPASIFY_MCP_ALLOWED_ORIGINS").unwrap_or_default(),
+            ),
         403,
     )?;
     laravel::abort_unless(
-        request.uri().query().is_none() && request.header("mcp-session-id").is_none(),
+        request.uri().query().is_none() && !request.headers().contains_key("mcp-session-id"),
         400,
     )?;
     Ok(())
@@ -116,7 +123,16 @@ pub(crate) async fn prepare(mut request: Request, next: Next) -> laravel::Result
         accepts(accept, "application/json") && accepts(accept, "text/event-stream"),
         406,
     )?;
-    request.load_input().await?;
+    if let Err(error) = request.load_input().await {
+        if error.status() == StatusCode::BAD_REQUEST {
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                Json(json_error(Value::Null, -32700, "Invalid JSON")),
+            )
+                .into_response());
+        }
+        return Err(error);
+    }
     let raw = request.content().or_abort(400)?;
     laravel::abort_unless(raw.len() <= MAX_MESSAGE_BYTES, 413)?;
     let Ok(body) = serde_json::from_slice(raw) else {
@@ -167,6 +183,7 @@ pub(crate) async fn handle(Authenticated(user): Authenticated<User>, request: Re
         return Err(laravel::abort(400));
     };
 
+    let mut denial = None;
     let result = match envelope.method.as_str() {
         "initialize" => json!({
             "protocolVersion":PROTOCOL_VERSION,
@@ -192,13 +209,14 @@ pub(crate) async fn handle(Authenticated(user): Authenticated<User>, request: Re
             }) {
                 return Ok(Json(json_error(id.clone(), -32602, "Invalid call arguments")).into_response());
             }
-            let Some(kind) = envelope.params["name"]
-                .as_str()
-                .and_then(Kind::parse)
-                .filter(|k| k.visible(&scope.scopes))
-            else {
+            let Some(kind) = envelope.params["name"].as_str().and_then(Kind::parse) else {
                 return Ok(Json(json_error(id.clone(), -32602, "Tool unavailable")).into_response());
             };
+            if !kind.visible(&scope.scopes) {
+                let mut response = Json(json_error(id.clone(), -32602, "Tool unavailable")).into_response();
+                response.extensions_mut().insert(McpDenial(403));
+                return Ok(response);
+            }
             let args = envelope.params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             let Ok(call) = Call::parse(kind, args) else {
                 return Ok(Json(json_error(id.clone(), -32602, "Invalid tool arguments")).into_response());
@@ -207,6 +225,9 @@ pub(crate) async fn handle(Authenticated(user): Authenticated<User>, request: Re
             match dispatch(who, &digest, call).await {
                 Ok(data) => json!({"content":[{"type":"text","text":data.to_string()}]}),
                 Err(err) => {
+                    if err.status().is_client_error() {
+                        denial = Some(McpDenial(err.status().as_u16()));
+                    }
                     let text = match err.status().as_u16() {
                         401 => "Unauthenticated",
                         403 => "Access denied",
@@ -223,9 +244,13 @@ pub(crate) async fn handle(Authenticated(user): Authenticated<User>, request: Re
         }
         _ => return Ok(Json(json_error(id.clone(), -32601, "Method not found")).into_response()),
     };
-    Ok(Json(json!({"jsonrpc":"2.0","id":id,"result":result}))
+    let mut response = Json(json!({"jsonrpc":"2.0","id":id,"result":result}))
         .into_response()
-        .with_header("cache-control", "private, no-store"))
+        .with_header("cache-control", "private, no-store");
+    if let Some(status) = denial {
+        response.extensions_mut().insert(status);
+    }
+    Ok(response)
 }
 
 async fn dispatch(who: agent_runs::Principal, digest: &str, call: Call) -> laravel::Result<Value> {
@@ -272,6 +297,18 @@ async fn dispatch(who: agent_runs::Principal, digest: &str, call: Call) -> larav
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn denied_tools_keep_json_rpc_status_but_count_against_denial_limits() {
+        use crate::http::middleware::api_rate_limit::operation_status;
+        let mut response = Json(json!({"jsonrpc":"2.0","id":7,"result":{"isError":true}})).into_response();
+        assert_eq!(operation_status(&response), 200);
+        response.extensions_mut().insert(McpDenial(403));
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(operation_status(&response), 403);
+        response.extensions_mut().insert(McpDenial(429));
+        assert_eq!(operation_status(&response), 429);
+    }
 
     #[test]
     fn validates_origins_and_wire_envelopes() {

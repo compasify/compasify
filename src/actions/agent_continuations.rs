@@ -26,11 +26,6 @@ struct Continuation {
 }
 
 #[derive(db::FromRow)]
-struct IdRow {
-    id: i64,
-}
-
-#[derive(db::FromRow)]
 struct PayloadRow {
     payload: Value,
 }
@@ -53,32 +48,6 @@ fn can_claim(row: &Continuation, now: i64) -> bool {
             "claimed" => row.lease_expires_at.is_some_and(|until| until <= now),
             _ => false,
         }
-}
-
-async fn lock_parked(run: &AgentRun, principal: Principal, issue: &Issue) -> laravel::Result<()> {
-    if let Some(delivery) = run.delivery_id {
-        let run_id = run.id;
-        let issue_id = issue.id as i64;
-        let account = principal.account_id as i64;
-        db::query!(
-            "SELECT d.id FROM agent_deliveries d JOIN agent_subscriptions s ON s.id = d.agent_subscription_id
-             WHERE d.id = {delivery} AND d.parked_run_id = {run_id} AND d.issue_id = {issue_id}
-             AND s.agent_account_id = {account} AND d.terminal_at IS NULL AND d.acked_at IS NULL
-             AND d.receipt_hash IS NULL AND NOT EXISTS (
-                SELECT 1 FROM issue_activities later WHERE later.issue_id = d.issue_id
-                  AND later.field_name = 'assignee_id' AND later.id > d.issue_activity_id
-             ) FOR UPDATE OF d"
-        )
-        .select_one_as::<IdRow>()
-        .await?
-        .or_abort(409)?;
-    } else {
-        laravel::abort_unless(
-            agent_runs::current_epoch(issue, principal.user_id).await? == run.assignment_activity_id,
-            409,
-        )?;
-    }
-    Ok(())
 }
 
 async fn review_is_current(
@@ -109,7 +78,8 @@ async fn review_is_current(
     let sponsor = AgentAccount::find(run.agent_account_id as u64)
         .await?
         .and_then(|a| a.sponsor_id);
-    if agent_approvals::require_admin(&reviewer, project, false).await.is_err()
+    if sponsor != Some(proposal.sponsor_id as u64)
+        || agent_approvals::require_admin(&reviewer, project, false).await.is_err()
         || !agent_approvals::can_review(&reviewer, issue, &proposal, sponsor).await?
     {
         return Ok(false);
@@ -133,6 +103,7 @@ async fn review_is_current(
         && command
             .digest(&proposal.issue_revision)
             .is_ok_and(|digest| digest == proposal.payload_digest)
+        && agent_approvals::transition_matches(approval_id, &command, issue).await?
         && agent_runs::authorize_command(&command, actor, issue).await.is_ok()
         && agent_runs::command_preview(actor, issue, &command).await.is_ok())
 }
@@ -141,40 +112,58 @@ pub(crate) async fn ready(principal: Principal) -> laravel::Result<Vec<ReadyCont
     let account = principal.account_id as i64;
     let credential = principal.credential_id as i64;
     let now = time();
-    let rows = db::query!(
-        "SELECT c.* FROM agent_run_continuations c JOIN agent_runs r ON r.id = c.run_id
-         WHERE r.agent_account_id = {account} AND r.credential_id = {credential} AND r.state = 'running'
-           AND c.claims < 5 AND c.available_at <= {now}
-           AND (c.state IN ('ready','blocked') OR (c.state = 'claimed' AND c.lease_expires_at <= {now}))
-         ORDER BY c.available_at,c.run_id LIMIT 25"
-    )
-    .select_as::<Continuation>()
-    .await?;
+    let actor = principal.user_id as i64;
+    let mut cursor = (i64::MIN, 0_i64);
     let mut visible = Vec::new();
-    for row in rows {
-        let eligibility = db::transaction(async |_| {
-            let issue = lock_issue(agent_runs::run_issue(row.run_id, principal).await?).await?;
-            let (_, settings) = authorize_locked(principal, &issue, &[]).await?;
-            let run = lock_run(row.run_id).await?;
-            laravel::abort_unless(
-                belongs_to(&run, principal, &issue)
-                    && run.state == "running"
-                    && agent_approvals::control(run.id).await?.as_deref() == Some("resume_queued"),
-                404,
-            )?;
-            require_run_settings(&run, settings)?;
-            Ok(issue.id as i64)
-        })
-        .await;
-        match eligibility {
-            Ok(issue_id) if can_claim(&row, time()) => visible.push(ReadyContinuation {
-                run_id: row.run_id,
-                issue_id,
-                observed_claims: row.claims,
-            }),
-            Ok(_) => {}
-            Err(err) if matches!(err.status().as_u16(), 403 | 404 | 409) => {}
-            Err(err) => return Err(err),
+    // Page past rows which have lost access; they must not hide later eligible work.
+    while visible.len() < 25 {
+        let (at, after) = cursor;
+        let rows = db::query!(
+            "SELECT c.* FROM agent_run_continuations c JOIN agent_runs r ON r.id = c.run_id
+             JOIN issues i ON i.id = r.issue_id AND i.assignee_id = {actor}
+             JOIN agent_run_controls ctl ON ctl.run_id = r.id AND ctl.state = 'resume_queued'
+             WHERE r.agent_account_id = {account} AND r.credential_id = {credential} AND r.state = 'running'
+               AND i.deleted_at IS NULL AND i.archived_at IS NULL
+               AND (c.available_at,c.run_id) > ({at},{after}) AND c.claims < 5 AND c.available_at <= {now}
+               AND (c.state IN ('ready','blocked') OR (c.state = 'claimed' AND c.lease_expires_at <= {now}))
+             ORDER BY c.available_at,c.run_id LIMIT 25"
+        )
+        .select_as::<Continuation>()
+        .await?;
+        let done = rows.len() < 25;
+        for row in rows {
+            cursor = (row.available_at, row.run_id);
+            let eligibility = db::transaction(async |_| {
+                let issue = lock_issue(agent_runs::run_issue(row.run_id, principal).await?).await?;
+                let (_, settings) = authorize_locked(principal, &issue, &[]).await?;
+                let run = lock_run(row.run_id).await?;
+                laravel::abort_unless(
+                    belongs_to(&run, principal, &issue)
+                        && run.state == "running"
+                        && agent_approvals::control(run.id).await?.as_deref() == Some("resume_queued"),
+                    404,
+                )?;
+                require_run_settings(&run, settings)?;
+                agent_runs::require_parked(&run, principal, &issue).await?;
+                Ok(issue.id as i64)
+            })
+            .await;
+            match eligibility {
+                Ok(issue_id) if can_claim(&row, time()) => visible.push(ReadyContinuation {
+                    run_id: row.run_id,
+                    issue_id,
+                    observed_claims: row.claims,
+                }),
+                Ok(_) => {}
+                Err(err) if matches!(err.status().as_u16(), 403 | 404 | 409) => {}
+                Err(err) => return Err(err),
+            }
+            if visible.len() == 25 {
+                break;
+            }
+        }
+        if done {
+            break;
         }
     }
     Ok(visible)
@@ -198,11 +187,7 @@ pub(crate) async fn claim(
             404,
         )?;
         require_run_settings(&run, settings)?;
-        if run.delivery_id.is_some() {
-            let token = PersonalApiToken::find(run.credential_id as u64).await?.or_abort(403)?;
-            laravel::abort_unless(token.scopes.0.iter().any(|scope| scope == "work:events"), 403)?;
-        }
-        lock_parked(&run, principal, &issue).await?;
+        agent_runs::require_parked(&run, principal, &issue).await?;
         let row = db::query!("SELECT * FROM agent_run_continuations WHERE run_id = {id} FOR UPDATE")
             .select_one_as::<Continuation>()
             .await?
@@ -210,7 +195,7 @@ pub(crate) async fn claim(
         let now = time();
         laravel::abort_unless(can_claim(&row, now), 409)?;
         if row.claims >= 5 {
-            agent_approvals::stop_run(&run, actor.id, "resume_exhausted").await?;
+            exhaust(&run, actor.id).await?;
             return Ok(None);
         }
         laravel::abort_unless(
@@ -256,46 +241,40 @@ pub(crate) async fn claim(
     outcome.ok_or_else(|| laravel::abort_with(409, "The continuation is no longer eligible."))
 }
 
-/// Revocation/subscription cleanup runs under the account lock. It must not
-/// take issue locks after that lock, so end authority without visiting issue rows.
+async fn exhaust(run: &AgentRun, actor: u64) -> laravel::Result<()> {
+    let id = run.id;
+    db::query!(
+        "UPDATE agent_run_approvals SET state = 'cancelled',version = version + 1
+         WHERE run_id = {id} AND state = 'approved'"
+    )
+    .update()
+    .await?;
+    agent_approvals::stop_run(run, actor, "resume_exhausted").await
+}
+
+/// Revocation/subscription cleanup runs under the account lock. Never take
+/// an issue lock after it. Unpark and retain a terminal audit before any cascade.
 pub(crate) async fn invalidate(account: u64, subscription: Option<i64>, actor: u64) -> laravel::Result<()> {
     let account = account as i64;
-    let actor = actor as i64;
     let at = time();
     let rows = db::query!(
-        "SELECT r.id FROM agent_runs r
+        "SELECT r.* FROM agent_runs r
          WHERE r.agent_account_id = {account} AND r.state = 'running'
          AND ({subscription}::bigint IS NULL OR r.delivery_id IN (
             SELECT id FROM agent_deliveries WHERE agent_subscription_id = {subscription}))
          ORDER BY r.id FOR UPDATE"
     )
-    .select_as::<IdRow>()
+    .select_as::<AgentRun>()
     .await?;
     for run in rows {
         let id = run.id;
-        db::query!("UPDATE agent_runs SET state = 'stopped',ended_at = {at},version = version + 1 WHERE id = {id}")
-            .update()
-            .await?;
-        db::query!(
-            "INSERT INTO agent_run_controls (run_id,state,changed_by,changed_at) VALUES ({id},'cancelled',{actor},{at})
-             ON CONFLICT (run_id) DO UPDATE SET state = 'cancelled',changed_by = EXCLUDED.changed_by,changed_at = EXCLUDED.changed_at"
-        ).insert().await?;
-        db::query!(
-            "UPDATE agent_run_continuations SET state = 'cancelled',receipt_digest = NULL,lease_expires_at = NULL WHERE run_id = {id}"
-        ).update().await?;
         db::query!(
             "UPDATE agent_run_approvals SET state = 'cancelled',decided_at = {at},version = version + 1
              WHERE run_id = {id} AND state IN ('pending','approved')"
         )
         .update()
         .await?;
-        db::query!(
-            "DELETE FROM agent_run_approval_payloads WHERE approval_id IN
-             (SELECT id FROM agent_run_approvals WHERE run_id = {id})"
-        )
-        .delete()
-        .await?;
-        append_event(id, "state", "agent_authority_revoked", at).await?;
+        agent_approvals::stop_run(&run, actor, "agent_authority_revoked").await?;
     }
     Ok(())
 }
@@ -310,8 +289,12 @@ pub(crate) async fn sweep_exhausted() -> laravel::Result<()> {
     .select_as::<AgentRun>()
     .await?;
     for row in rows {
-        let result = db::transaction(async |_| {
-            lock_issue(row.issue_id as u64).await?;
+        db::transaction(async |_| {
+            // Even archived or deleted issues can have surviving ledger rows.
+            let issue_id = row.issue_id;
+            db::query!("SELECT id FROM issues WHERE id = {issue_id} FOR UPDATE")
+                .scalar::<i64>()
+                .await?;
             let run = lock_run(row.id).await?;
             let id = run.id;
             let current = db::query!("SELECT * FROM agent_run_continuations WHERE run_id = {id} FOR UPDATE")
@@ -322,16 +305,11 @@ pub(crate) async fn sweep_exhausted() -> laravel::Result<()> {
                     c.state == "claimed" && c.claims >= 5 && c.lease_expires_at.is_some_and(|until| until <= time())
                 })
             {
-                agent_approvals::stop_run(&run, 0, "resume_exhausted").await?;
+                exhaust(&run, 0).await?;
             }
             Ok(())
         })
-        .await;
-        if let Err(err) = result
-            && err.status().as_u16() != 404
-        {
-            return Err(err);
-        }
+        .await?;
     }
     Ok(())
 }

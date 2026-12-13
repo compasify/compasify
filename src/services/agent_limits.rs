@@ -123,7 +123,19 @@ pub async fn admit_consumer(project: u64, account: u64) -> laravel::Result<()> {
     let account = i64::try_from(account).map_err(|_| laravel::abort(403))?;
     let circuit = lock_circuit(project, account).await?;
     let now = time();
-    if unavailable(&circuit, now) || circuit.open_until.is_some() {
+    // A switch back to external-only consumption leaves no provider to probe.
+    // Keep the breaker in half-open state for the NEXT provider reservation;
+    // never let normal delivery acknowledgements close it on a provider's behalf.
+    if unavailable(&circuit, now)
+        || (circuit.open_until.is_some()
+            && db::query!(
+                "SELECT subscription_id FROM agent_runner_bindings
+                 WHERE project_id = {project} AND account_id = {account} AND enabled LIMIT 1"
+            )
+            .scalar::<i64>()
+            .await?
+            .is_some())
+    {
         return Err(laravel::abort_with(
             429,
             "Agent circuit is temporarily open; a controlled probe is required.",
@@ -184,6 +196,28 @@ pub async fn reserve(project: i64, account: i64, key: &str, upper: i64) -> larav
         adjust_window(project, account, start, upper).await?;
         Ok(Admission::Reserved)
     }).await
+}
+
+/// Recheck breaker ownership after any wait for the issue, binding or delivery.
+/// This only validates an existing reservation; it cannot authorize a replay.
+#[cfg(feature = "agent-runtime")]
+pub(crate) async fn require_dispatch(project: i64, account: i64, key: &str) -> laravel::Result<()> {
+    let circuit = lock_circuit(project, account).await?;
+    let row = db::query!(
+        "SELECT project_id,account_id,operation_key,window_start,upper_bound,is_probe,settled_at
+         FROM agent_budget_reservations WHERE project_id = {project} AND account_id = {account}
+           AND operation_key = {key} AND settled_at IS NULL FOR UPDATE"
+    )
+    .select_one_as::<Reservation>()
+    .await?
+    .or_abort(409)?;
+    let now = time();
+    let current = if row.is_probe {
+        circuit.probe_key.as_deref() == Some(key) && circuit.probe_until.is_some_and(|until| until > now)
+    } else {
+        circuit.open_until.is_none() && !unavailable(&circuit, now)
+    };
+    laravel::abort_unless(current, 409)
 }
 
 pub async fn settle(project: i64, account: i64, key: &str, outcome: Outcome) -> laravel::Result<bool> {

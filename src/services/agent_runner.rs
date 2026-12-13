@@ -8,7 +8,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use pm_agent_runtime::{
-    SettingsFence,
+    Command, SettingsFence,
     provider::{self, Provider, Suggestion},
 };
 use reqwest::Url;
@@ -55,6 +55,8 @@ struct Candidate {
     issue_id: i64,
     subscription_id: i64,
     account_id: i64,
+    attempts: i32,
+    binding_version: i64,
 }
 
 #[derive(db::FromRow)]
@@ -126,7 +128,10 @@ fn valid_model(model: &str) -> bool {
 pub(crate) async fn configure(user: &User, project: &Project, input: BindingInput) -> laravel::Result<()> {
     agent_approvals::require_admin(user, project, true).await?;
     laravel::abort_unless(
-        input.subscription_id > 0 && input.expected_version >= 0 && (!input.enabled || valid_model(&input.model)),
+        input.subscription_id > 0
+            && input.expected_version >= 0
+            && input.model.len() <= 128
+            && (!input.enabled || valid_model(&input.model)),
         422,
     )?;
     if let Some(raw) = input.api_key.as_deref() {
@@ -153,12 +158,17 @@ pub(crate) async fn configure(user: &User, project: &Project, input: BindingInpu
             .select_one_as::<Binding>().await?;
         spawnable_configuration(&input,current.as_ref())?;
         laravel::abort_unless(current.as_ref().map_or(0,|b|b.version)==input.expected_version,409)?;
+        if input.enabled {
+            runner_identity(account).await?;
+        }
         if input.enabled && !current.as_ref().is_some_and(|b|b.enabled) {
             let at=laravel::now();
             let busy=db::query!(
-                "SELECT id FROM agent_deliveries WHERE agent_subscription_id = {id} AND acked_at IS NULL
+                "SELECT d.id FROM agent_deliveries d WHERE agent_subscription_id = {id} AND acked_at IS NULL
                  AND terminal_at IS NULL AND (parked_run_id IS NOT NULL OR
-                 (receipt_hash IS NOT NULL AND available_at > {at})) LIMIT 1"
+                 (receipt_hash IS NOT NULL AND available_at > {at}) OR
+                 EXISTS (SELECT 1 FROM agent_logical_delivery_runs l WHERE l.delivery_id = d.id) OR
+                 EXISTS (SELECT 1 FROM agent_run_delivery_lineage l WHERE l.delivery_id = d.id)) LIMIT 1"
             ).scalar::<i64>().await?;
             laravel::abort_unless(busy.is_none(),409)?;
         }
@@ -201,7 +211,24 @@ fn runner_lease_digest(project: i64, account: i64, delivery: i64, binding_versio
     ))
 }
 
-async fn current_agent(issue: &Issue, account: i64) -> laravel::Result<(User, PersonalApiToken, SettingsFence)> {
+// The internal lease does not use a bearer but needs the same explicit grants
+// as the REST claim, lease and run endpoints.
+fn runner_scopes(scopes: &[String]) -> bool {
+    ["read:issues", "work:events", "work:runs", "write:issues"]
+        .iter()
+        .all(|name| scopes.iter().any(|scope| scope == *name))
+}
+
+fn suggestion_scoped(scopes: &[String], command: &Command) -> bool {
+    runner_scopes(scopes)
+        && match command {
+            Command::Summary { .. } => true,
+            Command::Comment { .. } => scopes.iter().any(|scope| scope == "write:comments"),
+            Command::Transition { .. } => false,
+        }
+}
+
+async fn runner_identity(account: i64) -> laravel::Result<(AgentAccount, User, PersonalApiToken)> {
     let account = db::query!("SELECT * FROM agent_accounts WHERE id = {account} FOR UPDATE")
         .select_one_as::<AgentAccount>()
         .await?
@@ -213,14 +240,20 @@ async fn current_agent(issue: &Issue, account: i64) -> laravel::Result<(User, Pe
         .or_abort(403)?;
     let actor = User::find(account.user_id).await?.or_abort(403)?;
     laravel::abort_unless(
+        account.accepts(&actor, &token).await?
+            && token.expires_at.is_some_and(|t| !t.is_past())
+            && runner_scopes(&token.scopes.0),
+        403,
+    )?;
+    Ok((account, actor, token))
+}
+
+async fn current_agent(issue: &Issue, account: i64) -> laravel::Result<(User, PersonalApiToken, SettingsFence)> {
+    let (account, actor, token) = runner_identity(account).await?;
+    laravel::abort_unless(
         account.project_id == issue.project_id
             && account.organization_id == issue.organization_id
-            && issue.assignee_id == Some(actor.id)
-            && account.accepts(&actor, &token).await?
-            && token.expires_at.is_some_and(|t| !t.is_past())
-            && ["read:issues", "work:events", "work:runs"]
-                .iter()
-                .all(|name| token.scopes.0.iter().any(|scope| scope == *name)),
+            && issue.assignee_id == Some(actor.id),
         403,
     )?;
     actor.authorize(IssuePolicy::view, issue).await?;
@@ -241,7 +274,8 @@ async fn claim(row: &Candidate) -> laravel::Result<Option<Step>> {
         let binding=db::query!("SELECT * FROM agent_runner_bindings WHERE subscription_id = {subscription} FOR UPDATE")
             .select_one_as::<Binding>().await?.or_abort(404)?;
         laravel::abort_unless(binding.enabled && binding.project_id==issue.project_id as i64
-            && binding.organization_id==issue.organization_id as i64 && binding.account_id==row.account_id,403)?;
+            && binding.organization_id==issue.organization_id as i64 && binding.account_id==row.account_id
+            && binding.version == row.binding_version,403)?;
         let provider=Provider::parse(&binding.provider).or_abort(422)?;
         laravel::abort_unless(endpoint(provider).is_ok() && valid_model(&binding.model),403)?;
         agent_runs::current_epoch(&issue,actor.id).await?;
@@ -252,12 +286,16 @@ async fn claim(row: &Candidate) -> laravel::Result<Option<Step>> {
             "SELECT d.* FROM agent_deliveries d JOIN agent_subscriptions s ON s.id = d.agent_subscription_id
              WHERE d.id = {id} AND s.id = {subscription} AND d.issue_id = {stored_issue}
                AND s.event_kind IN ('issue.assigned','issue.transitioned')
+               AND NOT EXISTS (SELECT 1 FROM agent_runner_steps r WHERE r.delivery_id = d.id)
+               AND NOT EXISTS (SELECT 1 FROM agent_logical_delivery_runs l WHERE l.delivery_id = d.id)
+               AND NOT EXISTS (SELECT 1 FROM agent_run_delivery_lineage l WHERE l.delivery_id = d.id)
                AND NOT EXISTS (SELECT 1 FROM issue_activities a WHERE a.issue_id = d.issue_id
                  AND a.field_name = 'assignee_id' AND a.id > d.issue_activity_id)
              FOR UPDATE OF d"
         ).select_one_as::<AgentDelivery>().await?.or_abort(404)?;
         let now: Timestamp=laravel::now().into();
-        laravel::abort_unless(d.available_at<=now && d.acked_at.is_none() && d.terminal_at.is_none() && d.parked_run_id.is_none(),409)?;
+        laravel::abort_unless(d.attempts==row.attempts && d.available_at<=now && d.acked_at.is_none()
+            && d.terminal_at.is_none() && d.parked_run_id.is_none(),409)?;
         if d.exhausted() {
             d.dead_letter("attempts_exhausted",now).await?;
             return Ok(None);
@@ -301,6 +339,7 @@ async fn model(step: &Step) -> Result<Suggestion, &'static str> {
     let client = reqwest::Client::builder()
         .tls_backend_rustls()
         .no_proxy()
+        .retry(reqwest::retry::never())
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(25))
@@ -348,7 +387,6 @@ async fn check_before_io(step: &Step) -> laravel::Result<()> {
         laravel::abort_unless(credential.id == step.credential && settings == step.settings, 409)?;
         let id = step.id;
         let subscription = step.binding.subscription_id;
-        let now: Timestamp = laravel::now().into();
         let current =
             db::query!("SELECT * FROM agent_runner_bindings WHERE subscription_id = {subscription} FOR UPDATE")
                 .select_one_as::<Binding>()
@@ -359,7 +397,9 @@ async fn check_before_io(step: &Step) -> laravel::Result<()> {
             .await?
             .or_abort(409)?;
         let d = runner_lease_digest(current.project_id, current.account_id, id, current.version);
+        agent_limits::require_dispatch(current.project_id, current.account_id, &operation(id)).await?;
         crate::actions::agent_runs::require_lease(&issue, &user, step.lease as i64, &d).await?;
+        let now: Timestamp = laravel::now().into();
         laravel::abort_unless(
             current.enabled
                 && current.version == step.binding.version
@@ -378,7 +418,11 @@ async fn finish(step: &Step, response: Result<Suggestion, &'static str>) -> lara
     let op = operation(step.id);
     let used = response.as_ref().ok().and_then(|v| v.reported_tokens);
     let outcome = match &response {
-        Ok(_) => used.map_or(Outcome::Unknown, |actual| Outcome::Success { actual }),
+        // A valid provider response without usage still costs the full
+        // reservation, but it is not a failed execution or failed probe.
+        Ok(_) => Outcome::Success {
+            actual: used.unwrap_or(provider::RESERVED_TOKENS),
+        },
         Err(_) => Outcome::Unknown,
     };
     agent_limits::settle(step.binding.project_id, step.binding.account_id, &op, outcome).await?;
@@ -401,7 +445,8 @@ async fn finish(step: &Step, response: Result<Suggestion, &'static str>) -> lara
             Ok(suggestion) => {
                 if let Some(command)=suggestion.command {
                     // Validate against actual domain policy, then retain a suggestion only.
-                    if crate::actions::agent_runs::authorize_command(&command,&user,&issue).await.is_ok()
+                    if suggestion_scoped(&credential.scopes.0, &command)
+                        && crate::actions::agent_runs::authorize_command(&command,&user,&issue).await.is_ok()
                         && crate::actions::agent_runs::command_preview(&user,&issue,&command).await.is_ok()
                     {
                         let payload=serde_json::to_value(&command).map_err(|_|laravel::abort(500))?;
@@ -499,6 +544,29 @@ async fn recover_unknown() -> laravel::Result<()> {
     Ok(())
 }
 
+// Move a temporarily ineligible candidate behind other due deliveries. Keep
+// attempts unchanged and never extend an expired external receipt.
+async fn defer_candidate(row: &Candidate) -> laravel::Result<()> {
+    let id = row.id;
+    let attempts = row.attempts;
+    let version = row.binding_version;
+    let subscription = row.subscription_id;
+    let now = laravel::now().timestamp();
+    let retry_at = now + 60.seconds();
+    db::query!(
+        "UPDATE agent_deliveries d SET available_at = {retry_at}, receipt_hash = NULL
+         WHERE d.id = {id} AND d.agent_subscription_id = {subscription} AND d.attempts = {attempts}
+           AND d.available_at <= {now} AND d.acked_at IS NULL AND d.terminal_at IS NULL AND d.parked_run_id IS NULL
+           AND (d.attempts::bigint - d.attempt_base) < d.attempt_cap
+           AND EXISTS (SELECT 1 FROM agent_runner_bindings b WHERE b.subscription_id = {subscription}
+                       AND b.version = {version} AND b.enabled)
+           AND NOT EXISTS (SELECT 1 FROM agent_runner_steps r WHERE r.delivery_id = d.id)"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
 pub(crate) async fn tick() -> laravel::Result<()> {
     recover_unknown().await?;
     if !global_enabled() {
@@ -506,11 +574,14 @@ pub(crate) async fn tick() -> laravel::Result<()> {
     }
     let now = laravel::now().timestamp();
     let candidates = db::query!(
-        "SELECT d.id,d.issue_id,s.id AS subscription_id,b.account_id
+        "SELECT d.id,d.issue_id,s.id AS subscription_id,b.account_id,d.attempts,b.version AS binding_version
          FROM agent_deliveries d JOIN agent_subscriptions s ON s.id=d.agent_subscription_id
          JOIN agent_runner_bindings b ON b.subscription_id=s.id AND b.enabled
          WHERE d.acked_at IS NULL AND d.terminal_at IS NULL AND d.parked_run_id IS NULL AND d.available_at <= {now}
+         AND (d.attempts::bigint - d.attempt_base) < d.attempt_cap
          AND NOT EXISTS(SELECT 1 FROM agent_runner_steps r WHERE r.delivery_id=d.id)
+         AND NOT EXISTS(SELECT 1 FROM agent_logical_delivery_runs l WHERE l.delivery_id=d.id)
+         AND NOT EXISTS(SELECT 1 FROM agent_run_delivery_lineage l WHERE l.delivery_id=d.id)
          ORDER BY d.available_at,d.id LIMIT 4"
     )
     .select_as::<Candidate>()
@@ -534,8 +605,8 @@ pub(crate) async fn tick() -> laravel::Result<()> {
                 }
                 Err(err) => return Err(err),
             },
-            Ok(None) => {}
-            Err(err) if matches!(err.status().as_u16(), 403 | 404 | 409 | 429) => {}
+            Ok(None) => defer_candidate(&row).await?,
+            Err(err) if matches!(err.status().as_u16(), 403 | 404 | 409 | 429) => defer_candidate(&row).await?,
             Err(err) => return Err(err),
         }
     }
@@ -545,6 +616,20 @@ pub(crate) async fn tick() -> laravel::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suggestion_storage_requires_the_same_scopes_as_an_external_command() {
+        let mut scopes = ["read:issues", "work:events", "work:runs"].map(str::to_owned).to_vec();
+        let summary = Command::Summary { summary: "Fix".into() };
+        let comment = Command::Comment { body: "Review".into() };
+        assert!(!suggestion_scoped(&scopes, &summary));
+        scopes.push("write:issues".into());
+        assert!(suggestion_scoped(&scopes, &summary));
+        assert!(!suggestion_scoped(&scopes, &comment));
+        scopes.push("write:comments".into());
+        assert!(suggestion_scoped(&scopes, &comment));
+        assert!(!suggestion_scoped(&scopes, &Command::Transition { transition_id: 1 }));
+    }
 
     #[test]
     fn runner_identity_and_local_endpoint_are_not_client_controlled() {
