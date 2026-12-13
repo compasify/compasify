@@ -23,3 +23,6 @@ mod snapshot_fence;
 
 #[path = "project_sync/conflicts.rs"]
 mod conflicts;
+
+#[path = "project_sync/redmine_acceptance.rs"]
+mod redmine_acceptance;

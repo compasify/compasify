@@ -11,7 +11,7 @@ struct Existing {
     position: Option<i32>,
 }
 
-pub(super) async fn check_prior(plan: &mut Prepared, old: &str) -> laravel::Result<BTreeSet<i64>> {
+pub(super) async fn check_prior(plan: &mut Prepared, old: &str, append: bool) -> laravel::Result<BTreeSet<i64>> {
     let ctx = &plan.context;
     let connection = ctx.connection;
     let existing = db::query!(
@@ -39,7 +39,7 @@ pub(super) async fn check_prior(plan: &mut Prepared, old: &str) -> laravel::Resu
             m.users.push(user);
         } else {
             // Historical-only people receive no account, assignment or access.
-            abort_unless(!ctx.users.contains_key(&user.id), 409)?;
+            abort_unless(!append && !ctx.users.contains_key(&user.id), 409)?;
             additions.insert(user.id);
             extra.push((index, user));
         }
@@ -58,6 +58,8 @@ pub(super) async fn check_prior(plan: &mut Prepared, old: &str) -> laravel::Resu
             if let Some(position) = previous {
                 let issue = row["issue_id"].as_i64().or_abort(422)?;
                 let current = row["position"].as_i64().or_abort(422)?;
+                // Only a verified cutover can reindex older journals.
+                abort_unless(!append || current == i64::from(*position), 409)?;
                 prior_order
                     .entry(issue)
                     .or_insert_with(Vec::new)
@@ -67,9 +69,13 @@ pub(super) async fn check_prior(plan: &mut Prepared, old: &str) -> laravel::Resu
             }
             m.content.push(row);
         } else {
+            abort_unless(!append || matches!(key.0.as_str(), "journal" | "time_entry"), 409)?;
             more.push((index, row));
         }
     }
+    // Drop additions and recompute the previous seal. This also binds
+    // every retained payload, relationship, grant and the full issue set.
+    abort_unless(!append || !more.is_empty(), 409)?;
     for order in prior_order.values_mut() {
         order.sort_unstable();
         abort_unless(order.windows(2).all(|pair| pair[0].1 < pair[1].1), 409)?;
@@ -160,7 +166,7 @@ pub(super) async fn timestamps(ctx: &Context, proof: &Cutover<'_>) -> laravel::R
 
 pub(super) async fn reconcile(
     plan: &mut Prepared,
-    proof: &Cutover<'_>,
+    proof: Option<&Cutover<'_>>,
     before: &BTreeMap<i64, String>,
     replay: bool,
 ) -> laravel::Result<()> {
@@ -171,17 +177,20 @@ pub(super) async fn reconcile(
             continue;
         }
         let source = &e.node.key.id;
-        let times = proof
-            .times
-            .get(&source.parse::<i64>().map_err(|_| laravel::abort(409))?)
-            .or_abort(409)?;
-        e.node.updated_at = Some(times.updated_on);
-        e.node.fields.insert("created_on".into(), Field::Time(times.created_on));
-        e.node.fields.insert("updated_on".into(), Field::Time(times.updated_on));
+        if let Some(proof) = proof {
+            let times = proof
+                .times
+                .get(&source.parse::<i64>().map_err(|_| laravel::abort(409))?)
+                .or_abort(409)?;
+            e.node.updated_at = Some(times.updated_on);
+            e.node.fields.insert("created_on".into(), Field::Time(times.created_on));
+            e.node.fields.insert("updated_on".into(), Field::Time(times.updated_on));
+        }
         if replay {
-            // The approved worklog totals and timestamps now differ from the
+            // The approved worklog totals or timestamps can differ from the
             // locked pre-image. CAS only that pre-image; the ledger adapter
-            // records a normal Update decision and a verified post-image.
+            // binds the verified post-image; issue source fields remain
+            // unchanged for a history-only REST append.
             let id = e.target.id;
             let prior = before.get(&id).or_abort(409)?;
             let next = &e.version;

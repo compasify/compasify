@@ -31,7 +31,7 @@ const UPDATED: &str = "2025-09-30T12:30:00Z";
 const NOTE: &str = "2025-09-10T09:00:01.123456Z";
 const FREEZE: &str = "2025-10-01T00:00:00Z";
 
-fn complete() -> Manifest {
+pub(super) fn complete() -> Manifest {
     let mut graph = super::graph::snapshot();
     graph.users.push(sync_redmine::graph::Named {
         id: 11,
@@ -65,12 +65,12 @@ fn fixtures(graph: Manifest, fingerprint: String, freeze: Timestamp, source: &st
         source,
     )
 }
-fn archive(graph: Manifest, fingerprint: String, freeze: Timestamp) -> Verified {
+pub(super) fn archive(graph: Manifest, fingerprint: String, freeze: Timestamp) -> Verified {
     let (bytes, trust) = fixtures(graph, fingerprint, freeze, "archive");
     reader::read(bytes.as_slice(), &trust).unwrap()
 }
 
-async fn offline() -> laravel::Result<(Actor, i64, Bindings)> {
+pub(super) async fn offline() -> laravel::Result<(Actor, i64, Bindings)> {
     let owner = User::factory().create().await?;
     let name = laravel::str::random(16);
     create_organization_with_defaults(&owner, &name, None).await?;
@@ -162,7 +162,7 @@ async fn verify(actor: Actor, connection: i64, p: &Preview) -> laravel::Result<(
     Ok(())
 }
 
-async fn finish(actor: Actor, connection: i64, p: Preview) -> laravel::Result<()> {
+pub(super) async fn finish(actor: Actor, connection: i64, p: Preview) -> laravel::Result<()> {
     assert_eq!((p.active, p.deleted, p.anonymized), (1, 1, 1));
     assert!(p.ready && p.rows == p.staged);
     let id = p.operation_id;
@@ -296,11 +296,11 @@ async fn snapshot_rest_history_recovery_after_interruption_and_sealed_replay() -
         .await
 }
 
-fn fingerprint() -> String {
+pub(super) fn fingerprint() -> String {
     hex::encode(Sha256::digest(BASE.as_bytes()))
 }
 
-fn local_app() -> Application {
+pub(super) fn local_app() -> Application {
     app::testing::configure()
         .with_env("APP_KEY", "0123456789abcdef0123456789abcdef")
         .create()

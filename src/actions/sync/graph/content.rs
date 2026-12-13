@@ -93,11 +93,11 @@ pub async fn apply(ctx: &Context, input: &[Value]) -> laravel::Result<()> {
     project(ctx, input, false).await
 }
 
-pub(super) async fn apply_snapshot(ctx: &Context, input: &[Value]) -> laravel::Result<()> {
+pub(super) async fn apply_verified(ctx: &Context, input: &[Value]) -> laravel::Result<()> {
     project(ctx, input, true).await
 }
 
-async fn project(ctx: &Context, input: &[Value], snapshot: bool) -> laravel::Result<()> {
+async fn project(ctx: &Context, input: &[Value], verified: bool) -> laravel::Result<()> {
     if input.is_empty() {
         return Ok(());
     }
@@ -154,7 +154,7 @@ async fn project(ctx: &Context, input: &[Value], snapshot: bool) -> laravel::Res
                     .select_as::<Key>()
                     .await?;
             abort_unless(
-                (snapshot || stored.len() == rows.len())
+                (verified || stored.len() == rows.len())
                     && stored.iter().all(|k| seen.contains(&(k.kind.as_str(), k.source_id))),
                 409,
             )?;
@@ -166,7 +166,7 @@ async fn project(ctx: &Context, input: &[Value], snapshot: bool) -> laravel::Res
                 slot.insert(author(ctx, row.author).await?);
             }
         }
-        if snapshot && imported {
+        if verified && imported {
             record::reindex(ctx, &rows, &authors).await?;
         }
         let pages = wiki::write(ctx, &actor, &rows, &authors).await?;
@@ -182,7 +182,7 @@ async fn project(ctx: &Context, input: &[Value], snapshot: bool) -> laravel::Res
                 Entry::Attachment(a) => files::write(ctx, &actor, row, who, a, &pages).await?,
             }
         }
-        if snapshot {
+        if verified {
             for row in &rows {
                 Box::pin(proof::verify(ctx, row, authors[&row.author], &pages)).await?;
             }

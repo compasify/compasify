@@ -23,6 +23,11 @@ const WRONG_SCOPE: usize = 4;
 const BOTH: usize = 5;
 const MOVED: usize = 6;
 const GRAPH: usize = 7;
+// Dedicated two-page acceptance source. The second page is deliberately
+// interrupted before any detail/cursor can be acknowledged.
+const REHEARSAL: usize = 8;
+const INTERRUPT: usize = 9;
+const ENRICH: usize = 10;
 
 pub(super) struct Server {
     pub(super) app: Application,
@@ -80,7 +85,10 @@ impl Server {
         let details = Arc::new(AtomicUsize::new(0));
         let control = mode.clone();
         let count = details.clone();
-        let updated = integration_sync::Timestamp::now().to_string();
+        let clock = integration_sync::Timestamp::now();
+        let updated = integration_sync::Timestamp::new(clock.as_second(), clock.subsec_nanosecond() / 1000 * 1000)
+            .unwrap()
+            .to_string();
         let listener = tokio::spawn(async move {
             loop {
                 let (mut stream, _) = socket.accept().await.unwrap();
@@ -93,22 +101,30 @@ impl Server {
                 assert!(request.to_ascii_lowercase().contains("x-redmine-api-key: fixture-key"));
                 let path = request.split_whitespace().nth(1).unwrap().split('?').next().unwrap();
                 let mode = control.load(Ordering::SeqCst);
+                let graph = matches!(mode, GRAPH | REHEARSAL | INTERRUPT | ENRICH);
                 let row = |id: i64| {
-                    if mode == GRAPH {
-                        return super::graph::rest_issue(id);
+                    if graph {
+                        let mut row = super::graph::rest_issue(id);
+                        if mode != GRAPH && id == 72 {
+                            row["status"] = json!({"id":5,"is_closed":true});
+                            row["done_ratio"] = json!(100);
+                        }
+                        if matches!(mode, INTERRUPT | ENRICH) && id == 71 {
+                            row["updated_on"] = json!(updated);
+                            row["journals"].as_array_mut().unwrap().push(json!({
+                                "id":99,"user":{"id":9},"created_on":updated,"private_notes":false,
+                                "notes":"Added after mirror","details":[]}));
+                        }
+                        return row;
                     }
                     json!({"id":id, "project":{"id":if mode==MOVED && id==71 {8} else {7}},"updated_on":updated,
                     "subject":"Private fixture title","status":{"is_closed":id==72}})
                 };
                 let mut status = "200 OK";
-                let mut extra = if mode == GRAPH {
-                    "X-Redmine-Version: 6.1.7\r\n"
-                } else {
-                    ""
-                };
+                let mut extra = if graph { "X-Redmine-Version: 6.1.7\r\n" } else { "" };
                 let body = match path {
                     "/users/current.json" => json!({"user":{"id":9,"mail":"private@example.invalid"}}),
-                    "/projects.json" if mode==GRAPH =>json!({"total_count":2,"limit":100,"offset":0,
+                    "/projects.json" if graph =>json!({"total_count":2,"limit":100,"offset":0,
                         "projects":[{"id":8,"name":"Child","is_public":true,"parent":{"id":7}},{"id":7,"name":"Fixture project","is_public":true}]}),
                     "/projects.json" if matches!(mode, BOTH | MOVED) => json!({"total_count":2,"limit":100,"offset":0,
                         "projects":[{"id":7,"name":"First"},{"id":8,"name":"Second"}]}),
@@ -120,6 +136,17 @@ impl Server {
                         "issues":[row(if request.contains("project_id=8") {71} else {72})]}),
                     "/issues.json" if mode == EMPTY || request.contains("project_id=8") => {
                         json!({"total_count":0,"limit":100,"offset":0,"issues":[]})
+                    }
+                    "/issues.json" if matches!(mode,INTERRUPT|ENRICH) => {
+                        let second=request.lines().next().unwrap().contains("offset=1");
+                        if second && mode==INTERRUPT {
+                            // Missing required fields: a failed second page must not
+                            // publish a first-page checkpoint or an updated detail.
+                            json!({})
+                        } else {
+                            json!({"total_count":2,"limit":1,"offset":usize::from(second),
+                                 "issues":[row(if second {71} else {72})]})
+                        }
                     }
                     "/issues.json" => json!({"total_count":2,"limit":100,"offset":0,"issues":[row(71),row(72)]}),
                     "/issues/71.json" | "/issues/72.json" => {
@@ -171,6 +198,17 @@ impl Server {
         Ok((f.actor, f.id))
     }
 
+    pub(super) async fn rehearsal(&self) -> laravel::Result<(User, i64)> {
+        self.set(REHEARSAL);
+        let f = self.approved().await?;
+        assert_eq!(f.do_action("scan").await["state"], "complete");
+        Ok((f.actor, f.id))
+    }
+
+    pub(super) fn advance_rehearsal(&self, interrupted: bool) {
+        self.set(if interrupted { INTERRUPT } else { ENRICH });
+    }
+
     async fn approved(&self) -> laravel::Result<Fixture<'_>> {
         let actor = User::factory().create().await?;
         create_organization_with_defaults(&actor, "Redmine fixture", None).await?;
@@ -191,7 +229,7 @@ impl Server {
             actor,
             id,
         };
-        let both = matches!(self.mode.load(Ordering::SeqCst), BOTH | GRAPH);
+        let both = matches!(self.mode.load(Ordering::SeqCst), BOTH | GRAPH | REHEARSAL);
         let ids = if both { vec![7, 8, 7] } else { vec![7, 7] };
         let status: Value = self
             .app

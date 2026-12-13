@@ -183,6 +183,36 @@ pub async fn approve(
     .await
 }
 
+/// A normal replay approval is never a grant to expand history. Pin both
+/// sides of the enrichment while the connection and prior import are locked.
+pub async fn approve_rest_history(
+    actor: Actor,
+    connection: i64,
+    catalog: Manifest,
+    map: Bindings,
+    expected: &Preview,
+) -> laravel::Result<i64> {
+    db::transaction(async |_| {
+        let plan = Box::pin(prepare(actor, connection, Input::Rest(catalog), map)).await?;
+        abort_unless(plan.preview == *expected, 409)?;
+        let old = db::query!("SELECT seal FROM sync_graph_imports WHERE connection_id={connection} FOR UPDATE")
+            .scalar::<String>()
+            .await?
+            .or_abort(409)?;
+        abort_unless(old != expected.seal, 409)?;
+        super::revise(
+            actor.user,
+            actor.org,
+            connection,
+            &json!({
+              "redmine_graph":plan.preview.seal,"bindings":plan.bindings,"append_to":old,
+            }),
+        )
+        .await
+    })
+    .await
+}
+
 pub async fn apply(
     actor: Actor,
     connection: i64,
@@ -217,6 +247,32 @@ pub(super) async fn project_graph(
     map: Bindings,
     cutover: Option<Cutover<'_>>,
 ) -> laravel::Result<Report> {
+    project_checked(actor, connection, revision, source, map, cutover, false).await
+}
+
+/// Explicit, separately previewed and approved REST enrichment, not a general
+/// overwrite mode. No creator, identity, field, relation, ACL or prior payload
+/// can change; new public/private journals and verified companion worklogs only.
+/// Normal apply() still requires the exact original manifest on replay.
+pub async fn append_rest_history(
+    actor: Actor,
+    connection: i64,
+    revision: i64,
+    catalog: Manifest,
+    map: Bindings,
+) -> laravel::Result<Report> {
+    project_checked(actor, connection, revision, Input::Rest(catalog), map, None, true).await
+}
+
+async fn project_checked(
+    actor: Actor,
+    connection: i64,
+    revision: i64,
+    source: Input,
+    map: Bindings,
+    cutover: Option<Cutover<'_>>,
+    append: bool,
+) -> laravel::Result<Report> {
     db::transaction(async |_| {
         let mut plan = Box::pin(prepare(actor, connection, source, map)).await?;
         let seal = &plan.preview.seal;
@@ -233,9 +289,28 @@ pub(super) async fn project_graph(
             .await?;
         let replay = previous.is_some();
         let mut additions = std::collections::BTreeSet::new();
+        let enrichment = cutover.is_some() || append;
+        if append {
+            // Reject any prior outbound enrollment, even if disabled now. A
+            // journal receipt and a REST ID cannot be implicitly conflated.
+            abort_unless(replay && cutover.is_none(), 409)?;
+            db::query!(
+                "SELECT g.connection_id FROM sync_graph_imports g JOIN sync_runs r
+                ON r.connection_id=g.connection_id AND r.id=g.run_id
+                WHERE g.connection_id={connection} AND r.state='completed' AND r.mode='mirror'
+                 AND r.revision_id<{revision}
+                 AND EXISTS(SELECT FROM sync_mapping_revisions v WHERE v.connection_id=g.connection_id
+                     AND v.id={revision} AND v.rules->>'append_to'=g.seal)
+                 AND NOT EXISTS(SELECT FROM sync_exchange_modes WHERE connection_id={connection})
+                 AND NOT EXISTS(SELECT FROM sync_relation_reports WHERE connection_id={connection})"
+            )
+            .scalar::<i64>()
+            .await?
+            .or_abort(409)?;
+        }
         if let Some(old) = previous.as_deref() {
-            if cutover.is_some() {
-                additions = Box::pin(recovery::check_prior(&mut plan, old)).await?;
+            if enrichment {
+                additions = Box::pin(recovery::check_prior(&mut plan, old, append)).await?;
             } else {
                 abort_unless(old == seal, 409)?;
             }
@@ -254,21 +329,23 @@ pub(super) async fn project_graph(
         let run = lease.run_id;
         let mut position = super::checkpoint(&lease).await?.position;
         Box::pin(project::materialize(&mut plan, replay, &additions)).await?;
-        let before = if replay && cutover.is_some() {
+        let before = if replay && enrichment {
             Box::pin(recovery::verify_baseline(&mut plan, &req, &additions)).await?
         } else {
             Default::default()
         };
         Box::pin(relations::apply(&plan.context, &plan.manifest.relations)).await?;
-        if let Some(proof) = &cutover {
-            Box::pin(content::apply_snapshot(&plan.context, &plan.manifest.content)).await?;
-            Box::pin(recovery::timestamps(&plan.context, proof)).await?;
+        if enrichment {
+            Box::pin(content::apply_verified(&plan.context, &plan.manifest.content)).await?;
+            if let Some(proof) = &cutover {
+                Box::pin(recovery::timestamps(&plan.context, proof)).await?;
+            }
         } else {
             Box::pin(content::apply(&plan.context, &plan.manifest.content)).await?;
         }
         Box::pin(project::verify_issues(&mut plan)).await?;
-        if let Some(proof) = &cutover {
-            Box::pin(recovery::reconcile(&mut plan, proof, &before, replay)).await?;
+        if enrichment {
+            Box::pin(recovery::reconcile(&mut plan, cutover.as_ref(), &before, replay)).await?;
         }
         // All native rows are now locked, including second-pass mutations. Only
         // verified final versions are eligible for a mapping and a receipt.
@@ -305,7 +382,7 @@ pub(super) async fn project_graph(
             .statement()
             .await?;
         }
-        if replay && cutover.is_some() {
+        if replay && enrichment {
             let seal = &plan.preview.seal;
             let n = db::query!(
                 "UPDATE sync_graph_imports SET seal={seal},run_id={run}
@@ -320,13 +397,13 @@ pub(super) async fn project_graph(
                 .scalar::<i64>()
                 .await?
                 .or_abort(409)?;
-        abort_unless(cutover.is_none() || unresolved_edges == 0, 409)?;
+        abort_unless(!enrichment || unresolved_edges == 0, 409)?;
         super::stop(&lease, position, unresolved_edges == 0).await?;
         Ok(Report {
             run_id: run,
             context: plan.context,
             unresolved_edges,
-            replay,
+            replay: replay && !append,
         })
     })
     .await
