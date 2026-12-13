@@ -41,10 +41,10 @@ pub struct Step<'a> {
     pub node: &'a Node,
 }
 
-struct Plan {
-    decision: Decision,
-    mapped: Option<Target>,
-    record: Option<Record>,
+pub(super) struct Plan {
+    pub(super) decision: Decision,
+    pub(super) mapped: Option<Target>,
+    pub(super) record: Option<Record>,
     older: bool,
 }
 
@@ -60,7 +60,7 @@ fn check_record(request: &Request, expected: Option<&Target>, record: &Record) -
     )
 }
 
-async fn plan(domain: &impl Domain, request: &Request, node: &Node) -> laravel::Result<Plan> {
+pub(super) async fn plan(domain: &impl Domain, request: &Request, node: &Node) -> laravel::Result<Plan> {
     abort_unless(node.key.valid(), 422)?;
     let org = request.organization_id;
     let connection = request.connection_id;

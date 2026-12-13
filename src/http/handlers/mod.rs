@@ -117,3 +117,4 @@ pub mod your_work;
 
 #[cfg(feature = "agent-runtime")]
 pub(crate) mod mcp;
+pub mod sync_wizard;

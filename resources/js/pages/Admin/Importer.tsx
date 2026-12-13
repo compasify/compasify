@@ -11,6 +11,7 @@ import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import type { ImportJobDto } from '@/types/automation';
 import type { Organization } from '@/types/org';
+import SyncWizard from './SyncWizard';
 
 interface ImportProgressPayload {
     import_job_id: number;
@@ -167,6 +168,8 @@ export default function AdminImporter({ jobs: initialJobs }: { organization: Org
                     </h1>
                     <p className="mt-1 text-sm text-[var(--text-muted)]">{t('platform.importer.subtitle')}</p>
                 </div>
+
+                <SyncWizard />
 
                 <Card>
                     <CardHeader>

@@ -16,8 +16,8 @@ use crate::http::handlers::{
     project_apps, project_archived_issues, project_archives, project_calendar, project_favorites, project_feedback,
     project_forms, project_memories, project_roles, project_settings, project_shares, project_shortcuts, project_teams,
     project_templates, project_view_configs, project_views, projects, public_forms, quick_search, releases, reports,
-    saved_filters, setup, sprint_completions, sprint_starts, sprints, system_settings, table_views, teams, trash,
-    webhooks, welcome, workflow_schemes, workflows, your_work,
+    saved_filters, setup, sprint_completions, sprint_starts, sprints, sync_wizard, system_settings, table_views, teams,
+    trash, webhooks, welcome, workflow_schemes, workflows, your_work,
 };
 
 pub fn routes(route: &mut Router) {
@@ -543,6 +543,15 @@ pub fn routes(route: &mut Router) {
         route.get("/admin/importer", importer::index);
         route.post("/admin/importer", importer::store);
         route.get("/admin/importer/{import_job}", importer::show);
+
+        route.post("/admin/sync/connections", sync_wizard::connection);
+        route.post("/admin/sync/projects", sync_wizard::project);
+        route.post("/admin/sync/connections/{connection}/revisions", sync_wizard::revision);
+        route.post("/admin/sync/revisions/{revision}/preview", sync_wizard::preview);
+        route.post("/admin/sync/runs", sync_wizard::confirm);
+        route.post("/admin/sync/runs/{id}/steps", sync_wizard::advance);
+        route.post("/admin/sync/runs/{id}/control/{action}", sync_wizard::control);
+        route.get("/admin/sync/runs/{id}/report", sync_wizard::report);
 
         route.get("/admin/audit-log", audit_logs::index);
 

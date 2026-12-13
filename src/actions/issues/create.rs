@@ -60,6 +60,7 @@ enum IssueCreationSource<'a> {
     ChecklistSubtask { assignment_is_explicit: bool },
     AutomationSubtask(u64),
     Import(&'a User),
+    Historical(&'a User),
 }
 
 pub async fn create_issue(params: CreateIssueParams) -> laravel::Result<Issue> {
@@ -180,6 +181,23 @@ pub(crate) async fn create_imported_issue(params: CreateIssueParams, starter: &U
         serde_json::Map::new(),
         None,
         IssueCreationSource::Import(starter),
+    ))
+    .await
+}
+
+/// Only the scoped sync adapter calls this. Preserve domain validation, workflow
+/// and history; do not turn an imported assignment into automation or notifications.
+pub(crate) async fn create_historical_issue(
+    params: CreateIssueParams,
+    starter: &User,
+    fields: serde_json::Map<String, Value>,
+) -> laravel::Result<Issue> {
+    Box::pin(create_issue_with_options_inner(
+        params,
+        None,
+        fields,
+        None,
+        IssueCreationSource::Historical(starter),
     ))
     .await
 }
@@ -368,7 +386,7 @@ async fn create_issue_with_options_inner(
         let project = Project::find_or_fail(params.project.id).await?;
         laravel::abort_unless(project.organization_id == org_id && project.allows_issue_type(issue_type.id), 422)?;
         let importer = match source {
-            IssueCreationSource::Import(starter) => Some(starter),
+            IssueCreationSource::Import(starter) | IssueCreationSource::Historical(starter) => Some(starter),
             _ => None,
         };
         if let Some(starter) = importer {
@@ -450,8 +468,11 @@ async fn create_issue_with_options_inner(
         }
         let security_level_id = inherited_level.or(security_level_id);
         let resolved_security_level_id = resolve_creation_security_level(scheme_id, security_level_id).await?;
-        let (valid_component_ids, mut assignee_id) =
-            resolve_creation_assignment(&project, &params.component_ids, params.assignee_id).await?;
+        let (valid_component_ids, mut assignee_id) = if matches!(source, IssueCreationSource::Historical(_)) {
+            (Vec::new(), None)
+        } else {
+            resolve_creation_assignment(&project, &params.component_ids, params.assignee_id).await?
+        };
         if automation_rule.is_some()
             && let Some(user_id) = assignee_id
             && !PermissionService::is_eligible_automation_assignee(&project, user_id).await?
@@ -563,6 +584,7 @@ async fn create_issue_with_options_inner(
             issue.affects_versions().sync(&valid_affects_version_ids).await?;
         }
 
+        if !matches!(source, IssueCreationSource::Historical(_)) {
         // Auto-watch reporter, assignee, and mentioned users (only if they can view the issue)
         IssueWatcher::watch(issue.id, params.reporter.id).await?;
         if let Some(aid) = assignee_id {
@@ -574,6 +596,8 @@ async fn create_issue_with_options_inner(
             {
                 IssueWatcher::watch(issue.id, uid).await?;
             }
+        }
+
         }
 
         let now = laravel::now();
@@ -635,7 +659,9 @@ async fn create_issue_with_options_inner(
         {
             crate::actions::agent_runs::record_human_assignment(&assignment, &params.reporter, assignee).await?;
         }
-        crate::models::AgentDelivery::enqueue(&assignment).await?;
+        if !matches!(source, IssueCreationSource::Historical(_)) {
+            crate::models::AgentDelivery::enqueue(&assignment).await?;
+        }
 
         create!(IssueStatusHistory {
             issue_id: issue.id,
@@ -659,6 +685,11 @@ async fn create_issue_with_options_inner(
         Ok(issue)
     })
     .await?;
+
+    if matches!(source, IssueCreationSource::Historical(_)) {
+        laravel::abort_unless(params.status_id.is_none_or(|id| id == issue.status_id), 409)?;
+        return Ok(issue);
+    }
 
     let created = IssueCreated {
         issue_id: issue.id,
