@@ -171,12 +171,10 @@ pub async fn store(
     let iid = issue.id as i64;
     let position = match form.position {
         Some(pos) => pos,
-        None => {
-            db::query!("SELECT COALESCE(MAX(position), -1) + 1 FROM issue_checklist_items WHERE issue_id = {iid}")
-                .scalar::<i32>()
-                .await?
-                .unwrap_or(0)
-        }
+        None => db::query!("SELECT COALESCE(MAX(position), -1) + 1 FROM issue_checklist_items WHERE issue_id = {iid}")
+            .scalar::<i32>()
+            .await?
+            .unwrap_or(0),
     };
 
     let title = form.title.trim().to_owned();
@@ -454,7 +452,10 @@ pub async fn convert_to_subtask(
         .into_response());
     }
 
-    inertia::flash("toast", format!("Converted checklist item to sub-task {}.", subtask.key))?;
+    inertia::flash(
+        "toast",
+        format!("Converted checklist item to sub-task {}.", subtask.key),
+    )?;
     Ok(Redirect::back().into_response())
 }
 

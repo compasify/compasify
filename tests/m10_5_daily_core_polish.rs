@@ -69,9 +69,10 @@ async fn setup_fixture(app: &Application, key: &str) -> laravel::Result<CoreFixt
         .await?
         .expect("project created");
 
-    let devs_role = ProjectRole::first_where(ProjectRole::organization_id.eq(org.id) & ProjectRole::name.eq("Developers"))
-        .await?
-        .expect("Developers role");
+    let devs_role =
+        ProjectRole::first_where(ProjectRole::organization_id.eq(org.id) & ProjectRole::name.eq("Developers"))
+            .await?
+            .expect("Developers role");
     create!(ProjectRoleAssignment {
         project_id: project.id,
         project_role_id: devs_role.id,
@@ -167,7 +168,12 @@ async fn issue_templates_crud_apply_default_and_permissions(app: Application) ->
     let tpl1_id = tpl1["template"]["id"].as_u64().unwrap();
     assert_eq!(tpl1["template"]["is_default"], true);
     assert_eq!(tpl1["template"]["summary_prefix"], "[TRIAGE]");
-    assert!(tpl1["template"]["description_html"].as_str().unwrap().contains("Steps to reproduce"));
+    assert!(
+        tpl1["template"]["description_html"]
+            .as_str()
+            .unwrap()
+            .contains("Steps to reproduce")
+    );
 
     // Creating a second default for the same issue_type clears is_default on tpl1
     let tpl2 = app
@@ -565,7 +571,10 @@ async fn trash_soft_delete_restore_and_purge_permissions(app: Application) -> la
         .post(format!("/issues/{}/attachments", active_issue.id))
         .acting_as(&f.owner)
         .header("accept", "application/json")
-        .attach("file", Attachment::from_data(b"hello trash world".as_slice(), "notes.txt"))
+        .attach(
+            "file",
+            Attachment::from_data(b"hello trash world".as_slice(), "notes.txt"),
+        )
         .await
         .assert_created()
         .json();
@@ -625,11 +634,7 @@ async fn trash_soft_delete_restore_and_purge_permissions(app: Application) -> la
     assert_eq!(trash_res["counts"]["attachments"], 1);
 
     // 3. Restore all 3 items -> accessible again
-    for (kind, id) in [
-        ("issue", issue_to_trash.id),
-        ("doc", doc.id),
-        ("attachment", att_id),
-    ] {
+    for (kind, id) in [("issue", issue_to_trash.id), ("doc", doc.id), ("attachment", att_id)] {
         app.post(format!("/projects/{}/trash/restore", f.project.id))
             .acting_as(&f.owner)
             .header("accept", "application/json")
@@ -671,11 +676,7 @@ async fn trash_soft_delete_restore_and_purge_permissions(app: Application) -> la
         .assert_forbidden();
 
     // 5. Project admin permanently purges all 3 -> rows & storage file removed
-    for (kind, id) in [
-        ("attachment", att_id),
-        ("doc", doc.id),
-        ("issue", issue_to_trash.id),
-    ] {
+    for (kind, id) in [("attachment", att_id), ("doc", doc.id), ("issue", issue_to_trash.id)] {
         app.delete(format!("/projects/{}/trash/purge", f.project.id))
             .acting_as(&f.owner)
             .header("accept", "application/json")
@@ -845,10 +846,7 @@ async fn storage_magic_bytes_validation_and_quota_enforcement(app: Application) 
         settings: json!({ "storage_quota_bytes": 10 * 1024 * 1024 }),
     })
     .await?;
-    update!(sys {
-        storage_driver: "s3",
-    })
-    .await?;
+    update!(sys { storage_driver: "s3" }).await?;
 
     let s3_att = app
         .post(format!("/issues/{}/attachments", issue.id))

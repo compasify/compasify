@@ -102,11 +102,9 @@ pub async fn reorder_issues(
     }
     if !rollup_issue_ids.is_empty() {
         db::after_commit(async move || {
-            if let Err(error) = crate::actions::goals::rollup::recalculate_for_issue_ids_and_projects(
-                &rollup_issue_ids,
-                &[project_id],
-            )
-            .await
+            if let Err(error) =
+                crate::actions::goals::rollup::recalculate_for_issue_ids_and_projects(&rollup_issue_ids, &[project_id])
+                    .await
             {
                 tracing::warn!(project_id, %error, "Could not recalculate goals after board transitions");
             }

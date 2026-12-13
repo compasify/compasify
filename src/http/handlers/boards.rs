@@ -173,15 +173,23 @@ pub async fn show(
     Query(mut query): Query<BoardShowQuery>,
 ) -> laravel::Result<Page> {
     user.authorize(ProjectPolicy::browse, &project).await?;
-    if query.board_query.is_none() && query.qf.is_none() && query.q.is_none() && query.jql.is_none()
+    if query.board_query.is_none()
+        && query.qf.is_none()
+        && query.q.is_none()
+        && query.jql.is_none()
         && let Some(id) = query.pinned.as_deref()
     {
         let preferences = super::project_preferences::load(&user, &project).await?;
-        if preferences["pinnedViews"].as_array().is_some_and(|pins| pins.iter().any(|pin| pin["id"] == id && pin["kind"] == "board")) {
+        if preferences["pinnedViews"]
+            .as_array()
+            .is_some_and(|pins| pins.iter().any(|pin| pin["id"] == id && pin["kind"] == "board"))
+        {
             let snapshot = &preferences["viewSettings"][id]["boardFilters"];
             query.q = snapshot["search"].as_str().map(str::to_owned);
             query.jql = snapshot["jql"].as_str().map(str::to_owned);
-            query.qf = snapshot["quickFilterIds"].as_array().map(|ids| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(","));
+            query.qf = snapshot["quickFilterIds"]
+                .as_array()
+                .map(|ids| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(","));
         }
     }
     ensure_organization_metadata_defaults(project.organization_id).await?;

@@ -269,7 +269,10 @@ pub async fn list_json(Authenticated(mut user): Authenticated<User>) -> laravel:
     })))
 }
 
-async fn validate_share_entries(org_id: u64, inputs: &[FilterShareInput]) -> laravel::Result<Vec<SavedFilterShareEntry>> {
+async fn validate_share_entries(
+    org_id: u64,
+    inputs: &[FilterShareInput],
+) -> laravel::Result<Vec<SavedFilterShareEntry>> {
     if inputs.len() > 50 {
         invalid!(shares => "At most 50 share rules are allowed.");
     }

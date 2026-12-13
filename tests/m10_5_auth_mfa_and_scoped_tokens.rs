@@ -254,10 +254,7 @@ async fn organization_require_two_factor_enforces_setup_until_confirmed(app: App
         .assert_ok();
 
     // Once 2FA is enabled, member can access workspace pages normally
-    app.get("/your-work")
-        .with_cookies_from(&login_res)
-        .await
-        .assert_ok();
+    app.get("/your-work").with_cookies_from(&login_res).await.assert_ok();
 
     Ok(())
 }
@@ -327,14 +324,8 @@ async fn active_sessions_list_revoke_single_and_revoke_all_others(app: Applicati
         .with_cookies_from(&device_b)
         .await
         .assert_redirect_to("/login");
-    app.get("/your-work")
-        .with_cookies_from(&device_a)
-        .await
-        .assert_ok();
-    app.get("/your-work")
-        .with_cookies_from(&device_c)
-        .await
-        .assert_ok();
+    app.get("/your-work").with_cookies_from(&device_a).await.assert_ok();
+    app.get("/your-work").with_cookies_from(&device_c).await.assert_ok();
 
     // Revoke all other sessions from Device A (terminates Device C, keeps Device A)
     let revoke_others_res = app
@@ -349,10 +340,7 @@ async fn active_sessions_list_revoke_single_and_revoke_all_others(app: Applicati
         .with_cookies_from(&device_c)
         .await
         .assert_redirect_to("/login");
-    app.get("/your-work")
-        .with_cookies_from(&device_a)
-        .await
-        .assert_ok();
+    app.get("/your-work").with_cookies_from(&device_a).await.assert_ok();
 
     Ok(())
 }
@@ -688,8 +676,16 @@ async fn project_scoped_and_capability_scoped_api_tokens_enforce_boundaries(app:
     })
     .await?;
 
-    let issue_type_a = IssueType::for_project(&project_a, &[]).await?.into_iter().next().unwrap();
-    let issue_type_b = IssueType::for_project(&project_b, &[]).await?.into_iter().next().unwrap();
+    let issue_type_a = IssueType::for_project(&project_a, &[])
+        .await?
+        .into_iter()
+        .next()
+        .unwrap();
+    let issue_type_b = IssueType::for_project(&project_b, &[])
+        .await?
+        .into_iter()
+        .next()
+        .unwrap();
 
     let issue_a = create_issue(CreateIssueParams {
         project: project_a.clone(),

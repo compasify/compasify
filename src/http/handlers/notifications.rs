@@ -33,11 +33,7 @@ pub async fn inbox(
     render_inbox(user, query, request).await
 }
 
-async fn render_inbox(
-    user: User,
-    query: NotificationIndexQuery,
-    request: Request,
-) -> laravel::Result<Response> {
+async fn render_inbox(user: User, query: NotificationIndexQuery, request: Request) -> laravel::Result<Response> {
     let active_tab = match query.tab.as_deref() {
         Some("unread") => "unread",
         Some("mentions") => "mentions",
@@ -82,8 +78,8 @@ async fn render_inbox(
     for item in &all_items {
         let is_unread = item.read_at.is_none();
         let is_mention = matches!(item.event_type.as_str(), "user_mentioned" | "page_mentioned");
-        let is_assigned = item.event_type == "issue_assigned"
-            || item.issue_id.is_some_and(|iid| assigned_issue_ids.contains(&iid));
+        let is_assigned =
+            item.event_type == "issue_assigned" || item.issue_id.is_some_and(|iid| assigned_issue_ids.contains(&iid));
 
         if is_unread {
             unread_total += 1;

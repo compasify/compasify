@@ -543,7 +543,9 @@ pub async fn create_fields(
     {
         return Err(laravel::abort(404));
     }
-    Ok(Json(CustomFieldService::issue_fields(&project, query.issue_type_id, "create").await?))
+    Ok(Json(
+        CustomFieldService::issue_fields(&project, query.issue_type_id, "create").await?,
+    ))
 }
 
 pub async fn show_by_key(
@@ -691,7 +693,10 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
     render_issue_relations(user, issue, subtasks, epic_children, parent_dto, epic_dto).await
 }
 
-pub async fn activity(Authenticated(user): Authenticated<User>, issue: Issue) -> laravel::Result<Json<IssueActivityPanel>> {
+pub async fn activity(
+    Authenticated(user): Authenticated<User>,
+    issue: Issue,
+) -> laravel::Result<Json<IssueActivityPanel>> {
     user.authorize(IssuePolicy::view, &issue).await?;
     let project = Project::find(issue.project_id).await?.or_abort(404)?;
     Ok(Json(load_issue_activity(&user, &issue, &project).await?))
@@ -1053,7 +1058,8 @@ async fn render_issue_relations(
         "canManageWatchers": user.can(IssuePolicy::manage_watchers, &issue).await?,
     });
 
-    let custom_fields_applicable = CustomFieldService::issue_fields(&issue.project, issue.issue_type_id, "edit").await?;
+    let custom_fields_applicable =
+        CustomFieldService::issue_fields(&issue.project, issue.issue_type_id, "edit").await?;
     let all_org_custom_fields = CustomField::query()
         .filter(CustomField::organization_id.eq(org_id))
         .order_by(CustomField::id)
@@ -1624,13 +1630,18 @@ async fn query_project_table_rows(
         prefix_binds.push(DbValue::UnsignedInteger(Some(version_id)));
         next_idx += 1;
     }
-    let search_pattern = filters.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|trimmed| {
-        let escaped = trimmed.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
-        let q_idx = next_idx;
-        next_idx += 1;
-        where_sql.push_str(&format!(" AND (i.key ILIKE ${q_idx} OR i.summary ILIKE ${q_idx})"));
-        format!("%{escaped}%")
-    });
+    let search_pattern = filters
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|trimmed| {
+            let escaped = trimmed.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+            let q_idx = next_idx;
+            next_idx += 1;
+            where_sql.push_str(&format!(" AND (i.key ILIKE ${q_idx} OR i.summary ILIKE ${q_idx})"));
+            format!("%{escaped}%")
+        });
 
     let limit_idx = next_idx;
     let offset_idx = next_idx + 1;

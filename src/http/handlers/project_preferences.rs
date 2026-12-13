@@ -27,9 +27,10 @@ fn valid_filter(value: &Value) -> bool {
 
 fn valid_ids(value: &Value, allow_none: bool) -> bool {
     value.as_array().is_some_and(|ids| {
-        ids.len() <= 200 && ids.iter().all(|id| {
-            id.as_u64().is_some_and(|id| (1..=9_007_199_254_740_991).contains(&id)) || (allow_none && id == "none")
-        })
+        ids.len() <= 200
+            && ids.iter().all(|id| {
+                id.as_u64().is_some_and(|id| (1..=9_007_199_254_740_991).contains(&id)) || (allow_none && id == "none")
+            })
     })
 }
 
@@ -39,16 +40,17 @@ fn valid_board_filters(snapshot: &Value) -> bool {
         && snapshot["jql"].as_str().is_some_and(|text| text.len() <= 16_384)
         && snapshot["search"].as_str().is_some_and(|text| text.len() <= 2_000)
         && snapshot["filters"].as_object().is_some_and(|filters| {
-            filters.len() == 13 && filters.iter().all(|(key, value)| match key.as_str() {
-                "text" => value.as_str().is_some_and(|text| text.len() <= 2_000),
-                "assigneeIds" | "epicIds" | "parentIds" | "teamIds" => valid_ids(value, true),
-                "statusIds" | "typeIds" | "labelIds" | "priorityIds" => valid_ids(value, false),
-                "flagged" => matches!(value.as_str(), Some("any" | "flagged" | "unflagged")),
-                "blocked" => matches!(value.as_str(), Some("any" | "blocked" | "unblocked")),
-                "subtasks" => matches!(value.as_str(), Some("any" | "has_subtasks" | "is_subtask")),
-                "due" => matches!(value.as_str(), Some("any" | "overdue" | "due_soon" | "no_due_date")),
-                _ => false,
-            })
+            filters.len() == 13
+                && filters.iter().all(|(key, value)| match key.as_str() {
+                    "text" => value.as_str().is_some_and(|text| text.len() <= 2_000),
+                    "assigneeIds" | "epicIds" | "parentIds" | "teamIds" => valid_ids(value, true),
+                    "statusIds" | "typeIds" | "labelIds" | "priorityIds" => valid_ids(value, false),
+                    "flagged" => matches!(value.as_str(), Some("any" | "flagged" | "unflagged")),
+                    "blocked" => matches!(value.as_str(), Some("any" | "blocked" | "unblocked")),
+                    "subtasks" => matches!(value.as_str(), Some("any" | "has_subtasks" | "is_subtask")),
+                    "due" => matches!(value.as_str(), Some("any" | "overdue" | "due_soon" | "no_due_date")),
+                    _ => false,
+                })
         })
 }
 
@@ -182,11 +184,10 @@ async fn visible_lists(user: &User, project: &Project, ids: &[u64]) -> laravel::
 pub async fn load(user: &User, project: &Project) -> laravel::Result<Value> {
     let uid = user.id as i64;
     let pid = project.id as i64;
-    let settings =
-        db::query!("SELECT settings FROM project_preferences WHERE project_id = {pid} AND user_id = {uid}")
-            .scalar::<Value>()
-            .await?
-            .unwrap_or_else(|| json!({}));
+    let settings = db::query!("SELECT settings FROM project_preferences WHERE project_id = {pid} AND user_id = {uid}")
+        .scalar::<Value>()
+        .await?
+        .unwrap_or_else(|| json!({}));
     resolve_preferences(user, project, settings).await
 }
 
@@ -285,14 +286,25 @@ pub async fn update(
     Ok(Json(resolve_preferences(&user, &project, saved).await?))
 }
 
-async fn save_view_settings(uid: i64, pid: i64, mut settings: Value, expected_revision: Option<u64>) -> laravel::Result<Value> {
+async fn save_view_settings(
+    uid: i64,
+    pid: i64,
+    mut settings: Value,
+    expected_revision: Option<u64>,
+) -> laravel::Result<Value> {
     db::transaction(async |_| {
         db::query!(
             "INSERT INTO project_preferences (project_id, user_id, settings) VALUES ({pid}, {uid}, jsonb_build_object())
              ON CONFLICT (project_id, user_id) DO NOTHING"
-        ).insert().await?;
-        let stored = db::query!("SELECT settings FROM project_preferences WHERE project_id = {pid} AND user_id = {uid} FOR UPDATE")
-            .scalar::<Value>().await?.or_abort(404)?;
+        )
+        .insert()
+        .await?;
+        let stored = db::query!(
+            "SELECT settings FROM project_preferences WHERE project_id = {pid} AND user_id = {uid} FOR UPDATE"
+        )
+        .scalar::<Value>()
+        .await?
+        .or_abort(404)?;
         if expected_revision.is_some_and(|expected| expected != stored["_revision"].as_u64().unwrap_or(0)) {
             return Err(laravel::abort(409));
         }
@@ -302,7 +314,12 @@ async fn save_view_settings(uid: i64, pid: i64, mut settings: Value, expected_re
             "board" => Some("board"),
             "calendar" => Some("calendar"),
             "timeline" => Some("timeline"),
-            _ => pins.as_array()?.iter().find(|pin| pin["id"] == id)?.get("kind")?.as_str(),
+            _ => pins
+                .as_array()?
+                .iter()
+                .find(|pin| pin["id"] == id)?
+                .get("kind")?
+                .as_str(),
         };
         configs.retain(|id, config| kind_for(id).is_some_and(|kind| valid_view_settings(kind, config)));
         if let Some(updates) = settings["viewSettings"].as_object() {
@@ -317,7 +334,8 @@ async fn save_view_settings(uid: i64, pid: i64, mut settings: Value, expected_re
                 } else {
                     let mut fields = fields.clone();
                     if let Some(Value::Object(layout)) = fields.get_mut("cardLayout") {
-                        if let Some(previous) = merged.remove("cardLayout").and_then(|value| value.as_object().cloned()) {
+                        if let Some(previous) = merged.remove("cardLayout").and_then(|value| value.as_object().cloned())
+                        {
                             for (key, value) in previous {
                                 layout.entry(key).or_insert(value);
                             }
@@ -330,9 +348,14 @@ async fn save_view_settings(uid: i64, pid: i64, mut settings: Value, expected_re
         }
         settings["viewSettings"] = Value::Object(configs);
         let patch = settings.to_string();
-        Ok(db::query!("UPDATE project_preferences SET settings = settings || CAST({patch} AS jsonb)
+        Ok(db::query!(
+            "UPDATE project_preferences SET settings = settings || CAST({patch} AS jsonb)
             || jsonb_build_object('_revision', COALESCE((settings->>'_revision')::bigint, 0) + 1)
-            WHERE project_id = {pid} AND user_id = {uid} RETURNING settings")
-            .scalar::<Value>().await?.or_abort(404)?)
-    }).await
+            WHERE project_id = {pid} AND user_id = {uid} RETURNING settings"
+        )
+        .scalar::<Value>()
+        .await?
+        .or_abort(404)?)
+    })
+    .await
 }

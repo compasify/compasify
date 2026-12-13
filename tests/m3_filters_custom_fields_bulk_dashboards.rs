@@ -30,14 +30,22 @@ fn app_with_reverb() -> Application {
 }
 
 #[laravel::test(app = app::testing::create)]
-async fn personally_shared_filter_can_be_used_but_not_edited_and_access_can_be_revoked(app: Application) -> laravel::Result<()> {
+async fn personally_shared_filter_can_be_used_but_not_edited_and_access_can_be_revoked(
+    app: Application,
+) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
     let recipient = User::factory().create().await?;
     let other = User::factory().create().await?;
     let outsider = User::factory().create().await?;
     let org = create_organization_with_defaults(&owner, "Personal Filters", Some("personal-filters")).await?;
     for user in [&recipient, &other] {
-        create!(OrganizationMember { organization_id: org.id, user_id: user.id, role: OrgRole::Member, joined_at: laravel::now() }).await?;
+        create!(OrganizationMember {
+            organization_id: org.id,
+            user_id: user.id,
+            role: OrgRole::Member,
+            joined_at: laravel::now()
+        })
+        .await?;
     }
     let response = app.post("/filters").acting_as(&owner).header("Accept", "application/json")
         .json(json!({"name":"For one person","jql":"ORDER BY updated DESC","share_scope":"user","share_target_id":recipient.id}))
@@ -45,18 +53,43 @@ async fn personally_shared_filter_can_be_used_but_not_edited_and_access_can_be_r
     let id = response["id"].as_u64().unwrap();
     let edit_url = format!("/filters/{id}");
     let favorite_url = format!("{edit_url}/favorite");
-    app.post(&favorite_url).acting_as(&recipient).header("Accept", "application/json").await.assert_ok();
-    app.post(&favorite_url).acting_as(&other).header("Accept", "application/json").await.assert_not_found();
-    app.patch(&edit_url).acting_as(&recipient).header("Accept", "application/json").json(json!({"name":"No"})).await.assert_forbidden();
-    app.patch(&edit_url).acting_as(&owner).header("Accept", "application/json")
-        .json(json!({"name":"Should be rolled back","share_target_id":outsider.id})).await.assert_unprocessable();
+    app.post(&favorite_url)
+        .acting_as(&recipient)
+        .header("Accept", "application/json")
+        .await
+        .assert_ok();
+    app.post(&favorite_url)
+        .acting_as(&other)
+        .header("Accept", "application/json")
+        .await
+        .assert_not_found();
+    app.patch(&edit_url)
+        .acting_as(&recipient)
+        .header("Accept", "application/json")
+        .json(json!({"name":"No"}))
+        .await
+        .assert_forbidden();
+    app.patch(&edit_url)
+        .acting_as(&owner)
+        .header("Accept", "application/json")
+        .json(json!({"name":"Should be rolled back","share_target_id":outsider.id}))
+        .await
+        .assert_unprocessable();
     let filter = SavedFilter::find_or_fail(id).await?;
     assert_eq!(filter.name, "For one person");
     assert_eq!(filter.share_target_id, Some(recipient.id));
 
-    app.patch(&edit_url).acting_as(&owner).header("Accept", "application/json")
-        .json(json!({"share_scope":"private"})).await.assert_ok();
-    app.post(&favorite_url).acting_as(&recipient).header("Accept", "application/json").await.assert_not_found();
+    app.patch(&edit_url)
+        .acting_as(&owner)
+        .header("Accept", "application/json")
+        .json(json!({"share_scope":"private"}))
+        .await
+        .assert_ok();
+    app.post(&favorite_url)
+        .acting_as(&recipient)
+        .header("Accept", "application/json")
+        .await
+        .assert_not_found();
     Ok(())
 }
 
@@ -66,29 +99,75 @@ async fn admin_must_be_in_filter_audience_and_filter_owner_can_manage_it(app: Ap
     let admin = User::factory().create().await?;
     let org = create_organization_with_defaults(&owner, "Filter Audiences", Some("filter-audiences")).await?;
     create!(OrganizationMember {
-        organization_id: org.id, user_id: admin.id, role: OrgRole::Admin, joined_at: laravel::now(),
-    }).await?;
-    let group = create!(Group { organization_id: org.id, name: "Audience Group", slug: "audience-group", description: None }).await?;
-    let team = create!(Team { organization_id: org.id, name: "Audience Team", handle: "audience-team" }).await?;
+        organization_id: org.id,
+        user_id: admin.id,
+        role: OrgRole::Admin,
+        joined_at: laravel::now(),
+    })
+    .await?;
+    let group = create!(Group {
+        organization_id: org.id,
+        name: "Audience Group",
+        slug: "audience-group",
+        description: None
+    })
+    .await?;
+    let team = create!(Team {
+        organization_id: org.id,
+        name: "Audience Team",
+        handle: "audience-team"
+    })
+    .await?;
     for (scope, target_id) in [("group", group.id), ("team", team.id)] {
         let saved = app.post("/filters").acting_as(&owner).header("Accept", "application/json")
             .json(json!({"name":"Audience", "jql":"ORDER BY updated DESC", "share_scope":scope, "share_target_id":target_id}))
             .await.assert_created().json();
         let url = format!("/filters/{}", saved["id"]);
         let favorite = format!("{url}/favorite");
-        app.post(&favorite).acting_as(&admin).header("Accept", "application/json").await.assert_not_found();
-        app.patch(&url).acting_as(&admin).header("Accept", "application/json")
-            .json(json!({"name":"Denied"})).await.assert_not_found();
-        app.patch(&url).acting_as(&owner).header("Accept", "application/json")
-            .json(json!({"name":"Owner managed"})).await.assert_ok();
+        app.post(&favorite)
+            .acting_as(&admin)
+            .header("Accept", "application/json")
+            .await
+            .assert_not_found();
+        app.patch(&url)
+            .acting_as(&admin)
+            .header("Accept", "application/json")
+            .json(json!({"name":"Denied"}))
+            .await
+            .assert_not_found();
+        app.patch(&url)
+            .acting_as(&owner)
+            .header("Accept", "application/json")
+            .json(json!({"name":"Owner managed"}))
+            .await
+            .assert_ok();
         if scope == "group" {
-            create!(GroupMember { group_id: group.id, user_id: admin.id, created_at: laravel::now() }).await?;
+            create!(GroupMember {
+                group_id: group.id,
+                user_id: admin.id,
+                created_at: laravel::now()
+            })
+            .await?;
         } else {
-            create!(TeamMember { team_id: team.id, user_id: admin.id, role: TeamRole::Lead, created_at: laravel::now() }).await?;
+            create!(TeamMember {
+                team_id: team.id,
+                user_id: admin.id,
+                role: TeamRole::Lead,
+                created_at: laravel::now()
+            })
+            .await?;
         }
-        app.post(&favorite).acting_as(&admin).header("Accept", "application/json").await.assert_ok();
-        app.patch(&url).acting_as(&admin).header("Accept", "application/json")
-            .json(json!({"name":"Admin in audience"})).await.assert_ok();
+        app.post(&favorite)
+            .acting_as(&admin)
+            .header("Accept", "application/json")
+            .await
+            .assert_ok();
+        app.patch(&url)
+            .acting_as(&admin)
+            .header("Accept", "application/json")
+            .json(json!({"name":"Admin in audience"}))
+            .await
+            .assert_ok();
     }
     Ok(())
 }

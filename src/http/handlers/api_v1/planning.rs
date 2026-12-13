@@ -255,10 +255,7 @@ async fn build_timeline_payload(
     }))
 }
 
-pub async fn timeline_show(
-    Authenticated(user): Authenticated<User>,
-    project: Project,
-) -> laravel::Result<Json<Value>> {
+pub async fn timeline_show(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Json<Value>> {
     user.authorize(ProjectPolicy::browse, &project).await?;
     let payload = build_timeline_payload(&user, &project, std::slice::from_ref(&project), None).await?;
     Ok(Json(payload))
@@ -637,10 +634,7 @@ async fn capacity_roster(project: &Project) -> laravel::Result<BTreeMap<String, 
     Ok(resources)
 }
 
-pub async fn capacity_show(
-    Authenticated(user): Authenticated<User>,
-    project: Project,
-) -> laravel::Result<Json<Value>> {
+pub async fn capacity_show(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Json<Value>> {
     user.authorize(ProjectPolicy::browse, &project).await?;
     let admin = user.can(ProjectPolicy::administer, &project).await?;
     let issues = visible_issues(&user, &project).await?;

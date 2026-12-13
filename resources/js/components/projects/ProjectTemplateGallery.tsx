@@ -239,7 +239,10 @@ export function ProjectTemplateGallery({
         };
 
         if (mode === 'standalone') {
-            Object.assign(payload, standaloneProjectFields(leadId, categoryId, canManageSchemes, permissionSchemeId, notificationSchemeId));
+            Object.assign(
+                payload,
+                standaloneProjectFields(leadId, categoryId, canManageSchemes, permissionSchemeId, notificationSchemeId),
+            );
         }
 
         setSubmitting(true);
@@ -557,42 +560,49 @@ export function ProjectTemplateGallery({
                                             </Select>
                                             <FieldError message={errors.lead_id} />
                                         </div>
-                                        {canManageSchemes && <div className="space-y-1.5">
-                                            <Label>{t('projects.permissionSchemeLabel')}</Label>
-                                            <Select value={permissionSchemeId} onValueChange={setPermissionSchemeId}>
-                                                <SelectTrigger className={SELECT_TRIGGER}>
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {schemes.map((s) => (
-                                                        <SelectItem key={s.id} value={String(s.id)}>
-                                                            {s.name}
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                            <FieldError message={errors.permission_scheme_id} />
-                                        </div>}
-                                        {canManageSchemes && <div className="space-y-1.5">
-                                            <Label>{t('projects.notificationSchemeLabel')}</Label>
-                                            <Select
-                                                value={notificationSchemeId}
-                                                onValueChange={setNotificationSchemeId}
-                                            >
-                                                <SelectTrigger className={SELECT_TRIGGER}>
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="none">{t('common.none')}</SelectItem>
-                                                    {notificationSchemes.map((ns) => (
-                                                        <SelectItem key={ns.id} value={String(ns.id)}>
-                                                            {ns.name}
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                            <FieldError message={errors.notification_scheme_id} />
-                                        </div>}
+                                        {canManageSchemes && (
+                                            <div className="space-y-1.5">
+                                                <Label>{t('projects.permissionSchemeLabel')}</Label>
+                                                <Select
+                                                    value={permissionSchemeId}
+                                                    onValueChange={setPermissionSchemeId}
+                                                >
+                                                    <SelectTrigger className={SELECT_TRIGGER}>
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        {schemes.map((s) => (
+                                                            <SelectItem key={s.id} value={String(s.id)}>
+                                                                {s.name}
+                                                            </SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
+                                                <FieldError message={errors.permission_scheme_id} />
+                                            </div>
+                                        )}
+                                        {canManageSchemes && (
+                                            <div className="space-y-1.5">
+                                                <Label>{t('projects.notificationSchemeLabel')}</Label>
+                                                <Select
+                                                    value={notificationSchemeId}
+                                                    onValueChange={setNotificationSchemeId}
+                                                >
+                                                    <SelectTrigger className={SELECT_TRIGGER}>
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="none">{t('common.none')}</SelectItem>
+                                                        {notificationSchemes.map((ns) => (
+                                                            <SelectItem key={ns.id} value={String(ns.id)}>
+                                                                {ns.name}
+                                                            </SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
+                                                <FieldError message={errors.notification_scheme_id} />
+                                            </div>
+                                        )}
                                         <div className="space-y-1.5">
                                             <Label>{t('projects.categoryLabel')}</Label>
                                             <Select value={categoryId} onValueChange={setCategoryId}>

@@ -260,7 +260,9 @@ pub async fn update(
             })
             .await?;
         }
-        if !form.description_json.is_missing() || !form.description_html.is_missing() || !form.description_text.is_missing()
+        if !form.description_json.is_missing()
+            || !form.description_html.is_missing()
+            || !form.description_text.is_missing()
         {
             let incoming_json = match form.description_json {
                 Sometimes::Present(val) => val,
@@ -351,8 +353,7 @@ pub async fn apply(
 }
 
 fn belongs_to_project_or_org(template: &IssueTemplate, project: &Project) -> bool {
-    template.organization_id == project.organization_id
-        && template.project_id.is_none_or(|pid| pid == project.id)
+    template.organization_id == project.organization_id && template.project_id.is_none_or(|pid| pid == project.id)
 }
 
 async fn validate_issue_type_and_priority(
@@ -432,7 +433,11 @@ fn normalize_labels(raw: Vec<String>) -> Vec<String> {
     let mut out = Vec::new();
     for label in raw {
         let trimmed = label.trim();
-        if !trimmed.is_empty() && !out.iter().any(|existing: &String| existing.eq_ignore_ascii_case(trimmed)) {
+        if !trimmed.is_empty()
+            && !out
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(trimmed))
+        {
             out.push(trimmed.to_owned());
         }
     }

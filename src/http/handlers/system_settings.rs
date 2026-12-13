@@ -112,10 +112,7 @@ pub async fn update(
     }
     if let Sometimes::Present(public_url) = input.s3_public_url {
         let cleaned = public_url.as_deref().map(str::trim).filter(|s| !s.is_empty());
-        update!(settings {
-            s3_public_url: cleaned,
-        })
-        .await?;
+        update!(settings { s3_public_url: cleaned }).await?;
     }
     if let Sometimes::Present(max_file) = input.max_upload_file_bytes {
         if max_file < 0 {

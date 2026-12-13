@@ -655,7 +655,9 @@ export default function ProjectSettings({
                             </div>
 
                             {Object.values(settingsForm.errors).map((error, index) => (
-                                <p key={index} role="alert" className="text-sm text-rose-500">{error}</p>
+                                <p key={index} role="alert" className="text-sm text-rose-500">
+                                    {error}
+                                </p>
                             ))}
                             {canAdminister && (
                                 <Button type="submit" disabled={settingsForm.processing}>

@@ -25,14 +25,16 @@ async function serve() {
     async function stopChildren() {
         const old = children;
         children = [];
-        await Promise.all(old.map(async (child) => {
-            if (child.exitCode !== null || child.signalCode !== null || !child.pid) return;
-            const exited = once(child, 'exit');
-            child.kill();
-            const timeout = setTimeout(() => child.kill('SIGKILL'), 5000);
-            await exited;
-            clearTimeout(timeout);
-        }));
+        await Promise.all(
+            old.map(async (child) => {
+                if (child.exitCode !== null || child.signalCode !== null || !child.pid) return;
+                const exited = once(child, 'exit');
+                child.kill();
+                const timeout = setTimeout(() => child.kill('SIGKILL'), 5000);
+                await exited;
+                clearTimeout(timeout);
+            }),
+        );
     }
 
     async function shutdown(code) {

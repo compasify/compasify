@@ -18,7 +18,9 @@ export function SharedFilterProvider({ children }: { children: ReactNode }) {
         <QueryContext.Provider value={query}>
             <PublishContext.Provider value={setQuery}>
                 <BoardFiltersContext.Provider value={boardFilters}>
-                    <PublishBoardFiltersContext.Provider value={setBoardFilters}>{children}</PublishBoardFiltersContext.Provider>
+                    <PublishBoardFiltersContext.Provider value={setBoardFilters}>
+                        {children}
+                    </PublishBoardFiltersContext.Provider>
                 </BoardFiltersContext.Provider>
             </PublishContext.Provider>
         </QueryContext.Provider>

@@ -21,15 +21,24 @@ export function hasUnappliedBoardJql(draft: string, applied: string, invalid: bo
 export function updateBoardFilterEdits(edits: Partial<BoardFilters>, visible: BoardFilters, next: BoardFilters) {
     return {
         ...edits,
-        ...Object.fromEntries(Object.entries(next).filter(([key, value]) => value !== visible[key as keyof BoardFilters])),
+        ...Object.fromEntries(
+            Object.entries(next).filter(([key, value]) => value !== visible[key as keyof BoardFilters]),
+        ),
     };
 }
 
-export function boardQueryNeedsRefresh(params: URLSearchParams, saved: BoardFilterSnapshot, applied: Omit<BoardFilterSnapshot, 'filters'>) {
+export function boardQueryNeedsRefresh(
+    params: URLSearchParams,
+    saved: BoardFilterSnapshot,
+    applied: Omit<BoardFilterSnapshot, 'filters'>,
+) {
     if (['board_query', 'qf', 'q', 'jql'].some((key) => params.has(key))) return false;
-    return saved.jql.trim() !== applied.jql.trim() || saved.search !== applied.search
-        || saved.quickFilterIds.length !== applied.quickFilterIds.length
-        || saved.quickFilterIds.some((id) => !applied.quickFilterIds.includes(id));
+    return (
+        saved.jql.trim() !== applied.jql.trim() ||
+        saved.search !== applied.search ||
+        saved.quickFilterIds.length !== applied.quickFilterIds.length ||
+        saved.quickFilterIds.some((id) => !applied.quickFilterIds.includes(id))
+    );
 }
 
 export function sharedQuery(filters: BoardFilters) {

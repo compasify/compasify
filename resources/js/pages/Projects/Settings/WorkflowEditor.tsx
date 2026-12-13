@@ -13,7 +13,13 @@ import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { TransitionFieldConfig, WorkflowDto, WorkflowStatusDto, WorkflowTransitionDto } from '@/types/board';
-import { editableRules, initialTransition, removeInvalidRule, requiresField, toggleRequiredField } from './workflowValidators';
+import {
+    editableRules,
+    initialTransition,
+    removeInvalidRule,
+    requiresField,
+    toggleRequiredField,
+} from './workflowValidators';
 import type { ResolutionDto, StatusCategory, StatusDto } from '@/types/issue';
 import type { FieldScreenDto } from '@/types/search';
 import type { GroupDto, Project, ProjectRole } from '@/types/org';
@@ -296,7 +302,15 @@ export default function WorkflowEditorPage({
                     </Link>
                     {canManage && (
                         <>
-                            <Button type="button" size="sm" variant="outline" onClick={() => { setDialogError(''); setCreateStatusOpen(true); }}>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                    setDialogError('');
+                                    setCreateStatusOpen(true);
+                                }}
+                            >
                                 <Plus className="h-3.5 w-3.5 mr-1" />
                                 {t('agile.workflows.createStatus')}
                             </Button>
@@ -304,7 +318,10 @@ export default function WorkflowEditorPage({
                                 type="button"
                                 size="sm"
                                 variant="outline"
-                                onClick={() => { setDialogError(''); setCreateWfOpen(true); }}
+                                onClick={() => {
+                                    setDialogError('');
+                                    setCreateWfOpen(true);
+                                }}
                                 data-testid="create-workflow-btn"
                             >
                                 <Plus className="h-3.5 w-3.5 mr-1" />
@@ -331,7 +348,11 @@ export default function WorkflowEditorPage({
                     {t('ui.workflowInitialRequired')}
                 </p>
             )}
-            {saveError && <p role="alert" className="text-sm text-rose-500">{saveError}</p>}
+            {saveError && (
+                <p role="alert" className="text-sm text-rose-500">
+                    {saveError}
+                </p>
+            )}
             {invalidTransitions.length > 0 && (
                 <p role="alert" className="text-sm text-amber-600">
                     {t('ui.workflowValidatorWarning')} {invalidTransitions.map((tr) => tr.name).join(', ')}
@@ -339,7 +360,13 @@ export default function WorkflowEditorPage({
             )}
             {/* Workflow selector */}
             <div className="flex flex-wrap items-center gap-3">
-                <Select value={String(activeWf?.id ?? '')} onValueChange={(v) => { setSaveError(''); setActiveWfId(Number(v)); }}>
+                <Select
+                    value={String(activeWf?.id ?? '')}
+                    onValueChange={(v) => {
+                        setSaveError('');
+                        setActiveWfId(Number(v));
+                    }}
+                >
                     <SelectTrigger className="w-64 h-9 text-sm" data-testid="workflow-select">
                         <SelectValue />
                     </SelectTrigger>
@@ -553,7 +580,10 @@ export default function WorkflowEditorPage({
                                         }`}
                                     >
                                         <div className="min-w-0">
-                                            <p className="font-semibold truncate">{tr.validator_errors?.length ? '⚠ ' : ''}{tr.name}</p>
+                                            <p className="font-semibold truncate">
+                                                {tr.validator_errors?.length ? '⚠ ' : ''}
+                                                {tr.name}
+                                            </p>
                                             <p className="text-[10px] text-[var(--text-muted)]">
                                                 {fromName} → {toName}
                                             </p>
@@ -685,67 +715,93 @@ export default function WorkflowEditorPage({
                                         </div>
                                     )}
                                     {selectedTransition.validator_errors?.map(({ index, message }) => (
-                                        <div key={index ?? 'all'} className="space-y-2 rounded border border-amber-500 p-2">
+                                        <div
+                                            key={index ?? 'all'}
+                                            className="space-y-2 rounded border border-amber-500 p-2"
+                                        >
                                             <p>{message}</p>
-                                            {canManage && <>
-                                                <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(
-                                                    index === null || !Array.isArray(selectedTransition.validators)
-                                                        ? selectedTransition.validators : selectedTransition.validators[index], null, 2,
-                                                )}</pre>
-                                                <Button type="button" size="sm" variant="outline" onClick={() => updateSelectedTransition((tr) => removeInvalidRule(tr, index))}>
-                                                    {t('ui.removeInvalidValidator')}
-                                                </Button>
-                                            </>}
+                                            {canManage && (
+                                                <>
+                                                    <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all">
+                                                        {JSON.stringify(
+                                                            index === null ||
+                                                                !Array.isArray(selectedTransition.validators)
+                                                                ? selectedTransition.validators
+                                                                : selectedTransition.validators[index],
+                                                            null,
+                                                            2,
+                                                        )}
+                                                    </pre>
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        onClick={() =>
+                                                            updateSelectedTransition((tr) =>
+                                                                removeInvalidRule(tr, index),
+                                                            )
+                                                        }
+                                                    >
+                                                        {t('ui.removeInvalidValidator')}
+                                                    </Button>
+                                                </>
+                                            )}
                                         </div>
                                     ))}
-                                    {!selectedTransition.validator_errors?.length && <>
-                                    <label className="flex items-center gap-2">
-                                        <Checkbox
-                                            disabled={!canManage}
-                                            checked={selectedRules.some(
-                                                (v) => v.type === 'required_comment' || v.type === 'require_comment',
-                                            )}
-                                            onCheckedChange={toggleRequiredComment}
-                                        />
-                                        <span>{t('agile.workflows.valRequiredComment')}</span>
-                                    </label>
-                                    <div className="grid grid-cols-2 gap-1.5 pt-1">
-                                        {SCREEN_FIELDS.map((field) => {
-                                            const onScreen = selectedTransition.transition_fields.some(
-                                                (f) => f.field === field,
-                                            );
-                                            const isReq = requiresField(selectedRules, field);
-                                            return (
-                                                <div
-                                                    key={field}
-                                                    className="flex items-center justify-between rounded border border-[var(--border-subtle)] px-2 py-1"
-                                                >
-                                                    <label className="flex items-center gap-1.5 cursor-pointer">
-                                                        <Checkbox
-                                                            disabled={!canManage}
-                                                            checked={onScreen}
-                                                            onCheckedChange={() => toggleTransitionField(field, isReq)}
-                                                        />
-                                                        <span className="truncate">{field}</span>
-                                                    </label>
-                                                    <button
-                                                        type="button"
-                                                        disabled={!canManage}
-                                                        onClick={() => toggleValidatorRequiredField(field)}
-                                                        className={`text-[9px] px-1 rounded cursor-pointer ${
-                                                            isReq
-                                                                ? 'bg-[var(--danger-fg)]/15 text-[var(--danger-fg)] font-semibold'
-                                                                : 'text-[var(--text-muted)]'
-                                                        }`}
-                                                        title={t('ui.toggleRequiredValidator')}
-                                                    >
-                                                        {isReq ? t('ui.reqShort') : t('ui.optShort')}
-                                                    </button>
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
-                                    </>}
+                                    {!selectedTransition.validator_errors?.length && (
+                                        <>
+                                            <label className="flex items-center gap-2">
+                                                <Checkbox
+                                                    disabled={!canManage}
+                                                    checked={selectedRules.some(
+                                                        (v) =>
+                                                            v.type === 'required_comment' ||
+                                                            v.type === 'require_comment',
+                                                    )}
+                                                    onCheckedChange={toggleRequiredComment}
+                                                />
+                                                <span>{t('agile.workflows.valRequiredComment')}</span>
+                                            </label>
+                                            <div className="grid grid-cols-2 gap-1.5 pt-1">
+                                                {SCREEN_FIELDS.map((field) => {
+                                                    const onScreen = selectedTransition.transition_fields.some(
+                                                        (f) => f.field === field,
+                                                    );
+                                                    const isReq = requiresField(selectedRules, field);
+                                                    return (
+                                                        <div
+                                                            key={field}
+                                                            className="flex items-center justify-between rounded border border-[var(--border-subtle)] px-2 py-1"
+                                                        >
+                                                            <label className="flex items-center gap-1.5 cursor-pointer">
+                                                                <Checkbox
+                                                                    disabled={!canManage}
+                                                                    checked={onScreen}
+                                                                    onCheckedChange={() =>
+                                                                        toggleTransitionField(field, isReq)
+                                                                    }
+                                                                />
+                                                                <span className="truncate">{field}</span>
+                                                            </label>
+                                                            <button
+                                                                type="button"
+                                                                disabled={!canManage}
+                                                                onClick={() => toggleValidatorRequiredField(field)}
+                                                                className={`text-[9px] px-1 rounded cursor-pointer ${
+                                                                    isReq
+                                                                        ? 'bg-[var(--danger-fg)]/15 text-[var(--danger-fg)] font-semibold'
+                                                                        : 'text-[var(--text-muted)]'
+                                                                }`}
+                                                                title={t('ui.toggleRequiredValidator')}
+                                                            >
+                                                                {isReq ? t('ui.reqShort') : t('ui.optShort')}
+                                                            </button>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </>
+                                    )}
                                 </div>
 
                                 {/* Post-functions */}

@@ -12,7 +12,10 @@ pub fn routes(route: &mut Router) {
         enterprise_webhooks::gitlab_instance_webhook,
     );
     route.post("/webhooks/ci/{provider}/{token}", enterprise_webhooks::ci_webhook);
-    route.post("/webhooks/alerts/{provider}/{token}", enterprise_webhooks::alert_webhook);
+    route.post(
+        "/webhooks/alerts/{provider}/{token}",
+        enterprise_webhooks::alert_webhook,
+    );
     route.post(
         "/webhooks/chat/{provider}/{connection_id}/commands",
         enterprise_webhooks::chat_commands,

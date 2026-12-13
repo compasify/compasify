@@ -421,12 +421,7 @@ export default function IssuesNavigator() {
                             </Select>
                         )}
 
-                        <Button
-                            asChild
-                            size="sm"
-                            variant="outline"
-                            className="h-8 gap-1.5 text-xs"
-                        >
+                        <Button asChild size="sm" variant="outline" className="h-8 gap-1.5 text-xs">
                             <Link href={`/filters?${new URLSearchParams({ new: '1', jql })}`}>
                                 <BookmarkPlus className="h-3.5 w-3.5" />
                                 {t('search.navigator.saveFilter')}

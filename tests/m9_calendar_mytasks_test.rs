@@ -267,9 +267,19 @@ async fn calendar_restores_the_saved_mode_for_its_scope_unless_the_url_overrides
         (String::new(), "week", "2026-12-14", "2026-12-20"),
         ("&view=month".to_owned(), "month", "2026-11-30", "2027-01-03"),
         (format!("&pinned={monthly_pin}"), "month", "2026-11-30", "2027-01-03"),
-        (format!("&pinned={monthly_pin}&view=week"), "week", "2026-12-14", "2026-12-20"),
+        (
+            format!("&pinned={monthly_pin}&view=week"),
+            "week",
+            "2026-12-14",
+            "2026-12-20",
+        ),
         (format!("&pinned={weekly_pin}"), "week", "2026-12-14", "2026-12-20"),
-        (format!("&pinned={weekly_pin}&view=month"), "month", "2026-11-30", "2027-01-03"),
+        (
+            format!("&pinned={weekly_pin}&view=month"),
+            "month",
+            "2026-11-30",
+            "2027-01-03",
+        ),
         (format!("&pinned={board_pin}"), "month", "2026-11-30", "2027-01-03"),
         ("&pinned=invalid".to_owned(), "month", "2026-11-30", "2027-01-03"),
     ] {
@@ -490,7 +500,10 @@ async fn project_calendar_renders_issues_sprints_releases_filters_and_updates_da
 
     // 1. Month view via Inertia
     let month_page = app
-        .get(format!("/projects/{}/calendar?view=month&date=2026-12-14", f.proj_a1.id))
+        .get(format!(
+            "/projects/{}/calendar?view=month&date=2026-12-14",
+            f.proj_a1.id
+        ))
         .acting_as(&f.dev)
         .await
         .assert_inertia();
@@ -507,7 +520,10 @@ async fn project_calendar_renders_issues_sprints_releases_filters_and_updates_da
 
     // Month JSON for dev: sees task & bug, sprint & release; does NOT see secret or archived
     let month_json = app
-        .get(format!("/projects/{}/calendar?view=month&date=2026-12-14", f.proj_a1.id))
+        .get(format!(
+            "/projects/{}/calendar?view=month&date=2026-12-14",
+            f.proj_a1.id
+        ))
         .acting_as(&f.dev)
         .header("Accept", "application/json")
         .await
@@ -535,7 +551,10 @@ async fn project_calendar_renders_issues_sprints_releases_filters_and_updates_da
 
     // Owner DOES see secret issue
     let owner_month = app
-        .get(format!("/projects/{}/calendar?view=month&date=2026-12-14", f.proj_a1.id))
+        .get(format!(
+            "/projects/{}/calendar?view=month&date=2026-12-14",
+            f.proj_a1.id
+        ))
         .acting_as(&f.owner)
         .header("Accept", "application/json")
         .await
@@ -575,8 +594,14 @@ async fn project_calendar_renders_issues_sprints_releases_filters_and_updates_da
         .await
         .assert_ok();
     let moved_task = Issue::find_or_fail(task_id).await?;
-    assert_eq!(moved_task.start_date.map(|d| d.to_string()).as_deref(), Some("2026-12-18"));
-    assert_eq!(moved_task.due_date.map(|d| d.to_string()).as_deref(), Some("2026-12-20"));
+    assert_eq!(
+        moved_task.start_date.map(|d| d.to_string()).as_deref(),
+        Some("2026-12-18")
+    );
+    assert_eq!(
+        moved_task.due_date.map(|d| d.to_string()).as_deref(),
+        Some("2026-12-20")
+    );
 
     // Viewer cannot drag-drop dates (403)
     app.patch(format!("/issues/{task_id}"))
@@ -601,7 +626,10 @@ async fn project_calendar_renders_issues_sprints_releases_filters_and_updates_da
     let quick_id = quick_res["id"].as_u64().unwrap();
 
     let after_quick = app
-        .get(format!("/projects/{}/calendar?view=month&date=2026-12-14", f.proj_a1.id))
+        .get(format!(
+            "/projects/{}/calendar?view=month&date=2026-12-14",
+            f.proj_a1.id
+        ))
         .acting_as(&f.dev)
         .header("Accept", "application/json")
         .await
@@ -881,11 +909,11 @@ async fn my_tasks_aggregates_cross_project_cross_org_with_grouping_and_isolation
         .json();
     assert_eq!(by_status["groupBy"], "status");
     assert!(
-        by_status["groups"]
+        by_status["groups"].as_array().unwrap().iter().any(|g| g["items"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|g| g["items"].as_array().unwrap().iter().any(|it| it["id"] == today_id))
+            .any(|it| it["id"] == today_id))
     );
 
     // 3. Filter by org_id (Org B only) and q

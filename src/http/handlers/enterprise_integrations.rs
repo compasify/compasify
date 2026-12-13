@@ -253,7 +253,9 @@ pub async fn update_confluence_instance(
         }
     };
     let token_ciphertext = match form.token {
-        Sometimes::Present(Some(t)) if !t.trim().is_empty() => encrypt_enterprise_secret(org.id, "confluence_token", &t)?,
+        Sometimes::Present(Some(t)) if !t.trim().is_empty() => {
+            encrypt_enterprise_secret(org.id, "confluence_token", &t)?
+        }
         Sometimes::Present(None) => None,
         _ => {
             if use_env && let Some(ref et) = env.token {
@@ -449,7 +451,8 @@ pub async fn store_gitlab_instance(
     let webhook_secret_ciphertext = encrypt_enterprise_secret(org.id, "gitlab_webhook_secret", &raw_wh_secret)?;
     let oauth_client_id = opt_trimmed(form.oauth_client_id.as_deref());
     let raw_oauth_secret = opt_trimmed(form.oauth_client_secret.as_deref()).unwrap_or_default();
-    let oauth_client_secret_ciphertext = encrypt_enterprise_secret(org.id, "gitlab_oauth_client_secret", &raw_oauth_secret)?;
+    let oauth_client_secret_ciphertext =
+        encrypt_enterprise_secret(org.id, "gitlab_oauth_client_secret", &raw_oauth_secret)?;
     let custom_ca_pem =
         opt_trimmed(form.custom_ca_pem.as_deref()).or_else(|| if use_env { env.custom_ca_pem.clone() } else { None });
     let allow_insecure_tls = form.allow_insecure_tls.unwrap_or(use_env && env.allow_insecure_tls);
@@ -536,7 +539,9 @@ pub async fn update_gitlab_instance(
         }
     };
     let webhook_secret_ciphertext = match form.webhook_secret {
-        Sometimes::Present(Some(s)) if !s.trim().is_empty() => encrypt_enterprise_secret(org.id, "gitlab_webhook_secret", &s)?,
+        Sometimes::Present(Some(s)) if !s.trim().is_empty() => {
+            encrypt_enterprise_secret(org.id, "gitlab_webhook_secret", &s)?
+        }
         Sometimes::Present(None) => None,
         _ => {
             if use_env && let Some(ref s) = env.webhook_secret {
@@ -941,7 +946,9 @@ pub async fn update_chat_connection(
         _ => conn.webhook_url_ciphertext.clone(),
     };
     let bot_token_ciphertext = match form.bot_token {
-        Sometimes::Present(Some(t)) if !t.trim().is_empty() => encrypt_enterprise_secret(org.id, "chat_bot_token", t.trim())?,
+        Sometimes::Present(Some(t)) if !t.trim().is_empty() => {
+            encrypt_enterprise_secret(org.id, "chat_bot_token", t.trim())?
+        }
         Sometimes::Present(None) => None,
         _ => conn.bot_token_ciphertext.clone(),
     };
@@ -1466,7 +1473,9 @@ pub async fn update_ci_alert_receiver(
         _ => rec.provider.clone(),
     };
     let secret_ciphertext = match form.secret {
-        Sometimes::Present(Some(s)) if !s.trim().is_empty() => encrypt_enterprise_secret(org.id, "ci_alert_secret", s.trim())?,
+        Sometimes::Present(Some(s)) if !s.trim().is_empty() => {
+            encrypt_enterprise_secret(org.id, "ci_alert_secret", s.trim())?
+        }
         Sometimes::Present(None) => None,
         _ => rec.secret_ciphertext.clone(),
     };

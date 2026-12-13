@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { editableRules, initialTransition, removeInvalidRule, requiresField, toggleRequiredField } from '../workflowValidators';
+import {
+    editableRules,
+    initialTransition,
+    removeInvalidRule,
+    requiresField,
+    toggleRequiredField,
+} from '../workflowValidators';
 
 describe('legacy workflow repairs', () => {
     it('shows a singular requirement and lets the admin switch it off and back on', () => {
@@ -36,7 +42,10 @@ describe('legacy workflow repairs', () => {
         const comment = { type: 'require_comment' };
         const raw = {
             validators: [null, handoff, { type: 'legacy' }, comment],
-            validator_errors: [{ index: 0, message: 'Invalid' }, { index: 2, message: 'Unknown' }],
+            validator_errors: [
+                { index: 0, message: 'Invalid' },
+                { index: 2, message: 'Unknown' },
+            ],
         };
         expect(removeInvalidRule(raw, 1)).toBe(raw);
         const draft = removeInvalidRule(raw, 0);

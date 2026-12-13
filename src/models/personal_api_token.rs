@@ -74,7 +74,10 @@ pub fn scope_satisfied(granted: &[String], required: &str) -> bool {
             return true;
         }
         if scope == "write:projects"
-            && matches!(required, "write:sprints" | "write:webhooks" | "write:docs" | "write:goals")
+            && matches!(
+                required,
+                "write:sprints" | "write:webhooks" | "write:docs" | "write:goals"
+            )
         {
             return true;
         }

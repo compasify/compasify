@@ -8,7 +8,10 @@ describe('standalone project gallery', () => {
 
     it('lets scheme managers choose overrides', () => {
         expect(standaloneProjectFields('3', 'none', true, '11', '12')).toEqual({
-            lead_id: 3, category_id: null, permission_scheme_id: 11, notification_scheme_id: 12,
+            lead_id: 3,
+            category_id: null,
+            permission_scheme_id: 11,
+            notification_scheme_id: 12,
         });
     });
 });
