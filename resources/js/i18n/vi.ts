@@ -364,6 +364,12 @@ export const vi: TranslationDict = {
         noParent: 'Không có công việc cha',
         createIssueButton: 'Tạo công việc',
     },
+    agentRuntimeSettings: {
+        title: 'Agent Runtime',
+        enable: 'Bật Agent Runtime',
+        projectDescription: 'Tắt tùy chọn này sẽ chặn các lượt chạy agent trong toàn bộ dự án. Quy trình thông thường và lịch sử không thay đổi.',
+        userDescription: 'Tắt tùy chọn này sẽ chặn lượt chạy của các agent bạn bảo trợ ở mọi dự án. Mỗi dự án vẫn có quyền tắt Agent Runtime riêng.',
+    },
     projects: {
         title: 'Dự án',
         subtitle: 'Duyệt và quản lý các dự án trong {org}.',

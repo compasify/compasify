@@ -4,13 +4,13 @@ use laravel::prelude::*;
 
 use crate::http::handlers::{
     admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_user_suspensions, agent_accounts,
-    api_tokens, audit_logs, auth, automation_rules, backlog, board_columns, board_settings, boards, bulk_issues,
-    comment_reactions, components, custom_fields, dashboard_gadgets, dashboards, dev_integrations, editor_uploads,
-    enterprise_integrations, field_screens, filter_subscriptions, goal_key_results, goal_links, goals, groups,
-    importer, invitation_accepts, invitations, issue_archives, issue_attachments, issue_checklists, issue_comments,
-    issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_previews, issue_security_schemes,
-    issue_templates, issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, jql_autocomplete,
-    mentions, my_tasks, notification_preferences, notification_schemes, notifications, oauth_server,
+    agent_runtime_settings, api_tokens, audit_logs, auth, automation_rules, backlog, board_columns, board_settings,
+    boards, bulk_issues, comment_reactions, components, custom_fields, dashboard_gadgets, dashboards, dev_integrations,
+    editor_uploads, enterprise_integrations, field_screens, filter_subscriptions, goal_key_results, goal_links, goals,
+    groups, importer, invitation_accepts, invitations, issue_archives, issue_attachments, issue_checklists,
+    issue_comments, issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_previews,
+    issue_security_schemes, issue_templates, issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues,
+    jql_autocomplete, mentions, my_tasks, notification_preferences, notification_schemes, notifications, oauth_server,
     onboarding_checklists, organization_logos, organization_switches, organizations, page_assets, page_comments,
     page_exports, page_issue_links, page_versions, pages, permission_schemes, planning, profile, profile_locales,
     project_apps, project_archived_issues, project_archives, project_calendar, project_favorites, project_feedback,
@@ -83,6 +83,7 @@ pub fn routes(route: &mut Router) {
 
         route.get("/profile", profile::show);
         route.patch("/profile", profile::update);
+        route.patch("/profile/agent-runtime", agent_runtime_settings::update_user);
         route.put("/profile/password", profile::update_password);
         route.post("/profile/avatar", profile::upload_avatar);
         route.get("/profile/avatar/{user}", profile::avatar);
@@ -177,6 +178,10 @@ pub fn routes(route: &mut Router) {
         route.post("/projects", projects::store);
         route.get("/projects/{project}/settings", projects::settings);
         route.patch("/projects/{project}/settings", projects::update);
+        route.patch(
+            "/projects/{project}/settings/agent-runtime",
+            agent_runtime_settings::update_project,
+        );
         route.post("/projects/{project}/templates", project_templates::store);
         route.post("/projects/{project}/roles", project_roles::store);
         route.delete("/projects/{project}/roles", project_roles::destroy);
@@ -185,8 +190,14 @@ pub fn routes(route: &mut Router) {
 
         // M5.1-B: Project header, actions, views config & deletion
         route.delete("/projects/{project}", projects::destroy);
-        route.get("/projects/{project}/preferences", crate::http::handlers::project_preferences::show);
-        route.patch("/projects/{project}/preferences", crate::http::handlers::project_preferences::update);
+        route.get(
+            "/projects/{project}/preferences",
+            crate::http::handlers::project_preferences::show,
+        );
+        route.patch(
+            "/projects/{project}/preferences",
+            crate::http::handlers::project_preferences::update,
+        );
         route.patch("/projects/{project}/views", project_view_configs::update);
         route.get("/projects/{project}/teams", project_teams::index);
         route.post("/projects/{project}/teams", project_teams::store);

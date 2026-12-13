@@ -1,7 +1,8 @@
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::{broadcast, db};
-use serde::{Deserialize, Serialize};
+use pm_agent_runtime::{Command, MAX_COMMANDS_PER_RUN, MAX_CONTEXT_READS, SettingsFence};
+use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -13,8 +14,6 @@ use crate::models::{
 use crate::services::audit_logger::AuditLogger;
 use crate::services::workflow_engine::{TransitionTxOutcome, WorkflowEngine};
 use crate::support::provenance::{self, ActorType};
-
-const MAX_COMMANDS: i64 = 32;
 
 // This is deliberately not configurable: phase 2/3 must supply transaction-bound
 // approval, live cancellation and budgets before issue edits can be admitted.
@@ -88,50 +87,11 @@ pub(crate) struct Principal {
     pub user_id: u64,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum Command {
-    Summary { summary: String },
-    Comment { body: String },
-    Transition { transition_id: u64 },
-}
-
-impl Command {
-    pub(crate) fn validate(&mut self) -> laravel::Result<()> {
-        let valid = match self {
-            Self::Summary { summary } => {
-                trim_in_place(summary);
-                (1..=255).contains(&summary.chars().count())
-            }
-            Self::Comment { body } => {
-                trim_in_place(body);
-                !body.is_empty() && body.len() <= 8_000
-            }
-            Self::Transition { transition_id } => (1..=i64::MAX as u64).contains(transition_id),
-        };
-        laravel::abort_unless(valid, 422)
-    }
-
-    fn kind(&self) -> &'static str {
-        match self {
-            Self::Summary { .. } => "summary",
-            Self::Comment { .. } => "comment",
-            Self::Transition { .. } => "transition",
-        }
-    }
-
-    async fn authorize(&self, actor: &User, issue: &Issue) -> laravel::Result<()> {
-        match self {
-            Self::Summary { .. } => actor.authorize(IssuePolicy::update, issue).await,
-            Self::Comment { .. } => actor.authorize(IssuePolicy::comment, issue).await,
-            Self::Transition { .. } => actor.authorize(IssuePolicy::transition, issue).await,
-        }
-    }
-}
-
-fn trim_in_place(value: &mut String) {
-    if value.trim().len() != value.len() {
-        *value = value.trim().to_owned();
+async fn authorize_command(command: &Command, actor: &User, issue: &Issue) -> laravel::Result<()> {
+    match command {
+        Command::Summary { .. } => actor.authorize(IssuePolicy::update, issue).await,
+        Command::Comment { .. } => actor.authorize(IssuePolicy::comment, issue).await,
+        Command::Transition { .. } => actor.authorize(IssuePolicy::transition, issue).await,
     }
 }
 
@@ -155,6 +115,8 @@ struct DeliveryFence {
     root_run_id: i64,
     hop: i32,
     assignment_activity_id: i64,
+    target_project_runtime_generation: i64,
+    target_sponsor_runtime_generation: i64,
 }
 
 async fn lock_delivery_fence(issue: &Issue, principal: Principal, id: i64) -> laravel::Result<DeliveryFence> {
@@ -162,14 +124,23 @@ async fn lock_delivery_fence(issue: &Issue, principal: Principal, id: i64) -> la
     let account_id = principal.account_id as i64;
     let row = db::query!(
         "SELECT d.id, d.attempts, d.receipt_hash, d.available_at, l.parent_run_id, l.root_run_id, l.hop,
+          l.target_project_runtime_generation, l.target_sponsor_runtime_generation,
           (SELECT MAX(a.id) FROM issue_activities a WHERE a.issue_id = d.issue_id AND a.field_name = 'assignee_id')
             AS assignment_activity_id
          FROM agent_deliveries d
          JOIN agent_run_delivery_lineage l ON l.delivery_id = d.id AND l.activity_id = d.issue_activity_id
          JOIN agent_subscriptions s ON s.id = d.agent_subscription_id
          JOIN agent_runs root ON root.id = l.root_run_id
+         JOIN agent_runs source ON source.id = l.parent_run_id
+         JOIN agent_accounts source_agent ON source_agent.id = source.agent_account_id
+         LEFT JOIN project_agent_runtime_settings source_project_pref ON source_project_pref.project_id = source.project_id
+         LEFT JOIN user_agent_runtime_settings source_user_pref ON source_user_pref.user_id = source_agent.sponsor_id
          WHERE d.id = {id} AND d.issue_id = {issue_id} AND s.agent_account_id = {account_id}
            AND root.organization_id = (SELECT organization_id FROM issues WHERE id = {issue_id})
+           AND source_agent.sponsor_id IS NOT NULL AND source_agent.revoked_at IS NULL
+           AND COALESCE(source_project_pref.enabled, true) AND COALESCE(source_user_pref.enabled, true)
+           AND COALESCE(source_project_pref.generation, 0) = source.project_runtime_generation
+           AND COALESCE(source_user_pref.generation, 0) = source.sponsor_runtime_generation
            AND d.acked_at IS NULL AND d.receipt_hash IS NOT NULL AND d.attempts > 0
            AND EXISTS (SELECT 1 FROM issue_activities a WHERE a.issue_id = d.issue_id AND a.field_name = 'assignee_id')
            AND NOT EXISTS (SELECT 1 FROM issue_activities a WHERE a.issue_id = d.issue_id
@@ -185,6 +156,22 @@ async fn lock_delivery_fence(issue: &Issue, principal: Principal, id: i64) -> la
 fn verify_delivery(fence: &DeliveryFence, expected_attempt: i32) -> laravel::Result<()> {
     let now: Timestamp = laravel::now().into();
     laravel::abort_unless(fence.attempts == expected_attempt && fence.available_at > now, 409)
+}
+
+fn require_delivery_settings(delivery: &DeliveryFence, settings: SettingsFence) -> laravel::Result<()> {
+    laravel::abort_unless(
+        delivery.target_project_runtime_generation == settings.project_generation
+            && delivery.target_sponsor_runtime_generation == settings.sponsor_generation,
+        409,
+    )
+}
+
+fn require_run_settings(run: &AgentRun, settings: SettingsFence) -> laravel::Result<()> {
+    laravel::abort_unless(
+        run.project_runtime_generation == settings.project_generation
+            && run.sponsor_runtime_generation == settings.sponsor_generation,
+        409,
+    )
 }
 
 async fn fence_for_run(principal: Principal, issue: &Issue, id: i64) -> laravel::Result<Option<DeliveryFence>> {
@@ -210,8 +197,11 @@ async fn verify_epoch(
     actor: &User,
     issue: &Issue,
     fence: Option<&DeliveryFence>,
+    settings: SettingsFence,
 ) -> laravel::Result<()> {
+    require_run_settings(run, settings)?;
     if let Some(delivery) = fence {
+        require_delivery_settings(delivery, settings)?;
         let attempt = run.delivery_attempt.or_abort(409)?;
         verify_delivery(delivery, attempt)?;
         laravel::abort_unless(
@@ -254,6 +244,7 @@ pub(crate) struct RunView {
     hop: i32,
     trigger_kind: String,
     state: String,
+    admission_current: bool,
     version: i64,
     issue_revision: String,
     started_at: i64,
@@ -316,7 +307,11 @@ async fn lock_issue(issue_id: u64) -> laravel::Result<Issue> {
 
 /// Match account -> token with agent revocation. The issue is already locked,
 /// which also serializes against a lease handoff or an issue assignment.
-async fn authorize_locked(principal: Principal, issue: &Issue, extra_scopes: &[&str]) -> laravel::Result<User> {
+async fn authorize_locked(
+    principal: Principal,
+    issue: &Issue,
+    extra_scopes: &[&str],
+) -> laravel::Result<(User, SettingsFence)> {
     let account_id = principal.account_id as i64;
     let credential_id = principal.credential_id as i64;
     let agent = db::query!("SELECT * FROM agent_accounts WHERE id = {account_id} FOR UPDATE")
@@ -348,7 +343,10 @@ async fn authorize_locked(principal: Principal, issue: &Issue, extra_scopes: &[&
     actor.authorize(IssuePolicy::view, issue).await?;
     actor.authorize(IssuePolicy::work, issue).await?;
     laravel::abort_unless(issue.assignee_id == Some(actor.id), 404)?;
-    Ok(actor)
+    let settings =
+        crate::services::agent_runtime_settings::lock_admission(agent.project_id, agent.sponsor_id.or_abort(403)?)
+            .await?;
+    Ok((actor, settings))
 }
 
 async fn require_lease(issue: &Issue, actor: &User, lease_id: i64, digest: &str) -> laravel::Result<()> {
@@ -395,7 +393,7 @@ async fn append_event(run_id: i64, kind: &str, reason: &str, now: i64) -> larave
     Ok(())
 }
 
-async fn to_view(run: AgentRun) -> laravel::Result<RunView> {
+async fn to_view(run: AgentRun, settings: SettingsFence) -> laravel::Result<RunView> {
     let id = run.id;
     let events = db::query!(
         "SELECT sequence, event_kind, reason_code, reference_id, created_at FROM agent_run_events
@@ -411,6 +409,8 @@ async fn to_view(run: AgentRun) -> laravel::Result<RunView> {
         parent_run_id: run.parent_run_id,
         hop: run.hop,
         trigger_kind: run.trigger_kind,
+        admission_current: run.project_runtime_generation == settings.project_generation
+            && run.sponsor_runtime_generation == settings.sponsor_generation,
         state: run.state,
         version: run.version,
         issue_revision: revision(run.issue_id).await?,
@@ -458,12 +458,13 @@ pub(crate) async fn start(
     db::transaction(async |_| {
         let issue = lock_issue(issue_id).await?;
         let scopes: &[&str] = if claim.is_some() { &["work:events"] } else { &[] };
-        let actor = authorize_locked(principal, &issue, scopes).await?;
+        let (actor, settings) = authorize_locked(principal, &issue, scopes).await?;
         let fence = if let Some(claim) = claim {
             let delivery = lock_delivery_fence(&issue, principal, claim.id).await?;
             let receipt_digest = hex::encode(Sha256::digest(claim.receipt.as_bytes()));
             laravel::abort_unless(delivery.receipt_hash.as_deref() == Some(receipt_digest.as_str()), 409)?;
             verify_delivery(&delivery, delivery.attempts)?;
+            require_delivery_settings(&delivery, settings)?;
             Some(delivery)
         } else {
             None
@@ -480,8 +481,9 @@ pub(crate) async fn start(
         {
             laravel::abort_unless(belongs_to(&existing, principal, &issue) && existing.assignment_activity_id == epoch
                 && existing.delivery_id == delivery_id && existing.delivery_attempt == delivery_attempt, 409)?;
+            require_run_settings(&existing, settings)?;
             require_lease(&issue, &actor, lease_id, digest).await?;
-            return to_view(existing).await;
+            return to_view(existing, settings).await;
         }
 
         let organization_id = issue.organization_id as i64;
@@ -520,11 +522,15 @@ pub(crate) async fn start(
             .await?;
             append_event(id, "state", "lease_superseded", now).await?;
         }
+        let project_generation = settings.project_generation;
+        let sponsor_generation = settings.sponsor_generation;
         let run = db::query!(
             "INSERT INTO agent_runs (organization_id, project_id, agent_account_id, credential_id, issue_id,
-                assignment_activity_id, lease_id, root_run_id, parent_run_id, hop, trigger_kind, state, started_at, delivery_id, delivery_attempt)
+                assignment_activity_id, lease_id, root_run_id, parent_run_id, hop, trigger_kind, state, started_at, delivery_id, delivery_attempt,
+                project_runtime_generation, sponsor_runtime_generation)
              VALUES ({organization_id}, {project_id}, {account_id}, {credential_id}, {issue_id},
-                {epoch}, {lease_id}, {root}, {parent}, {hop}, {trigger}, 'running', {now}, {delivery_id}, {delivery_attempt}) RETURNING *"
+                {epoch}, {lease_id}, {root}, {parent}, {hop}, {trigger}, 'running', {now}, {delivery_id}, {delivery_attempt},
+                {project_generation}, {sponsor_generation}) RETURNING *"
         )
         .select_one_as::<AgentRun>()
         .await?
@@ -543,7 +549,7 @@ pub(crate) async fn start(
             None,
         )
         .await?;
-        to_view(run).await
+        to_view(run, settings).await
     })
     .await
 }
@@ -552,10 +558,10 @@ pub(crate) async fn show(principal: Principal, id: i64) -> laravel::Result<RunVi
     let issue_id = run_issue(id, principal).await?;
     db::transaction(async |_| {
         let issue = lock_issue(issue_id).await?;
-        authorize_locked(principal, &issue, &[]).await?;
+        let (_, settings) = authorize_locked(principal, &issue, &[]).await?;
         let run = lock_run(id).await?;
         laravel::abort_unless(belongs_to(&run, principal, &issue), 404)?;
-        to_view(run).await
+        to_view(run, settings).await
     })
     .await
 }
@@ -575,24 +581,18 @@ pub(crate) async fn submit_command(
         &["write:issues"]
     };
     let kind = command.kind();
-    let canonical = serde_json::to_vec(&(expected_revision, command)).map_err(|_| laravel::abort(500))?;
-    let payload_digest = hex::encode(
-        Sha256::new()
-            .chain_update(b"compasify:agent-run:command:v1\0")
-            .chain_update(canonical)
-            .finalize(),
-    );
+    let payload_digest = command.digest(expected_revision).map_err(|_| laravel::abort(500))?;
 
     // Future approval/budget admission belongs inside this transaction, before effects.
     let (result, notification) = db::transaction(async |_| {
         let issue = lock_issue(issue_id).await?;
-        let actor = authorize_locked(principal, &issue, required).await?;
+        let (actor, settings) = authorize_locked(principal, &issue, required).await?;
         let delivery = fence_for_run(principal, &issue, id).await?;
         let run = lock_run(id).await?;
         laravel::abort_unless(belongs_to(&run, principal, &issue), 404)?;
         laravel::abort_unless(run.state == "running", 409)?;
-        verify_epoch(&run, &actor, &issue, delivery.as_ref()).await?;
-        command.authorize(&actor, &issue).await?;
+        verify_epoch(&run, &actor, &issue, delivery.as_ref(), settings).await?;
+        authorize_command(command, &actor, &issue).await?;
         require_lease(&issue, &actor, run.lease_id, digest).await?;
 
         if let Some(receipt) = db::query!(
@@ -614,7 +614,7 @@ pub(crate) async fn submit_command(
             .select_one_as::<IdRow>()
             .await?
             .or_abort(500)?;
-        laravel::abort_unless(count.id < MAX_COMMANDS, 429)?;
+        laravel::abort_unless(count.id < MAX_COMMANDS_PER_RUN, 429)?;
         let (result, outcome, notification) = if ISSUE_EFFECTS_ADMITTED {
             require_lease(&issue, &actor, run.lease_id, digest).await?;
             let org_id = issue.organization_id;
@@ -675,12 +675,12 @@ pub(crate) async fn read_context(
             ContextReference::Doc(_) => &["read:projects", "read:docs"],
             ContextReference::Memory(_) => &["read:projects"],
         };
-        let actor = authorize_locked(principal, &issue, required).await?;
+        let (actor, settings) = authorize_locked(principal, &issue, required).await?;
         let delivery = fence_for_run(principal, &issue, id).await?;
         let run = lock_run(id).await?;
         laravel::abort_unless(belongs_to(&run, principal, &issue), 404)?;
         laravel::abort_unless(run.state == "running", 409)?;
-        verify_epoch(&run, &actor, &issue, delivery.as_ref()).await?;
+        verify_epoch(&run, &actor, &issue, delivery.as_ref(), settings).await?;
         let count = db::query!(
             "SELECT COUNT(*) AS id FROM agent_run_events
              WHERE run_id = {id} AND event_kind IN ('doc_read', 'memory_read')"
@@ -688,7 +688,7 @@ pub(crate) async fn read_context(
         .select_one_as::<IdRow>()
         .await?
         .or_abort(500)?;
-        laravel::abort_unless(count.id < 200, 429)?;
+        laravel::abort_unless(count.id < MAX_CONTEXT_READS, 429)?;
 
         let (kind, reference_id, result) = match reference {
             ContextReference::Doc(doc_id) => {

@@ -610,7 +610,7 @@ async fn update_issue_inner(
             if let Some(aid) = new_assignee_id {
                 IssueWatcher::watch(issue.id, aid).await?;
             }
-            let assignment = record_activity(
+            let runtime_assignment = record_activity(
                 issue.id,
                 actor_id,
                 "assignee_id",
@@ -620,12 +620,15 @@ async fn update_issue_inner(
                 new_name,
             )
             .await?;
+            #[cfg(feature = "agent-runtime")]
             if matches!(source, IssueEditSource::Web | IssueEditSource::Api)
                 && automation_depth == 0
                 && let Some(assignee) = new_assignee_id
             {
-                crate::actions::agent_runs::record_human_assignment(&assignment, actor, assignee).await?;
+                crate::actions::agent_runs::record_human_assignment(&runtime_assignment, actor, assignee).await?;
             }
+            #[cfg(not(feature = "agent-runtime"))]
+            let _ = runtime_assignment;
             assignee_changed = true;
             if !updated_fields.contains(&"assignee_id".to_owned()) {
                 updated_fields.push("assignee_id".into());

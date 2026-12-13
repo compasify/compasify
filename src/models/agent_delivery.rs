@@ -4,14 +4,18 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 
 use super::{ActivityAction, IssueActivity};
+#[cfg(feature = "agent-runtime")]
 use crate::services::audit_logger::AuditLogger;
-use crate::support::provenance::{self, ActorType};
+use crate::support::provenance;
+#[cfg(feature = "agent-runtime")]
+use crate::support::provenance::ActorType;
 
 #[derive(db::FromRow)]
 struct DeliveryId {
     id: i64,
 }
 
+#[cfg(feature = "agent-runtime")]
 #[derive(db::FromRow)]
 struct DeliveryOrigin {
     parent: i64,
@@ -19,6 +23,7 @@ struct DeliveryOrigin {
     hop: i32,
     organization_id: i64,
     handoffs: i32,
+    source_enabled: bool,
 }
 
 #[model]
@@ -111,7 +116,13 @@ impl AgentDelivery {
         let id = activity.id as i64;
         let now = laravel::now();
         let cutoff = Self::replay_cutoff();
+        #[cfg(feature = "agent-runtime")]
         let lineage = trusted_delivery_origin(activity).await?;
+        #[cfg(feature = "agent-runtime")]
+        if lineage.as_ref().is_some_and(|origin| !origin.source_enabled) {
+            return Ok(());
+        }
+        #[cfg(feature = "agent-runtime")]
         if let Some(origin) = &lineage {
             let root = origin.root;
             if db::query!(
@@ -125,8 +136,9 @@ impl AgentDelivery {
             }
         }
 
+        #[cfg(feature = "agent-runtime")]
         if let Some(origin) = &lineage
-            && (origin.hop >= 8 || origin.handoffs >= 8)
+            && (!pm_agent_runtime::handoff_allowed(origin.hop, origin.handoffs))
         {
             let root = origin.root;
             let rows = db::query!(
@@ -151,6 +163,14 @@ impl AgentDelivery {
             }
             return Ok(());
         }
+        #[cfg(not(feature = "agent-runtime"))]
+        if provenance::current_correlation_id().is_some_and(|correlation| correlation.starts_with("runline_")) {
+            return Ok(());
+        }
+        #[cfg(feature = "agent-runtime")]
+        let runtime_delivery = lineage.is_some();
+        #[cfg(not(feature = "agent-runtime"))]
+        let runtime_delivery = false;
         let created = db::query!(
             "INSERT INTO agent_deliveries
             (agent_subscription_id, issue_activity_id, issue_id, attempts, available_at, created_at, updated_at)
@@ -159,7 +179,10 @@ impl AgentDelivery {
             JOIN agent_accounts a ON a.user_id = i.assignee_id AND a.project_id = i.project_id
                 AND a.organization_id = i.organization_id AND a.revoked_at IS NULL
             JOIN agent_subscriptions s ON s.agent_account_id = a.id AND s.event_kind = {kind}
-            WHERE h.id = {id} AND h.created_at > {cutoff} AND h.created_at >= s.created_at AND i.deleted_at IS NULL AND i.archived_at IS NULL
+            LEFT JOIN project_agent_runtime_settings ps ON ps.project_id = i.project_id
+            LEFT JOIN user_agent_runtime_settings us ON us.user_id = a.sponsor_id
+            WHERE (NOT {runtime_delivery} OR (a.sponsor_id IS NOT NULL AND COALESCE(ps.enabled,true) AND COALESCE(us.enabled,true)))
+            AND h.id = {id} AND h.created_at > {cutoff} AND h.created_at >= s.created_at AND i.deleted_at IS NULL AND i.archived_at IS NULL
                 AND NOT EXISTS (SELECT 1 FROM issue_activities later WHERE later.issue_id = i.id
                     AND later.field_name = 'assignee_id' AND later.id > h.id)
             FOR KEY SHARE OF s
@@ -167,17 +190,30 @@ impl AgentDelivery {
         )
         .select_one_as::<DeliveryId>()
         .await?;
+        #[cfg(not(feature = "agent-runtime"))]
+        let _legacy_delivery_id = created.map(|row| row.id);
+        #[cfg(feature = "agent-runtime")]
         if let (Some(row), Some(origin)) = (created, lineage) {
             let delivery = row.id;
             let root = origin.root;
             let parent = origin.parent;
             let hop = origin.hop + 1;
-            db::query!(
-                "INSERT INTO agent_run_delivery_lineage (delivery_id, activity_id, root_run_id, parent_run_id, hop)
-                 VALUES ({delivery}, {id}, {root}, {parent}, {hop})"
-            )
-            .insert()
-            .await?;
+            let inserted = db::query!(
+                "INSERT INTO agent_run_delivery_lineage (delivery_id, activity_id, root_run_id, parent_run_id, hop,
+                    target_project_runtime_generation, target_sponsor_runtime_generation)
+                 SELECT d.id, {id}, {root}, {parent}, {hop}, COALESCE(ps.generation,0), COALESCE(us.generation,0)
+                 FROM agent_deliveries d JOIN agent_subscriptions s ON s.id = d.agent_subscription_id
+                 JOIN agent_accounts a ON a.id = s.agent_account_id
+                 LEFT JOIN project_agent_runtime_settings ps ON ps.project_id = a.project_id
+                 LEFT JOIN user_agent_runtime_settings us ON us.user_id = a.sponsor_id
+                 WHERE d.id = {delivery} AND a.sponsor_id IS NOT NULL AND COALESCE(ps.enabled,true) AND COALESCE(us.enabled,true)"
+            ).insert().await?;
+            if inserted == 0 {
+                db::query!("DELETE FROM agent_deliveries WHERE id = {delivery}")
+                    .delete()
+                    .await?;
+                return Ok(());
+            }
             db::query!("UPDATE agent_runs SET handoffs = handoffs + 1 WHERE id = {root}")
                 .update()
                 .await?;
@@ -186,6 +222,7 @@ impl AgentDelivery {
     }
 }
 
+#[cfg(feature = "agent-runtime")]
 async fn trusted_delivery_origin(activity: &IssueActivity) -> laravel::Result<Option<DeliveryOrigin>> {
     if !matches!(
         provenance::current_actor_type(),
@@ -199,10 +236,16 @@ async fn trusted_delivery_origin(activity: &IssueActivity) -> laravel::Result<Op
     };
     let issue = activity.issue_id as i64;
     let row = db::query!(
-        "SELECT p.id AS parent, r.id AS root, p.hop, p.organization_id, r.handoffs
+        "SELECT p.id AS parent, r.id AS root, p.hop, p.organization_id, r.handoffs,
+           (a.sponsor_id IS NOT NULL AND a.revoked_at IS NULL AND COALESCE(ps.enabled,true) AND COALESCE(us.enabled,true)
+            AND COALESCE(ps.generation,0) = p.project_runtime_generation
+            AND COALESCE(us.generation,0) = p.sponsor_runtime_generation) AS source_enabled
          FROM agent_run_effect_origins o JOIN agent_runs p ON p.id = o.run_id
          JOIN agent_runs r ON r.id = COALESCE(p.root_run_id, p.id)
          JOIN issues i ON i.id = {issue}
+         JOIN agent_accounts a ON a.id = p.agent_account_id
+         LEFT JOIN project_agent_runtime_settings ps ON ps.project_id = p.project_id
+         LEFT JOIN user_agent_runtime_settings us ON us.user_id = a.sponsor_id
          WHERE o.correlation_id = {correlation} AND i.organization_id = p.organization_id
          AND r.organization_id = p.organization_id FOR UPDATE OF r"
     )

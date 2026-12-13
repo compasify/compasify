@@ -578,6 +578,7 @@ impl WorkflowEngine {
 
     /// Same transaction and validators as a human/API transition, but a fenced
     /// agent may only choose the transition ID and never invoke post-functions.
+    #[cfg(feature = "agent-runtime")]
     pub(crate) async fn execute_agent_transition_in_tx(
         issue: Issue,
         actor: &User,

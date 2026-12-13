@@ -1161,6 +1161,7 @@ dependencies = [
  "krilla",
  "laravel-rust",
  "mimalloc",
+ "pm-agent-runtime",
  "pm-format",
  "pm-sched",
  "rand 0.10.5",
@@ -4230,6 +4231,16 @@ checksum = "04ce2d0ba56221e6c35e611c313f5cdff3686691d59ff212a042256cc0b93c37"
 dependencies = [
  "once_cell",
  "regex",
+]
+
+[[package]]
+name = "pm-agent-runtime"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

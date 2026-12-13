@@ -1,3 +1,5 @@
+#![cfg(feature = "agent-runtime")]
+
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{IssueType, PersonalApiToken, Project, ProjectRole, User};
 use laravel::db::Json as DbJson;
@@ -116,6 +118,53 @@ async fn assigned_agent_run_binds_lease_and_keeps_domain_execution_closed(app: A
     assert!(!detail.to_string().contains("Never store this command body"));
     let unchanged: Value = app.get(&path).token(&owner_token).await.assert_ok().json();
     assert_eq!(unchanged["summary"], "Original");
+    let project_preference = format!("/projects/{}/settings/agent-runtime", project.id);
+    app.patch(&project_preference)
+        .acting_as(&owner)
+        .json(json!({"enabled":false}))
+        .await
+        .assert_redirect();
+    app.get(&run_path).token(token).await.assert_status(403);
+    app.patch("/profile/agent-runtime")
+        .acting_as(&owner)
+        .json(json!({"enabled":true}))
+        .await
+        .assert_redirect();
+    app.post(&cmd_path)
+        .token(token)
+        .json(command.clone())
+        .await
+        .assert_status(403);
+    app.patch(&project_preference)
+        .acting_as(&owner)
+        .json(json!({"enabled":true}))
+        .await
+        .assert_redirect();
+    let historic: Value = app.get(&run_path).token(token).await.assert_ok().json();
+    assert_eq!(historic["admission_current"], false);
+    app.post(&cmd_path)
+        .token(token)
+        .json(command.clone())
+        .await
+        .assert_status(409);
+
+    app.patch("/profile/agent-runtime")
+        .acting_as(&owner)
+        .json(json!({"enabled":false}))
+        .await
+        .assert_redirect();
+    app.get(&run_path).token(token).await.assert_status(403);
+    app.patch("/profile/agent-runtime")
+        .acting_as(&owner)
+        .json(json!({"enabled":true}))
+        .await
+        .assert_redirect();
+    app.post(&cmd_path)
+        .token(token)
+        .json(command.clone())
+        .await
+        .assert_status(409);
+
     app.patch(format!("{path}/lease"))
         .token(token)
         .json(json!({"lease_ttl":0,"lease_id":lease["id"]}))

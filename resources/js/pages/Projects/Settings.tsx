@@ -20,6 +20,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { IssueTypeIcon, ProjectAvatar } from '@/components/icons/JiraIcons';
 import { ProjectIssueTemplatesPanel } from '@/components/issues/IssueTemplateSelector';
+import { AgentRuntimePreference, type AgentRuntimeSetting } from '@/components/settings/AgentRuntimePreference';
 import { DeleteProjectDialog } from '@/components/shell/ProjectTabs';
 import { isValidHexColor, PROJECT_BACKGROUND_PRESETS } from '@/components/shell/projectViews';
 import { Badge } from '@/components/ui/badge';
@@ -73,6 +74,7 @@ export default function ProjectSettings({
     canAdminister,
     canManageSchemes,
     canManageAgents,
+    agentRuntime,
     grantedPermissions,
     confluenceInstances = [],
     confluenceSpaceMappings = [],
@@ -99,6 +101,7 @@ export default function ProjectSettings({
     canAdminister: boolean;
     canManageSchemes: boolean;
     canManageAgents: boolean;
+    agentRuntime?: AgentRuntimeSetting;
     grantedPermissions: string[];
     confluenceInstances?: ConfluenceInstanceDto[];
     confluenceSpaceMappings?: ConfluenceSpaceMappingDto[];
@@ -437,6 +440,16 @@ export default function ProjectSettings({
                         </div>
                     )}
                 </div>
+
+                {agentRuntime && (
+                    <AgentRuntimePreference
+                        key={String(agentRuntime.enabled)}
+                        setting={agentRuntime}
+                        scope="project"
+                        endpoint={`/projects/${project.id}/settings/agent-runtime`}
+                        canEdit={canAdminister}
+                    />
+                )}
 
                 <Card>
                     <CardHeader>

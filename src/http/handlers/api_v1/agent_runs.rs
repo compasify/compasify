@@ -1,10 +1,11 @@
 use laravel::prelude::*;
+use pm_agent_runtime::CommandInput;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::work_leases::lease_credential_digest;
-use crate::actions::agent_runs::{self, Command, CommandResult, ContextReference, DeliveryClaim, Principal, RunView};
+use crate::actions::agent_runs::{self, CommandResult, ContextReference, DeliveryClaim, Principal, RunView};
 use crate::http::guards::{TokenScopeContext, VerifiedAgent};
 use crate::models::User;
 
@@ -65,33 +66,6 @@ struct StartDelivery {
     receipt: String,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CommandInput {
-    operation_key: String,
-    expected_revision: String,
-    action: Command,
-}
-
-impl CommandInput {
-    fn validate(&mut self) -> laravel::Result<()> {
-        laravel::abort_unless(
-            (1..=96).contains(&self.operation_key.len())
-                && self
-                    .operation_key
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-                && self.expected_revision.len() == 64
-                && self
-                    .expected_revision
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
-            422,
-        )?;
-        self.action.validate()
-    }
-}
-
 pub(crate) async fn store(
     Authenticated(user): Authenticated<User>,
     mut request: Request,
@@ -133,7 +107,7 @@ pub(crate) async fn command(
 ) -> laravel::Result<(StatusCode, Json<Value>)> {
     let principal = principal(&user, &request)?;
     let mut input: CommandInput = input(&mut request).await?;
-    input.validate()?;
+    laravel::abort_unless(input.normalize_and_validate(), 422)?;
     let digest = lease_credential_digest(request.bearer_token().or_abort(401)?);
     let result = agent_runs::submit_command(
         principal,
@@ -207,7 +181,7 @@ mod tests {
                 "action":{"kind":"comment","body":body},
             }))
             .unwrap();
-            assert_eq!(parsed.validate().is_ok(), allowed);
+            assert_eq!(parsed.normalize_and_validate(), allowed);
         }
     }
 }

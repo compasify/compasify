@@ -12,6 +12,7 @@ members = [
     "crates/pm-sched",
     "crates/pm-wasm",
     "crates/pm-mcp",
+    "crates/pm-agent-runtime",
     "apps/pm-cli",
 ]
 
@@ -26,7 +27,12 @@ publish = false
 [lib]
 name = "app"
 
+[features]
+default = ["agent-runtime"]
+agent-runtime = ["dep:pm-agent-runtime"]
+
 [dependencies]
+pm-agent-runtime = { path = "crates/pm-agent-runtime", optional = true }
 async-trait = "0.1"
 base64 = "0.22"
 cronexpr = "1"

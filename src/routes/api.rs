@@ -1,4 +1,5 @@
 use laravel::auth::Authenticate;
+#[cfg(feature = "agent-runtime")]
 use laravel::http::middleware::LimitBody;
 use laravel::prelude::*;
 use serde_json::json;
@@ -40,6 +41,7 @@ pub fn routes(route: &mut Router) {
             });
             // Revalidate execution authority and operation receipts inside the transaction.
             // The generic idempotency middleware must not short-circuit these requests.
+            #[cfg(feature = "agent-runtime")]
             route.middleware(require_oauth_scope("work:runs")).group(|route| {
                 route
                     .post("/agent-runs", api_v1::agent_runs::store)

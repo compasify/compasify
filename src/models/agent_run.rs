@@ -7,6 +7,8 @@ pub(crate) struct AgentRun {
     pub project_id: i64,
     pub agent_account_id: i64,
     pub credential_id: i64,
+    pub project_runtime_generation: i64,
+    pub sponsor_runtime_generation: i64,
     pub issue_id: i64,
     pub assignment_activity_id: i64,
     pub delivery_id: Option<i64>,

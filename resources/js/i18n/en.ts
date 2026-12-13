@@ -361,6 +361,12 @@ export const en = {
         noParent: 'No parent',
         createIssueButton: 'Create issue',
     },
+    agentRuntimeSettings: {
+        title: 'Agent Runtime',
+        enable: 'Enable Agent Runtime',
+        projectDescription: 'Turning this off blocks agent runs for the entire project. Standard workflows and history are unchanged.',
+        userDescription: 'Turning this off blocks runs for agents you sponsor across projects. A project can still disable Agent Runtime independently.',
+    },
     projects: {
         title: 'Projects',
         subtitle: 'Browse and administer projects in {org}.',

@@ -1,3 +1,4 @@
+#[cfg(feature = "agent-runtime")]
 pub(crate) mod agent_comment;
 pub mod bulk;
 pub mod create;

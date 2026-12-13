@@ -1,5 +1,6 @@
 mod agent_account;
 mod agent_delivery;
+#[cfg(feature = "agent-runtime")]
 mod agent_run;
 mod api_idempotency_key;
 mod automation;
@@ -44,6 +45,7 @@ mod workflow;
 
 pub use agent_account::AgentAccount;
 pub use agent_delivery::{AgentDelivery, AgentSubscription};
+#[cfg(feature = "agent-runtime")]
 pub(crate) use agent_run::AgentRun;
 pub use api_idempotency_key::ApiIdempotencyKey;
 pub use automation::{

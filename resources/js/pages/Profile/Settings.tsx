@@ -3,6 +3,7 @@ import { Copy, FolderLock, Key, ShieldCheck, Trash2, Upload } from 'lucide-react
 import { useMemo, useState } from 'react';
 import { SessionManager } from '@/components/profile/SessionManager';
 import { TwoFactorSettings } from '@/components/profile/TwoFactorSettings';
+import { AgentRuntimePreference, type AgentRuntimeSetting } from '@/components/settings/AgentRuntimePreference';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -33,6 +34,7 @@ export default function ProfileSettings({
     twoFactor = DEFAULT_TWO_FACTOR,
     availableProjects = [],
     availableTokenScopes = [],
+    agentRuntime,
 }: {
     profile: UserSummary;
     sessions: ActiveSessionRow[];
@@ -40,6 +42,7 @@ export default function ProfileSettings({
     twoFactor?: TwoFactorStatusDto;
     availableProjects?: TokenScopeProjectOption[];
     availableTokenScopes?: string[];
+    agentRuntime?: AgentRuntimeSetting;
 }) {
     const { t, locale } = useTranslation();
     const { theme, setTheme } = useTheme();
@@ -156,6 +159,15 @@ export default function ProfileSettings({
                     <h1 className="text-2xl font-bold tracking-tight">{t('profile.title')}</h1>
                     <p className="text-sm text-[var(--text-muted)]">{t('profile.subtitle')}</p>
                 </div>
+
+                {agentRuntime && (
+                    <AgentRuntimePreference
+                        key={String(agentRuntime.enabled)}
+                        setting={agentRuntime}
+                        scope="user"
+                        endpoint="/profile/agent-runtime"
+                    />
+                )}
 
                 <div className="grid gap-6 lg:grid-cols-3">
                     <Card>
