@@ -363,6 +363,13 @@ flowchart TD
 ### M11 — Dual-Native Human + Agent Operating Platform (`crates/pm-mcp`, `apps/pm-cli` & Core Agent Primitives) — *(Trọng tâm chiến lược)*
 *Thiết kế Compasify từ lõi thành **nền tảng vận hành song hành cho cả Con người và AI Agent**. Không hardcode một kịch bản đơn lẻ (như chỉ viết code), mà xây dựng **bộ cơ chế nền tảng tổng quát** để mọi đội ngũ Agent (PM Agent, Coding Agent, QA/Testing Agent, Review Agent, DevOps/Deploy Agent, Sales/Support Agent…) có thể tự đọc tài liệu từ Docs, lưu Project Memory, nhận việc, phân rã task, bàn giao cho nhau và phối hợp có kiểm soát với con người trên chính các Workflows & Issues chuẩn của Compasify.*
 
+#### Quyết định kiến trúc M11: Agent Runtime tùy chọn
+
+- Tách logic điều phối độc lập khỏi HTTP/ORM vào crate nội bộ `crates/pm-agent-runtime`. Runtime giữ hợp đồng lệnh, trạng thái/chính sách, chống lặp và giới hạn; các pha sau đưa logic duyệt, retry và provider vào ranh giới này. Compasify vẫn sở hữu phân quyền issue/project, khóa giao dịch, lịch sử và thao tác ghi; crate không thể tự truy cập DB hoặc lách kiểm tra quyền. `pm-mcp` và CLI hiện hữu không đồng nghĩa với việc bật AI.
+- Cài đặt Agent Runtime có ở cấp **dự án** và **người dùng**, đều **mặc định bật** để giữ tương thích. Dự án tắt là quyền phủ quyết cho cả dự án; người dùng tắt không nhận tính năng runtime cá nhân và các agent do họ bảo trợ không được tiếp tục nhận hoặc thực hiện run. Người dùng không thể ghi đè lựa chọn tắt của dự án. Không xóa database, lịch sử, hay tắt Board/Backlog/Issues và automation thông thường.
+- Bản self-hosted có thể bỏ Cargo feature `agent-runtime`; gỡ feature không được bật ngầm đường khác tới M11. Mặc định bật chỉ làm tính năng khả dụng: không tự cấu hình provider, không tự gửi dữ liệu ra ngoài, và không mở cổng ghi đã khóa ở Phase 1.
+- Thực hiện tách crate và công tắc trước Phase 2; các pha 2–4 phải tái sử dụng cùng cổng chặn phía máy chủ trước lúc nhận việc và trước hiệu ứng. Kiểm tra cả hai kiểu build (có/không feature), cả hai công tắc, không hồi sinh run cũ sau khi bật lại, và giữ tương thích với thao tác người dùng.
+
 - [ ] **First-Class Agent Identities (`agent_accounts`):**
   - Agent là một thực thể actor chính thức trong Organization/Project ngang hàng với User thật: có hồ sơ định danh, nhãn `Agent`, danh sách khả năng (**Capabilities / Skills Tags**), **Human Sponsor/Owner** chịu trách nhiệm, thuộc Team/Project Role và chịu ràng buộc 100% bởi **Jira Permission Schemes & Issue Security**.
   - Con người hoặc Agent khác có thể **Assign Issue**, **`@mention` trong Comment/Doc**, thêm làm **Watcher** hoặc cấu hình làm **Auto-Assignee** trong Workflow/Automation Rules giống hệt đồng nghiệp thật.
