@@ -210,6 +210,9 @@ pub async fn destroy(
             suspended_at: Some(laravel::now())
         })
         .await?;
+        #[cfg(feature = "agent-runtime")]
+        crate::actions::agent_continuations::invalidate(agent_account.id, None, user.id).await?;
+
         if let Some(id) = agent_account.token_id
             && let Some(token) = PersonalApiToken::find(id).await?
             && token.user_id == actor.id

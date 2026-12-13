@@ -4,7 +4,7 @@ use laravel::validation::Valid;
 use pm_agent_runtime::ActionMode;
 use serde_json::json;
 
-use crate::actions::agent_approvals;
+use crate::actions::{agent_approvals, agent_dead_letters};
 use crate::models::{AgentAccount, Project, User};
 
 #[laravel::query]
@@ -13,6 +13,7 @@ pub struct QueueQuery {
     pub run_before: Option<i64>,
     pub focus_run: Option<i64>,
     pub event_before: Option<i64>,
+    pub dead_before: Option<i64>,
 }
 
 #[laravel::input]
@@ -50,6 +51,7 @@ pub async fn index(
     let can_edit_policy = agent_approvals::require_admin(&user, &project, true).await.is_ok();
     let (approvals, approval_next) = agent_approvals::queue(&user, &project, query.approval_before).await?;
     let (runs, run_next) = agent_approvals::console(&user, &project, query.run_before).await?;
+    let (dead_letters, dead_next) = agent_dead_letters::list(&user, &project, query.dead_before).await?;
     let (events, event_next) = if let Some(id) = query.focus_run {
         agent_approvals::event_page(&user, &project, id, query.event_before).await?
     } else {
@@ -76,7 +78,7 @@ pub async fn index(
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(
             Json(json!({"approvals":approvals,"approvalNext":approval_next,"runs":runs,
-            "runNext":run_next,"policies":policies,"accounts":accounts,"events":events,"eventNext":event_next}))
+            "runNext":run_next,"policies":policies,"accounts":accounts,"events":events,"eventNext":event_next,"deadLetters":dead_letters,"deadNext":dead_next}))
             .into_response()
             .with_header("cache-control", "private, no-store"),
         );
@@ -86,7 +88,7 @@ pub async fn index(
         props! {
             "project" => project, "approvals" => approvals, "approvalNext" => approval_next, "runs" => runs,
             "runNext" => run_next, "policies" => policies, "accounts" => accounts, "canEditPolicy" => can_edit_policy,
-            "events" => events, "eventNext" => event_next, "focusRun" => query.focus_run,
+            "events" => events, "eventNext" => event_next, "focusRun" => query.focus_run, "deadLetters" => dead_letters, "deadNext" => dead_next,
         },
     )
     .into_response()
@@ -157,5 +159,28 @@ pub async fn rollback(
         .filter(|id| *id > 0)
         .or_abort(404)?;
     agent_approvals::rollback_summary(&user, &project, id).await?;
+    Ok(Redirect::back())
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct RedriveInput {
+    pub attempts: i32,
+    #[validate(required, max_length(500))]
+    pub reason: String,
+}
+
+pub async fn redrive(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    request: Request,
+    Valid(input): Valid<RedriveInput>,
+) -> laravel::Result<Redirect> {
+    let id = request
+        .route("delivery_id")
+        .and_then(|id| id.parse::<i64>().ok())
+        .filter(|id| *id > 0)
+        .or_abort(404)?;
+    agent_dead_letters::redrive(&user, &project, id, input.attempts, input.reason.trim()).await?;
     Ok(Redirect::back())
 }

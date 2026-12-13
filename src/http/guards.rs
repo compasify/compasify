@@ -423,6 +423,7 @@ fn agent_route_allowed(request: &Request) -> bool {
             "/me"
                 | "/agent-events/ready"
                 | "/agent-events/subscriptions"
+                | "/agent-runs/continuations"
                 | "/agent-runs/{run_id}"
                 | "/agent-runs/{run_id}/docs/{doc_id}"
                 | "/agent-runs/{run_id}/memories/{memory_id}"
@@ -447,6 +448,7 @@ fn agent_route_allowed(request: &Request) -> bool {
                 | "/agent-events/settle"
                 | "/agent-runs"
                 | "/agent-runs/{run_id}/commands"
+                | "/agent-runs/{run_id}/continuation"
         ),
         Method::PATCH => path == "/issues/{key}/lease",
         _ => false,

@@ -46,6 +46,13 @@ pub fn routes(route: &mut Router) {
                 route
                     .post("/agent-runs", api_v1::agent_runs::store)
                     .middleware(LimitBody::bytes(4 * 1024));
+                route.get("/agent-runs/continuations", api_v1::agent_runs::continuations);
+                route
+                    .post(
+                        "/agent-runs/{run_id}/continuation",
+                        api_v1::agent_runs::claim_continuation,
+                    )
+                    .middleware(LimitBody::bytes(4 * 1024));
                 route.get("/agent-runs/{run_id}", api_v1::agent_runs::show);
                 route.get("/agent-runs/{run_id}/docs/{doc_id}", api_v1::agent_runs::read_doc);
                 route.get(

@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::http::guards::{TokenScopeContext, VerifiedAgent};
-use crate::models::{AgentAccount, AgentDelivery, AgentSubscription, Issue, IssuePolicy, Project, ProjectPolicy, User};
+use crate::models::{
+    AgentAccount, AgentDelivery, AgentSubscription, Issue, IssuePolicy, PersonalApiToken, Project, ProjectPolicy, User,
+};
 use crate::services::audit_logger::AuditLogger;
 use crate::services::issue_security::IssueSecurityService;
 
@@ -76,6 +78,21 @@ pub async fn subscribe(
             .insert()
             .await?;
         } else {
+            #[cfg(feature = "agent-runtime")]
+            {
+                db::query!("SELECT id FROM agent_accounts WHERE id = {account} FOR UPDATE")
+                    .scalar::<i64>()
+                    .await?
+                    .or_abort(403)?;
+                if let Some(subscription) = db::query!(
+                    "SELECT id FROM agent_subscriptions WHERE agent_account_id = {account} AND event_kind = {kind}"
+                )
+                .scalar::<i64>()
+                .await?
+                {
+                    crate::actions::agent_continuations::invalidate(agent.id, Some(subscription), user.id).await?;
+                }
+            }
             db::query!("DELETE FROM agent_subscriptions WHERE agent_account_id = {account} AND event_kind = {kind}")
                 .delete()
                 .await?;
@@ -109,7 +126,8 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
     let sql = format!(
         "SELECT d.id AS delivery_id, s.event_kind, i.key AS issue_key, d.attempts
         FROM agent_deliveries d JOIN agent_subscriptions s ON s.id = d.agent_subscription_id
-        JOIN issues i ON i.id = d.issue_id WHERE {ELIGIBLE} AND d.acked_at IS NULL
+        JOIN issues i ON i.id = d.issue_id WHERE {ELIGIBLE} AND d.acked_at IS NULL AND d.terminal_at IS NULL
+        AND d.parked_run_id IS NULL AND (d.attempts::bigint - d.attempt_base) < d.attempt_cap
         AND d.available_at <= $5 AND {security} ORDER BY d.available_at, d.id LIMIT 25"
     );
     let conn = db::default_connection()?;
@@ -148,16 +166,26 @@ pub async fn claim(
 ) -> laravel::Result<Json<Value>> {
     let (input, request) = form.into_parts();
     let (agent, _) = consumer(&user, &request).await?;
-    db::transaction(async |_| {
+    let response = db::transaction(async |_| {
         let mut row = lock_delivery(&user, agent, input.delivery_id).await?;
         let now: Timestamp = laravel::now().into();
         laravel::abort_unless(
-            row.acked_at.is_none() && row.available_at <= now && row.attempts == input.attempts,
+            row.acked_at.is_none()
+                && row.terminal_at.is_none()
+                && row.parked_run_id.is_none()
+                && row.available_at <= now,
             409,
         )?;
+        // Commit the terminal tombstone before returning the conflict to the client.
+        if row.exhausted() {
+            row.dead_letter("attempts_exhausted", now).await?;
+            return Ok(None);
+        }
+        laravel::abort_unless(row.attempts == input.attempts, 409)?;
+        crate::services::agent_limits::admit_consumer(agent.project_id, agent.id).await?;
         let receipt = format!("jcr_{}", laravel::str::random(48));
         let digest = hex::encode(Sha256::digest(receipt.as_bytes()));
-        let attempts = row.attempts + 1;
+        let attempts = row.attempts.checked_add(1).ok_or_else(|| laravel::abort(409))?;
         update!(row {
             receipt_hash: Some(digest),
             attempts,
@@ -170,11 +198,12 @@ pub async fn claim(
             json!({"delivery_id":row.id,"attempts":attempts}),
         )
         .await?;
-        Ok(Json(
+        Ok(Some(Json(
             json!({"delivery_id":row.id,"receipt":receipt,"attempts":attempts,"expires_at":row.available_at}),
-        ))
+        )))
     })
-    .await
+    .await?;
+    response.ok_or_else(|| laravel::abort_with(409, "Delivery attempts exhausted."))
 }
 
 pub async fn settle(
@@ -187,19 +216,44 @@ pub async fn settle(
         matches!(input.outcome.as_str(), "ack" | "retry") && input.receipt.len() == 52,
         422,
     )?;
-    db::transaction(async |_| {
+    let response = db::transaction(async |_| {
         let mut row = lock_delivery(&user, agent, input.delivery_id).await?;
         let digest = hex::encode(Sha256::digest(input.receipt.as_bytes()));
-        laravel::abort_unless(row.receipt_hash.as_deref() == Some(digest.as_str()), 409)?;
-        let result = json!({"delivery_id":row.id,"outcome":input.outcome});
+        laravel::abort_unless(
+            row.receipt_hash.as_deref() == Some(digest.as_str())
+                && row.terminal_at.is_none()
+                && row.parked_run_id.is_none(),
+            409,
+        )?;
         let ack = input.outcome == "ack";
+        let result = json!({"delivery_id":row.id,"outcome":input.outcome});
         if row.acked_at.is_some() {
             laravel::abort_unless(ack, 409)?;
-            return Ok(Json(result));
+            return Ok(Some(Json(result)));
         }
         let now: Timestamp = laravel::now().into();
+        if row.exhausted() && (row.available_at <= now || !ack) {
+            let reason = if row.available_at <= now {
+                "attempts_exhausted"
+            } else {
+                "last_retry"
+            };
+            row.dead_letter(reason, now).await?;
+            return Ok(None);
+        }
         laravel::abort_unless(row.available_at > now, 409)?;
         if ack {
+            #[cfg(feature = "agent-runtime")]
+            {
+                let id = row.id as i64;
+                // A runtime delivery settles only with its committed command result
+                // or by an explicit cancellation/checkpoint, not by a legacy ack.
+                let bound = db::query!("SELECT id FROM agent_runs WHERE delivery_id = {id} AND state = 'running'")
+                    .scalar::<i64>()
+                    .await?
+                    .is_some();
+                laravel::abort_unless(!bound, 409)?;
+            }
             update!(row { acked_at: Some(now) }).await?;
         } else {
             update!(row {
@@ -218,9 +272,10 @@ pub async fn settle(
             result.clone(),
         )
         .await?;
-        Ok(Json(result))
+        Ok(Some(Json(result)))
     })
-    .await
+    .await?;
+    response.ok_or_else(|| laravel::abort_with(409, "Delivery attempts exhausted."))
 }
 
 async fn lock_delivery(user: &User, agent: &AgentAccount, id: i64) -> laravel::Result<AgentDelivery> {
@@ -238,8 +293,27 @@ async fn lock_delivery(user: &User, agent: &AgentAccount, id: i64) -> laravel::R
     .select_one_as::<Issue>()
     .await?
     .or_abort(404)?;
-    user.authorize(IssuePolicy::view, &issue).await?;
-    user.authorize(IssuePolicy::work, &issue).await?;
+    let fresh_agent = db::query!("SELECT * FROM agent_accounts WHERE id = {account} FOR UPDATE")
+        .select_one_as::<AgentAccount>()
+        .await?
+        .or_abort(403)?;
+    laravel::abort_unless(fresh_agent.token_id == agent.token_id, 403)?;
+    let credential_id = fresh_agent.token_id.or_abort(403)? as i64;
+    let token = db::query!("SELECT * FROM personal_api_tokens WHERE id = {credential_id} FOR UPDATE")
+        .select_one_as::<PersonalApiToken>()
+        .await?
+        .or_abort(403)?;
+    let fresh_user = User::find(user.id).await?.or_abort(403)?;
+    laravel::abort_unless(
+        token.expires_at.is_some_and(|expiry| !expiry.is_past())
+            && ["read:issues", "work:events"]
+                .iter()
+                .all(|required| token.scopes.0.iter().any(|scope| scope == *required))
+            && fresh_agent.accepts(&fresh_user, &token).await?,
+        403,
+    )?;
+    fresh_user.authorize(IssuePolicy::view, &issue).await?;
+    fresh_user.authorize(IssuePolicy::work, &issue).await?;
     let sql = format!(
         "SELECT d.* FROM agent_deliveries d JOIN agent_subscriptions s ON s.id = d.agent_subscription_id
         JOIN issues i ON i.id = d.issue_id WHERE {ELIGIBLE} AND d.id = $5 AND i.id = $6 FOR UPDATE OF d"

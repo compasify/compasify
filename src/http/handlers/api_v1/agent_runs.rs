@@ -157,6 +157,44 @@ pub(crate) async fn read_memory(
     ))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClaimContinuation {
+    lease_id: i64,
+    observed_claims: i32,
+}
+
+pub(crate) async fn continuations(
+    Authenticated(user): Authenticated<User>,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    let principal = principal(&user, &request)?;
+    Ok(Json(
+        json!({"data":crate::actions::agent_continuations::ready(principal).await?}),
+    ))
+}
+
+pub(crate) async fn claim_continuation(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<String>,
+    mut request: Request,
+) -> laravel::Result<Json<Value>> {
+    let principal = principal(&user, &request)?;
+    let form: ClaimContinuation = input(&mut request).await?;
+    laravel::abort_unless(form.lease_id > 0 && (0..=5).contains(&form.observed_claims), 422)?;
+    let digest = lease_credential_digest(request.bearer_token().or_abort(401)?);
+    Ok(Json(
+        crate::actions::agent_continuations::claim(
+            principal,
+            run_id(&id)?,
+            form.lease_id,
+            form.observed_claims,
+            &digest,
+        )
+        .await?,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

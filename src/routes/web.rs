@@ -800,6 +800,10 @@ pub fn routes(route: &mut Router) {
         {
             use crate::http::handlers::agent_approvals;
             route.get("/projects/{project}/agent-runs", agent_approvals::index);
+            route.post(
+                "/projects/{project}/agent-runs/dead-letters/{delivery_id}/redrive",
+                agent_approvals::redrive,
+            );
             route.patch("/projects/{project}/agent-runs/policy", agent_approvals::policy);
             route.post(
                 "/projects/{project}/agent-runs/approvals/{approval_id}",

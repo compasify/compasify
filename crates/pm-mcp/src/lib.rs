@@ -48,7 +48,7 @@ pub fn tools() -> Value {
         ),
         (
             "claim_event",
-            "Claim a delivery for 120 seconds using attempts from ready_events. Keep the receipt private. This is not an issue lease.",
+            "Claim a delivery for 120 seconds using attempts from ready_events. Claims are capped by the server. Keep the receipt private; this is not an issue lease.",
             "delivery_id attempts",
         ),
         (

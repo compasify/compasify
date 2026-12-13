@@ -12,6 +12,7 @@ type Action = 'summary' | 'comment' | 'transition';
 type Mode = 'preview' | 'approval' | 'automatic';
 type Decision = 'approved' | 'rejected' | 'changes_requested';
 type Run = { id: number; issue_key: string; state: string; version: number };
+type DeadLetter = { id: number; issue_key: string; attempts: number; reason: string; may_redrive: boolean };
 type Approval = {
     id: number;
     issue_key: string;
@@ -72,9 +73,41 @@ function ApprovalCard({ item, endpoint }: { item: Approval; endpoint: string }) 
     );
 }
 
+function DeadLetterCard({ item, endpoint }: { item: DeadLetter; endpoint: string }) {
+    const { t } = useTranslation();
+    const form = useForm({ attempts: item.attempts, reason: '' });
+    const reason = item.reason === 'checkpoint_closed'
+        ? t('agentConsole.checkpointClosed')
+        : t('agentConsole.attemptsExhausted');
+    return (
+        <Card>
+            <CardHeader><CardTitle>{item.issue_key} · {reason}</CardTitle></CardHeader>
+            <CardContent>
+                {item.may_redrive ? (
+                    <form className="space-y-2" onSubmit={(event) => {
+                        event.preventDefault();
+                        if (!form.processing && form.data.reason.trim()) {
+                            form.transform((data) => ({ ...data, reason: data.reason.trim() }));
+                            form.post(endpoint, { preserveScroll: true });
+                        }
+                    }}>
+                        <Label htmlFor={`redrive-reason-${item.id}`}>{t('agentConsole.reason')}</Label>
+                        <Input id={`redrive-reason-${item.id}`} value={form.data.reason} maxLength={500}
+                            onChange={(event) => form.setData('reason', event.currentTarget.value)} />
+                        {form.errors.reason && <p role="alert">{form.errors.reason}</p>}
+                        <Button disabled={form.processing || !form.data.reason.trim()} type="submit">
+                            {t('agentConsole.redrive')}
+                        </Button>
+                    </form>
+                ) : <p>{t('agentConsole.notRedrivable')}</p>}
+            </CardContent>
+        </Card>
+    );
+}
+
 export default function AgentRuns({
     project, approvals, approvalNext, runs, runNext, policies, accounts, canEditPolicy,
-    events, eventNext, focusRun,
+    events, eventNext, focusRun, deadLetters = [], deadNext = null,
 }: {
     project: Project;
     approvals: Approval[];
@@ -87,6 +120,8 @@ export default function AgentRuns({
     events: { sequence: number; event_kind: string; reason_code: string | null; reference_id: number | null; created_at: number }[];
     eventNext: number | null;
     focusRun: number | null;
+    deadLetters?: DeadLetter[];
+    deadNext?: number | null;
 }) {
     const { t } = useTranslation();
     const [actor, setActor] = useState('0');
@@ -193,6 +228,15 @@ export default function AgentRuns({
                         </Card>
                     ))}
                     {runNext !== null && <Link href={`${base}?run_before=${runNext}`}>{t('agentConsole.olderRuns')}</Link>}
+                </section>
+                <section className="space-y-3">
+                    <h2 className="text-xl font-semibold">{t('agentConsole.deadLetters')}</h2>
+                    {!deadLetters.length && <p>{t('agentConsole.noDeadLetters')}</p>}
+                    {deadLetters.map((item) => (
+                        <DeadLetterCard key={item.id} item={item}
+                            endpoint={`${base}/dead-letters/${item.id}/redrive`} />
+                    ))}
+                    {deadNext !== null && <Link href={`${base}?dead_before=${deadNext}`}>{t('agentConsole.olderDeadLetters')}</Link>}
                 </section>
                 {focusRun !== null && (
                     <section className="space-y-3">

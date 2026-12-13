@@ -1,3 +1,4 @@
+pub mod agent_limits;
 pub(crate) mod agent_runtime_settings;
 pub mod agile_reports;
 pub mod audit_logger;

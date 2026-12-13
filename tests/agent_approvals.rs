@@ -139,7 +139,7 @@ async fn approval_requires_independent_reviewer_and_only_queues_one_continuation
             .json();
         assert_eq!(accepted["state"], "approved");
     }
-    let blocked = laravel::db::query!("SELECT COUNT(*) FROM agent_run_continuations WHERE state = 'blocked'")
+    let blocked = laravel::db::query!("SELECT COUNT(*) FROM agent_run_continuations WHERE state = 'ready'")
         .scalar::<i64>()
         .await?;
     assert_eq!(blocked, Some(1));

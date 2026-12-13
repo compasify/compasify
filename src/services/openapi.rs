@@ -16,13 +16,13 @@ fn agent_event_paths() -> Value {
                 "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["event_kind","enabled"],"properties":{"event_kind":{"type":"string","enum":["issue.assigned","issue.transitioned"]},"enabled":{"type":"boolean"}}}}}},
                 "responses":{"200":{"description":"Subscription state"}}}
         },
-        "/agent-events/ready":{"get":{"summary":"Pull up to 25 currently visible assigned events without claiming", "responses":{"200":{"description":"data: delivery_id, event_kind, issue_key and attempts"}}}},
-        "/agent-events/claim":{"post":{"summary":"Claim one delivery for 120 seconds using the observed attempts count",
+        "/agent-events/ready":{"get":{"summary":"Pull up to 25 visible assigned events below their attempt cap; parked and dead rows are excluded", "responses":{"200":{"description":"data: delivery_id, event_kind, issue_key and attempts"}}}},
+        "/agent-events/claim":{"post":{"summary":"Claim one delivery for 120 seconds using observed attempts; five claims by default",
             "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["delivery_id","attempts"],"properties":{"delivery_id":{"type":"integer"},"attempts":{"type":"integer","minimum":0}}}}}},
-            "responses":{"200":{"description":"Receipt and expiry; does not acquire an issue lease"},"404":{"description":"Unavailable delivery"},"409":{"description":"Already claimed, settled or stale attempt"}}}},
-        "/agent-events/settle":{"post":{"summary":"Acknowledge or defer a claimed delivery by 30 seconds", "description":"Repeat ack with the same receipt while accessible. Acknowledged deliveries are eligible for scheduled deletion after 168 hours; missing deliveries return 404.",
+            "responses":{"200":{"description":"Receipt and expiry; does not acquire an issue lease"},"404":{"description":"Unavailable delivery"},"409":{"description":"Already claimed, settled, stale, parked, or attempts exhausted"}}}},
+        "/agent-events/settle":{"post":{"summary":"Acknowledge or defer a claimed delivery; the last retry dead-letters it", "description":"Repeat ack with the same receipt while accessible. Acknowledged deliveries are eligible for scheduled deletion after 168 hours; missing deliveries return 404.",
             "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["delivery_id","receipt","outcome"],"properties":{"delivery_id":{"type":"integer"},"receipt":{"type":"string","writeOnly":true},"outcome":{"type":"string","enum":["ack","retry"]}}}}}},
-            "responses":{"200":{"description":"Settled"},"404":{"description":"Unavailable delivery"},"409":{"description":"Stale receipt"}}}}
+            "responses":{"200":{"description":"Settled"},"404":{"description":"Unavailable delivery"},"409":{"description":"Stale receipt or attempts exhausted"}}}}
     })
 }
 
@@ -42,6 +42,21 @@ fn agent_run_paths() -> Value {
                 }}}
             }}}},
             "responses":{"200":{"description":"Redacted run, issue_revision, and up to 50 latest events"},"403":{"description":"Denied"},"409":{"description":"Assignment or lease is no longer eligible"}}
+        }},
+        "/agent-runs/continuations": {"get": {
+            "summary":"Discover scoped, available continuation claims",
+            "description":"Ready rows belong to the current agent and credential; claim and later dispatch recheck current authority and settings.",
+            "responses":{"200":{"description":"Visible run_id, issue_id and observed_claims"}}
+        }},
+        "/agent-runs/{run_id}/continuation": {"post": {
+            "summary":"Claim a continuation with a fresh issue lease without executing it",
+            "parameters":[run_id.clone()],
+            "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,
+                "required":["lease_id","observed_claims"],"properties":{"lease_id":{"type":"integer","minimum":1},
+                    "observed_claims":{"type":"integer","minimum":0,"maximum":5}}
+            }}}},
+            "responses":{"200":{"description":"Short-lived receipt; execution_enabled is false"},
+              "409":{"description":"Stale, competing, exhausted, or ineligible claim"},"429":{"description":"Budget or circuit blocks admission"}}
         }},
         "/agent-runs/{run_id}": {"get": {
             "summary":"Read your run ledger", "parameters":[run_id.clone()],

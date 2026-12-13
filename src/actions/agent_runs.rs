@@ -144,7 +144,8 @@ async fn lock_delivery_fence(issue: &Issue, principal: Principal, id: i64) -> la
            AND COALESCE(source_project_pref.enabled, true) AND COALESCE(source_user_pref.enabled, true)
            AND COALESCE(source_project_pref.generation, 0) = source.project_runtime_generation
            AND COALESCE(source_user_pref.generation, 0) = source.sponsor_runtime_generation
-           AND d.acked_at IS NULL AND d.receipt_hash IS NOT NULL AND d.attempts > 0
+           AND d.acked_at IS NULL AND d.terminal_at IS NULL AND d.parked_run_id IS NULL
+           AND d.receipt_hash IS NOT NULL AND d.attempts > 0
            AND EXISTS (SELECT 1 FROM issue_activities a WHERE a.issue_id = d.issue_id AND a.field_name = 'assignee_id')
            AND NOT EXISTS (SELECT 1 FROM issue_activities a WHERE a.issue_id = d.issue_id
                            AND a.field_name = 'assignee_id' AND a.id > d.issue_activity_id)
@@ -286,7 +287,7 @@ pub(crate) async fn record_human_assignment(
     Ok(())
 }
 
-async fn current_epoch(issue: &Issue, user_id: u64) -> laravel::Result<i64> {
+pub(crate) async fn current_epoch(issue: &Issue, user_id: u64) -> laravel::Result<i64> {
     let issue_id = issue.id as i64;
     let user_id = user_id as i64;
     let row = db::query!(
@@ -311,7 +312,7 @@ pub(crate) async fn lock_issue(issue_id: u64) -> laravel::Result<Issue> {
 
 /// Match account -> token with agent revocation. The issue is already locked,
 /// which also serializes against a lease handoff or an issue assignment.
-async fn authorize_locked(
+pub(crate) async fn authorize_locked(
     principal: Principal,
     issue: &Issue,
     extra_scopes: &[&str],
@@ -353,7 +354,7 @@ async fn authorize_locked(
     Ok((actor, settings))
 }
 
-async fn require_lease(issue: &Issue, actor: &User, lease_id: i64, digest: &str) -> laravel::Result<()> {
+pub(crate) async fn require_lease(issue: &Issue, actor: &User, lease_id: i64, digest: &str) -> laravel::Result<()> {
     let latest = WorkLease::query()
         .filter(WorkLease::issue_id.eq(issue.id))
         .order_by(WorkLease::id.desc())
@@ -425,7 +426,7 @@ async fn to_view(run: AgentRun, settings: SettingsFence) -> laravel::Result<RunV
     })
 }
 
-fn belongs_to(run: &AgentRun, principal: Principal, issue: &Issue) -> bool {
+pub(crate) fn belongs_to(run: &AgentRun, principal: Principal, issue: &Issue) -> bool {
     run.agent_account_id == principal.account_id as i64
         && run.credential_id == principal.credential_id as i64
         && run.issue_id == issue.id as i64
@@ -433,7 +434,7 @@ fn belongs_to(run: &AgentRun, principal: Principal, issue: &Issue) -> bool {
         && run.project_id == issue.project_id as i64
 }
 
-async fn run_issue(run_id: i64, principal: Principal) -> laravel::Result<u64> {
+pub(crate) async fn run_issue(run_id: i64, principal: Principal) -> laravel::Result<u64> {
     let account_id = principal.account_id as i64;
     let credential_id = principal.credential_id as i64;
     let row = db::query!(
@@ -492,6 +493,30 @@ pub(crate) async fn start(
             return to_view(existing, settings).await;
         }
 
+        if let Some(delivery) = &fence {
+            let delivery_id = delivery.id;
+            if let Some(logical) = db::query!(
+                "SELECT run_id AS id FROM agent_logical_delivery_runs WHERE delivery_id = {delivery_id} FOR UPDATE"
+            ).select_one_as::<IdRow>().await? {
+                let prior = lock_run(logical.id).await?;
+                laravel::abort_unless(
+                    belongs_to(&prior, principal, &issue) && prior.state == "running"
+                        && prior.assignment_activity_id == epoch && agent_approvals::control(prior.id).await?.is_none()
+                        && prior.delivery_attempt.is_some_and(|attempt| attempt < delivery.attempts),
+                    409,
+                )?;
+                require_run_settings(&prior, settings)?;
+                require_lease(&issue, &actor, lease_id, digest).await?;
+                verify_delivery(delivery, delivery.attempts)?;
+                let id = prior.id;
+                db::query!(
+                    "UPDATE agent_runs SET lease_id = {lease_id}, delivery_attempt = {delivery_attempt}, version = version + 1 WHERE id = {id}"
+                ).update().await?;
+                append_event(id, "state", "delivery_reclaimed", laravel::now().timestamp().as_second()).await?;
+                return to_view(lock_run(id).await?, settings).await;
+            }
+        }
+
         let organization_id = issue.organization_id as i64;
         let project_id = issue.project_id as i64;
         let issue_id = issue.id as i64;
@@ -541,6 +566,11 @@ pub(crate) async fn start(
         .select_one_as::<AgentRun>()
         .await?
         .or_abort(500)?;
+        if let Some(delivery) = delivery_id {
+            let run_id = run.id;
+            db::query!("INSERT INTO agent_logical_delivery_runs (delivery_id,run_id) VALUES ({delivery},{run_id})")
+                .insert().await?;
+        }
         append_event(run.id, "trigger", trigger_reason, now).await?;
         append_event(run.id, "state", "run_started", now).await?;
         AuditLogger::record(
@@ -664,6 +694,7 @@ pub(crate) async fn submit_command(
             .or_abort(500)?;
         laravel::abort_unless(count.id < MAX_COMMANDS_PER_RUN, 429)?;
         let (result, outcome, notification) = if ISSUE_EFFECTS_ADMITTED {
+            crate::services::agent_limits::admit_consumer(run.project_id as u64, run.agent_account_id as u64).await?;
             require_lease(&issue, &actor, run.lease_id, digest).await?;
             let org_id = issue.organization_id;
             let issue_id = issue.id;
@@ -684,6 +715,15 @@ pub(crate) async fn submit_command(
                     "INSERT INTO agent_summary_compensations (run_id,operation_key,preimage,post_revision,created_at)
                      VALUES ({id},{operation_key},{preimage},{post_revision},{time})"
                 ).insert().await?;
+            }
+            if let Some(delivery) = &delivery {
+                verify_delivery(delivery, run.delivery_attempt.or_abort(409)?)?;
+                let delivery_id = delivery.id;
+                let ack = laravel::now();
+                let rows = db::query!(
+                    "UPDATE agent_deliveries SET acked_at = {ack} WHERE id = {delivery_id} AND terminal_at IS NULL AND acked_at IS NULL"
+                ).update().await?;
+                laravel::abort_unless(rows == 1, 409)?;
             }
             AuditLogger::record(
                 org_id, Some(actor.id), "agents", "agent.run_command", Some("agent_run"), Some(id as u64),

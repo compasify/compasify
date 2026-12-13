@@ -42,6 +42,15 @@ pub struct AgentDelivery {
     pub issue_activity_id: u64,
     pub issue_id: u64,
     pub attempts: i32,
+    #[default]
+    pub attempt_cap: i32,
+    #[default]
+    pub attempt_base: i32,
+    #[default]
+    pub redrive_generation: i16,
+    pub terminal_at: Option<Timestamp>,
+    pub terminal_reason: Option<String>,
+    pub parked_run_id: Option<u64>,
     pub available_at: Timestamp,
     #[serde(skip)]
     pub receipt_hash: Option<String>,
@@ -65,6 +74,7 @@ impl AgentDelivery {
     pub async fn prune_batch() -> laravel::Result<u64> {
         let now = laravel::now();
         let cutoff = Self::replay_cutoff();
+        let dead_cutoff = laravel::now().minus(720.hours()).timestamp();
         let removed = db::query!(
             "WITH sweep AS (
                 SELECT after_id, CASE WHEN through_id = 0 THEN
@@ -86,8 +96,9 @@ impl AgentDelivery {
                 SELECT d.id FROM page JOIN agent_deliveries d ON d.id = page.id
                 JOIN agent_subscriptions s ON s.id = d.agent_subscription_id
                 JOIN agent_accounts a ON a.id = s.agent_account_id
-                WHERE d.available_at <= {now} AND (
-                    d.acked_at <= {cutoff} OR (d.acked_at IS NULL AND (
+                WHERE d.parked_run_id IS NULL AND d.available_at <= {now} AND (
+                    d.terminal_at <= {dead_cutoff} OR (d.terminal_at IS NULL AND d.acked_at <= {cutoff}) OR
+                    (d.terminal_at IS NULL AND d.acked_at IS NULL AND (
                         a.revoked_at IS NOT NULL OR EXISTS (
                             SELECT 1 FROM issue_activities later WHERE later.issue_id = d.issue_id
                             AND later.field_name = 'assignee_id' AND later.id > d.issue_activity_id
@@ -99,6 +110,47 @@ impl AgentDelivery {
         .delete()
         .await?;
         Ok(removed)
+    }
+
+    pub fn exhausted(&self) -> bool {
+        self.attempt_cap <= 0 || self.attempts.saturating_sub(self.attempt_base) >= self.attempt_cap
+    }
+
+    /// Caller owns the row lock (after the issue lock on request paths).
+    pub async fn dead_letter(&self, reason: &str, at: Timestamp) -> laravel::Result<()> {
+        let id = self.id as i64;
+        db::query!(
+            "WITH dead AS (
+               UPDATE agent_deliveries SET terminal_at = {at}, terminal_reason = {reason},
+                  receipt_hash = NULL, parked_run_id = NULL WHERE id = {id}
+                  AND terminal_at IS NULL AND acked_at IS NULL RETURNING *
+             ) INSERT INTO agent_delivery_terminal_audit
+                  (delivery_id,generation,organization_id,project_id,issue_id,queue_attempts,kind,recorded_at)
+               SELECT d.id,d.redrive_generation,i.organization_id,i.project_id,d.issue_id,d.attempts,{reason},{at}
+               FROM dead d JOIN issues i ON i.id = d.issue_id ON CONFLICT DO NOTHING"
+        )
+        .insert()
+        .await?;
+        Ok(())
+    }
+
+    /// Expire bounded batches without waiting on a currently running settlement.
+    pub async fn sweep_exhausted() -> laravel::Result<u64> {
+        let now = laravel::now().timestamp();
+        let count = db::query!(
+            "WITH due AS (
+               SELECT id FROM agent_deliveries WHERE acked_at IS NULL AND terminal_at IS NULL
+               AND parked_run_id IS NULL AND (attempts::bigint - attempt_base) >= attempt_cap AND available_at <= {now}
+               ORDER BY available_at,id LIMIT 100 FOR UPDATE SKIP LOCKED
+             ), dead AS (
+               UPDATE agent_deliveries d SET terminal_at = {now}, terminal_reason = 'attempts_exhausted', receipt_hash = NULL
+               FROM due WHERE d.id = due.id RETURNING d.*
+             ) INSERT INTO agent_delivery_terminal_audit
+               (delivery_id,generation,organization_id,project_id,issue_id,queue_attempts,kind,recorded_at)
+             SELECT d.id,d.redrive_generation,i.organization_id,i.project_id,d.issue_id,d.attempts,'attempts_exhausted',{now}
+             FROM dead d JOIN issues i ON i.id = d.issue_id ON CONFLICT DO NOTHING"
+        ).insert().await?;
+        Ok(count)
     }
 
     /// Use the activity written by the domain transaction, not the best-effort

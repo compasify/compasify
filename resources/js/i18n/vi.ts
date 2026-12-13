@@ -365,6 +365,13 @@ export const vi: TranslationDict = {
         createIssueButton: 'Tạo công việc',
     },
     agentConsole: {
+        deadLetters: "Hàng đợi lỗi",
+        noDeadLetters: "Không có mục lỗi nào bạn có thể xem.",
+        olderDeadLetters: "Mục lỗi cũ hơn",
+        checkpointClosed: "Đã đóng điểm chờ",
+        attemptsExhausted: "Hết số lần thử",
+        redrive: "Cho thử lại một đợt",
+        notRedrivable: "Không thể khởi động lại lần giao việc này.",
         title: "Bảng điều khiển Agent Run",
         noExecution: "Duyệt sẽ xếp bước tiếp theo vào hàng đợi. Không thay đổi issue khi thực thi đang tắt.",
         error: "Lượt chạy hoặc chính sách đã thay đổi. Hãy tải lại và thử lại.",

@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 
 use super::agent_runs::{append_event, lock_issue, lock_run, revision};
 use crate::models::{
-    AgentAccount, AgentRun, ApprovalRow, ControlRow, Issue, IssuePolicy, OrganizationMember, Page, PagePolicy,
-    PersonalApiToken, PolicyRow, PolicyView, Project, ProjectMemory, ProjectPolicy, User,
+    AgentAccount, AgentDelivery, AgentRun, ApprovalRow, ControlRow, Issue, IssuePolicy, OrganizationMember, Page,
+    PagePolicy, PersonalApiToken, PolicyRow, PolicyView, Project, ProjectMemory, ProjectPolicy, User,
 };
 use crate::services::audit_logger::AuditLogger;
 
@@ -27,6 +27,12 @@ pub(crate) struct PolicySnapshot {
     pub mode: ActionMode,
     project: i64,
     agent: i64,
+}
+
+impl PolicySnapshot {
+    pub(crate) fn versions(&self) -> (i64, i64) {
+        (self.project, self.agent)
+    }
 }
 
 fn now() -> i64 {
@@ -173,6 +179,23 @@ async fn set_control(id: i64, actor: u64, state: &str) -> laravel::Result<()> {
     Ok(())
 }
 
+async fn park_delivery(run: &AgentRun) -> laravel::Result<()> {
+    if let Some(delivery_id) = run.delivery_id {
+        let run_id = run.id;
+        let attempt = run.delivery_attempt.or_abort(409)?;
+        let time = laravel::now();
+        let parked = db::query!(
+            "UPDATE agent_deliveries SET parked_run_id = {run_id}, receipt_hash = NULL
+             WHERE id = {delivery_id} AND attempts = {attempt} AND receipt_hash IS NOT NULL
+               AND available_at > {time} AND terminal_at IS NULL AND acked_at IS NULL AND parked_run_id IS NULL"
+        )
+        .update()
+        .await?;
+        laravel::abort_unless(parked == 1, 409)?;
+    }
+    Ok(())
+}
+
 async fn release_lease(run: &AgentRun) -> laravel::Result<()> {
     let id = run.lease_id;
     let issue = run.issue_id;
@@ -185,17 +208,42 @@ async fn release_lease(run: &AgentRun) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn stop_run(run: &AgentRun, actor: u64, reason: &str) -> laravel::Result<()> {
+pub(crate) async fn stop_run(run: &AgentRun, actor: u64, reason: &str) -> laravel::Result<()> {
     let id = run.id;
     let time = now();
     set_control(id, actor, "cancelled").await?;
     db::query!("UPDATE agent_runs SET state = 'stopped', ended_at = COALESCE(ended_at, {time}) WHERE id = {id}")
         .update()
         .await?;
-    db::query!("UPDATE agent_run_continuations SET state = 'cancelled' WHERE run_id = {id}")
-        .update()
-        .await?;
+    let at = laravel::now();
+    let issue = run.issue_id;
+    db::query!(
+        "UPDATE work_leases SET expires_at = {at}
+         WHERE issue_id = {issue} AND id IN (SELECT claim_lease_id FROM agent_run_continuations WHERE run_id = {id})
+         AND expires_at > {at}"
+    )
+    .update()
+    .await?;
+    db::query!("UPDATE agent_run_continuations SET state = 'cancelled', receipt_digest = NULL, lease_expires_at = NULL WHERE run_id = {id}")
+        .update().await?;
+    db::query!(
+        "DELETE FROM agent_run_approval_payloads WHERE approval_id IN
+         (SELECT id FROM agent_run_approvals WHERE run_id = {id})"
+    )
+    .delete()
+    .await?;
     release_lease(run).await?;
+    if let Some(delivery_id) = run.delivery_id {
+        if let Some(delivery) =
+            db::query!("SELECT * FROM agent_deliveries WHERE id = {delivery_id} AND parked_run_id = {id} FOR UPDATE")
+                .select_one_as::<AgentDelivery>()
+                .await?
+        {
+            delivery
+                .dead_letter("checkpoint_closed", laravel::now().timestamp())
+                .await?;
+        }
+    }
     append_event(id, "state", reason, time).await
 }
 
@@ -214,8 +262,6 @@ pub(crate) async fn propose(
     command: &Command,
     policy: PolicySnapshot,
 ) -> laravel::Result<i64> {
-    // A delivery claim needs Phase 3's atomic checkpoint/settlement protocol.
-    laravel::abort_unless(run.delivery_id.is_none(), 423)?;
     let run_id = run.id;
     let project = run.project_id;
     let issue = run.issue_id;
@@ -245,6 +291,7 @@ pub(crate) async fn propose(
     db::query!("INSERT INTO agent_run_approval_payloads (approval_id,payload) VALUES ({id},{payload})")
         .insert()
         .await?;
+    park_delivery(run).await?;
     set_control(run_id, actor.id, "waiting").await?;
     release_lease(run).await?;
     append_event(run_id, "state", "approval_pending", time).await?;
@@ -263,7 +310,12 @@ pub(crate) async fn propose(
     Ok(id)
 }
 
-async fn can_review(user: &User, issue: &Issue, row: &ApprovalRow, sponsor: Option<u64>) -> laravel::Result<bool> {
+pub(crate) async fn can_review(
+    user: &User,
+    issue: &Issue,
+    row: &ApprovalRow,
+    sponsor: Option<u64>,
+) -> laravel::Result<bool> {
     if user.id as i64 == row.requesting_user_id || user.id as i64 == row.sponsor_id || sponsor == Some(user.id) {
         return Ok(false);
     }
@@ -358,7 +410,7 @@ pub(crate) async fn queue(
     Ok((visible, None))
 }
 
-async fn lockless_run(id: i64) -> laravel::Result<AgentRun> {
+pub(crate) async fn lockless_run(id: i64) -> laravel::Result<AgentRun> {
     db::query!("SELECT * FROM agent_runs WHERE id = {id}")
         .select_one_as::<AgentRun>()
         .await?
@@ -487,7 +539,7 @@ pub(crate) async fn decide(
             let run_id = run.id;
             db::query!(
                 "INSERT INTO agent_run_continuations (run_id, approval_id, available_at, state)
-                 VALUES ({run_id}, {id}, {time}, 'blocked')"
+                 VALUES ({run_id}, {id}, {time}, 'ready')"
             )
             .insert()
             .await?;
@@ -623,14 +675,14 @@ pub(crate) async fn update_control(
         let time = now();
         match command {
             "pause" if current.is_none() => {
-                laravel::abort_unless(run.delivery_id.is_none(), 423)?;
+                park_delivery(&run).await?;
                 release_lease(&run).await?;
                 set_control(id, user.id, "paused").await?;
                 append_event(id, "state", "paused", time).await?;
             }
             "resume" if current.as_deref() == Some("paused") => {
                 db::query!(
-                    "INSERT INTO agent_run_continuations (run_id, available_at, state) VALUES ({id}, {time}, 'blocked')"
+                    "INSERT INTO agent_run_continuations (run_id, available_at, state) VALUES ({id}, {time}, 'ready')"
                 )
                 .insert()
                 .await?;

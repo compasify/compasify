@@ -362,6 +362,13 @@ export const en = {
         createIssueButton: 'Create issue',
     },
     agentConsole: {
+        deadLetters: "Dead letters",
+        noDeadLetters: "No visible dead letters.",
+        olderDeadLetters: "Older dead letters",
+        checkpointClosed: "Checkpoint closed",
+        attemptsExhausted: "Attempt budget exhausted",
+        redrive: "Retry once",
+        notRedrivable: "This delivery cannot be restarted.",
         title: "Agent Run Console",
         noExecution: "Approval queues a continuation; no issue is changed while execution is disabled.",
         error: "The run or policy changed. Refresh and try again.",
