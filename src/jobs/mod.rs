@@ -1,6 +1,7 @@
 pub mod deliver_webhook;
 pub mod import_jira_archive;
 pub mod poll_mail_ingest;
+pub mod scan_redmine;
 pub mod send_filter_subscription;
 pub mod sync_directory;
 

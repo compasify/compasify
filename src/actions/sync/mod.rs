@@ -1,6 +1,7 @@
 //! Transaction boundary for connector work. Only an application-owned adapter may
 //! interpret remote data as domain changes. No network or event dispatch in this module.
 mod item;
+pub mod redmine;
 pub mod wizard;
 
 pub use item::{Domain, Inspection, Record, SourceIdentity, Step, Target, apply, preview, reverse_target};

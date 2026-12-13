@@ -1,0 +1,25 @@
+[package]
+name = "sync-redmine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "Read-only Redmine REST transport, capabilities and bounded incremental inventory"
+
+[dependencies]
+async-trait = "0.1"
+httpdate = "1"
+integration-sdk = { path = "../integration-sdk" }
+integration-sync = { path = "../integration-sync" }
+rand = "0.10"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["time"] }
+url = "2.5"
+
+[dev-dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "io-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

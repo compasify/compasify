@@ -4,6 +4,7 @@ members = [
     "crates/jql",
     "crates/integration-sdk",
     "crates/integration-sync",
+    "crates/sync-redmine",
     "crates/integration-ldap",
     "crates/integration-confluence",
     "crates/integration-gitlab",
@@ -60,6 +61,7 @@ rand = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
+sync-redmine = { path = "crates/sync-redmine" }
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros"] }
 tracing = "0.1"

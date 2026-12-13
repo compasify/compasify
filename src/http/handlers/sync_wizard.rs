@@ -7,7 +7,7 @@ use crate::actions::sync::wizard::{self, Actor};
 use crate::jobs::sync_wizard::AdvanceSyncWizard;
 use crate::models::{OrganizationPolicy, User};
 
-async fn actor(user: &User) -> laravel::Result<Actor> {
+pub(super) async fn actor(user: &User) -> laravel::Result<Actor> {
     let org = find_user_active_organization(user).await?.or_abort(403)?;
     user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
     Ok(Actor {

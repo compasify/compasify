@@ -98,6 +98,7 @@ pub mod project_views;
 pub mod projects;
 pub mod public_forms;
 pub mod quick_search;
+pub mod redmine_sync;
 pub mod releases;
 pub mod reports;
 pub mod saved_filters;

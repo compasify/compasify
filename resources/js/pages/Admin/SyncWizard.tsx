@@ -4,7 +4,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
-import { buildJsonHeaders } from '@/lib/http';
+import { request } from '@/lib/sync';
+import RedmineSetup from './RedmineSetup';
 
 type Choice = { id: number; name: string };
 type Source = {
@@ -45,21 +46,10 @@ const problems = ['missing', 'extra', 'duplicate', 'different', 'unmapped', 'res
 type Problem = (typeof problems)[number];
 const selectStyle = 'block w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-sm';
 
-async function request<T>(path: string, body?: unknown): Promise<T> {
-    const response = await fetch('/admin/sync/' + path, {
-        method: body ? 'POST' : 'GET',
-        headers: buildJsonHeaders(),
-        credentials: 'same-origin',
-        cache: 'no-store',
-        body: body ? JSON.stringify(body) : undefined,
-    });
-    if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) throw response.status;
-    return response.json();
-}
-
 export default function SyncWizard() {
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
+    const [provider, setProvider] = useState('sample');
     const [source, setSource] = useState<Source>();
     const [mapping, setMapping] = useState<Mapping>();
     const [mode, setMode] = useState('mirror');
@@ -139,14 +129,27 @@ export default function SyncWizard() {
             </div>
         </CardHeader>
         {open && <CardContent className="space-y-4">
-            <p className="text-sm text-[var(--text-muted)]">{t('syncWizard.note')}</p>
-            {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-            {!source && <div className="flex flex-wrap items-end gap-3">
+            <div className="flex flex-wrap items-end gap-3">
                 <label className="flex-1 space-y-1 text-sm">{t('syncWizard.source')}
-                    <select className={selectStyle}><option>{t('syncWizard.sample')}</option></select>
+                    <select className={selectStyle} data-testid="sync-source" value={provider}
+                        disabled={busy || run?.state === 'running'} onChange={(event) => {
+                            setProvider(event.target.value);
+                            setError('');
+                            setSource(undefined);
+                            setMapping(undefined);
+                            setRun(undefined);
+                            setPreview(undefined);
+                        }}>
+                        <option value="sample">{t('syncWizard.sample')}</option>
+                        <option value="redmine">{t('redmine.source')}</option>
+                    </select>
                 </label>
-                <Button disabled={busy} data-testid="sync-connect" onClick={() => void perform(connect)}>{t('syncWizard.connect')}</Button>
-            </div>}
+                {provider === 'sample' && !source && <Button disabled={busy} data-testid="sync-connect"
+                    onClick={() => void perform(connect)}>{t('syncWizard.connect')}</Button>}
+            </div>
+            {provider === 'redmine' ? <RedmineSetup busy={busy} setBusy={setBusy} /> :
+                <p className="text-sm text-[var(--text-muted)]">{t('syncWizard.note')}</p>}
+            {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
             {source && mapping && !run && <>
                 <fieldset disabled={busy} className="space-y-4">
                     <legend className="mb-2 font-medium">{t('syncWizard.readOnly')}</legend>

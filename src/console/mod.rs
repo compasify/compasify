@@ -12,6 +12,10 @@ use crate::services::jql_executor::JqlExecutor;
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
     schedule.command("inspire").hourly();
+    schedule
+        .call(crate::actions::sync::redmine::dispatch_due)
+        .name("process-redmine-inventories")
+        .every_minute();
     #[cfg(feature = "agent-runtime")]
     schedule
         .call(crate::services::agent_runner::tick)

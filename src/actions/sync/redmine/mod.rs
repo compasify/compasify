@@ -1,0 +1,381 @@
+//! Read-only inventory. Unlike file imports, no request body is ever queued,
+//! and the application does not trust a remotely supplied list as approval.
+mod scan;
+pub use scan::{dispatch_due, execute, request_scan};
+
+use integration_sdk::SecretCipher;
+use integration_sync::Capabilities;
+use laravel::{abort_unless, db, prelude::*};
+use serde::Serialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use sync_redmine::{Client, Discovery, Failure, Operator, Settings};
+
+use super::wizard::Actor;
+use crate::config::services::{RedmineOrigins, app_secret_cipher};
+use crate::models::SyncPolicy;
+
+fn operator() -> Operator {
+    let config = laravel::config();
+    let origins = config.section::<RedmineOrigins>();
+    let entries = |value: &Option<String>| {
+        value
+            .as_deref()
+            .unwrap_or_default()
+            .split(',')
+            .map(str::to_owned)
+            .collect()
+    };
+    Operator {
+        http_origins: entries(&origins.http),
+        private_origins: entries(&origins.private),
+    }
+}
+
+fn vault() -> laravel::Result<SecretCipher> {
+    app_secret_cipher().map_err(|_| laravel::abort(503))
+}
+
+#[derive(db::FromRow)]
+struct Connection {
+    connection_id: i64,
+    instance_fingerprint: String,
+    organization_id: i64,
+    settings_cipher: String,
+    discovery_cipher: Option<String>,
+    generation: i64,
+    state: String,
+    scheduled: bool,
+    reauth_required: bool,
+    live: bool,
+    deferred: bool,
+    error_code: Option<String>,
+}
+
+impl Connection {
+    fn aad(&self, kind: &str) -> String {
+        binding(
+            self.organization_id,
+            self.connection_id,
+            &self.instance_fingerprint,
+            kind,
+        )
+    }
+
+    fn discovery(&self) -> laravel::Result<Discovery> {
+        vault()?
+            .decrypt_json(
+                self.discovery_cipher.as_deref().or_abort(409)?,
+                self.aad("discovery").as_bytes(),
+            )
+            .map_err(|_| laravel::abort(503))
+    }
+
+    fn client(&self) -> laravel::Result<Client> {
+        let settings: Settings = vault()?
+            .decrypt_json(&self.settings_cipher, self.aad("settings").as_bytes())
+            .map_err(|_| laravel::abort(503))?;
+        let client = Client::new(settings, &operator()).map_err(|_| laravel::abort(403))?;
+        abort_unless(fingerprint(&client) == self.instance_fingerprint, 403)?;
+        Ok(client)
+    }
+
+    fn fence(&self, generation: i64) -> laravel::Result<()> {
+        abort_unless(
+            self.live && self.generation == generation && self.state == "running",
+            409,
+        )
+    }
+}
+
+fn binding(org: i64, id: i64, fingerprint: &str, kind: &str) -> String {
+    format!("sync:redmine:v1:{org}:{id}:{fingerprint}:{kind}")
+}
+
+fn fingerprint(client: &Client) -> String {
+    hex::encode(Sha256::digest(client.settings().base_url.as_bytes()))
+}
+
+async fn lock(actor: Actor, id: i64) -> laravel::Result<Connection> {
+    let Actor { user, org } = actor;
+    SyncPolicy::authorize(user, org).await?;
+    db::query!(
+        "SELECT d.connection_id,c.instance_fingerprint,c.organization_id,d.settings_cipher,d.discovery_cipher,
+            d.generation,d.state,d.scheduled,d.reauth_required,d.error_code,COALESCE(d.lease_until > clock_timestamp(),false) AS live,
+            COALESCE(d.retry_at > clock_timestamp(),false) AS deferred
+         FROM sync_redmine_connections d JOIN sync_connections c ON c.id=d.connection_id
+         WHERE c.organization_id={org} AND c.created_by={user} AND c.id={id}
+           AND c.provider='redmine' AND c.can_read AND NOT c.can_write FOR UPDATE OF d FOR SHARE OF c"
+    ).select_one_as::<Connection>().await?.or_abort(404)
+}
+
+struct Permit {
+    actor: Actor,
+    id: i64,
+    generation: i64,
+}
+
+#[async_trait::async_trait]
+impl sync_redmine::Gate for Permit {
+    async fn allowed(&self) -> bool {
+        db::transaction(async |_| lock(self.actor, self.id).await?.fence(self.generation))
+            .await
+            .is_ok()
+    }
+}
+
+async fn ids(id: i64) -> laravel::Result<Vec<i64>> {
+    #[derive(db::FromRow)]
+    struct Key {
+        project_id: i64,
+    }
+    Ok(
+        db::query!("SELECT project_id FROM sync_redmine_projects WHERE connection_id={id} ORDER BY project_id")
+            .select_as::<Key>()
+            .await?
+            .into_iter()
+            .map(|r| r.project_id)
+            .collect(),
+    )
+}
+
+pub async fn list(actor: Actor) -> laravel::Result<Value> {
+    #[derive(db::FromRow, Serialize)]
+    struct Item {
+        id: i64,
+        state: String,
+    }
+    let Actor { user, org } = actor;
+    db::transaction(async |_| {
+        SyncPolicy::authorize(user,org).await?;
+        let items = db::query!(
+            "SELECT c.id,CASE WHEN d.reauth_required AND (d.lease_until IS NULL OR d.lease_until <= clock_timestamp())
+                THEN 'denied' ELSE d.state END AS state FROM sync_redmine_connections d JOIN sync_connections c ON c.id=d.connection_id
+             WHERE c.created_by={user} AND c.organization_id={org} AND c.can_read AND NOT c.can_write
+               AND d.discovery_cipher IS NOT NULL ORDER BY c.id DESC"
+        ).select_as::<Item>().await?;
+        Ok(json!({"connections":items}))
+    }).await
+}
+
+pub async fn discovery(actor: Actor, id: i64) -> laravel::Result<Value> {
+    db::transaction(async |_| {
+        let conn = lock(actor, id).await?;
+        let mut info = conn.discovery()?;
+        if conn.reauth_required {
+            // Never expose the former key's project list or capabilities after revocation.
+            info.projects.clear();
+            info.version = None;
+            for access in info.capabilities.values_mut() {
+                *access = "unknown".into();
+            }
+        } else if conn.state == "complete" {
+            info.capabilities.insert("issues".into(), "read".into());
+            let proof = db::query!(
+                "SELECT EXISTS(SELECT 1 FROM sync_redmine_inventory WHERE connection_id={id}
+                 AND verified AND NOT pending_detail AND detail_cipher IS NOT NULL)"
+            )
+            .scalar::<bool>()
+            .await?
+            .unwrap_or(false);
+            if proof {
+                info.capabilities.insert("issue_details".into(), "read".into());
+            }
+        }
+        let mut result = json!(info);
+        result["connection_id"] = json!(id);
+        Ok(result)
+    })
+    .await
+}
+
+pub async fn connect(actor: Actor, settings: Settings, reauthenticate_id: Option<i64>) -> laravel::Result<Value> {
+    let client = Client::new(settings, &operator()).map_err(|_| laravel::abort(422))?;
+    let hash = fingerprint(&client);
+    let Actor { user, org } = actor;
+    let (id, generation, encrypted_settings) = db::transaction(async |_| {
+        SyncPolicy::authorize(user, org).await?;
+        let existing = db::query!(
+            "SELECT id FROM sync_connections WHERE organization_id={org}
+            AND provider='redmine' AND instance_fingerprint={hash}"
+        )
+        .scalar::<i64>()
+        .await?;
+        let id = if let Some(id) = existing {
+            let conn = lock(actor, id).await?;
+            let allowed = match reauthenticate_id {
+                Some(expected) => expected == id && conn.reauth_required && conn.discovery_cipher.is_some(),
+                None => conn.discovery_cipher.is_none(),
+            };
+            abort_unless(!conn.live && !conn.deferred && allowed, 409)?;
+            id
+        } else {
+            abort_unless(reauthenticate_id.is_none(), 409)?;
+            super::connect(
+                user,
+                org,
+                "redmine",
+                &client.settings().base_url,
+                Capabilities {
+                    read: true,
+                    write: false,
+                },
+            )
+            .await?
+        };
+        let sealed = vault()?
+            .encrypt_json(client.settings(), binding(org, id, &hash, "settings").as_bytes())
+            .map_err(|_| laravel::abort(503))?;
+        let generation = db::query!(
+            "INSERT INTO sync_redmine_connections (connection_id,settings_cipher,state,lease_until)
+             VALUES ({id},{sealed},'running',clock_timestamp()+interval '2 minutes')
+             ON CONFLICT (connection_id) DO UPDATE SET
+               generation=sync_redmine_connections.generation+1, state='running',lease_until=EXCLUDED.lease_until
+             RETURNING generation"
+        )
+        .scalar::<i64>()
+        .await?
+        .or_abort(409)?;
+        Ok((id, generation, sealed))
+    })
+    .await?;
+    // Credentials are sealed before any I/O. No transaction spans DNS or HTTP.
+    let client = client.guarded(Permit { actor, id, generation });
+    let discovered = tokio::time::timeout(std::time::Duration::from_secs(90), client.discover())
+        .await
+        .unwrap_or(Err(Failure::Timeout));
+    match discovered {
+        Ok(result) => {
+            // The replacement may not silently drop a previously approved project.
+            let approved = ids(id).await?;
+            if !approved.is_empty() && result.approve(&approved).is_err() {
+                fail(actor, id, generation, Failure::Denied).await?;
+                return Err(laravel::abort(403));
+            }
+            let sealed = vault()?
+                .encrypt_json(&result, binding(org, id, &hash, "discovery").as_bytes())
+                .map_err(|_| laravel::abort(503))?;
+            db::transaction(async |_| {
+                lock(actor,id).await?.fence(generation)?;
+                db::query!("UPDATE sync_redmine_connections SET discovery_cipher={sealed},settings_cipher={encrypted_settings},
+                    reauth_required=false,scheduled=false,upper_bound=NULL,last_full_at=NULL,lease_until=NULL,
+                    state='ready', error_code=NULL,retry_at=NULL WHERE connection_id={id}").update().await?;
+                Ok(())
+            }).await?;
+            discovery(actor, id).await
+        }
+        Err(error) => {
+            fail(actor, id, generation, error).await?;
+            Err(laravel::abort(if error == Failure::Denied { 403 } else { 502 }))
+        }
+    }
+}
+
+pub async fn approve(actor: Actor, id: i64, project_ids: &[i64], scheduled: bool) -> laravel::Result<Value> {
+    let user = actor.user;
+    db::transaction(async |_| {
+        let conn = lock(actor, id).await?;
+        abort_unless(!conn.live && !conn.reauth_required && ids(id).await?.is_empty(), 409)?;
+        let selected = conn
+            .discovery()?
+            .approve(project_ids)
+            .map_err(|_| laravel::abort(422))?;
+        for project in selected {
+            db::query!(
+                "INSERT INTO sync_redmine_projects (connection_id,project_id,approved_by)
+                VALUES ({id},{project},{user})"
+            )
+            .statement()
+            .await?;
+            db::query!(
+                "INSERT INTO sync_redmine_streams (connection_id,project_id,resource)
+                VALUES ({id},{project},'issues'),({id},{project},'issue_details')"
+            )
+            .statement()
+            .await?;
+        }
+        db::query!(
+            "UPDATE sync_redmine_connections SET scheduled={scheduled},state='ready'
+              WHERE connection_id={id}"
+        )
+        .update()
+        .await?;
+        Ok(())
+    })
+    .await?;
+    status(actor, id).await
+}
+
+pub async fn pause(actor: Actor, id: i64) -> laravel::Result<Value> {
+    db::transaction(async |_| {
+        let conn = lock(actor, id).await?;
+        abort_unless(conn.discovery_cipher.is_some() && !conn.reauth_required, 409)?;
+        db::query!(
+            "UPDATE sync_redmine_connections SET scheduled=false,state='paused',generation=generation+1,
+            lease_until=NULL WHERE connection_id={id}"
+        )
+        .update()
+        .await?;
+        Ok(())
+    })
+    .await?;
+    status(actor, id).await
+}
+
+async fn fail(actor: Actor, id: i64, generation: i64, error: Failure) -> laravel::Result<()> {
+    let code = error.code();
+    let denied = error == Failure::Denied;
+    let refresh = denied || matches!(error, Failure::Inconsistent | Failure::Missing);
+    let delay = if let Failure::RetryAfter(secs) = error {
+        secs.max(1)
+    } else {
+        0
+    };
+    // An excessive delay fails closed; never truncate to a shorter cooldown.
+    let indefinite = delay > i32::MAX as u64;
+    let seconds = delay.min(i32::MAX as u64) as i64;
+    db::transaction(async |_| {
+        let conn=lock(actor,id).await?;
+        conn.fence(generation)?;
+        let reauth=conn.reauth_required || denied;
+        let state=if reauth {"denied"} else {"failed"};
+        if reauth {
+            db::query!("UPDATE sync_redmine_inventory SET verified=false,pending_detail=false
+                 WHERE connection_id={id}").update().await?;
+        }
+        db::query!(
+            "UPDATE sync_redmine_connections SET state={state}, reauth_required={reauth}, error_code={code}, lease_until=NULL,
+             scheduled=scheduled AND NOT {denied},due_at=clock_timestamp()+interval '5 minutes',
+             upper_bound=CASE WHEN {refresh} THEN NULL ELSE upper_bound END,
+             last_full_at=CASE WHEN {refresh} THEN NULL ELSE last_full_at END,
+             retry_at=CASE WHEN {indefinite} THEN 'infinity'::timestamptz
+                ELSE clock_timestamp()+{seconds}::bigint*interval '1 second' END WHERE connection_id={id}"
+        ).update().await?;
+        Ok(())
+    }).await
+}
+
+pub async fn status(actor: Actor, id: i64) -> laravel::Result<Value> {
+    #[derive(db::FromRow, Serialize)]
+    struct Stream {
+        project_id: i64,
+        resource: String,
+        entities: i64,
+        watermark: Option<laravel::time::Timestamp>,
+    }
+    db::transaction(async |_| {
+        let conn = lock(actor,id).await?;
+        let streams = db::query!(
+            "SELECT s.project_id,s.resource,s.watermark,
+                count(i.source_id) FILTER (WHERE i.verified AND (s.resource='issues' OR (i.detail_cipher IS NOT NULL AND NOT i.pending_detail))) AS entities
+             FROM sync_redmine_streams s LEFT JOIN sync_redmine_inventory i
+                ON i.connection_id=s.connection_id AND i.project_id=s.project_id
+             WHERE s.connection_id={id} GROUP BY s.project_id,s.resource,s.watermark ORDER BY s.project_id,s.resource"
+        ).select_as::<Stream>().await?;
+        let expired = !conn.live && matches!(conn.state.as_str(),"running"|"queued");
+        let state = if expired && conn.reauth_required { "denied" } else if expired { "failed" } else { &conn.state };
+        Ok(json!({"connection_id":id,"project_ids":ids(id).await?,"scheduled":conn.scheduled,
+            "state":state,"error":if expired {Some("lease_expired")} else {conn.error_code.as_deref()},
+            "streams":streams}))
+    }).await
+}

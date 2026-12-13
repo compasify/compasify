@@ -15,9 +15,9 @@ use crate::http::handlers::{
     page_exports, page_issue_links, page_versions, pages, permission_schemes, planning, profile, profile_locales,
     project_apps, project_archived_issues, project_archives, project_calendar, project_favorites, project_feedback,
     project_forms, project_memories, project_roles, project_settings, project_shares, project_shortcuts, project_teams,
-    project_templates, project_view_configs, project_views, projects, public_forms, quick_search, releases, reports,
-    saved_filters, setup, sprint_completions, sprint_starts, sprints, sync_wizard, system_settings, table_views, teams,
-    trash, webhooks, welcome, workflow_schemes, workflows, your_work,
+    project_templates, project_view_configs, project_views, projects, public_forms, quick_search, redmine_sync,
+    releases, reports, saved_filters, setup, sprint_completions, sprint_starts, sprints, sync_wizard, system_settings,
+    table_views, teams, trash, webhooks, welcome, workflow_schemes, workflows, your_work,
 };
 
 pub fn routes(route: &mut Router) {
@@ -543,6 +543,14 @@ pub fn routes(route: &mut Router) {
         route.get("/admin/importer", importer::index);
         route.post("/admin/importer", importer::store);
         route.get("/admin/importer/{import_job}", importer::show);
+
+        route.get("/admin/sync/redmine", redmine_sync::list);
+        route.post("/admin/sync/redmine/connections", redmine_sync::connect);
+        route.get("/admin/sync/redmine/{id}/discovery", redmine_sync::discovery);
+        route.post("/admin/sync/redmine/{id}/approve", redmine_sync::approve);
+        route.get("/admin/sync/redmine/{id}/status", redmine_sync::status);
+        route.post("/admin/sync/redmine/{id}/scan", redmine_sync::scan);
+        route.post("/admin/sync/redmine/{id}/pause", redmine_sync::pause);
 
         route.post("/admin/sync/connections", sync_wizard::connection);
         route.post("/admin/sync/projects", sync_wizard::project);

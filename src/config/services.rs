@@ -84,3 +84,12 @@ pub fn app_secret_cipher() -> SdkResult<SecretCipher> {
 
     SecretCipher::from_app_key(&key)
 }
+
+/// Deployment policy, never supplied by an organization or a connector request.
+#[derive(Debug, Clone, Section)]
+pub struct RedmineOrigins {
+    #[env("REDMINE_HTTP_ORIGINS")]
+    pub http: Option<String>,
+    #[env("REDMINE_PRIVATE_ORIGINS")]
+    pub private: Option<String>,
+}
