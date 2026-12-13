@@ -32,6 +32,73 @@ async fn issue(app: &Application, owner: &User, project: &Project, summary: &str
 }
 
 #[laravel::test]
+async fn timeline_creation_types_follow_the_project_scope(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let org = create_organization_with_defaults(&owner, "Timeline issue types", None).await?;
+    let mut project = project(&app, &owner, org.id, "TIMELINE").await?;
+    let task = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::slug.eq("task"))
+        .await?
+        .unwrap();
+    let subtask = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::is_subtask.eq(true))
+        .await?
+        .unwrap();
+    update!(project {
+        issue_type_ids: Some(json!([task.id, subtask.id]))
+    })
+    .await?;
+
+    app.get(format!("/projects/{}/timeline", project.id))
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .component("Projects/Timeline")
+        .has_count("creationTypes", 1)
+        .equals("creationTypes.0.id", task.id);
+    Ok(())
+}
+
+#[laravel::test]
+async fn project_views_keep_historical_types_for_display_but_exclude_them_from_creation(
+    app: Application,
+) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let org = create_organization_with_defaults(&owner, "Historical issue types", None).await?;
+    let mut project = project(&app, &owner, org.id, "HIST").await?;
+    let historical = issue(&app, &owner, &project, "Existing task").await?;
+    let story = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::slug.eq("story"))
+        .await?
+        .unwrap();
+    update!(project {
+        issue_type_ids: Some(json!([story.id]))
+    })
+    .await?;
+
+    for view in ["board", "backlog"] {
+        let page = app
+            .get(format!("/projects/{}/{view}", project.id))
+            .acting_as(&owner)
+            .await
+            .assert_inertia();
+        let props = &page.page().props;
+        let display = props["metadata"]["issueTypes"].as_array().unwrap();
+        assert!(display.iter().any(|item| item["id"] == historical.issue_type_id));
+        let creation = props["creationTypes"].as_array().unwrap();
+        assert_eq!(creation.len(), 1);
+        assert_eq!(creation[0]["id"], story.id);
+    }
+
+    let timeline = app
+        .get(format!("/projects/{}/timeline", project.id))
+        .acting_as(&owner)
+        .await
+        .assert_inertia();
+    let tasks = timeline.page().props["schedule"]["tasks"].as_array().unwrap();
+    let task = tasks.iter().find(|task| task["id"] == historical.id).unwrap();
+    assert_eq!(task["rank"], historical.rank);
+    Ok(())
+}
+
+#[laravel::test]
 async fn blocks_guard_crosses_hidden_projects_without_exposing_the_path(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
     let org = create_organization_with_defaults(&owner, "Dependency guards", None).await?;

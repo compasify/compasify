@@ -3,12 +3,449 @@ use app::events::{BoardCardMoved, SprintUpdated};
 use app::models::{
     Comment, Group, GroupMember, Issue, IssueActivity, IssueStatusHistory, IssueType, OrgRole, OrganizationMember,
     Project, ProjectPermission, ProjectRole, ProjectRoleAssignment, Resolution, Sprint, SprintEvent, SprintEventType,
-    SprintState, Status, SubjectType, User, Workflow,
+    SprintState, Status, StatusCategory, SubjectType, User, Workflow,
 };
 use app::support::lexorank;
 use laravel::broadcast;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+
+#[laravel::test(app = app::testing::create)]
+async fn stored_validator_errors_are_visible_and_repairs_preserve_valid_rules(app: Application) -> laravel::Result<()> {
+    use app::models::WorkflowTransition;
+    let owner = User::factory().create().await?;
+    let member = User::factory().create().await?;
+    let org = create_organization_with_defaults(&owner, "Repair", Some("repair")).await?;
+    create!(OrganizationMember {
+        organization_id: org.id,
+        user_id: member.id,
+        role: OrgRole::Member
+    })
+    .await?;
+    app.post("/projects")
+        .acting_as(&owner)
+        .json(json!({"key":"REP","name":"Repair","template":"scrum"}))
+        .await
+        .assert_redirect();
+    let project = Project::first_where(Project::organization_id.eq(org.id) & Project::key.eq("REP"))
+        .await?
+        .unwrap();
+    let todo = Status::first_where(Status::organization_id.eq(org.id) & Status::slug.eq("to-do"))
+        .await?
+        .unwrap();
+    let done = Status::first_where(Status::organization_id.eq(org.id) & Status::slug.eq("done"))
+        .await?
+        .unwrap();
+    let task = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::slug.eq("task"))
+        .await?
+        .unwrap();
+    let wf=app.post("/organizations/workflows").acting_as(&owner).json(json!({"name":"Legacy","statuses":[{"status_id":todo.id,"is_initial":true},{"status_id":done.id}],"transitions":[{"name":"Close","to_status_id":done.id}]})).await.assert_created().json();
+    let id = wf["id"].as_u64().unwrap();
+    let edit = format!("/organizations/workflows/{id}");
+    let mut edge = WorkflowTransition::first_where(WorkflowTransition::workflow_id.eq(id))
+        .await?
+        .unwrap();
+    let scheme = app
+        .post("/organizations/workflow-schemes")
+        .acting_as(&owner)
+        .json(json!({"name":"Repair","entries":[{"issue_type_id":null,"workflow_id":id}]}))
+        .await
+        .assert_created()
+        .json();
+    let sid = scheme["id"].as_u64().unwrap();
+    let settings = format!("/projects/{}/settings", project.id);
+    app.patch(&settings)
+        .acting_as(&owner)
+        .json(json!({"workflow_scheme_id":sid}))
+        .await
+        .assert_redirect();
+    let delete = format!("/organizations/workflow-schemes/{sid}");
+    app.delete(&delete)
+        .acting_as(&owner)
+        .json(json!({}))
+        .await
+        .assert_unprocessable();
+    let project = Project::find_or_fail(project.id).await?;
+    assert_eq!(project.workflow_scheme_id, Some(sid));
+    let created = app
+        .post(format!("/projects/{}/issues", project.id))
+        .acting_as(&owner)
+        .json(json!({"issue_type_id":task.id,"summary":"Protected"}))
+        .await
+        .assert_created()
+        .json();
+    let issue = Issue::find_or_fail(created["id"].as_u64().unwrap()).await?;
+    let repair =
+        |rules: serde_json::Value| json!({"transitions":[{"name":"Close","to_status_id":done.id,"validators":rules}]});
+    let comment = json!({"type":"required_comment"});
+    for (raw, idx) in [
+        (json!({"legacy":true}), json!(null)),
+        (json!([comment, null]), json!(1)),
+        (json!([comment,{"type":"legacy_check","config":12}]), json!(1)),
+    ] {
+        update!(edge {
+            validators: raw.clone()
+        })
+        .await?;
+        app.get("/organizations/workflows")
+            .acting_as(&owner)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("workflows.1.transitions.0.validators", raw.clone())
+            .equals("workflows.1.transitions.0.validator_errors.0.index", idx);
+        app.patch(&edit)
+            .acting_as(&owner)
+            .json(repair(raw.clone()))
+            .await
+            .assert_unprocessable();
+        app.patch(&edit)
+            .acting_as(&member)
+            .json(repair(json!([])))
+            .await
+            .assert_forbidden();
+        assert_eq!(WorkflowTransition::find_or_fail(edge.id).await?.validators, raw);
+        assert!(
+            app::services::workflow_engine::WorkflowEngine::available_transitions(&owner, &project, &issue)
+                .await?
+                .is_empty()
+        );
+        app.patch(format!("/issues/{}", issue.id))
+            .acting_as(&owner)
+            .json(json!({"status_id":done.id}))
+            .await
+            .assert_unprocessable();
+        assert_eq!(Issue::find_or_fail(issue.id).await?.status_id, todo.id);
+    }
+    app.patch(&edit)
+        .acting_as(&owner)
+        .json(repair(json!([comment])))
+        .await
+        .assert_ok();
+    let routes =
+        app::services::workflow_engine::WorkflowEngine::available_transitions(&owner, &project, &issue).await?;
+    assert_eq!(routes.len(), 1);
+    assert!(routes[0].requires_comment);
+    app.patch(&settings)
+        .acting_as(&owner)
+        .json(json!({"workflow_scheme_id":null}))
+        .await
+        .assert_redirect();
+    app.delete(&delete).acting_as(&owner).await.assert_redirect();
+    assert!(app::models::WorkflowScheme::find(sid).await?.is_none());
+    Ok(())
+}
+
+#[laravel::test(app = app::testing::create)]
+async fn workflow_initial_is_explicit_and_legacy_graphs_require_repair(app: Application) -> laravel::Result<()> {
+    use app::models::{OrganizationProjectTemplate, WorkflowSchemeEntry, WorkflowStatus};
+    let owner = User::factory().create().await?;
+    let org = create_organization_with_defaults(&owner, "Initial checks", Some("initial-checks")).await?;
+    app.post("/projects")
+        .acting_as(&owner)
+        .json(json!({"key":"INIT","name":"Initial","template":"scrum"}))
+        .await
+        .assert_redirect();
+    let project = Project::first_where(Project::organization_id.eq(org.id) & Project::key.eq("INIT"))
+        .await?
+        .unwrap();
+    let todo = Status::first_where(Status::organization_id.eq(org.id) & Status::slug.eq("to-do"))
+        .await?
+        .unwrap();
+    let done = Status::first_where(Status::organization_id.eq(org.id) & Status::slug.eq("done"))
+        .await?
+        .unwrap();
+    let task = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::slug.eq("task"))
+        .await?
+        .unwrap();
+    let created = app
+        .post("/organizations/workflows")
+        .acting_as(&owner)
+        .json(json!({"name":"Fresh"}))
+        .await
+        .assert_created()
+        .json();
+    let wid = created["id"].as_u64().unwrap();
+    let edit = format!("/organizations/workflows/{wid}");
+    let mut initial = WorkflowStatus::first_where(WorkflowStatus::workflow_id.eq(wid))
+        .await?
+        .unwrap();
+    assert!(initial.is_initial && initial.status_id == todo.id);
+    for statuses in [
+        json!([]),
+        json!([{"status_id":done.id}]),
+        json!([{"status_id":todo.id,"is_initial":true},{"status_id":done.id,"is_initial":true}]),
+    ] {
+        let payload = json!({"name":"Invalid","statuses":statuses});
+        app.post("/organizations/workflows")
+            .acting_as(&owner)
+            .json(payload.clone())
+            .await
+            .assert_unprocessable();
+        app.patch(&edit)
+            .acting_as(&owner)
+            .json(payload)
+            .await
+            .assert_unprocessable();
+    }
+    assert_eq!(Workflow::find_or_fail(wid).await?.name, "Fresh");
+    let binding = json!({"name":"Binding","entries":[{"issue_type_id":null,"workflow_id":wid}]});
+    let scheme = app
+        .post("/organizations/workflow-schemes")
+        .acting_as(&owner)
+        .json(binding.clone())
+        .await
+        .assert_created()
+        .json();
+    let settings = format!("/projects/{}/settings", project.id);
+    let assign = json!({"workflow_scheme_id":scheme["id"]});
+    update!(initial { is_initial: false }).await?;
+    app.patch(&settings)
+        .acting_as(&owner)
+        .json(json!({"name":"Rollback","workflow_scheme_id":scheme["id"]}))
+        .await
+        .assert_unprocessable();
+    assert_eq!(Project::find_or_fail(project.id).await?.name, "Initial");
+    app.post("/organizations/workflow-schemes")
+        .acting_as(&owner)
+        .json(json!({"name":"Rejected","entries":binding["entries"]}))
+        .await
+        .assert_unprocessable();
+    let original = project.workflow_scheme_id.unwrap();
+    app.patch(format!("/organizations/workflow-schemes/{original}"))
+        .acting_as(&owner)
+        .json(json!({"entries":binding["entries"]}))
+        .await
+        .assert_unprocessable();
+    assert!(
+        !WorkflowSchemeEntry::query()
+            .filter(WorkflowSchemeEntry::workflow_scheme_id.eq(original) & WorkflowSchemeEntry::workflow_id.eq(wid))
+            .exists()
+            .await?
+    );
+    app.patch(&edit)
+        .acting_as(&owner)
+        .json(json!({"name":"Unrepaired"}))
+        .await
+        .assert_unprocessable();
+    update!(initial { is_initial: true }).await?;
+    app.patch(&settings)
+        .acting_as(&owner)
+        .json(assign)
+        .await
+        .assert_redirect();
+    let templates = format!("/projects/{}/templates", project.id);
+    let tpl = app
+        .post(&templates)
+        .acting_as(&owner)
+        .json(json!({"name":"Snapshot","category":"software"}))
+        .await
+        .assert_created()
+        .json();
+    let mut saved = OrganizationProjectTemplate::find_or_fail(tpl["custom_template_id"].as_u64().unwrap()).await?;
+    let mut bad = saved.blueprint_json.clone();
+    bad["workflow"]["statuses"][0]["is_initial"] = json!(false);
+    update!(saved { blueprint_json: bad }).await?;
+    app.post("/projects")
+        .acting_as(&owner)
+        .json(json!({"key":"BAD","name":"Broken","template":"scrum","blueprint_key":format!("custom:{}",saved.id)}))
+        .await
+        .assert_unprocessable();
+    assert!(
+        Project::first_where(Project::organization_id.eq(org.id) & Project::key.eq("BAD"))
+            .await?
+            .is_none()
+    );
+    let issues = format!("/projects/{}/issues", project.id);
+    let issue = json!({"summary":"Must start safely","issue_type_id":task.id});
+    update!(initial { is_initial: false }).await?;
+    for multiple in [false, true] {
+        if multiple {
+            update!(initial { is_initial: true }).await?;
+            create!(WorkflowStatus {
+                workflow_id: wid,
+                status_id: done.id,
+                is_initial: true
+            })
+            .await?;
+        }
+        let error = app
+            .post(&issues)
+            .acting_as(&owner)
+            .json(issue.clone())
+            .await
+            .assert_unprocessable()
+            .json();
+        assert!(error.to_string().contains("exactly one initial status"), "{error}");
+        app.post(&templates)
+            .acting_as(&owner)
+            .json(json!({"name":"Broken snapshot","category":"software"}))
+            .await
+            .assert_unprocessable();
+    }
+    assert_eq!(Project::find_or_fail(project.id).await?.issue_counter, 0);
+    app.patch(&edit).acting_as(&owner).json(json!({
+        "statuses":[{"status_id":done.id},{"status_id":todo.id,"is_initial":true}],
+        "transitions":[{"name":"Complete","from_status_id":todo.id,"to_status_id":done.id,"validators":[{"type":"require_comment"}]}]
+    })).await.assert_ok();
+    let row = app
+        .post(&issues)
+        .acting_as(&owner)
+        .json(issue)
+        .await
+        .assert_created()
+        .json();
+    let persisted = Issue::find_or_fail(row["id"].as_u64().unwrap()).await?;
+    assert_eq!(persisted.status_id, todo.id);
+    // Legacy template spelling must enforce the same comment requirement.
+    app.patch(format!("/issues/{}", persisted.id))
+        .acting_as(&owner)
+        .json(json!({"status_id":done.id}))
+        .await
+        .assert_unprocessable();
+    let repaired = Project::find_or_fail(project.id).await?;
+    let routes =
+        app::services::workflow_engine::WorkflowEngine::available_transitions(&owner, &repaired, &persisted).await?;
+    assert!(routes.iter().any(|t| t.requires_comment));
+    app.post(&issues)
+        .acting_as(&owner)
+        .json(json!({"summary":"Skip","issue_type_id":task.id,"status_id":done.id}))
+        .await
+        .assert_unprocessable();
+    Ok(())
+}
+
+#[laravel::test(app = app::testing::create)]
+async fn project_admin_cannot_change_schemes_or_partially_write_settings(app: Application) -> laravel::Result<()> {
+    use app::models::{IssueSecurityLevel, IssueSecurityScheme};
+    let owner = User::factory().create().await?;
+    let lead = User::factory().create().await?;
+    let org = create_organization_with_defaults(&owner, "Scheme checks", Some("scheme-checks")).await?;
+    create!(OrganizationMember {
+        organization_id: org.id,
+        user_id: lead.id,
+        role: OrgRole::Member,
+        joined_at: laravel::now()
+    })
+    .await?;
+    app.post("/projects")
+        .acting_as(&owner)
+        .json(json!({"key":"GUARD","name":"Guard","template":"scrum","lead_id":lead.id}))
+        .await
+        .assert_redirect();
+    let p = Project::first_where(Project::organization_id.eq(org.id) & Project::key.eq("GUARD"))
+        .await?
+        .unwrap();
+    let url = format!("/projects/{}/settings", p.id);
+    let security = create!(IssueSecurityScheme {
+        organization_id: org.id,
+        name: "Private"
+    })
+    .await?;
+    let level = create!(IssueSecurityLevel {
+        issue_security_scheme_id: security.id,
+        name: "Secret"
+    })
+    .await?;
+    let wf = app
+        .post("/organizations/workflow-schemes")
+        .acting_as(&owner)
+        .json(json!({"name":"Alternative","entries":[]}))
+        .await
+        .assert_created()
+        .json();
+    for (field, value) in [
+        ("workflow_scheme_id", wf["id"].clone()),
+        ("workflow_scheme_id", json!(null)),
+        ("issue_security_scheme_id", json!(security.id)),
+        ("permission_scheme_id", json!(p.permission_scheme_id + 100)),
+        ("notification_scheme_id", json!(99999)),
+        ("field_screen_scheme_id", json!(99999)),
+    ] {
+        app.patch(&url)
+            .acting_as(&lead)
+            .json(json!({"name":"Unauthorized",(field):value}))
+            .await
+            .assert_status(403);
+        let after = Project::find_or_fail(p.id).await?;
+        assert_eq!(after.name, p.name);
+        assert_eq!(after.workflow_scheme_id, p.workflow_scheme_id);
+        assert_eq!(after.issue_security_scheme_id, None);
+    }
+    app.patch(&url).acting_as(&lead).json(json!({"name":"Allowed","workflow_scheme_id":p.workflow_scheme_id,"permission_scheme_id":p.permission_scheme_id,"notification_scheme_id":p.notification_scheme_id,"issue_security_scheme_id":null,"field_screen_scheme_id":null})).await.assert_redirect();
+    app.patch(&url).acting_as(&owner).json(json!({"name":"Rollback","workflow_scheme_id":wf["id"],"issue_security_scheme_id":security.id,"issue_type_ids":[]})).await.assert_unprocessable();
+    let after = Project::find_or_fail(p.id).await?;
+    assert_eq!(after.name, "Allowed");
+    assert_eq!(after.workflow_scheme_id, p.workflow_scheme_id);
+    assert_eq!(after.issue_security_scheme_id, None);
+    app.patch(&url)
+        .acting_as(&owner)
+        .json(json!({"workflow_scheme_id":wf["id"],"issue_security_scheme_id":security.id}))
+        .await
+        .assert_redirect();
+    let after = Project::find_or_fail(p.id).await?;
+    assert_eq!(after.workflow_scheme_id, wf["id"].as_u64());
+    assert_eq!(after.issue_security_scheme_id, Some(security.id));
+    app.patch(&url)
+        .acting_as(&lead)
+        .json(json!({"issue_security_scheme_id":null}))
+        .await
+        .assert_status(403);
+    let security_url = format!("/admin/security-schemes/{}", security.id);
+    app.delete(&security_url)
+        .acting_as(&owner)
+        .json(json!({}))
+        .await
+        .assert_unprocessable();
+    let task = IssueType::first_where(IssueType::organization_id.eq(org.id) & IssueType::slug.eq("task"))
+        .await?
+        .unwrap();
+    let row = app
+        .post(format!("/projects/{}/issues", p.id))
+        .acting_as(&owner)
+        .json(json!({"summary":"Restricted","issue_type_id":task.id}))
+        .await
+        .assert_created()
+        .json();
+    let mut secret = Issue::find_or_fail(row["id"].as_u64().unwrap()).await?;
+    update!(secret {
+        security_level_id: Some(level.id)
+    })
+    .await?;
+    app.patch(&url)
+        .acting_as(&owner)
+        .json(json!({"issue_security_scheme_id":null}))
+        .await
+        .assert_redirect();
+    app.patch(&security_url)
+        .acting_as(&owner)
+        .json(json!({"levels":[]}))
+        .await
+        .assert_unprocessable();
+    app.delete(&security_url)
+        .acting_as(&owner)
+        .json(json!({}))
+        .await
+        .assert_unprocessable();
+    assert_eq!(Issue::find_or_fail(secret.id).await?.security_level_id, Some(level.id));
+    let unused = create!(IssueSecurityScheme {
+        organization_id: org.id,
+        name: "Unused"
+    })
+    .await?;
+    create!(IssueSecurityLevel {
+        issue_security_scheme_id: unused.id,
+        name: "Unused level"
+    })
+    .await?;
+    app.delete(format!("/admin/security-schemes/{}", unused.id))
+        .acting_as(&owner)
+        .json(json!({}))
+        .await
+        .assert_ok();
+    assert!(IssueSecurityScheme::find(unused.id).await?.is_none());
+    Ok(())
+}
 
 #[laravel::test]
 async fn custom_workflows_conditions_validators_screens_and_post_functions_work(
@@ -87,11 +524,31 @@ async fn custom_workflows_conditions_validators_screens_and_post_functions_work(
     let review_status = app
         .post("/organizations/statuses")
         .acting_as(&owner)
-        .json(json!({ "name": "In Review", "category": "in_progress" }))
+        .json(json!({ "name": "In Review", "category": "in_progress", "description": "  Awaiting feedback  " }))
         .await
         .assert_created()
         .json();
     let review_status_id = review_status["id"].as_u64().unwrap();
+    let duplicate = app
+        .post("/organizations/statuses")
+        .acting_as(&owner)
+        .json(json!({ "name": "In-Review", "category": "done", "description": "Do not overwrite" }))
+        .await
+        .assert_unprocessable()
+        .json();
+    assert_eq!(
+        duplicate["errors"]["name"][0],
+        "A status with this name already exists."
+    );
+    app.post("/organizations/statuses")
+        .acting_as(&dev)
+        .json(json!({ "name": "Unauthorized status", "category": "done" }))
+        .await
+        .assert_forbidden();
+    let persisted = Status::find_or_fail(review_status_id).await?;
+    assert_eq!(persisted.name, "In Review");
+    assert_eq!(persisted.category, StatusCategory::InProgress);
+    assert_eq!(persisted.description.as_deref(), Some("Awaiting feedback"));
 
     let todo = Status::first_where(Status::organization_id.eq(org.id) & Status::slug.eq("to-do"))
         .await?
@@ -762,6 +1219,39 @@ async fn transition_only_user_can_move_columns_and_sprint_mutation_guards_hold(
         .assert_ok();
     assert_eq!(Issue::find_or_fail(b_id).await?.status_id, in_prog.id);
 
+    // A group move that fails midway leaves the first issue in its original bucket.
+    app.patch(format!("/issues/{a_id}/rank"))
+        .acting_as(&owner)
+        .json(json!({ "issue_ids": [a_id, foreign_epic_id], "target_sprint_id": sp2_id }))
+        .await
+        .assert_status(404);
+    assert_eq!(Issue::find_or_fail(a_id).await?.sprint_id, None);
+
+    app.patch(format!("/issues/{a_id}/rank"))
+        .acting_as(&editor_no_sprint)
+        .json(json!({ "issue_ids": [b_id, a_id], "target_sprint_id": sp2_id }))
+        .await
+        .assert_status(403);
+
+    app.patch(format!("/issues/{a_id}/rank"))
+        .acting_as(&owner)
+        .json(json!({ "issue_ids": [b_id, a_id], "target_sprint_id": sp2_id }))
+        .await
+        .assert_ok();
+    let moved_a = Issue::find_or_fail(a_id).await?;
+    let moved_b = Issue::find_or_fail(b_id).await?;
+    assert_eq!(moved_a.sprint_id, Some(sp2_id));
+    assert_eq!(moved_b.sprint_id, Some(sp2_id));
+    assert!(moved_b.rank < moved_a.rank);
+
+    app.patch(format!("/issues/{a_id}/rank"))
+        .acting_as(&owner)
+        .json(json!({ "issue_ids": [b_id, a_id], "target_sprint_id": null }))
+        .await
+        .assert_ok();
+    assert_eq!(Issue::find_or_fail(a_id).await?.sprint_id, None);
+    assert_eq!(Issue::find_or_fail(b_id).await?.sprint_id, None);
+
     // 3. Editor WITHOUT ManageSprints gets 403 on PATCH /issues/{id} changing sprint_id
     app.patch(format!("/issues/{b_id}"))
         .acting_as(&editor_no_sprint)
@@ -790,6 +1280,21 @@ async fn transition_only_user_can_move_columns_and_sprint_mutation_guards_hold(
         }))
         .await
         .assert_unprocessable();
+
+    app.patch(format!("/issues/{a_id}/rank"))
+        .acting_as(&transitioner)
+        .json(json!({ "issue_ids": [a_id, b_id], "target_status_id": in_prog.id }))
+        .await
+        .assert_status(403);
+    assert_ne!(Issue::find_or_fail(a_id).await?.status_id, in_prog.id);
+
+    app.patch(format!("/issues/{a_id}/rank"))
+        .acting_as(&owner)
+        .json(json!({ "issue_ids": [a_id, b_id], "target_status_id": in_prog.id }))
+        .await
+        .assert_ok();
+    assert_eq!(Issue::find_or_fail(a_id).await?.status_id, in_prog.id);
+    assert_eq!(Issue::find_or_fail(b_id).await?.status_id, in_prog.id);
 
     Ok(())
 }

@@ -4,9 +4,12 @@ use serde_json::json;
 
 use crate::actions::organizations::bootstrap::sync_active_organization;
 use crate::http::guards::{ApiTokens, require_oauth_scope};
-use crate::http::handlers::{api_v1, automation_webhooks, openapi};
-use crate::http::middleware::{attach_api_provenance, enforce_api_rate_limit, enforce_idempotency};
-use crate::models::{OrganizationMember, User};
+use crate::http::handlers::{api_v1, automation_webhooks, openapi, project_memories};
+use crate::http::middleware::{
+    attach_api_provenance, attach_authenticated_provenance, attach_correlation, enforce_api_rate_limit,
+    enforce_idempotency, limit_bearer_denials,
+};
+use crate::models::{AgentAccount, OrganizationMember, User};
 
 pub fn routes(route: &mut Router) {
     route.get("/version", async || Json(json!({ "laravel": laravel::VERSION })));
@@ -18,9 +21,48 @@ pub fn routes(route: &mut Router) {
 
     route
         .middleware((
-            attach_api_provenance,
+            attach_correlation,
+            limit_bearer_denials,
             Authenticate::via::<ApiTokens>(),
             enforce_api_rate_limit,
+            attach_authenticated_provenance,
+        ))
+        .group(|route| {
+            // Claims and receipts have their own retry semantics. Never replay a
+            // cached response after issue visibility or assignment has changed.
+            route.middleware(require_oauth_scope("read:issues")).group(|route| {
+                route.get("/agent-events/subscriptions", api_v1::agent_events::subscriptions);
+                route.post("/agent-events/subscriptions", api_v1::agent_events::subscribe);
+                route.get("/agent-events/ready", api_v1::agent_events::index);
+                route.post("/agent-events/claim", api_v1::agent_events::claim);
+                route.post("/agent-events/settle", api_v1::agent_events::settle);
+            });
+            route
+                .middleware((
+                    require_oauth_scope("write:issues"),
+                    api_v1::work_leases::authorize_work,
+                    enforce_idempotency,
+                ))
+                .group(|route| {
+                    route.post("/issues/{key}/lease", api_v1::work_leases::store);
+                    route.patch("/issues/{key}/lease", api_v1::work_leases::update);
+                });
+            route
+                .post("/projects/{project}/memories", project_memories::store)
+                .middleware((
+                    require_oauth_scope("write:projects"),
+                    project_memories::authorize_proposal,
+                    enforce_idempotency,
+                ));
+        });
+
+    route
+        .middleware((
+            attach_correlation,
+            limit_bearer_denials,
+            Authenticate::via::<ApiTokens>(),
+            enforce_api_rate_limit,
+            attach_authenticated_provenance,
             enforce_idempotency,
         ))
         .group(|route| {
@@ -34,6 +76,8 @@ pub fn routes(route: &mut Router) {
                 route.get("/webhooks", api_v1::workspace::webhooks_index);
 
                 route.get("/projects/{project}/docs", api_v1::docs::project_index);
+                route.get("/projects/{project}/memories", project_memories::published);
+                route.get("/projects/{project}/context", project_memories::context);
                 route.get("/projects/{project}/forms", api_v1::forms::index);
                 route.get("/projects/{project}/calendar", api_v1::forms::calendar_show);
 
@@ -69,10 +113,7 @@ pub fn routes(route: &mut Router) {
 
                 route.post("/projects/{project}/docs", api_v1::docs::project_store);
                 route.post("/projects/{project}/forms", api_v1::forms::store);
-                route.patch(
-                    "/projects/{project}/forms/{project_form}",
-                    api_v1::forms::update_form,
-                );
+                route.patch("/projects/{project}/forms/{project_form}", api_v1::forms::update_form);
                 route.delete("/projects/{project}/forms/{project_form}", api_v1::forms::destroy);
 
                 route.post("/projects/{project}/plans", api_v1::planning::plans_store);
@@ -93,6 +134,7 @@ pub fn routes(route: &mut Router) {
 
             route.middleware(require_oauth_scope("read:issues")).group(|route| {
                 route.get("/issues/search", api_v1::issues::search);
+                route.get("/issues/work-queue", api_v1::issues::work_queue);
                 route.get("/issues/{key}", api_v1::issues::show);
                 route.get("/issues/{key}/transitions", api_v1::issues::transitions_index);
                 route.get("/issues/{key}/comments", api_v1::issues::comments_index);
@@ -126,10 +168,7 @@ pub fn routes(route: &mut Router) {
                 route.post("/issues/{key}/watchers", api_v1::issues::watchers_store);
                 route.delete("/issues/{key}/watchers", api_v1::issues::watchers_destroy);
                 route.post("/issues/{key}/subtasks", api_v1::issues::subtasks_store);
-                route.post(
-                    "/projects/{project}/forms/{project_form}/submit",
-                    api_v1::forms::submit,
-                );
+                route.post("/projects/{project}/forms/{project_form}/submit", api_v1::forms::submit);
                 route.post("/filters", api_v1::workspace::filters_store);
                 route.post("/dashboards", api_v1::workspace::dashboards_store);
             });
@@ -155,14 +194,8 @@ pub fn routes(route: &mut Router) {
                     api_v1::docs::versions_restore,
                 );
                 route.post("/docs/{page}/comments", api_v1::docs::comments_store);
-                route.patch(
-                    "/docs/{page}/comments/{page_comment}",
-                    api_v1::docs::comments_update,
-                );
-                route.delete(
-                    "/docs/{page}/comments/{page_comment}",
-                    api_v1::docs::comments_destroy,
-                );
+                route.patch("/docs/{page}/comments/{page_comment}", api_v1::docs::comments_update);
+                route.delete("/docs/{page}/comments/{page_comment}", api_v1::docs::comments_destroy);
                 route.post("/docs/{page}/convert-to-issue", api_v1::docs::convert_to_issue);
             });
 
@@ -191,6 +224,12 @@ pub fn routes(route: &mut Router) {
 }
 
 async fn api_v1_me(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Json<serde_json::Value>> {
+    if user.is_agent() {
+        let agent = AgentAccount::for_user(&user).await?.or_abort(401)?;
+        return Ok(Json(
+            json!({"user":user.to_summary(), "agent":agent, "actor_type":"agent"}),
+        ));
+    }
     let active_org = sync_active_organization(&mut user)
         .await?
         .map(|org| json!({ "id": org.id, "name": org.name, "slug": org.slug }));

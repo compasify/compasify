@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
+import { ProjectSearch, useProjectSearch } from '@/components/shell/ProjectSearch';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import { buildJsonHeaders } from '@/lib/http';
 import type { TrashAttachmentDto, TrashDocDto, TrashIssueDto } from '@/types/issue';
@@ -141,6 +142,7 @@ export default function ProjectTrash({
         navigateTrash(activeTab, q);
     };
 
+    const search = useProjectSearch();
     const unifiedRows = useMemo<UnifiedTrashRow[]>(() => {
         const rows: UnifiedTrashRow[] = [];
         if (activeTab === 'all' || activeTab === 'issues') {
@@ -193,6 +195,7 @@ export default function ProjectTrash({
         }
         return rows.sort((a, b) => (b.deletedAt ?? '').localeCompare(a.deletedAt ?? ''));
     }, [activeTab, issueRows, docRows, attachmentRows, canPurge, t]);
+    const visibleRows = unifiedRows.filter((row) => search.matches(row.displayName, row.subtitle, row.deletedByName));
 
     const removeLocalRow = (kind: TrashKind, id: number) => {
         if (kind === 'issue') setIssueRows((prev) => prev.filter((r) => r.id !== id));
@@ -336,6 +339,7 @@ export default function ProjectTrash({
                     })}
                 </div>
 
+                {unifiedRows.length > 0 && <ProjectSearch {...search.controls} empty={!visibleRows.length} />}
                 {!canPurge && unifiedRows.length > 0 && (
                     <p className="text-xs text-[var(--text-muted)]">{t('trash.adminOnlyPurgeHint')}</p>
                 )}
@@ -355,7 +359,7 @@ export default function ProjectTrash({
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-[var(--border-subtle)]">
-                                    {unifiedRows.map((row) => {
+                                    {visibleRows.map((row) => {
                                         const isBusy = busyKey === row.key;
                                         return (
                                             <tr

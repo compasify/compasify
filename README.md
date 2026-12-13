@@ -62,7 +62,8 @@ npm run dev
 ```
 
 - Use `npm run dev` for `server` + `queue` + `vite`, or `npm run dev:full` to also run `reverb` and `scheduler`.
-- Open <http://localhost:8000>.
+- Both commands run the backend from a copy of the last binary in `target/debug`, building it once if missing. Open <http://localhost:8000>.
+- Rust and `.env` edits do not trigger automatic restarts. To apply them, run `npm run dev:refresh` in a second terminal. It rebuilds the backend and restarts only the backend processes after a successful build. If the build fails, the previous version keeps running. Vite stays up throughout.
 - Stop background Docker services with `npm run docker:services:stop` (or remove containers with `npm run docker:services:down`).
 
 ### Option 2: Full Docker Development

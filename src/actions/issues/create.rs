@@ -13,8 +13,8 @@ use crate::actions::organizations::bootstrap::ensure_organization_metadata_defau
 use crate::events::IssueCreated;
 use crate::models::{
     ActivityAction, Component, DefaultAssignee, Issue, IssueActivity, IssuePolicy, IssueSecurityLevel,
-    IssueStatusHistory, IssueType, IssueWatcher, Label, OrganizationMember, Priority, Project, Sprint, SprintEvent,
-    SprintEventType, Status, Team, TeamMember, User, Version, WorkflowSchemeEntry, WorkflowStatus,
+    IssueStatusHistory, IssueType, IssueWatcher, Label, OrganizationMember, Priority, Project, ProjectPolicy, Sprint,
+    SprintEvent, SprintEventType, SprintState, Status, Team, TeamMember, User, Version,
 };
 use crate::services::custom_fields::CustomFieldService;
 use crate::services::tiptap;
@@ -49,6 +49,17 @@ struct CounterRow {
     issue_counter: i64,
 }
 
+#[derive(Clone, Copy)]
+enum IssueCreationSource<'a> {
+    PublicIntake,
+    Internal,
+    User { assignment_is_explicit: bool },
+    UserSubtask,
+    ChecklistSubtask { assignment_is_explicit: bool },
+    AutomationSubtask,
+    Import(&'a User),
+}
+
 pub async fn create_issue(params: CreateIssueParams) -> laravel::Result<Issue> {
     create_issue_with_options(params, None, serde_json::Map::new(), None).await
 }
@@ -68,8 +79,126 @@ pub async fn create_issue_with_options(
         sprint_id,
         custom_fields,
         security_level_id,
+        IssueCreationSource::Internal,
     ))
     .await
+}
+
+pub(crate) async fn create_user_issue_with_options(
+    params: CreateIssueParams,
+    sprint_id: Option<u64>,
+    custom_fields: serde_json::Map<String, Value>,
+    security_level_id: Option<u64>,
+) -> laravel::Result<Issue> {
+    Box::pin(create_issue_with_options_inner(
+        params,
+        sprint_id,
+        custom_fields,
+        security_level_id,
+        IssueCreationSource::User {
+            assignment_is_explicit: true,
+        },
+    ))
+    .await
+}
+
+pub(crate) async fn create_user_issue(params: CreateIssueParams) -> laravel::Result<Issue> {
+    create_user_issue_with_options(params, None, serde_json::Map::new(), None).await
+}
+
+pub(crate) async fn create_user_subtask(params: CreateIssueParams) -> laravel::Result<Issue> {
+    Box::pin(create_issue_with_options_inner(
+        params,
+        None,
+        serde_json::Map::new(),
+        None,
+        IssueCreationSource::UserSubtask,
+    ))
+    .await
+}
+
+pub(crate) async fn create_automation_subtask(params: CreateIssueParams) -> laravel::Result<Issue> {
+    Box::pin(create_issue_with_options_inner(
+        params,
+        None,
+        serde_json::Map::new(),
+        None,
+        IssueCreationSource::AutomationSubtask,
+    ))
+    .await
+}
+
+pub(crate) async fn create_checklist_subtask(
+    params: CreateIssueParams,
+    assignment_is_explicit: bool,
+) -> laravel::Result<Issue> {
+    Box::pin(create_issue_with_options_inner(
+        params,
+        None,
+        serde_json::Map::new(),
+        None,
+        IssueCreationSource::ChecklistSubtask { assignment_is_explicit },
+    ))
+    .await
+}
+
+pub(crate) async fn create_user_issue_with_assignment_source(
+    params: CreateIssueParams,
+    custom_fields: serde_json::Map<String, Value>,
+    assignment_is_explicit: bool,
+) -> laravel::Result<Issue> {
+    Box::pin(create_issue_with_options_inner(
+        params,
+        None,
+        custom_fields,
+        None,
+        IssueCreationSource::User { assignment_is_explicit },
+    ))
+    .await
+}
+
+pub(crate) async fn create_public_intake_issue(
+    params: CreateIssueParams,
+    custom_fields: serde_json::Map<String, Value>,
+) -> laravel::Result<Issue> {
+    Box::pin(create_issue_with_options_inner(
+        params,
+        None,
+        custom_fields,
+        None,
+        IssueCreationSource::PublicIntake,
+    ))
+    .await
+}
+
+pub(crate) async fn create_imported_issue(params: CreateIssueParams, starter: &User) -> laravel::Result<Issue> {
+    Box::pin(create_issue_with_options_inner(
+        params,
+        None,
+        serde_json::Map::new(),
+        None,
+        IssueCreationSource::Import(starter),
+    ))
+    .await
+}
+
+async fn authorize_user_creation(
+    params: &CreateIssueParams,
+    project: &Project,
+    sprint_id: Option<u64>,
+    assignment_is_explicit: bool,
+) -> laravel::Result<()> {
+    params.reporter.authorize(ProjectPolicy::create_issues, project).await?;
+    if assignment_is_explicit && (params.assignee_id.is_some() || params.team_id.is_some()) {
+        params.reporter.authorize(ProjectPolicy::assign_issues, project).await?;
+    }
+    if sprint_id.is_some() {
+        params
+            .reporter
+            .authorize(ProjectPolicy::manage_sprints, project)
+            .await?;
+    }
+    Ok(())
 }
 
 async fn create_issue_with_options_inner(
@@ -77,7 +206,17 @@ async fn create_issue_with_options_inner(
     sprint_id: Option<u64>,
     custom_fields: serde_json::Map<String, Value>,
     security_level_id: Option<u64>,
+    source: IssueCreationSource<'_>,
 ) -> laravel::Result<Issue> {
+    let user_assignment = match source {
+        IssueCreationSource::User { assignment_is_explicit }
+        | IssueCreationSource::ChecklistSubtask { assignment_is_explicit } => Some(assignment_is_explicit),
+        IssueCreationSource::UserSubtask => Some(true),
+        _ => None,
+    };
+    if let Some(assignment_is_explicit) = user_assignment {
+        authorize_user_creation(&params, &params.project, sprint_id, assignment_is_explicit).await?;
+    }
     let org_id = params.project.organization_id;
     ensure_organization_metadata_defaults(org_id).await?;
 
@@ -85,106 +224,45 @@ async fn create_issue_with_options_inner(
         IssueType::first_where(IssueType::id.eq(params.issue_type_id) & IssueType::organization_id.eq(org_id))
             .await?
             .or_abort(422)?;
+    let is_subtask = issue_type.is_subtask || issue_type.hierarchy_level == 0;
+    if matches!(
+        source,
+        IssueCreationSource::UserSubtask
+            | IssueCreationSource::ChecklistSubtask { .. }
+            | IssueCreationSource::AutomationSubtask
+    ) && !is_subtask
+    {
+        invalid!(issue_type_id => "Choose a sub-task issue type.");
+    }
     if !params.project.allows_issue_type(issue_type.id) {
         invalid!(issue_type_id => "This issue type is not available in this project.");
     }
 
-    if let Some(sid) = sprint_id {
-        let valid_sprint = Sprint::query()
-            .filter(Sprint::id.eq(sid) & Sprint::project_id.eq(params.project.id))
-            .exists()
-            .await?;
-        if !valid_sprint {
-            invalid!(sprint_id => "Invalid sprint for this project.");
-        }
-    }
-
-    let status = if let Some(sid) = params.status_id {
-        Status::first_where(Status::id.eq(sid) & Status::organization_id.eq(org_id))
-            .await?
-            .or_abort(422)?
-    } else {
-        let initial_wf_status_id = resolve_initial_status_id(&params.project, issue_type.id).await?;
-        if let Some(wsid) = initial_wf_status_id
-            && let Some(st) = Status::first_where(Status::id.eq(wsid) & Status::organization_id.eq(org_id)).await?
-        {
-            st
-        } else {
-            Status::first_where(Status::organization_id.eq(org_id) & Status::slug.eq("to-do"))
+    let priority = if matches!(
+        source,
+        IssueCreationSource::AutomationSubtask | IssueCreationSource::ChecklistSubtask { .. }
+    ) {
+        None
+    } else if let Some(pid) = params.priority_id {
+        Some(
+            Priority::first_where(Priority::id.eq(pid) & Priority::organization_id.eq(org_id))
                 .await?
-                .or_else(|| None)
+                .or_abort(422)?,
+        )
+    } else {
+        Some(
+            Priority::first_where(Priority::organization_id.eq(org_id) & Priority::is_default.eq(true))
+                .await?
                 .unwrap_or(
-                    Status::query()
-                        .filter(Status::organization_id.eq(org_id))
-                        .order_by(Status::id)
+                    Priority::query()
+                        .filter(Priority::organization_id.eq(org_id))
+                        .order_by(Priority::rank)
                         .first()
                         .await?
                         .or_abort(500)?,
-                )
-        }
+                ),
+        )
     };
-
-    let priority = if let Some(pid) = params.priority_id {
-        Priority::first_where(Priority::id.eq(pid) & Priority::organization_id.eq(org_id))
-            .await?
-            .or_abort(422)?
-    } else {
-        Priority::first_where(Priority::organization_id.eq(org_id) & Priority::is_default.eq(true))
-            .await?
-            .unwrap_or(
-                Priority::query()
-                    .filter(Priority::organization_id.eq(org_id))
-                    .order_by(Priority::rank)
-                    .first()
-                    .await?
-                    .or_abort(500)?,
-            )
-    };
-
-    let mut valid_component_ids = Vec::new();
-    let mut seen_components = HashSet::new();
-    let mut component_lead_assignee: Option<u64> = None;
-    let mut component_forces_unassigned = false;
-    let mut component_forces_project_lead = false;
-    if !params.component_ids.is_empty() {
-        let comps = Component::query()
-            .filter(Component::project_id.eq(params.project.id) & Component::id.is_in(&params.component_ids))
-            .get()
-            .await?;
-        for &cid in &params.component_ids {
-            let Some(comp) = comps.iter().find(|c| c.id == cid) else {
-                invalid!(component_ids => "One or more components do not belong to this project.");
-            };
-            if seen_components.insert(comp.id) {
-                valid_component_ids.push(comp.id);
-                match comp.default_assignee_type.as_str() {
-                    "component_lead" => {
-                        if component_lead_assignee.is_none()
-                            && let Some(lead_id) = comp.lead_id
-                        {
-                            let member = OrganizationMember::query()
-                                .filter(
-                                    OrganizationMember::organization_id.eq(org_id)
-                                        & OrganizationMember::user_id.eq(lead_id),
-                                )
-                                .exists()
-                                .await?;
-                            if member {
-                                component_lead_assignee = Some(lead_id);
-                            }
-                        }
-                    }
-                    "unassigned" => {
-                        component_forces_unassigned = true;
-                    }
-                    "project_lead" => {
-                        component_forces_project_lead = true;
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
 
     let mut valid_fix_version_ids = Vec::new();
     let mut seen_fix_versions = HashSet::new();
@@ -224,29 +302,15 @@ async fn create_issue_with_options_inner(
         }
     }
 
-    let assignee_id = match params.assignee_id {
-        Some(aid) => {
-            let member = OrganizationMember::query()
-                .filter(OrganizationMember::organization_id.eq(org_id) & OrganizationMember::user_id.eq(aid))
-                .exists()
-                .await?;
-            if !member {
-                invalid!(assignee_id => "Assignee must be a member of this organization.");
-            }
-            Some(aid)
+    if let Some(aid) = params.assignee_id {
+        let member = OrganizationMember::query()
+            .filter(OrganizationMember::organization_id.eq(org_id) & OrganizationMember::user_id.eq(aid))
+            .exists()
+            .await?;
+        if !member {
+            invalid!(assignee_id => "Assignee must be a member of this organization.");
         }
-        None => {
-            if let Some(comp_lead) = component_lead_assignee {
-                Some(comp_lead)
-            } else if component_forces_unassigned {
-                None
-            } else if component_forces_project_lead || params.project.default_assignee == DefaultAssignee::ProjectLead {
-                params.project.lead_id
-            } else {
-                None
-            }
-        }
-    };
+    }
 
     if let Some(tid) = params.team_id {
         let valid_team = Team::query()
@@ -258,33 +322,14 @@ async fn create_issue_with_options_inner(
         }
     }
 
-    let (parent_id, epic_id) =
-        resolve_hierarchy(org_id, params.project.id, &issue_type, params.parent_id, params.epic_id).await?;
-
-    let resolved_security_level_id = match (params.project.issue_security_scheme_id, security_level_id) {
-        (Some(scheme_id), Some(lid)) => {
-            let valid = IssueSecurityLevel::query()
-                .filter(IssueSecurityLevel::id.eq(lid) & IssueSecurityLevel::issue_security_scheme_id.eq(scheme_id))
-                .exists()
-                .await?;
-            if !valid {
-                invalid!(security_level_id => "Security level does not belong to this project's security scheme.");
-            }
-            Some(lid)
-        }
-        (Some(scheme_id), None) => IssueSecurityLevel::first_where(
-            IssueSecurityLevel::issue_security_scheme_id.eq(scheme_id) & IssueSecurityLevel::is_default.eq(true),
-        )
-        .await?
-        .map(|l| l.id),
-        (None, Some(_)) => {
-            invalid!(security_level_id => "Project has no issue security scheme configured.");
-        }
-        (None, None) => None,
-    };
-
-    let prepared_custom_fields =
-        CustomFieldService::prepare_create_values(org_id, &params.project, issue_type.id, &custom_fields).await?;
+    let prepared_custom_fields = CustomFieldService::prepare_create_values(
+        org_id,
+        &params.project,
+        issue_type.id,
+        &custom_fields,
+        matches!(source, IssueCreationSource::PublicIntake),
+    )
+    .await?;
 
     let description_text = params
         .description_json
@@ -300,28 +345,11 @@ async fn create_issue_with_options_inner(
 
     let (mentioned_user_ids, mentioned_team_ids) = resolve_mentioned_targets(org_id, &mentions).await?;
 
-    let assignee_display = if let Some(aid) = assignee_id {
-        User::find(aid).await?.map(|u| u.name)
-    } else {
-        None
-    };
-
-    let last_issue_rank = Issue::query()
-        .filter(Issue::project_id.eq(params.project.id))
-        .order_by(Issue::rank.desc())
-        .first()
-        .await?
-        .map(|i| i.rank);
-    let initial_rank = match last_issue_rank.as_deref() {
-        Some(r) => lexorank::after(r),
-        None => lexorank::INITIAL_RANK.to_owned(),
-    };
-
     let pid = params.project.id as i64;
-    let project_key = params.project.key.clone();
     let summary = params.summary.trim().to_owned();
 
     let issue = db::transaction(async |_| {
+        // The counter write takes the same project lock used by reorder and sprint completion.
         let counter = db::query!(
             "UPDATE projects SET issue_counter = issue_counter + 1 WHERE id = {pid} RETURNING issue_counter"
         )
@@ -330,7 +358,109 @@ async fn create_issue_with_options_inner(
         .or_abort(404)?;
 
         let issue_number = counter.issue_counter;
-        let key = format!("{project_key}-{issue_number}");
+        let project = Project::find_or_fail(params.project.id).await?;
+        laravel::abort_unless(project.organization_id == org_id && project.allows_issue_type(issue_type.id), 422)?;
+        let importer = match source {
+            IssueCreationSource::Import(starter) => Some(starter),
+            _ => None,
+        };
+        if let Some(starter) = importer {
+            starter.authorize(ProjectPolicy::create_issues, &project).await?;
+        }
+        if let Some(assignment_is_explicit) = user_assignment {
+            authorize_user_creation(&params, &project, sprint_id, assignment_is_explicit).await?;
+        }
+        let parent = if is_subtask && (user_assignment.is_some() || matches!(source, IssueCreationSource::AutomationSubtask)) {
+            let Some(parent_id) = params.parent_id else {
+                invalid!(parent_id => "Sub-tasks must belong to a parent issue.");
+            };
+            Some(lock_subtask_parent(&project, parent_id).await?)
+        } else {
+            None
+        };
+        let actor = user_assignment.map(|_| &params.reporter);
+        let scheme_id = project.issue_security_scheme_id;
+        if let Some(sid) = scheme_id {
+            let sid = sid as i64;
+            // Default-level edits take an exclusive lock on the scheme.
+            db::query!("SELECT id FROM issue_security_schemes WHERE id = {sid} FOR SHARE")
+                .scalar::<i64>()
+                .await?
+                .or_abort(404)?;
+        }
+        let (parent_id, epic_id) = if let Some(parent) = &parent {
+            // Scheme edits can revoke visibility while creation waits for the scheme lock.
+            if let Some(actor) = actor {
+                laravel::abort_unless(IssuePolicy::view(actor, parent).await? == Access::allow(), 404)?;
+            }
+            if matches!(source, IssueCreationSource::ChecklistSubtask { .. }) {
+                params.reporter.authorize(IssuePolicy::update, parent).await?;
+            }
+            subtask_hierarchy(parent).await?
+        } else {
+            resolve_hierarchy(org_id, actor, &issue_type, params.parent_id, params.epic_id).await?
+        };
+
+        let mut effective_sprint_id = sprint_id.or_else(|| parent.as_ref().and_then(|parent| parent.sprint_id));
+        if let Some(sid) = effective_sprint_id {
+            let Some(sprint) = Sprint::first_where(Sprint::id.eq(sid) & Sprint::project_id.eq(project.id)).await? else {
+                invalid!(sprint_id => "Invalid sprint for this project.");
+            };
+            if sprint.state == SprintState::Closed {
+                if sprint_id.is_some() {
+                    invalid!(sprint_id => "Cannot create issues in a closed sprint.");
+                }
+                effective_sprint_id = None;
+            }
+        }
+        let sprint_id = effective_sprint_id;
+        let (priority, team_id) = if let Some(priority) = priority {
+            (priority, params.team_id)
+        } else {
+            let parent = parent.as_ref().or_abort(404)?;
+            (Priority::find_or_fail(parent.priority_id).await?, parent.team_id)
+        };
+        let inherited_level = parent.as_ref().and_then(|parent| parent.security_level_id);
+        if let (Some(inherited), Some(selected)) = (inherited_level, security_level_id)
+            && inherited != selected
+        {
+            invalid!(security_level_id => "Sub-tasks must retain their parent's security level.");
+        }
+        let security_level_id = inherited_level.or(security_level_id);
+        let resolved_security_level_id = resolve_creation_security_level(scheme_id, security_level_id).await?;
+        let (valid_component_ids, assignee_id) =
+            resolve_creation_assignment(&project, &params.component_ids, params.assignee_id).await?;
+        let assignee_display = if let Some(aid) = assignee_id {
+            User::find(aid).await?.map(|u| u.name)
+        } else {
+            None
+        };
+        let (initial, reachable) = crate::services::workflow_engine::WorkflowEngine::creation_statuses(
+            &project, issue_type.id, params.status_id.is_some()).await?;
+        let mut sid = params.status_id.unwrap_or(initial);
+        if sid != initial {
+            let actor = importer.unwrap_or(&params.reporter);
+            if !actor.can(ProjectPolicy::transition_issues, &project).await? {
+                laravel::abort_unless(importer.is_some(),403)?;
+                sid = initial;
+            } else if !reachable.contains(&sid) {
+                if importer.is_none() {
+                    invalid!(status_id => "No ungated workflow path to this status. Create in the initial status and transition separately.");
+                }
+                sid = initial;
+            }
+        }
+        let status = Status::first_where(Status::id.eq(sid) & Status::organization_id.eq(org_id)).await?.or_abort(422)?;
+        let key = format!("{}-{issue_number}", project.key);
+        let last_issue = Issue::query()
+            .filter(Issue::project_id.eq(project.id))
+            .order_by(Issue::rank.desc())
+            .first()
+            .await?;
+        let initial_rank = match last_issue {
+            Some(last) => lexorank::after(&last.rank),
+            None => lexorank::INITIAL_RANK.to_owned(),
+        };
 
         let mut issue = create!(Issue {
             organization_id: org_id,
@@ -345,7 +475,7 @@ async fn create_issue_with_options_inner(
             description_text: description_text.clone(),
             description_version: 1,
             assignee_id,
-            team_id: params.team_id,
+            team_id,
             reporter_id: params.reporter.id,
             parent_id,
             epic_id,
@@ -453,7 +583,7 @@ async fn create_issue_with_options_inner(
         })
         .await?;
 
-        create!(IssueActivity {
+        let assignment = create!(IssueActivity {
             issue_id: issue.id,
             actor_id: Some(params.reporter.id),
             action: ActivityAction::Created,
@@ -465,6 +595,8 @@ async fn create_issue_with_options_inner(
             created_at: &now,
         })
         .await?;
+
+        crate::models::AgentDelivery::enqueue(&assignment).await?;
 
         create!(IssueStatusHistory {
             issue_id: issue.id,
@@ -500,20 +632,118 @@ async fn create_issue_with_options_inner(
         mentioned_team_ids,
         automation_depth: params.automation_depth,
     };
+    let rollup_issue = issue.clone();
     db::after_commit(async move || {
         let _ = broadcast::event(created).to_others().await;
+        if let Err(error) = crate::actions::goals::rollup::recalculate_for_issue(&rollup_issue).await {
+            tracing::warn!(issue_id = rollup_issue.id, %error, "Could not recalculate goals after issue creation");
+        }
         Ok(())
     })
     .await?;
 
-    crate::actions::goals::rollup::recalculate_for_issue(&issue).await?;
-
     Ok(issue)
 }
 
-pub async fn resolve_hierarchy(
+async fn resolve_creation_assignment(
+    project: &Project,
+    component_ids: &[u64],
+    explicit_assignee: Option<u64>,
+) -> laravel::Result<(Vec<u64>, Option<u64>)> {
+    let mut seen = HashSet::new();
+    let component_ids: Vec<_> = component_ids.iter().copied().filter(|id| seen.insert(*id)).collect();
+    let components = if component_ids.is_empty() {
+        Vec::new()
+    } else {
+        Component::query()
+            .filter(Component::project_id.eq(project.id) & Component::id.is_in(&component_ids))
+            .order_by(Component::id.asc())
+            .shared_lock()
+            .get()
+            .await?
+    };
+    if components.len() != component_ids.len() {
+        invalid!(component_ids => "One or more components do not belong to this project.");
+    }
+    if explicit_assignee.is_some() {
+        return Ok((component_ids, explicit_assignee));
+    }
+
+    let lead_ids: Vec<u64> = components
+        .iter()
+        .filter(|component| component.default_assignee_type == "component_lead")
+        .filter_map(|component| component.lead_id)
+        .collect();
+    let member_leads: HashSet<u64> = if lead_ids.is_empty() {
+        HashSet::new()
+    } else {
+        OrganizationMember::query()
+            .filter(
+                OrganizationMember::organization_id.eq(project.organization_id)
+                    & OrganizationMember::user_id.is_in(&lead_ids),
+            )
+            .pluck(OrganizationMember::user_id)
+            .await?
+            .into_iter()
+            .collect()
+    };
+    let mut force_unassigned = false;
+    let mut use_project_lead = project.default_assignee == DefaultAssignee::ProjectLead;
+    for id in &component_ids {
+        let component = &components[components
+            .binary_search_by_key(id, |component| component.id)
+            .expect("component was locked")];
+        match component.default_assignee_type.as_str() {
+            "component_lead" => {
+                if let Some(lead_id) = component.lead_id
+                    && member_leads.contains(&lead_id)
+                {
+                    return Ok((component_ids, Some(lead_id)));
+                }
+            }
+            "unassigned" => force_unassigned = true,
+            "project_lead" => use_project_lead = true,
+            _ => {}
+        }
+    }
+    let assignee = if use_project_lead && !force_unassigned {
+        project.lead_id
+    } else {
+        None
+    };
+    Ok((component_ids, assignee))
+}
+
+async fn resolve_creation_security_level(
+    scheme_id: Option<u64>,
+    level_id: Option<u64>,
+) -> laravel::Result<Option<u64>> {
+    match (scheme_id, level_id) {
+        (Some(scheme_id), Some(lid)) => {
+            let valid = IssueSecurityLevel::query()
+                .filter(IssueSecurityLevel::id.eq(lid) & IssueSecurityLevel::issue_security_scheme_id.eq(scheme_id))
+                .exists()
+                .await?;
+            if !valid {
+                invalid!(security_level_id => "Security level does not belong to this project's security scheme.");
+            }
+            Ok(Some(lid))
+        }
+        (Some(scheme_id), None) => Ok(IssueSecurityLevel::first_where(
+            IssueSecurityLevel::issue_security_scheme_id.eq(scheme_id) & IssueSecurityLevel::is_default.eq(true),
+        )
+        .await?
+        .map(|level| level.id)),
+        (None, Some(_)) => {
+            invalid!(security_level_id => "Project has no issue security scheme configured.");
+        }
+        (None, None) => Ok(None),
+    }
+}
+
+pub(crate) async fn resolve_hierarchy(
     org_id: u64,
-    _project_id: u64,
+    actor: Option<&User>,
     issue_type: &IssueType,
     parent_id: Option<u64>,
     epic_id: Option<u64>,
@@ -525,11 +755,7 @@ pub async fn resolve_hierarchy(
         let Some(parent) = Issue::first_where(Issue::id.eq(pid) & Issue::organization_id.eq(org_id)).await? else {
             invalid!(parent_id => "Parent issue not found in this organization.");
         };
-        let parent_type = IssueType::find(parent.issue_type_id).await?;
-        if parent_type.is_some_and(|t| t.is_subtask || t.hierarchy_level == 0) {
-            invalid!(parent_id => "A sub-task cannot be the parent of another sub-task.");
-        }
-        return Ok((Some(parent.id), parent.epic_id));
+        return subtask_hierarchy(&parent).await;
     }
 
     if issue_type.hierarchy_level >= 2 {
@@ -539,8 +765,13 @@ pub async fn resolve_hierarchy(
     // Standard issue (Story / Task / Bug): epic_id or parent_id pointing to an Epic
     let target_epic = epic_id.or(parent_id);
     if let Some(eid) = target_epic {
-        let Some(epic) = Issue::first_where(Issue::id.eq(eid) & Issue::organization_id.eq(org_id)).await? else {
-            invalid!(epic_id => "Epic not found in this organization.");
+        let epic = if let Some(actor) = actor {
+            lock_visible_epic(org_id, actor, eid).await?
+        } else {
+            let Some(epic) = Issue::first_where(Issue::id.eq(eid) & Issue::organization_id.eq(org_id)).await? else {
+                invalid!(epic_id => "Epic not found in this organization.");
+            };
+            epic
         };
         let epic_type = IssueType::find(epic.issue_type_id).await?;
         if !epic_type.is_some_and(|t| t.hierarchy_level >= 2) {
@@ -550,6 +781,98 @@ pub async fn resolve_hierarchy(
     }
 
     Ok((None, None))
+}
+
+async fn lock_visible_epic(org_id: u64, actor: &User, epic_id: u64) -> laravel::Result<Issue> {
+    let id = epic_id as i64;
+    let org = org_id as i64;
+    // An epic can be in another project whose writer is already waiting on our issue.
+    let epic = db::query!(
+        "SELECT * FROM issues WHERE id = {id} AND organization_id = {org} AND deleted_at IS NULL FOR SHARE SKIP LOCKED"
+    )
+    .select_one_as::<Issue>()
+    .await?;
+    if let Some(epic) = epic {
+        laravel::abort_unless(IssuePolicy::view(actor, &epic).await? == Access::allow(), 404)?;
+        return Ok(epic);
+    }
+    let current = Issue::first_where(Issue::id.eq(epic_id) & Issue::organization_id.eq(org_id))
+        .await?
+        .or_abort(404)?;
+    laravel::abort_unless(IssuePolicy::view(actor, &current).await? == Access::allow(), 404)?;
+    Err(laravel::abort_with(
+        409,
+        "Epic changed or is being edited. Refresh and retry.",
+    ))
+}
+
+pub(crate) async fn lock_visible_subtask_parent(
+    project: &Project,
+    actor: &User,
+    parent_id: u64,
+) -> laravel::Result<Issue> {
+    let parent = lock_subtask_parent(project, parent_id).await?;
+    laravel::abort_unless(IssuePolicy::view(actor, &parent).await? == Access::allow(), 404)?;
+    Ok(parent)
+}
+
+async fn lock_subtask_parent(project: &Project, parent_id: u64) -> laravel::Result<Issue> {
+    let pid = project.id as i64;
+    let parent_id = parent_id as i64;
+    let parent = db::query!(
+        "SELECT * FROM issues WHERE id = {parent_id} AND project_id = {pid} AND deleted_at IS NULL FOR SHARE"
+    )
+    .select_one_as::<Issue>()
+    .await?
+    .or_abort(404)?;
+    laravel::abort_unless(parent.organization_id == project.organization_id, 404)?;
+    Ok(parent)
+}
+
+pub(crate) async fn resolve_user_subtask_hierarchy(
+    project: &Project,
+    issue: &Issue,
+    actor: &User,
+    parent_id: Option<u64>,
+    security_level_id: Option<u64>,
+) -> laravel::Result<(Option<u64>, Option<u64>)> {
+    let Some(parent_id) = parent_id else {
+        invalid!(parent_id => "Sub-tasks must belong to a parent issue.");
+    };
+    if parent_id == issue.id {
+        invalid!(parent_id => "An issue cannot be its own parent.");
+    }
+    let parent = lock_visible_subtask_parent(project, actor, parent_id).await?;
+    let hierarchy = subtask_hierarchy(&parent).await?;
+    if parent.security_level_id.is_some() && parent.security_level_id != security_level_id {
+        invalid!(security_level_id => "Sub-tasks must retain their parent's security level.");
+    }
+    Ok(hierarchy)
+}
+
+pub(crate) async fn validate_restored_subtask(issue: &Issue, project: &Project, actor: &User) -> laravel::Result<()> {
+    let issue_type = IssueType::find_or_fail(issue.issue_type_id).await?;
+    if issue_type.is_subtask || issue_type.hierarchy_level == 0 {
+        resolve_user_subtask_hierarchy(project, issue, actor, issue.parent_id, issue.security_level_id).await?;
+    }
+    Ok(())
+}
+
+async fn subtask_hierarchy(parent: &Issue) -> laravel::Result<(Option<u64>, Option<u64>)> {
+    let parent_type = IssueType::find_or_fail(parent.issue_type_id).await?;
+    if parent_type.is_subtask || parent_type.hierarchy_level == 0 {
+        invalid!(parent_id => "A sub-task cannot be the parent of another sub-task.");
+    }
+    Ok((Some(parent.id), parent.epic_id))
+}
+
+pub(crate) async fn lock_issue_write_project(project_id: u64) -> laravel::Result<Project> {
+    // Serialize writes that can lock multiple issues in different roles (parent, child, sprint member).
+    let pid = project_id as i64;
+    db::query!("SELECT * FROM projects WHERE id = {pid} FOR NO KEY UPDATE")
+        .select_one_as::<Project>()
+        .await?
+        .or_abort(404)
 }
 
 pub async fn resolve_mentioned_targets(
@@ -599,26 +922,4 @@ pub async fn resolve_mentioned_targets(
     }
 
     Ok((user_ids, team_ids))
-}
-
-async fn resolve_initial_status_id(project: &Project, issue_type_id: u64) -> laravel::Result<Option<u64>> {
-    let Some(scheme_id) = project.workflow_scheme_id else {
-        return Ok(None);
-    };
-    let entries = WorkflowSchemeEntry::query()
-        .filter(WorkflowSchemeEntry::workflow_scheme_id.eq(scheme_id))
-        .get()
-        .await?;
-    let workflow_id = entries
-        .iter()
-        .find(|e| e.issue_type_id == Some(issue_type_id))
-        .or_else(|| entries.iter().find(|e| e.issue_type_id.is_none()))
-        .map(|e| e.workflow_id);
-    let Some(wf_id) = workflow_id else {
-        return Ok(None);
-    };
-    let initial =
-        WorkflowStatus::first_where(WorkflowStatus::workflow_id.eq(wf_id) & WorkflowStatus::is_initial.eq(true))
-            .await?;
-    Ok(initial.map(|ws| ws.status_id))
 }

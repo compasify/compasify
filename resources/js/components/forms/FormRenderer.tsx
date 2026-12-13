@@ -12,10 +12,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { buildUploadHeaders } from '@/lib/http';
-import type { UserSummary } from '@/types/auth';
-import type { ComponentDto, LabelDto, PriorityDto, VersionDto } from '@/types/issue';
-import type { CustomFieldDto } from '@/types/search';
-import type { FormChannel, FormFieldConfig, PublicFormSafeMetadata } from '@/types/views';
+import type { FormChannel, FormFieldConfig, FormPerson, PublicFormSafeMetadata } from '@/types/views';
+import { formDate, isPeopleField } from './formFields';
 
 export interface FormSubmitSuccessPayload {
     issue: {
@@ -41,6 +39,16 @@ function buildInitialValues(fields: FormFieldConfig[]): Record<string, unknown> 
 function toScalarString(v: unknown): string {
     if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v);
     return '';
+}
+
+function normalizePriority(value: unknown): string | null {
+    if (typeof value !== 'string' && typeof value !== 'number') return null;
+    const id = String(value).trim();
+    return /^\+?\d+$/.test(id) ? id.replace(/^\+?0*(?=\d)/, '') : null;
+}
+
+function isEmpty(value: unknown): boolean {
+    return value == null || (typeof value === 'string' && !value.trim()) || (Array.isArray(value) && !value.length);
 }
 
 function formatFileSize(bytes: number): string {
@@ -72,26 +80,55 @@ export function FormRenderer({
     channel: FormChannel;
     submitUrl: string;
     metadata: PublicFormSafeMetadata & {
-        users?: UserSummary[];
-        priorities?: PriorityDto[];
-        labels?: LabelDto[];
-        components?: ComponentDto[];
-        versions?: VersionDto[];
-        customFields?: CustomFieldDto[];
+        users?: FormPerson[];
     };
     previewMode?: boolean;
 }) {
     const { t } = useTranslation();
 
-    const visibleFields = useMemo(
+    const configurableFields = useMemo(
         () =>
             [...fieldsConfig]
-                .filter((f) => !f.hidden && !(channel === 'public' && f.field_key === 'assignee_id'))
+                .filter((field) => {
+                    if (field.hidden) return false;
+                    if (field.source === 'custom') {
+                        const custom = metadata.customFields?.find(
+                            (item) => item.id === field.custom_field_id || `cf_${item.id}` === field.field_key,
+                        );
+                        return Boolean(custom && (channel !== 'public' || !isPeopleField(custom.field_type)));
+                    }
+                    return channel !== 'public' || field.field_key !== 'assignee_id';
+                })
                 .sort((a, b) => a.order - b.order),
-        [fieldsConfig, channel],
+        [fieldsConfig, channel, metadata.customFields],
     );
 
-    const [values, setValues] = useState<Record<string, unknown>>(() => buildInitialValues(visibleFields));
+    const [values, setValues] = useState<Record<string, unknown>>(() => buildInitialValues(configurableFields));
+    const visibleFields = configurableFields.filter(({ show_when: condition }) => {
+        if (!condition) return true;
+        const source = configurableFields.find((field) => field.field_key === condition.field_key && !field.show_when);
+        if (!source) return false;
+        const entered = values[source.field_key];
+        const effective = isEmpty(entered) ? source.default_value : entered;
+        if (condition.field_key === 'priority_id') {
+            const priority = normalizePriority(effective);
+            return priority !== null && priority === normalizePriority(condition.equals);
+        }
+        if (condition.field_key === 'start_date' || condition.field_key === 'due_date') {
+            const date = formDate(effective);
+            return Boolean(date && date === formDate(condition.equals));
+        }
+        if (typeof effective === 'boolean') {
+            return String(effective) === condition.equals.trim().toLowerCase();
+        }
+        if (Array.isArray(effective)) {
+            return effective.some((item) => String(item).trim() === condition.equals.trim());
+        }
+        return (
+            (typeof effective === 'string' || typeof effective === 'number') &&
+            String(effective).trim() === condition.equals.trim()
+        );
+    });
     const [files, setFiles] = useState<File[]>([]);
     const [labelDraft, setLabelDraft] = useState('');
     const [submitting, setSubmitting] = useState(false);
@@ -99,11 +136,11 @@ export function FormRenderer({
     const [submittedResult, setSubmittedResult] = useState<FormSubmitSuccessPayload | null>(null);
 
     useEffect(() => {
-        setValues(buildInitialValues(visibleFields));
+        setValues(buildInitialValues(configurableFields));
         setFiles([]);
         setErrors({});
         setSubmittedResult(null);
-    }, [visibleFields]);
+    }, [configurableFields]);
 
     const setFieldValue = (key: string, val: unknown) => {
         setValues((prev) => ({ ...prev, [key]: val }));
@@ -129,7 +166,7 @@ export function FormRenderer({
     };
 
     const resetForm = () => {
-        setValues(buildInitialValues(visibleFields));
+        setValues(buildInitialValues(configurableFields));
         setFiles([]);
         setErrors({});
         setSubmittedResult(null);
@@ -142,13 +179,8 @@ export function FormRenderer({
         const clientErrors: Record<string, string> = {};
         for (const field of visibleFields) {
             if (!field.required) continue;
-            const v = values[field.field_key];
-            const empty =
-                v === undefined ||
-                v === null ||
-                (typeof v === 'string' && v.trim() === '') ||
-                (Array.isArray(v) && v.length === 0);
-            if (empty) {
+            const value = values[field.field_key];
+            if ((field.source === 'custom' && value === null) || (isEmpty(value) && isEmpty(field.default_value))) {
                 clientErrors[field.field_key] = `${field.label} — ${t('views.forms.required')}`;
             }
         }
@@ -162,7 +194,8 @@ export function FormRenderer({
 
         try {
             const formData = new FormData();
-            formData.append('values', JSON.stringify(values));
+            const answers = Object.fromEntries(visibleFields.map(({ field_key }) => [field_key, values[field_key]]));
+            formData.append('values', JSON.stringify(answers));
             for (const file of files) {
                 formData.append('attachments[]', file);
             }
@@ -296,7 +329,7 @@ export function FormRenderer({
                 const priorities = metadata.priorities ?? [];
                 return (
                     <Select
-                        value={toScalarString(val) || '__none__'}
+                        value={normalizePriority(val) ?? '__none__'}
                         onValueChange={(next) =>
                             setFieldValue('priority_id', next === '__none__' ? null : Number(next))
                         }
@@ -348,7 +381,7 @@ export function FormRenderer({
                 return (
                     <Input
                         type="date"
-                        value={typeof val === 'string' ? val.slice(0, 10) : ''}
+                        value={formDate(val)}
                         onChange={(e) => setFieldValue(field.field_key, e.target.value || null)}
                         data-testid={`form-input-${field.field_key}`}
                     />

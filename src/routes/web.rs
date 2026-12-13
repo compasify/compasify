@@ -3,20 +3,21 @@ use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_user_suspensions, api_tokens,
-    audit_logs, auth, automation_rules, backlog, board_columns, board_settings, boards, bulk_issues, comment_reactions,
-    components, custom_fields, dashboard_gadgets, dashboards, dev_integrations, editor_uploads,
+    admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_user_suspensions, agent_accounts,
+    api_tokens, audit_logs, auth, automation_rules, backlog, board_columns, board_settings, boards, bulk_issues,
+    comment_reactions, components, custom_fields, dashboard_gadgets, dashboards, dev_integrations, editor_uploads,
     enterprise_integrations, field_screens, filter_subscriptions, goal_key_results, goal_links, goals, groups,
     importer, invitation_accepts, invitations, issue_archives, issue_attachments, issue_checklists, issue_comments,
-    issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_previews,
-    issue_security_schemes, issue_templates, issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues,
-    jql_autocomplete, mentions, my_tasks, notification_preferences, notification_schemes, notifications, oauth_server, onboarding_checklists, organization_logos, organization_switches, organizations,
-    page_assets, page_comments, page_exports, page_issue_links, page_versions, pages, permission_schemes, planning,
-    profile, profile_locales, project_apps, project_archived_issues, project_archives, project_calendar,
-    project_favorites, project_feedback, project_forms, project_roles, project_settings, project_shares,
-    project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects, public_forms,
-    quick_search, releases, reports, saved_filters, setup, sprint_completions, sprint_starts, sprints, system_settings,
-    table_views, teams, trash, webhooks, welcome, workflow_schemes, workflows, your_work,
+    issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_previews, issue_security_schemes,
+    issue_templates, issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, jql_autocomplete,
+    mentions, my_tasks, notification_preferences, notification_schemes, notifications, oauth_server,
+    onboarding_checklists, organization_logos, organization_switches, organizations, page_assets, page_comments,
+    page_exports, page_issue_links, page_versions, pages, permission_schemes, planning, profile, profile_locales,
+    project_apps, project_archived_issues, project_archives, project_calendar, project_favorites, project_feedback,
+    project_forms, project_memories, project_roles, project_settings, project_shares, project_shortcuts, project_teams,
+    project_templates, project_view_configs, project_views, projects, public_forms, quick_search, releases, reports,
+    saved_filters, setup, sprint_completions, sprint_starts, sprints, system_settings, table_views, teams, trash,
+    webhooks, welcome, workflow_schemes, workflows, your_work,
 };
 
 pub fn routes(route: &mut Router) {
@@ -184,6 +185,8 @@ pub fn routes(route: &mut Router) {
 
         // M5.1-B: Project header, actions, views config & deletion
         route.delete("/projects/{project}", projects::destroy);
+        route.get("/projects/{project}/preferences", crate::http::handlers::project_preferences::show);
+        route.patch("/projects/{project}/preferences", crate::http::handlers::project_preferences::update);
         route.patch("/projects/{project}/views", project_view_configs::update);
         route.get("/projects/{project}/teams", project_teams::index);
         route.post("/projects/{project}/teams", project_teams::store);
@@ -239,8 +242,14 @@ pub fn routes(route: &mut Router) {
         route.post("/projects/{project}/issues", issues::store);
 
         route.get("/issues/create-meta", issues::create_meta);
+        route.get("/projects/{project}/issue-create-fields", issues::create_fields);
+        route.get("/issues/{issue}/activity", issues::activity);
         route.get("/browse/{key}", issues::show_by_key);
         route.get("/issues/preview/{key}", issue_previews::show);
+        route.get(
+            "/projects/{project}/issues/{issue}/preview",
+            crate::http::handlers::project_issue_previews::show,
+        );
         route.patch("/issues/{issue}", issues::update);
         route.delete("/issues/{issue}", issues::destroy);
         route.patch("/issues/{issue}/description", issue_descriptions::update);
@@ -278,14 +287,8 @@ pub fn routes(route: &mut Router) {
         route.get("/issues/{issue}/checklists", issue_checklists::index);
         route.post("/issues/{issue}/checklists", issue_checklists::store);
         route.patch("/issues/{issue}/checklists/reorder", issue_checklists::reorder);
-        route.patch(
-            "/issues/{issue}/checklists/{checklist_item}",
-            issue_checklists::update,
-        );
-        route.delete(
-            "/issues/{issue}/checklists/{checklist_item}",
-            issue_checklists::destroy,
-        );
+        route.patch("/issues/{issue}/checklists/{checklist_item}", issue_checklists::update);
+        route.delete("/issues/{issue}/checklists/{checklist_item}", issue_checklists::destroy);
         route.post(
             "/issues/{issue}/checklists/{checklist_item}/convert",
             issue_checklists::convert_to_subtask,
@@ -371,6 +374,7 @@ pub fn routes(route: &mut Router) {
         route.post("/issues/bulk", bulk_issues::store);
 
         route.get("/filters", saved_filters::index);
+        route.get("/filters/list", saved_filters::list_json);
         route.post("/filters", saved_filters::store);
         route.patch("/filters/{saved_filter}", saved_filters::update);
         route.delete("/filters/{saved_filter}", saved_filters::destroy);
@@ -545,7 +549,10 @@ pub fn routes(route: &mut Router) {
             enterprise_integrations::list_confluence_spaces,
         );
 
-        route.post("/admin/gitlab-instances", enterprise_integrations::store_gitlab_instance);
+        route.post(
+            "/admin/gitlab-instances",
+            enterprise_integrations::store_gitlab_instance,
+        );
         route.patch(
             "/admin/gitlab-instances/{gitlab_instance}",
             enterprise_integrations::update_gitlab_instance,
@@ -575,7 +582,10 @@ pub fn routes(route: &mut Router) {
             enterprise_integrations::gitlab_oauth_callback,
         );
 
-        route.post("/admin/chat-connections", enterprise_integrations::store_chat_connection);
+        route.post(
+            "/admin/chat-connections",
+            enterprise_integrations::store_chat_connection,
+        );
         route.patch(
             "/admin/chat-connections/{chat_connection}",
             enterprise_integrations::update_chat_connection,
@@ -607,7 +617,10 @@ pub fn routes(route: &mut Router) {
             enterprise_integrations::poll_mail_ingest,
         );
 
-        route.post("/admin/ci-alert-receivers", enterprise_integrations::store_ci_alert_receiver);
+        route.post(
+            "/admin/ci-alert-receivers",
+            enterprise_integrations::store_ci_alert_receiver,
+        );
         route.patch(
             "/admin/ci-alert-receivers/{ci_alert_receiver}",
             enterprise_integrations::update_ci_alert_receiver,
@@ -617,7 +630,10 @@ pub fn routes(route: &mut Router) {
             enterprise_integrations::destroy_ci_alert_receiver,
         );
 
-        route.get("/projects/{project}/confluence", enterprise_integrations::project_confluence);
+        route.get(
+            "/projects/{project}/confluence",
+            enterprise_integrations::project_confluence,
+        );
         route.get(
             "/projects/{project}/confluence/imports/{batch_id}/assets/{filename}",
             enterprise_integrations::confluence_import_asset,
@@ -639,7 +655,10 @@ pub fn routes(route: &mut Router) {
             enterprise_integrations::import_confluence_pages,
         );
 
-        route.get("/projects/{project}/deployments", enterprise_integrations::project_deployments);
+        route.get(
+            "/projects/{project}/deployments",
+            enterprise_integrations::project_deployments,
+        );
 
         route.post(
             "/projects/{project}/gitlab/repo-mappings",
@@ -716,7 +735,10 @@ pub fn routes(route: &mut Router) {
         route.get("/smart-links/resolve", enterprise_integrations::resolve_smart_link);
         route.get("/profile/chat-link", enterprise_integrations::profile_chat_link_show);
         route.post("/profile/chat-link", enterprise_integrations::profile_chat_link_store);
-        route.delete("/profile/chat-link/{id}", enterprise_integrations::profile_chat_link_destroy);
+        route.delete(
+            "/profile/chat-link/{id}",
+            enterprise_integrations::profile_chat_link_destroy,
+        );
 
         route.get("/docs", pages::workspace_index);
         route.post("/docs", pages::store_workspace);
@@ -762,6 +784,11 @@ pub fn routes(route: &mut Router) {
         route.get("/docs/{page}/export", page_exports::export);
         route.get("/docs/{page}/print", page_exports::print_view);
         route.get("/projects/{project}/docs", pages::project_index);
+        route.get("/projects/{project}/memory", project_memories::index);
+        route.get("/projects/{project}/agents", agent_accounts::index);
+        route.post("/projects/{project}/agents", agent_accounts::store);
+        route.delete("/projects/{project}/agents/{agent_account}", agent_accounts::destroy);
+        route.patch("/projects/{project}/memory", project_memories::update);
         route.post("/projects/{project}/docs", pages::store_project);
         route.get("/projects/{project}/docs/{page}", pages::project_show);
         route.post(

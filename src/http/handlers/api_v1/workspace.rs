@@ -5,12 +5,12 @@ use laravel::validation::{Valid, invalid};
 use serde_json::json;
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
+use crate::http::handlers::saved_filters::{validate_filter_share_target, validate_jql};
 use crate::models::{
     Dashboard, DashboardLayout, DashboardPolicy, DashboardShareScope, FilterShareScope, OrganizationPolicy, Project,
     SavedFilter, SavedFilterPolicy, User, Webhook, WebhookPolicy,
 };
 use crate::services::audit_logger::AuditLogger;
-use crate::services::jql_executor::JqlExecutor;
 use crate::services::url_safety::validate_outbound_url;
 
 #[laravel::input]
@@ -72,9 +72,9 @@ pub async fn filters_store(
     Valid(form): Valid<ApiStoreFilterInput>,
 ) -> laravel::Result<Created<SavedFilter>> {
     let org = ensure_user_has_organization(&mut user).await?;
-    if let Err(err) = JqlExecutor::validate_jql(&user, org.id, &form.jql).await {
-        invalid!(jql => format!("Invalid JQL: {err:?}"));
-    }
+    validate_jql(&user, org.id, &form.jql).await?;
+    let share_scope = form.share_scope.unwrap_or_default();
+    let share_target_id = validate_filter_share_target(org.id, share_scope, form.share_target_id).await?;
 
     let filter = create!(SavedFilter {
         organization_id: org.id,
@@ -83,8 +83,8 @@ pub async fn filters_store(
         description: form.description.as_deref().map(str::trim).filter(|s| !s.is_empty()),
         jql: form.jql.trim(),
         columns: json!(["key", "summary", "status", "priority", "assignee"]),
-        share_scope: form.share_scope.unwrap_or(FilterShareScope::Private),
-        share_target_id: form.share_target_id,
+        share_scope: share_scope,
+        share_target_id: share_target_id,
     })
     .await?;
 

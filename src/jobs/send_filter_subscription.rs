@@ -2,12 +2,13 @@ use std::collections::HashSet;
 
 use laravel::mail;
 use laravel::model::update;
+use laravel::prelude::*;
 use laravel::queue::{Queueable, job};
 use laravel::time::{Timestamp, ToSpan};
 
 use crate::mail::{FilterSubscriptionIssueRow, FilterSubscriptionMail};
 use crate::models::{
-    FilterSubscription, Group, GroupMember, OrganizationMember, SavedFilter, SubscriptionFrequency,
+    FilterSubscription, Group, GroupMember, OrganizationMember, SavedFilter, SavedFilterPolicy, SubscriptionFrequency,
     SubscriptionRecipientType, User,
 };
 use crate::services::jql_executor::JqlExecutor;
@@ -30,6 +31,13 @@ impl SendFilterSubscription {
         let Some(filter) = SavedFilter::find(subscription.saved_filter_id).await? else {
             return Ok(());
         };
+        let Some(subscriber) = User::find(subscription.created_by).await? else {
+            return Ok(());
+        };
+        if !subscriber.can(SavedFilterPolicy::view, &filter).await? {
+            update!(subscription { is_active: false }).await?;
+            return Ok(());
+        }
 
         let recipients = resolve_recipients(&subscription, &filter).await?;
         let cfg = laravel::config();
@@ -37,6 +45,9 @@ impl SendFilterSubscription {
         let filter_url = format!("{app_url}/issues?filter={}", filter.id);
 
         for recipient in recipients {
+            if !recipient.can(SavedFilterPolicy::view, &filter).await? {
+                continue;
+            }
             let page = match JqlExecutor::search_paginated(&recipient, filter.organization_id, &filter.jql, 1, 25).await
             {
                 Ok(p) => p,

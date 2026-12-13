@@ -40,6 +40,14 @@ pub struct CustomFieldMeta {
 pub struct JqlContext {
     pub organization_id: u64,
     pub current_user_id: u64,
+    /// Restrict every user operand, including history and nested comparisons,
+    /// before consulting the directory or generating a SQL name/email lookup.
+    #[serde(default)]
+    pub restrict_user_operands: bool,
+    /// Agent responses omit custom fields and project rich text to safe prose.
+    /// Neither the raw text columns nor their search vectors have that projection.
+    #[serde(default)]
+    pub restrict_redacted_fields: bool,
     pub now: Timestamp,
     pub groups: HashMap<String, Vec<u64>>,
     pub open_sprint_ids: Vec<u64>,
@@ -67,6 +75,8 @@ impl Default for JqlContext {
         Self {
             organization_id: 0,
             current_user_id: 0,
+            restrict_user_operands: false,
+            restrict_redacted_fields: false,
             now: Timestamp::UNIX_EPOCH,
             groups: HashMap::new(),
             open_sprint_ids: Vec::new(),
@@ -236,6 +246,23 @@ impl<'a> Compiler<'a> {
     }
 
     fn resolve_field(&self, field: &FieldRef) -> Result<ResolvedField, JqlError> {
+        let resolved = self.lookup_field(field)?;
+        // Apply after alias/custom-name resolution, before any predicate or sort is compiled.
+        if self.ctx.restrict_redacted_fields
+            && matches!(
+                resolved,
+                ResolvedField::Description | ResolvedField::Text | ResolvedField::Custom(..)
+            )
+        {
+            return Err(JqlError::InvalidValue {
+                field: field.display_name(),
+                message: "Field unavailable for agent searches; use summary for visible text".into(),
+            });
+        }
+        Ok(resolved)
+    }
+
+    fn lookup_field(&self, field: &FieldRef) -> Result<ResolvedField, JqlError> {
         match field {
             FieldRef::CustomField(id) => {
                 let meta = self.find_custom_field_by_id(*id);
@@ -1169,6 +1196,19 @@ impl<'a> Compiler<'a> {
             _ => CustomFieldType::ShortText,
         });
 
+        if self.ctx.restrict_user_operands
+            && matches!(
+                inferred_type,
+                CustomFieldType::UserPicker | CustomFieldType::MultiUserPicker
+            )
+            && !matches!(op, ComparisonOp::Eq | ComparisonOp::Ne)
+        {
+            return Err(JqlError::UnsupportedOperator {
+                field: display.into(),
+                operator: op.as_str().into(),
+            });
+        }
+
         match op {
             ComparisonOp::Contains | ComparisonOp::NotContains => {
                 let s = self.eval_string_value(value, display)?;
@@ -1771,6 +1811,24 @@ impl<'a> Compiler<'a> {
     }
 
     fn resolve_user_target(&self, value: &Value, display: &str) -> Result<LookupTarget, JqlError> {
+        if self.ctx.restrict_user_operands {
+            let id = match value {
+                Value::Literal(Literal::Empty) => return Ok(LookupTarget::Null),
+                Value::Literal(Literal::Int(n)) => Some(*n),
+                Value::Literal(Literal::String(s)) if s.bytes().all(|b| b.is_ascii_digit()) => s.parse::<i64>().ok(),
+                Value::FunctionCall(name, args) if name.eq_ignore_ascii_case("currentUser") && args.is_empty() => {
+                    return Ok(LookupTarget::Id(self.ctx.current_user_id));
+                }
+                _ => None,
+            };
+            return id
+                .filter(|n| *n > 0)
+                .map(|n| LookupTarget::Id(n as u64))
+                .ok_or_else(|| JqlError::InvalidValue {
+                    field: display.into(),
+                    message: "Use a positive user ID, currentUser(), or EMPTY".into(),
+                });
+        }
         match value {
             Value::Literal(Literal::Empty) => Ok(LookupTarget::Null),
             Value::Literal(Literal::Int(n)) if *n >= 0 => Ok(LookupTarget::Id(*n as u64)),

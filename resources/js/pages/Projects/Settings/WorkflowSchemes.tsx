@@ -31,11 +31,14 @@ export default function WorkflowSchemesPage({
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
     const [name, setName] = useState('');
+    const [createError, setCreateError] = useState('');
+    const [assignmentError, setAssignmentError] = useState('');
     const [defaultWfId, setDefaultWfId] = useState(String(workflows[0]?.id ?? ''));
 
     const submitCreate = (e: React.FormEvent) => {
         e.preventDefault();
         if (!name.trim() || !defaultWfId) return;
+        setCreateError('');
         router.post(
             '/organizations/workflow-schemes',
             {
@@ -43,6 +46,7 @@ export default function WorkflowSchemesPage({
                 entries: [{ issue_type_id: null, workflow_id: Number(defaultWfId) }],
             },
             {
+                onError: (errors) => setCreateError(Object.values(errors).join(' ')),
                 onSuccess: () => {
                     setName('');
                     setOpen(false);
@@ -52,6 +56,7 @@ export default function WorkflowSchemesPage({
     };
 
     const updateEntry = (scheme: WorkflowSchemeDto, issueTypeId: number | null, workflowId: number) => {
+        setAssignmentError('');
         const filtered = scheme.entries.filter((e) => e.issue_type_id !== issueTypeId);
         const nextEntries = [
             ...filtered.map((e) => ({ issue_type_id: e.issue_type_id, workflow_id: e.workflow_id })),
@@ -60,12 +65,13 @@ export default function WorkflowSchemesPage({
         router.patch(
             `/organizations/workflow-schemes/${scheme.id}`,
             { entries: nextEntries as never },
-            { preserveScroll: true },
+            { preserveScroll: true, onError: (errors) => setAssignmentError(Object.values(errors).join(' ')) },
         );
     };
 
     const content = (
         <div className="space-y-5">
+            {assignmentError && <p role="alert" className="text-sm text-rose-500">{assignmentError}</p>}
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <Link
@@ -179,6 +185,7 @@ export default function WorkflowSchemesPage({
                         <DialogTitle>{t('agile.workflows.createScheme')}</DialogTitle>
                     </DialogHeader>
                     <form onSubmit={submitCreate} className="space-y-3">
+                        {createError && <p role="alert" className="text-sm text-rose-500">{createError}</p>}
                         <div className="space-y-1">
                             <Label>{t('common.name')}</Label>
                             <Input value={name} onChange={(e) => setName(e.target.value)} required />

@@ -19,7 +19,7 @@ fn is_two_factor_setup_allowed_path(path: &str) -> bool {
 #[middleware]
 pub async fn ensure_active_user(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
     if let Some(user) = auth.user().await? {
-        if user.suspended_at.is_some() {
+        if user.suspended_at.is_some() || user.is_agent() {
             auth.logout().await?;
             if let Ok(session) = request.session() {
                 session.flush();
@@ -60,7 +60,8 @@ pub async fn ensure_active_user(auth: Auth<User>, request: Request, next: Next) 
             let _ = sessions::record_session(user.id, &sid, Some(&ip), ua.as_deref()).await;
         }
 
-        if !is_two_factor_setup_allowed_path(request.path()) && two_factor::user_requires_two_factor_setup(&user).await?
+        if !is_two_factor_setup_allowed_path(request.path())
+            && two_factor::user_requires_two_factor_setup(&user).await?
         {
             if request.wants_json() {
                 return Ok((

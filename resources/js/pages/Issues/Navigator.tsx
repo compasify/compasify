@@ -74,10 +74,6 @@ export default function IssuesNavigator() {
     const [selectedIds, setSelectedIds] = useState<number[]>([]);
 
     // Save Filter modal state
-    const [saveOpen, setSaveOpen] = useState(false);
-    const [filterName, setFilterName] = useState(activeFilter?.name ?? '');
-    const [filterDesc, setFilterDesc] = useState('');
-    const [filterScope, setFilterScope] = useState<'private' | 'organization'>('private');
 
     // Bulk modal state
     const [bulkOpen, setBulkOpen] = useState(false);
@@ -303,24 +299,6 @@ export default function IssuesNavigator() {
         [results.data, selectedIssueKey],
     );
 
-    const handleSaveFilter = () => {
-        if (!filterName.trim()) return;
-        router.post(
-            '/filters',
-            {
-                name: filterName.trim(),
-                description: filterDesc.trim() || null,
-                jql: jql || 'ORDER BY updated DESC',
-                share_scope: filterScope,
-            },
-            {
-                onSuccess: () => {
-                    setSaveOpen(false);
-                },
-            },
-        );
-    };
-
     const handleExecuteBulk = async () => {
         if (selectedIds.length === 0) return;
         setBulkBusy(true);
@@ -444,13 +422,15 @@ export default function IssuesNavigator() {
                         )}
 
                         <Button
+                            asChild
                             size="sm"
                             variant="outline"
-                            onClick={() => setSaveOpen(true)}
                             className="h-8 gap-1.5 text-xs"
                         >
-                            <BookmarkPlus className="h-3.5 w-3.5" />
-                            {t('search.navigator.saveFilter')}
+                            <Link href={`/filters?${new URLSearchParams({ new: '1', jql })}`}>
+                                <BookmarkPlus className="h-3.5 w-3.5" />
+                                {t('search.navigator.saveFilter')}
+                            </Link>
                         </Button>
 
                         <a
@@ -796,52 +776,6 @@ export default function IssuesNavigator() {
                     )}
                 </div>
             </div>
-
-            {/* Save Filter Dialog */}
-            <Dialog open={saveOpen} onOpenChange={setSaveOpen}>
-                <DialogContent>
-                    <DialogHeader>
-                        <DialogTitle>{t('search.navigator.saveFilter')}</DialogTitle>
-                    </DialogHeader>
-                    <div className="space-y-3 text-xs">
-                        <div>
-                            <label className="mb-1 block font-medium">{t('search.filters.name')}</label>
-                            <Input value={filterName} onChange={(e) => setFilterName(e.target.value)} />
-                        </div>
-                        <div>
-                            <label className="mb-1 block font-medium">{t('search.filters.description')}</label>
-                            <Input value={filterDesc} onChange={(e) => setFilterDesc(e.target.value)} />
-                        </div>
-                        <div>
-                            <label className="mb-1 block font-medium">{t('search.filters.jql')}</label>
-                            <Input value={jql} onChange={(e) => setJql(e.target.value)} className="font-mono" />
-                        </div>
-                        <div>
-                            <label className="mb-1 block font-medium">{t('search.filters.sharing')}</label>
-                            <Select
-                                value={filterScope}
-                                onValueChange={(v) => setFilterScope(v as 'private' | 'organization')}
-                            >
-                                <SelectTrigger className="h-9 text-xs">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="private">{t('search.filters.sharePrivate')}</SelectItem>
-                                    <SelectItem value="organization">{t('search.filters.shareOrg')}</SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </div>
-                        <div className="flex justify-end gap-2 pt-2">
-                            <Button variant="outline" size="sm" onClick={() => setSaveOpen(false)}>
-                                {t('common.cancel')}
-                            </Button>
-                            <Button size="sm" onClick={handleSaveFilter}>
-                                {t('search.navigator.saveFilter')}
-                            </Button>
-                        </div>
-                    </div>
-                </DialogContent>
-            </Dialog>
 
             {/* Bulk Operations Wizard Modal */}
             <Dialog open={bulkOpen} onOpenChange={setBulkOpen}>

@@ -13,6 +13,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { IssueTypeIcon, PriorityIcon } from '@/components/icons/JiraIcons';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useTranslation } from '@/i18n';
 import type { BoardIssueDto, BoardMetadata, BoardPermissions, ExtendedBoardCardLayout } from '@/types/board';
 import { dueState, formatShortDate, initials } from './boardView';
@@ -43,6 +44,8 @@ export function IssueCard({
     isOverlay = false,
     onSelect,
     actions,
+    checked,
+    onCheckedChange,
 }: {
     issue: BoardIssueDto;
     layout: ExtendedBoardCardLayout;
@@ -51,6 +54,8 @@ export function IssueCard({
     isOverlay?: boolean;
     onSelect?: (issue: BoardIssueDto) => void;
     actions?: IssueCardActions;
+    checked?: boolean;
+    onCheckedChange?: (checked: boolean) => void;
 }) {
     const { t, locale } = useTranslation();
     const [menuOpen, setMenuOpen] = useState(false);
@@ -103,12 +108,13 @@ export function IssueCard({
     const showDueDate = layout.show_due_date !== false;
     const showFlagged = layout.show_flagged !== false;
     const showDevelopment = layout.show_development !== false;
+    const versions = layout.show_versions !== false ? issue.fix_versions : [];
     const isFlaggedVisible = showFlagged && issue.is_flagged;
     const devLinks = showDevelopment ? (issue.dev_links ?? []) : [];
 
     const isDone = issue.status.category === 'done';
     const due = showDueDate ? dueState(issue.due_date, isDone) : null;
-    const hasTags = (showEpic && issue.epic) || (showLabels && issue.labels.length > 0);
+    const hasTags = (showEpic && issue.epic) || (showLabels && issue.labels.length > 0) || versions.length > 0;
 
     return (
         <div
@@ -121,6 +127,7 @@ export function IssueCard({
             }}
             data-testid={`board-card-${issue.key}`}
             data-flagged={isFlaggedVisible || undefined}
+            data-selected={checked || undefined}
             className={`group/card relative rounded-md border text-left transition-[box-shadow,background-color,border-color] cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
                 isFlaggedVisible ? 'bg-amber-50 dark:bg-amber-500/10' : 'bg-[var(--bg-elevated)]'
             } ${
@@ -131,9 +138,19 @@ export function IssueCard({
                       : isFlaggedVisible
                         ? 'border-amber-300/70 shadow-[var(--shadow-card)] hover:bg-amber-100/70 dark:border-amber-500/30 dark:hover:bg-amber-500/15'
                         : 'border-transparent shadow-[var(--shadow-card)] hover:bg-[var(--bg-surface)]'
-            }`}
+            } ${checked ? 'ring-2 ring-[var(--accent-primary)]' : ''}`}
         >
             <div className="flex items-start gap-2">
+                {onCheckedChange && (
+                    <Checkbox
+                        aria-label={t('ui.selectIssue', { key: issue.key })}
+                        checked={checked}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onKeyDown={(event) => event.stopPropagation()}
+                        onClick={(event) => event.stopPropagation()}
+                        onCheckedChange={(value) => onCheckedChange(value === true)}
+                    />
+                )}
                 {editing ? (
                     <textarea
                         ref={editRef}
@@ -213,6 +230,15 @@ export function IssueCard({
                         ))}
                     {showLabels && issue.labels.length > 3 && (
                         <span className="text-[11px] text-[var(--text-muted)]">+{issue.labels.length - 3}</span>
+                    )}
+                    {versions.length > 0 && (
+                        <span
+                            className="max-w-full truncate rounded-sm bg-[var(--accent-subtle)] px-1.5 py-px text-[11px] text-[var(--accent-fg)]"
+                            title={`${t('issues.fixVersions')}: ${versions.map((version) => version.name).join(', ')}`}
+                        >
+                            {versions[0].name}
+                            {versions.length > 1 ? ` +${versions.length - 1}` : ''}
+                        </span>
                     )}
                 </div>
             )}

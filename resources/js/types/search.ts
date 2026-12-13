@@ -90,7 +90,7 @@ export interface IssueSecuritySchemeDto {
     levels: IssueSecurityLevelDto[];
 }
 
-export type FilterShareScope = 'private' | 'project' | 'group' | 'team' | 'organization';
+export type FilterShareScope = 'private' | 'project' | 'group' | 'user' | 'team' | 'organization';
 export type SubscriptionFrequency = 'hourly' | 'daily' | 'weekly' | 'cron';
 
 export interface FilterSubscriptionDto {
@@ -107,6 +107,13 @@ export interface FilterSubscriptionDto {
     is_active: boolean;
 }
 
+export interface SavedFilterShareDto {
+    share_type: FilterShareScope;
+    target_id: number | null;
+    target_name?: string | null;
+    permission: 'view' | 'edit';
+}
+
 export interface SavedFilterDto {
     id: number;
     organization_id: number;
@@ -118,8 +125,11 @@ export interface SavedFilterDto {
     columns: string[];
     share_scope: FilterShareScope;
     share_target_id: number | null;
+    share_target_name?: string | null;
+    shares?: SavedFilterShareDto[];
     is_favorite?: boolean;
     can_edit?: boolean;
+    can_manage_sharing?: boolean;
     subscriptions?: FilterSubscriptionDto[];
     created_at: string;
     updated_at: string;

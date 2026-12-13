@@ -14,7 +14,7 @@ use crate::events::{PageContentSynced, UserNotificationCreated};
 use crate::models::{
     ImportedDocDraft, Issue, IssueKeyRedirect, IssuePolicy, Notification, Page, PageAccess, PageAsset, PageAssetKind,
     PageFavorite, PageLabel, PageLabelAssignment, PageLog, PageLogEntityType, PagePolicy, PageScope, PageTemplate,
-    PageVersion, PageVersionReason, Project, ProjectPage, User,
+    PageVersion, PageVersionReason, Project, ProjectPage, ProjectPolicy, User,
 };
 use crate::services::page_search::{DocsVisibility, project_ids_for_pages};
 use crate::services::tiptap;
@@ -733,6 +733,10 @@ pub async fn tree_items(
         pages.retain(|p| page_projects.get(&p.id) == Some(&project.id));
     }
     pages.retain(|p| visibility.can_view(p, page_projects.get(&p.id).copied()));
+    let can_administer_space = match project {
+        Some(project) => ProjectPolicy::administer(user, project).await? == Access::allow(),
+        None => PagePolicy::is_org_admin(user, organization_id).await?,
+    };
     pages.sort_by(|a, b| {
         a.sort_order
             .as_bytes()
@@ -761,6 +765,7 @@ pub async fn tree_items(
                 "archived_at": page.archived_at,
                 "sort_order": page.sort_order,
                 "owned_by_id": page.owned_by_id,
+                "can_move": page.owned_by_id == user.id || (page.access == PageAccess::Public && can_administer_space),
                 "is_favorite": favorites.contains(&page.id),
                 "updated_at": page.updated_at,
                 "url": page.url_for(project_id),

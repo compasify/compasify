@@ -1,9 +1,21 @@
 import { describe, expect, it } from 'vite-plus/test';
+import { sortTimeline } from '@/components/planning/TimelineSort';
 import { workload, type CapacityData } from '../capacity';
-import { dateChanges, moveDates, outline, previewLinks, projectDocument, type PlanningTask } from '../scheduling';
+import {
+    dateChanges,
+    day,
+    draggedDateRange,
+    moveDates,
+    outline,
+    previewLinks,
+    projectDocument,
+    workdays,
+    type PlanningTask,
+} from '../scheduling';
 
 const task: PlanningTask = {
     id: 7000000000,
+    rank: '0|hzzzzz:',
     project: 3,
     key: 'OPS-1',
     summary: 'Prepare release',
@@ -44,6 +56,51 @@ const data: CapacityData = {
 };
 
 describe('planning', () => {
+    it('sorts sibling rows by LexoRank in both directions without detaching children', () => {
+        const rows = outline([
+            { ...task, id: 1, rank: '0|zzz:' },
+            { ...task, id: 2, rank: '0|a:' },
+            { ...task, id: 3, rank: '0|9:', parent: 1 },
+            { ...task, id: 4, rank: '0|a0:' },
+        ]);
+        expect(sortTimeline(rows, { field: 'rank', descending: false }, new Map()).map(({ id }) => id)).toEqual([
+            4, 2, 1, 3,
+        ]);
+        expect(sortTimeline(rows, { field: 'rank', descending: true }, new Map()).map(({ id }) => id)).toEqual([
+            1, 3, 2, 4,
+        ]);
+    });
+    it('promotes an orphaned visible issue instead of attaching it to a preceding unrelated row', () => {
+        const rows = outline([
+            { ...task, id: 1, summary: 'Zulu' },
+            { ...task, id: 2, summary: 'Hidden parent' },
+            { ...task, id: 3, parent: 2, summary: 'Alpha' },
+            { ...task, id: 4, parent: 3, summary: 'Child' },
+        ]).filter((row) => row.id !== 2);
+
+        expect(
+            sortTimeline(rows, { field: 'summary', descending: false }, new Map()).map(({ id, depth }) => [id, depth]),
+        ).toEqual([
+            [3, 0],
+            [4, 1],
+            [1, 0],
+        ]);
+        expect(
+            sortTimeline(rows, { field: 'rank', descending: false }, new Map()).map(({ id, depth }) => [id, depth]),
+        ).toEqual([
+            [1, 0],
+            [3, 0],
+            [4, 1],
+        ]);
+    });
+
+    it('does not replace issue dates on a click or incidental movement across a day boundary', () => {
+        const first = day('2026-03-06');
+        expect(draggedDateRange(first, first, 0)).toBeNull();
+        expect(draggedDateRange(first, first + 1, 2)).toBeNull();
+        expect(draggedDateRange(first + 2, first, 24)).toEqual({ start: '2026-03-06', end: '2026-03-08' });
+    });
+
     it('maps wide IDs to local UIDs after nesting and preserves cross-project links', () => {
         const epic = { ...task, id: 42, epic: true, key: 'OPS-2' };
         const other = { ...task, id: 16, project: 4, key: 'APP-1' };
@@ -142,5 +199,12 @@ describe('planning', () => {
         );
         expect(result?.rows[0]).toMatchObject({ load: 6, capacity: null });
         expect(result?.tasks).toHaveLength(1);
+    });
+    it('subtracts weekday daysOff from workdays without double-counting weekends or duplicates', () => {
+        // 2026-03-06 (Fri) .. 2026-03-10 (Tue) has 3 weekdays (Fri, Mon, Tue)
+        expect(workdays(day('2026-03-06'), day('2026-03-10'))).toBe(3);
+        expect(
+            workdays(day('2026-03-06'), day('2026-03-10'), ['2026-03-09', '2026-03-09', '2026-03-07', '2026-03-20']),
+        ).toBe(2);
     });
 });

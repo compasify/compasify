@@ -1,7 +1,9 @@
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{
-    Board, BoardQuickFilter, DevIntegration, DevLinkKind, DevProvider, Issue, IssueDevLink, IssueType, OrgRole,
-    OrganizationMember, Priority, Project, ProjectRole, ProjectRoleAssignment, Status, SubjectType, SwimlaneBy, User,
+    Board, BoardQuickFilter, DevIntegration, DevLinkKind, DevProvider, Issue, IssueDevLink, IssueSecurityLevel,
+    IssueSecurityLevelMember, IssueSecurityScheme, IssueType, OrgRole, OrganizationMember, PermissionSchemeGrant,
+    Priority, Project, ProjectPermission, ProjectRole, ProjectRoleAssignment, SecurityMemberType, Sprint, SprintEvent,
+    SprintPolicy, SprintState, Status, SubjectType, SwimlaneBy, User,
 };
 use laravel::db;
 use laravel::model::{create, update};
@@ -125,6 +127,513 @@ async fn create_sprint_issue(
         .assert_created()
         .json();
     Issue::find_or_fail(res["id"].as_u64().unwrap()).await
+}
+
+#[laravel::test]
+async fn sprint_counts_hide_restricted_and_deleted_issues_without_skipping_restricted_rollover(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = setup_board_fixture(&app, "HSC").await?;
+    let sprint = create!(Sprint {
+        project_id: f.project.id,
+        name: "Active",
+        state: SprintState::Active,
+        position: 1,
+    })
+    .await?;
+    let scheme = create!(IssueSecurityScheme {
+        organization_id: f.org_id,
+        name: "Private work"
+    })
+    .await?;
+    let level = create!(IssueSecurityLevel {
+        issue_security_scheme_id: scheme.id,
+        name: "Owner only"
+    })
+    .await?;
+    create!(IssueSecurityLevelMember {
+        issue_security_level_id: level.id,
+        member_type: SecurityMemberType::User,
+        member_id: Some(f.owner.id),
+    })
+    .await?;
+    let mut issues = Vec::new();
+    for summary in ["Visible done", "Restricted incomplete", "Deleted incomplete"] {
+        issues.push(
+            create_sprint_issue(
+                &app,
+                &f.owner,
+                f.project.id,
+                f.task_type.id,
+                sprint.id,
+                summary,
+                None,
+                f.low_prio.id,
+            )
+            .await?,
+        );
+    }
+    let [mut done, mut restricted, mut deleted]: [Issue; 3] = issues.try_into().unwrap();
+    update!(done { status_id: f.done.id }).await?;
+    update!(restricted {
+        security_level_id: Some(level.id)
+    })
+    .await?;
+    update!(deleted {
+        deleted_at: Some(laravel::now())
+    })
+    .await?;
+
+    let summary_url = format!("/sprints/{}/completion-summary", sprint.id);
+    let expected = json!({ "sprint_id": sprint.id, "total_count": 1, "done_count": 1, "incomplete_count": 0 });
+    assert_eq!(
+        app.get(&summary_url).acting_as(&f.user_a).await.assert_ok().json(),
+        expected
+    );
+    let owner_summary = app.get(&summary_url).acting_as(&f.owner).await.assert_ok().json();
+    assert_eq!(owner_summary["incomplete_count"], 1);
+
+    for (view, prop) in [("board", "activeSprintCounts"), ("backlog", "sprintCounts")] {
+        let page = app
+            .get(format!("/projects/{}/{view}", f.project.id))
+            .acting_as(&f.user_a)
+            .await
+            .assert_inertia();
+        let counts = &page.page().props[prop];
+        assert_eq!(
+            if view == "board" {
+                counts
+            } else {
+                &counts[sprint.id.to_string()]
+            },
+            &expected
+        );
+    }
+
+    let broadcasts = laravel::broadcast::fake();
+    app.patch(format!("/issues/{}/rank", restricted.id))
+        .acting_as(&f.owner)
+        .json(json!({ "next_issue_id": done.id }))
+        .await
+        .assert_ok();
+    broadcasts.assert_broadcasted_where::<app::events::BoardCardMoved>(|event| {
+        event.channels == [format!("private-projects.{}.board", f.project.id)]
+            && event.payload == json!({ "project_id": f.project.id })
+    });
+
+    let response = app
+        .post(format!("/sprints/{}/complete", sprint.id))
+        .acting_as(&f.user_a)
+        .json(json!({}))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(response["completed_count"], 1);
+    assert_eq!(response["rolled_over_count"], 0);
+    assert_eq!(Issue::find_or_fail(restricted.id).await?.sprint_id, None);
+    assert_eq!(Issue::find_or_fail(deleted.id).await?.sprint_id, Some(sprint.id));
+    assert!(
+        !SprintEvent::query()
+            .filter(SprintEvent::issue_id.eq(deleted.id) & SprintEvent::sprint_id.eq(sprint.id))
+            .get()
+            .await?
+            .iter()
+            .any(|event| event.event_type != app::models::SprintEventType::Added)
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn grouped_rank_moves_with_stale_anchors_allocate_distinct_ranks(app: Application) -> laravel::Result<()> {
+    let f = setup_board_fixture(&app, "GRA").await?;
+    let mut ids = Vec::new();
+    for rank in [
+        "0|bzzzzz:",
+        "0|hzzzzz:",
+        "0|jzzzzz:",
+        "0|lzzzzz:",
+        "0|nzzzzz:",
+        "0|pzzzzz:",
+    ] {
+        let created = app
+            .post(format!("/projects/{}/issues", f.project.id))
+            .acting_as(&f.owner)
+            .json(json!({ "issue_type_id": f.task_type.id, "summary": rank }))
+            .await
+            .assert_created()
+            .json();
+        let mut issue = Issue::find_or_fail(created["id"].as_u64().unwrap()).await?;
+        update!(issue { rank }).await?;
+        ids.push(issue.id);
+    }
+    let [prev, next, first, second, third, fourth]: [u64; 6] = ids.try_into().unwrap();
+    let broadcasts = laravel::broadcast::fake();
+    for group in [[first, second], [third, fourth]] {
+        app.patch(format!("/issues/{}/rank", group[0]))
+            .acting_as(&f.owner)
+            .json(json!({ "issue_ids": group, "prev_issue_id": prev, "next_issue_id": next }))
+            .await
+            .assert_ok();
+    }
+
+    let ranked = Issue::query()
+        .filter(Issue::project_id.eq(f.project.id))
+        .order_by(Issue::rank.asc())
+        .get()
+        .await?;
+    assert_eq!(
+        ranked.iter().map(|issue| issue.id).collect::<Vec<_>>(),
+        [prev, third, fourth, first, second, next]
+    );
+    assert!(ranked.windows(2).all(|pair| pair[0].rank < pair[1].rank));
+    assert_eq!(broadcasts.broadcast_named("BoardCardMoved").len(), 2);
+
+    let mut left = Issue::find_or_fail(prev).await?;
+    let right = Issue::find_or_fail(next).await?;
+    update!(left { rank: &right.rank }).await?;
+    app.patch(format!("/issues/{first}/rank"))
+        .acting_as(&f.owner)
+        .json(json!({ "prev_issue_id": prev, "next_issue_id": next }))
+        .await
+        .assert_ok();
+    let left = Issue::find_or_fail(prev).await?;
+    let moved = Issue::find_or_fail(first).await?;
+    let right = Issue::find_or_fail(next).await?;
+    assert!(left.rank < moved.rank && moved.rank < right.rank);
+
+    let mut tied = Issue::find_or_fail(second).await?;
+    update!(tied { rank: &right.rank }).await?;
+    app.patch(format!("/issues/{first}/rank"))
+        .acting_as(&f.owner)
+        .json(json!({ "next_issue_id": next }))
+        .await
+        .assert_ok();
+    let anchor = Issue::find_or_fail(next).await?;
+    assert_ne!(anchor.rank, Issue::find_or_fail(second).await?.rank);
+    assert!(Issue::find_or_fail(first).await?.rank < anchor.rank);
+
+    let mut tied = Issue::find_or_fail(second).await?;
+    update!(tied { rank: &anchor.rank }).await?;
+    app.patch(format!("/issues/{first}/rank"))
+        .acting_as(&f.owner)
+        .json(json!({ "prev_issue_id": prev, "next_issue_id": next }))
+        .await
+        .assert_ok();
+    assert_ne!(
+        Issue::find_or_fail(next).await?.rank,
+        Issue::find_or_fail(second).await?.rank
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn completion_action_rechecks_manage_permission_before_closing_sprint(app: Application) -> laravel::Result<()> {
+    let f = setup_board_fixture(&app, "RSP").await?;
+    let sprint = create!(Sprint {
+        project_id: f.project.id,
+        name: "Active",
+        state: SprintState::Active,
+        position: 1
+    })
+    .await?;
+    assert_eq!(
+        SprintPolicy::manage(&f.user_a, &sprint).await?,
+        laravel::auth::Access::allow()
+    );
+    let grants = PermissionSchemeGrant::query()
+        .filter(
+            PermissionSchemeGrant::permission_scheme_id.eq(f.project.permission_scheme_id)
+                & PermissionSchemeGrant::permission.eq(ProjectPermission::ManageSprints),
+        )
+        .get()
+        .await?;
+    for grant in grants {
+        grant.delete().await?;
+    }
+    let result = app::actions::sprints::complete::complete_sprint(sprint.clone(), &f.user_a, None).await;
+    assert_eq!(result.unwrap_err().status().as_u16(), 403);
+    assert_eq!(Sprint::find_or_fail(sprint.id).await?.state, SprintState::Active);
+    Ok(())
+}
+
+#[laravel::test]
+async fn group_transition_response_omits_issues_the_actor_can_no_longer_view(app: Application) -> laravel::Result<()> {
+    let mut f = setup_board_fixture(&app, "RVA").await?;
+    update!(f.project { lead_id: Some(f.owner.id) }).await?;
+    let workflow = app::services::workflow_engine::WorkflowEngine::resolve_workflow(&f.project, f.task_type.id)
+        .await?
+        .unwrap();
+    let mut transition = app::models::WorkflowTransition::first_where(
+        app::models::WorkflowTransition::workflow_id.eq(workflow.id)
+            & app::models::WorkflowTransition::to_status_id.eq(f.in_prog.id),
+    )
+    .await?
+    .unwrap();
+    update!(transition {
+        post_functions: json!([{ "type": "assign_to_lead" }])
+    })
+    .await?;
+    let scheme = create!(IssueSecurityScheme {
+        organization_id: f.org_id,
+        name: "Private by assignee"
+    })
+    .await?;
+    let level = create!(IssueSecurityLevel {
+        issue_security_scheme_id: scheme.id,
+        name: "Assignee only"
+    })
+    .await?;
+    create!(IssueSecurityLevelMember {
+        issue_security_level_id: level.id,
+        member_type: SecurityMemberType::Assignee,
+    })
+    .await?;
+    let mut ids = Vec::new();
+    for (summary, rank, restricted) in [
+        ("Anchor", "0|bzzzzz:", false),
+        ("Restricted", "0|hzzzzz:", true),
+        ("Visible", "0|pzzzzz:", false),
+    ] {
+        let created = app
+            .post(format!("/projects/{}/issues", f.project.id))
+            .acting_as(&f.owner)
+            .json(json!({ "issue_type_id": f.task_type.id, "summary": summary, "assignee_id": f.user_a.id }))
+            .await
+            .assert_created()
+            .json();
+        let mut issue = Issue::find_or_fail(created["id"].as_u64().unwrap()).await?;
+        update!(issue {
+            rank,
+            security_level_id: restricted.then_some(level.id)
+        })
+        .await?;
+        ids.push(issue.id);
+    }
+    let [anchor, restricted, visible]: [u64; 3] = ids.try_into().unwrap();
+    let response = app
+        .patch(format!("/issues/{restricted}/rank"))
+        .acting_as(&f.user_a)
+        .json(json!({ "issue_ids": [restricted, visible], "prev_issue_id": anchor, "target_status_id": f.in_prog.id }))
+        .await
+        .assert_ok()
+        .json();
+    let returned = response["issues"].as_array().unwrap();
+    assert_eq!(returned.len(), 1);
+    assert_eq!(returned[0]["id"], visible);
+    let moved = Issue::find_or_fail(restricted).await?;
+    assert_eq!(moved.status_id, f.in_prog.id);
+    assert_eq!(moved.assignee_id, Some(f.owner.id));
+    Ok(())
+}
+
+#[laravel::test]
+async fn restoring_unfinished_issues_from_a_closed_sprint_returns_them_to_backlog(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = setup_board_fixture(&app, "SRC").await?;
+    let sprint = create!(Sprint {
+        project_id: f.project.id,
+        name: "Closing",
+        state: SprintState::Active,
+        position: 1
+    })
+    .await?;
+    let mut ids = Vec::new();
+    for (summary, archived, done) in [("Trash", false, false), ("Archive", true, false), ("Done", true, true)] {
+        let mut issue = create_sprint_issue(
+            &app,
+            &f.owner,
+            f.project.id,
+            f.task_type.id,
+            sprint.id,
+            summary,
+            None,
+            f.low_prio.id,
+        )
+        .await?;
+        let now: Timestamp = laravel::now().into();
+        update!(issue {
+            status_id: if done { f.done.id } else { f.todo.id },
+            archived_at: archived.then_some(now),
+            deleted_at: (!archived).then_some(now),
+            deleted_by: (!archived).then_some(f.owner.id),
+        })
+        .await?;
+        ids.push(issue.id);
+    }
+    let [trashed, archived, done]: [u64; 3] = ids.try_into().unwrap();
+    app.post(format!("/sprints/{}/complete", sprint.id))
+        .acting_as(&f.owner)
+        .json(json!({}))
+        .await
+        .assert_ok();
+    let broadcasts = laravel::broadcast::fake();
+    app.post(format!("/projects/{}/trash/restore", f.project.id))
+        .acting_as(&f.owner)
+        .json(json!({ "kind": "issue", "id": trashed }))
+        .await
+        .assert_ok();
+    for id in [archived, done] {
+        app.delete(format!("/issues/{id}/archive"))
+            .acting_as(&f.owner)
+            .header("accept", "application/json")
+            .await
+            .assert_ok();
+    }
+    for id in [trashed, archived] {
+        let issue = Issue::find_or_fail(id).await?;
+        assert!(issue.deleted_at.is_none() && issue.archived_at.is_none());
+        assert_eq!(issue.sprint_id, None);
+        assert_eq!(
+            SprintEvent::query()
+                .filter(
+                    SprintEvent::issue_id.eq(id)
+                        & SprintEvent::sprint_id.eq(sprint.id)
+                        & SprintEvent::event_type.eq(app::models::SprintEventType::Removed)
+                )
+                .count()
+                .await?,
+            1
+        );
+    }
+    assert_eq!(Issue::find_or_fail(done).await?.sprint_id, Some(sprint.id));
+    assert_eq!(broadcasts.broadcast_named("BoardCardMoved").len(), 3);
+    let backlog = app
+        .get(format!("/projects/{}/backlog", f.project.id))
+        .acting_as(&f.owner)
+        .await
+        .assert_inertia();
+    let issues = backlog.page().props["issues"].as_array().unwrap();
+    assert!(
+        [trashed, archived]
+            .into_iter()
+            .all(|id| issues.iter().any(|issue| issue["id"] == id))
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn starting_a_sprint_rechecks_the_current_state_instead_of_the_caller_snapshot(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = setup_board_fixture(&app, "SSF").await?;
+    let first = create!(Sprint {
+        project_id: f.project.id,
+        name: "First",
+        state: SprintState::Future,
+        position: 1
+    })
+    .await?;
+    let second = create!(Sprint {
+        project_id: f.project.id,
+        name: "Second",
+        state: SprintState::Future,
+        position: 2
+    })
+    .await?;
+    app.post(format!("/sprints/{}/start", first.id))
+        .acting_as(&f.owner)
+        .json(json!({}))
+        .await
+        .assert_ok();
+    let retry = app::actions::sprints::start::start_sprint(
+        first.clone(),
+        &f.owner,
+        Some("Stale name".into()),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(retry.unwrap_err().status().as_u16(), 422);
+    let active = Sprint::find_or_fail(first.id).await?;
+    assert_eq!(active.name, first.name);
+    app.patch(format!("/sprints/{}", first.id))
+        .acting_as(&f.owner)
+        .json(json!({ "name": "Sprint renamed", "goal": "Ship", "position": 3 }))
+        .await
+        .assert_ok()
+        .assert_json_path("state", "active");
+    let edited = Sprint::find_or_fail(first.id).await?;
+    assert_eq!(edited.name, "Sprint renamed");
+    assert_eq!(edited.goal.as_deref(), Some("Ship"));
+    assert_eq!(edited.position, 3);
+    app.post(format!("/sprints/{}/start", second.id))
+        .acting_as(&f.owner)
+        .json(json!({}))
+        .await
+        .assert_unprocessable();
+    app.delete(format!("/sprints/{}", first.id))
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .await
+        .assert_unprocessable();
+    app.delete(format!("/sprints/{}", second.id))
+        .acting_as(&f.owner)
+        .header("accept", "application/json")
+        .await
+        .assert_ok();
+    let stale = app::actions::sprints::start::start_sprint(second, &f.owner, None, None, None, None).await;
+    assert_eq!(stale.unwrap_err().status().as_u16(), 404);
+    Ok(())
+}
+
+#[laravel::test]
+async fn sprint_dates_validate_partial_updates_and_creation_appends_after_max_position(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = setup_board_fixture(&app, "SDP").await?;
+    create!(Sprint {
+        project_id: f.project.id,
+        name: "Manually moved",
+        position: 20
+    })
+    .await?;
+    let url = format!("/projects/{}/sprints", f.project.id);
+    let start = "2026-12-10T00:00:00Z";
+    let end = "2026-12-12T00:00:00Z";
+    app.post(&url)
+        .acting_as(&f.owner)
+        .json(json!({"start_date": end, "end_date": start}))
+        .await
+        .assert_unprocessable();
+    let created = app
+        .post(&url)
+        .acting_as(&f.owner)
+        .json(json!({"start_date": start, "end_date": end}))
+        .await
+        .assert_created()
+        .json();
+    assert_eq!(created["position"], 21);
+    let id = created["id"].as_u64().unwrap();
+    let edit_url = format!("/sprints/{id}");
+    for body in [
+        json!({"start_date": "2026-12-13T00:00:00Z", "name": "Must not save"}),
+        json!({"end_date": "2026-12-09T00:00:00Z"}),
+    ] {
+        app.patch(&edit_url)
+            .acting_as(&f.owner)
+            .json(body)
+            .await
+            .assert_unprocessable();
+    }
+    let unchanged = Sprint::find_or_fail(id).await?;
+    assert_eq!(json!(unchanged.start_date), created["start_date"]);
+    assert_eq!(json!(unchanged.end_date), created["end_date"]);
+    assert_eq!(json!(unchanged.name), created["name"]);
+    app.patch(&edit_url)
+        .acting_as(&f.owner)
+        .json(json!({"start_date": "2026-12-13T00:00:00Z", "end_date": null}))
+        .await
+        .assert_ok()
+        .assert_json_path("end_date", serde_json::Value::Null);
+    app.post(&url)
+        .acting_as(&f.owner)
+        .json(json!({}))
+        .await
+        .assert_created()
+        .assert_json_path("position", 22);
+    Ok(())
 }
 
 #[laravel::test]
@@ -531,9 +1040,12 @@ async fn board_jql_filter_insights_status_time_flagged_and_swimlane_settings_wor
         ("project", SwimlaneBy::Project),
         ("issue_type", SwimlaneBy::IssueType),
     ] {
-        app.patch(format!("/projects/{}/board/settings", f.project.id))
+        let url = format!("/projects/{}/board/settings", f.project.id);
+        let settings = app.get(&url).acting_as(&f.owner).await.assert_inertia();
+        app.patch(&url)
             .acting_as(&f.owner)
             .json(json!({
+                "expected_metadata": settings.page().props["metadataFingerprint"],
                 "swimlane_by": swimlane_str,
                 "card_layout": {
                     "show_key": true,

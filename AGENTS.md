@@ -27,20 +27,22 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 
 ### Cargo preflight for concurrent agents
 
-Reserve `target/` for `npm run dev` (server and queue can rebuild on file changes). For agent `build`, `check`, `test`, `clippy` and `run` commands, use a separate build directory in the same checkout. This rule also applies to examples in skills.
+Reserve `target/` for local dev. `npm run dev` (server + queue + Vite) and `npm run dev:full` (also Reverb + scheduler) run a snapshot of the last debug executable, building only if missing. Rust saves do not restart the backend. Only on user request run `npm run dev:refresh` to build once and restart the backend after success. Never restart the user's dev session for verification.
+
+Skip Cargo entirely for frontend-only, docs-only and JS tooling changes. Batch Rust edits before verification. Choose one focused check OR the relevant test; do not routinely chain check, build, clippy and test. Broaden only when required by affected targets or explicit request. These rules apply to skill examples too.
 
 1. Before each invocation, inspect active Cargo commands. On Windows: `Get-CimInstance Win32_Process -Filter "Name='cargo.exe'" | Select-Object ProcessId,CommandLine | Format-List`. Check `--target-dir` arguments; the mere presence of `.cargo-lock` does not mean it is held.
 2. Share **one** `target-tests/` cache across all agents. Never create per-agent, per-session or per-crate targets. Run from the workspace root; use `-p <package>` for a workspace member. If busy, continue independent work and recheck once before finishing. Report any deferred checks explicitly.
-3. Run sequentially: `cargo check --target-dir target-tests --all-targets` or `cargo test --target-dir target-tests --test <file> [filter]`. Select the test binary explicitly: a bare name filter can still link every integration binary. Put `--target-dir` before any `--` separator.
+3. Run sequentially: `cargo check --target-dir target-tests --lib` (or `--bin compasify` for the entry point) or `cargo test --target-dir target-tests --test <file> [filter]`. Select the test binary explicitly: a bare name filter can still link every integration binary. Put `--target-dir` before any `--` separator.
 4. If two agents race and Cargo reports `Blocking waiting for file lock on build directory`, cancel only your own waiting command and follow step 2. Never stop the dev server, delete lock files, or run `cargo clean` to resolve contention.
 
 ### Command reference
 
-- Check compilation/warnings: `cargo check --all-targets` (do NOT run `cargo build --all-targets` just to check for errors/warnings — `tests/` has 30+ integration test binaries and linking all of them at once is very slow and memory-heavy, especially on Windows)
+- Check compilation/warnings: `cargo check --target-dir target-tests --lib` (do NOT run `cargo build --all-targets` just to check for errors/warnings — `tests/` has 30+ integration test binaries and linking all of them at once is very slow and memory-heavy, especially on Windows)
 - Run tests: `cargo test --target-dir target-tests --test <file> [filter]` or `cargo test --target-dir target-tests --lib [filter]` (run the full suite only when explicitly requested)
-- Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `cargo run -- <command>` if the `laravel` CLI is not installed
-- Lint Rust: `cargo clippy --all-targets`
-- Format Rust: `cargo fmt`
+- Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `cargo run --target-dir target-tests -- <command>` if the `laravel` CLI is not installed
+- Lint Rust: `cargo clippy --target-dir target-tests --lib`
+- Format Rust: `cargo fmt --check`
 - Typecheck frontend: `npm run types:check`
 - Lint/format frontend: `npm run check` / `npm run check:fix`
 - Build frontend assets: `npm run build` (or `npm run build:ssr` for SSR)

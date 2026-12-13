@@ -105,6 +105,7 @@ async fn create_project_inner(params: CreateProjectParams<'_>) -> laravel::Resul
     }
 
     let project = db::transaction(async |_| {
+        crate::services::workflow_engine::WorkflowEngine::validate_assignment(org.id, workflow_scheme_id).await?;
         let project = create!(Project {
             organization_id: org.id,
             key: &key,

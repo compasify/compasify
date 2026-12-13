@@ -1,5 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
+mod handoff;
+pub use handoff::HandoffContract;
+
 use laravel::auth::Access;
 use laravel::broadcast;
 use laravel::db;
@@ -10,12 +13,13 @@ use laravel::time::civil::Date;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::actions::issues::create::resolve_hierarchy;
+use crate::actions::issues::create::{lock_issue_write_project, resolve_hierarchy, resolve_user_subtask_hierarchy};
 use crate::actions::issues::update::{record_activity, record_status_history_transition};
 use crate::events::{BoardCardMoved, IssueCommented, IssueUpdated};
 use crate::models::{
     Comment, GroupMember, Issue, IssuePolicy, IssueType, OrganizationMember, Priority, Project, ProjectRoleAssignment,
-    Resolution, Status, StatusCategory, SubjectType, Team, User, Workflow, WorkflowSchemeEntry, WorkflowTransition,
+    Resolution, Status, StatusCategory, SubjectType, Team, User, Workflow, WorkflowSchemeEntry, WorkflowStatus,
+    WorkflowTransition,
 };
 use crate::services::custom_fields::CustomFieldService;
 use crate::services::tiptap;
@@ -31,6 +35,8 @@ pub struct TransitionFieldConfig {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct AvailableTransitionDto {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<HandoffContract>,
     pub id: u64,
     pub workflow_id: u64,
     pub name: String,
@@ -147,6 +153,168 @@ fn map_laravel_validation_err(
 pub struct WorkflowEngine;
 
 impl WorkflowEngine {
+    // Workflow edits replace the entire edge set. Hold the parent across
+    // selection and mutation so a newly gated edge cannot race an old read.
+    pub(crate) async fn lock_definition(id: u64) -> laravel::Result<()> {
+        let wid = id as i64;
+        db::query!("SELECT id FROM workflows WHERE id = {wid} FOR SHARE")
+            .scalar::<i64>()
+            .await?
+            .or_abort(404)?;
+        Ok(())
+    }
+
+    pub(crate) async fn lock_scheme(project: &Project) -> laravel::Result<()> {
+        if let Some(id) = project.workflow_scheme_id {
+            let sid = id as i64;
+            db::query!("SELECT id FROM workflow_schemes WHERE id = {sid} FOR SHARE")
+                .scalar::<i64>()
+                .await?
+                .or_abort(422)?;
+        }
+        Ok(())
+    }
+
+    /// Validate the effective bindings, including the organization fallback
+    /// used when a scheme has only type-specific entries or is cleared.
+    pub(crate) async fn validate_assignment(org_id: u64, scheme_id: Option<u64>) -> laravel::Result<()> {
+        let mut ids = Vec::new();
+        let mut has_default = false;
+        if let Some(scheme_id) = scheme_id {
+            let sid = scheme_id as i64;
+            let org = org_id as i64;
+            db::query!("SELECT id FROM workflow_schemes WHERE id = {sid} AND organization_id = {org} FOR SHARE")
+                .scalar::<i64>()
+                .await?
+                .or_abort(422)?;
+            for entry in WorkflowSchemeEntry::query()
+                .filter(WorkflowSchemeEntry::workflow_scheme_id.eq(scheme_id))
+                .get()
+                .await?
+            {
+                has_default |= entry.issue_type_id.is_none();
+                ids.push(entry.workflow_id);
+            }
+        }
+        if !has_default {
+            let Some(default) =
+                Workflow::first_where(Workflow::organization_id.eq(org_id) & Workflow::is_default.eq(true)).await?
+            else {
+                laravel::validation::invalid!(workflow_scheme_id => "Assign a default workflow before using this scheme.");
+            };
+            ids.push(default.id);
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        for id in ids {
+            Self::validate_initial(id).await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn validate_initial(id: u64) -> laravel::Result<()> {
+        Self::entry_statuses(id, false).await.map(|_| ())
+    }
+
+    // Only configured nodes and positively understood, input-free edges can
+    // prove reachability. A global edge is usable from the initial node too.
+    async fn entry_statuses(workflow_id: u64, include_paths: bool) -> laravel::Result<(u64, HashSet<u64>)> {
+        Self::lock_definition(workflow_id).await?;
+        let nodes = WorkflowStatus::query()
+            .filter(WorkflowStatus::workflow_id.eq(workflow_id))
+            .get()
+            .await?;
+        let mut starts = nodes.iter().filter(|n| n.is_initial);
+        let (Some(first), None) = (starts.next(), starts.next()) else {
+            let message = format!(
+                "Workflow #{workflow_id} needs exactly one initial status. Ask an organization administrator to open Workflows, select Set initial on the intended starting status, and save."
+            );
+            laravel::validation::invalid!(status_id => message);
+        };
+        let start = first.status_id;
+        let mut reached = HashSet::from([start]);
+        if !include_paths {
+            return Ok((start, reached));
+        }
+        let valid: HashSet<_> = nodes.iter().map(|n| n.status_id).collect();
+        let mut outgoing: HashMap<u64, Vec<u64>> = HashMap::new();
+        for edge in WorkflowTransition::query()
+            .filter(WorkflowTransition::workflow_id.eq(workflow_id))
+            .get()
+            .await?
+        {
+            if !valid.contains(&edge.to_status_id)
+                || !edge.validators.as_array().is_some_and(Vec::is_empty)
+                || !edge.conditions.as_array().is_some_and(Vec::is_empty)
+                || edge.field_screen_id.is_some()
+                || !edge.transition_fields.as_array().is_some_and(|items| {
+                    items.iter().all(|item| {
+                        serde_json::from_value::<TransitionFieldConfig>(item.clone())
+                            .is_ok_and(|f| !f.required && !f.field.trim().is_empty())
+                    })
+                })
+            {
+                continue;
+            }
+            outgoing
+                .entry(edge.from_status_id.unwrap_or(start))
+                .or_default()
+                .push(edge.to_status_id);
+        }
+        let mut pending = vec![start];
+        while let Some(from) = pending.pop() {
+            for &to in outgoing.get(&from).into_iter().flatten() {
+                if reached.insert(to) {
+                    pending.push(to);
+                }
+            }
+        }
+        Ok((start, reached))
+    }
+
+    pub(crate) async fn creation_statuses(
+        project: &Project,
+        issue_type: u64,
+        explicit: bool,
+    ) -> laravel::Result<(u64, HashSet<u64>)> {
+        Self::lock_scheme(project).await?;
+        let workflow = Self::resolve_workflow(project, issue_type).await?.or_abort(422)?;
+        Self::entry_statuses(workflow.id, explicit).await
+    }
+
+    /// Entering a workflow without executing an edge cannot satisfy its gates.
+    /// A status remap also has to respect the workflow being left.
+    pub(crate) async fn permit_status_mapping(
+        source: Option<(&Project, u64)>,
+        target: (&Project, u64),
+        status_id: u64,
+    ) -> laravel::Result<()> {
+        let mut contexts = vec![target];
+        if let Some(source) = source {
+            contexts.push(source);
+        }
+        contexts.sort_by_key(|(project, _)| project.workflow_scheme_id);
+        for (project, _) in &contexts {
+            Self::lock_scheme(project).await?;
+        }
+        let mut workflow_ids = Vec::new();
+        let destination = Self::resolve_workflow(target.0, target.1).await?.or_abort(422)?;
+        workflow_ids.push(destination.id);
+        if let Some((project, issue_type_id)) = source {
+            workflow_ids.push(Self::resolve_workflow(project, issue_type_id).await?.or_abort(422)?.id);
+        }
+        // Match board edits even when the source workflow has a higher ID.
+        workflow_ids.sort_unstable();
+        workflow_ids.dedup();
+        for id in workflow_ids {
+            let (_, reached) = Self::entry_statuses(id, true).await?;
+            if !reached.contains(&status_id) {
+                laravel::validation::invalid!(status_id => "No ungated workflow path to this status. Choose an initial status and transition separately.");
+            }
+        }
+        Ok(())
+    }
+
     pub async fn resolve_workflow(project: &Project, issue_type_id: u64) -> laravel::Result<Option<Workflow>> {
         if let Some(scheme_id) = project.workflow_scheme_id {
             let entries = WorkflowSchemeEntry::query()
@@ -244,9 +412,14 @@ impl WorkflowEngine {
                 }
             }
 
-            let requires_screen = !fields.is_empty() || requires_comment;
+            let Ok(handoff) = HandoffContract::parse(&t.validators) else {
+                // Invalid stored rules disable this edge, not the entire board.
+                continue;
+            };
+            let requires_screen = !fields.is_empty() || requires_comment || handoff.is_some();
 
             results.push(AvailableTransitionDto {
+                handoff,
                 id: t.id,
                 workflow_id: t.workflow_id,
                 name: t.name,
@@ -272,19 +445,64 @@ impl WorkflowEngine {
         input: TransitionInput,
         automation_depth: u8,
     ) -> Result<Issue, TransitionError> {
+        Box::pin(Self::execute_transition_with_source(
+            issue,
+            actor,
+            input,
+            automation_depth,
+            true,
+        ))
+        .await
+    }
+
+    pub(crate) async fn execute_internal_transition(
+        issue: Issue,
+        actor: &User,
+        input: TransitionInput,
+        automation_depth: u8,
+    ) -> Result<Issue, TransitionError> {
+        Box::pin(Self::execute_transition_with_source(
+            issue,
+            actor,
+            input,
+            automation_depth,
+            false,
+        ))
+        .await
+    }
+
+    async fn execute_transition_with_source(
+        issue: Issue,
+        actor: &User,
+        input: TransitionInput,
+        automation_depth: u8,
+        user_initiated: bool,
+    ) -> Result<Issue, TransitionError> {
         let actor_id = actor.id;
         let outcome = Box::pin(async move {
             db::transaction(async |_| {
-                Box::pin(Self::execute_transition_in_tx(issue, actor, input))
-                    .await
-                    .map_err(TransitionError::into_laravel_error)
+                Box::pin(Self::execute_transition_in_tx_inner(
+                    issue,
+                    actor,
+                    input,
+                    user_initiated,
+                ))
+                .await
+                .map_err(TransitionError::into_laravel_error)
             })
             .await
             .map_err(TransitionError::from_laravel_error)
         })
         .await?;
         Self::broadcast_transition_events(&outcome, actor_id, automation_depth).await;
-        crate::actions::goals::rollup::recalculate_for_issue(&outcome.issue).await?;
+        let rollup = crate::actions::goals::rollup::recalculate_for_issue(&outcome.issue).await;
+        if user_initiated {
+            if let Err(error) = rollup {
+                tracing::warn!(issue_id = outcome.issue.id, %error, "Could not recalculate goals after issue transition");
+            }
+        } else {
+            rollup?;
+        }
         Ok(outcome.issue)
     }
 
@@ -346,18 +564,55 @@ impl WorkflowEngine {
         actor: &User,
         input: TransitionInput,
     ) -> Result<TransitionTxOutcome, TransitionError> {
-        Box::pin(Self::execute_transition_in_tx_inner(issue, actor, input)).await
+        Box::pin(Self::execute_transition_in_tx_inner(issue, actor, input, true)).await
     }
 
-    async fn execute_transition_in_tx_inner(
-        mut issue: Issue,
+    pub(crate) async fn execute_internal_transition_in_tx(
+        issue: Issue,
         actor: &User,
         input: TransitionInput,
     ) -> Result<TransitionTxOutcome, TransitionError> {
+        Box::pin(Self::execute_transition_in_tx_inner(issue, actor, input, false)).await
+    }
+
+    async fn execute_transition_in_tx_inner(
+        snapshot: Issue,
+        actor: &User,
+        input: TransitionInput,
+        user_initiated: bool,
+    ) -> Result<TransitionTxOutcome, TransitionError> {
+        let resolved_parent = extract_u64_field(&input, "parent_id");
+        let resolved_epic = extract_u64_field(&input, "epic_id").or(input.epic_id);
+        if user_initiated && (resolved_parent.is_some() || resolved_epic.is_some()) {
+            lock_issue_write_project(snapshot.project_id).await.map_err(|err| {
+                if err.status() == StatusCode::NOT_FOUND {
+                    TransitionError::NotFound
+                } else {
+                    TransitionError::Internal(err)
+                }
+            })?;
+        }
+        let iid = snapshot.id as i64;
+        let mut issue = db::query!(
+            "SELECT * FROM issues WHERE id = {iid} AND archived_at IS NULL AND deleted_at IS NULL FOR UPDATE"
+        )
+        .select_one_as::<Issue>()
+        .await?
+        .ok_or(TransitionError::NotFound)?;
+        if issue.project_id != snapshot.project_id
+            || issue.organization_id != snapshot.organization_id
+            || issue.status_id != snapshot.status_id
+            || issue.issue_type_id != snapshot.issue_type_id
+        {
+            return Err(TransitionError::NotFound);
+        }
         let Some(project) = Project::find(issue.project_id).await? else {
             return Err(TransitionError::NotFound);
         };
 
+        if user_initiated && IssuePolicy::view(actor, &issue).await? != Access::allow() {
+            return Err(TransitionError::NotFound);
+        }
         let access = IssuePolicy::transition(actor, &issue).await?;
         if access == Access::deny_as_not_found() {
             return Err(TransitionError::NotFound);
@@ -368,6 +623,21 @@ impl WorkflowEngine {
             ));
         }
 
+        let resolved_assignee = extract_u64_field(&input, "assignee_id").or(input.assignee_id);
+        let resolved_team = extract_u64_field(&input, "team_id").or(input.team_id);
+        if user_initiated && (resolved_assignee.is_some() || resolved_team.is_some()) {
+            let access = IssuePolicy::assign(actor, &issue).await?;
+            if access == Access::deny_as_not_found() {
+                return Err(TransitionError::NotFound);
+            }
+            if access != Access::allow() {
+                return Err(TransitionError::Forbidden(
+                    "You do not have permission to assign this issue.".to_owned(),
+                ));
+            }
+        }
+
+        Self::lock_scheme(&project).await?;
         let Some(workflow) = Self::resolve_workflow(&project, issue.issue_type_id).await? else {
             return Err(TransitionError::Validation {
                 message: "No workflow configured for this issue type.".to_owned(),
@@ -378,6 +648,7 @@ impl WorkflowEngine {
             });
         };
 
+        Self::lock_definition(workflow.id).await?;
         let transitions = WorkflowTransition::query()
             .filter(WorkflowTransition::workflow_id.eq(workflow.id))
             .with(WorkflowTransition::to_status)
@@ -451,6 +722,16 @@ impl WorkflowEngine {
             }
         }
 
+        if user_initiated && input.fields.contains_key("security_level_id") {
+            return Err(TransitionError::Validation {
+                message: "Change the security level through issue edit, not through a workflow transition.".to_owned(),
+                requires_screen: true,
+                requires_comment,
+                missing_fields: vec!["security_level_id".to_owned()],
+                transition_fields,
+            });
+        }
+
         let mut missing_fields = Vec::new();
         for tf in &transition_fields {
             if tf.required && !has_field_value(&issue, &input, &tf.field) {
@@ -478,17 +759,29 @@ impl WorkflowEngine {
             });
         }
 
+        let contract =
+            HandoffContract::parse(&transition.validators).map_err(|message| TransitionError::Validation {
+                message: message.into(),
+                requires_screen: true,
+                requires_comment,
+                missing_fields: vec!["handoff".into()],
+                transition_fields: transition_fields.clone(),
+            })?;
+        let evidence = if let Some(contract) = contract {
+            if snapshot.updated_at != issue.updated_at {
+                return Err(TransitionError::NotFound);
+            }
+            Some(Box::pin(contract.evidence(actor, &issue, &transition, input.fields.get("handoff"))).await?)
+        } else {
+            None
+        };
         let old_status_id = issue.status_id;
         let old_status = Status::find(old_status_id).await?;
         let to_status = (*transition.to_status).clone();
         let org_id = issue.organization_id;
 
         let resolved_resolution = extract_u64_field(&input, "resolution_id").or(input.resolution_id);
-        let resolved_assignee = extract_u64_field(&input, "assignee_id").or(input.assignee_id);
         let resolved_priority = extract_u64_field(&input, "priority_id").or(input.priority_id);
-        let resolved_team = extract_u64_field(&input, "team_id").or(input.team_id);
-        let resolved_parent = extract_u64_field(&input, "parent_id");
-        let resolved_epic = extract_u64_field(&input, "epic_id").or(input.epic_id);
         let resolved_points = extract_f64_field(&input, "story_points").or(input.story_points);
         let resolved_orig_est =
             extract_i32_field(&input, "original_estimate_minutes").or(input.original_estimate_minutes);
@@ -570,17 +863,41 @@ impl WorkflowEngine {
                 return Err(TransitionError::NotFound);
             };
             let target_parent = resolved_parent.or(issue.parent_id);
-            let target_epic = resolved_epic.or(issue.epic_id);
-            let hierarchy = resolve_hierarchy(org_id, project.id, &issue_type, target_parent, target_epic)
+            let target_epic = if user_initiated {
+                resolved_epic.or(resolved_parent).or(issue.epic_id)
+            } else {
+                resolved_epic.or(issue.epic_id)
+            };
+            let hierarchy = if user_initiated && (issue_type.is_subtask || issue_type.hierarchy_level == 0) {
+                resolve_user_subtask_hierarchy(&project, &issue, actor, target_parent, issue.security_level_id).await
+            } else {
+                resolve_hierarchy(
+                    org_id,
+                    user_initiated.then_some(actor),
+                    &issue_type,
+                    target_parent,
+                    target_epic,
+                )
                 .await
-                .map_err(|err| {
-                    map_laravel_validation_err(
-                        err,
-                        requires_comment,
-                        vec!["epic_id".to_owned()],
-                        transition_fields.clone(),
-                    )
-                })?;
+            };
+            let hierarchy = hierarchy.map_err(|err| {
+                if err.status() == StatusCode::NOT_FOUND {
+                    return TransitionError::NotFound;
+                }
+                map_laravel_validation_err(
+                    err,
+                    requires_comment,
+                    vec![
+                        if resolved_parent.is_some() {
+                            "parent_id"
+                        } else {
+                            "epic_id"
+                        }
+                        .to_owned(),
+                    ],
+                    transition_fields.clone(),
+                )
+            })?;
             Some(hierarchy)
         } else {
             None
@@ -902,6 +1219,18 @@ impl WorkflowEngine {
             created_comment_id = Some(c.id);
         }
 
+        if let Some(evidence) = evidence {
+            record_activity(
+                issue.id,
+                actor_id,
+                "handoff",
+                None,
+                Some(evidence),
+                None,
+                Some("Handoff evidence submitted".to_owned()),
+            )
+            .await?;
+        }
         Ok(TransitionTxOutcome {
             issue,
             updated_fields,
@@ -1037,7 +1366,7 @@ fn parse_validator_requirements(val: &Value) -> (Vec<String>, bool) {
                     fields.push(name.to_owned());
                 }
             }
-            "required_comment" => {
+            "required_comment" | "require_comment" => {
                 requires_comment = true;
             }
             _ => {}

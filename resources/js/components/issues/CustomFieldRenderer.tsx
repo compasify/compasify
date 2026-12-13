@@ -46,10 +46,10 @@ export function formatCustomFieldDisplay(
 }
 
 interface CustomFieldInputProps {
-    field: CustomFieldDto;
+    field: Pick<CustomFieldDto, 'id' | 'name' | 'field_type' | 'description' | 'options'>;
     value: unknown;
     onChange: (next: unknown) => void;
-    users?: UserSummary[];
+    users?: (Pick<UserSummary, 'id' | 'name'> & Partial<Pick<UserSummary, 'email'>>)[];
     disabled?: boolean;
 }
 
@@ -246,7 +246,7 @@ export function CustomFieldInput({ field, value, onChange, users = [], disabled 
                         { value: '__none__', label: t('common.none') },
                         ...users.map((u) => ({
                             value: String(u.id),
-                            label: `${u.name} (${u.email})`,
+                            label: u.email ? `${u.name} (${u.email})` : u.name,
                             keywords: u.email,
                         })),
                     ]}

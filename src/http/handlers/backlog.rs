@@ -3,22 +3,31 @@ use std::collections::{HashMap, HashSet};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::time::civil::Date;
-use laravel::validation::ValidRequest;
+use laravel::validation::{Sometimes, ValidRequest, invalid};
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::actions::organizations::bootstrap::ensure_organization_metadata_defaults;
+use crate::actions::projects::create::ensure_project_default_board;
 use crate::actions::sprints::complete::{SprintCompletionCountsDto, sprint_completion_counts};
-use crate::actions::sprints::reorder::{ReorderIssueParams, reorder_issue};
+use crate::actions::sprints::reorder::{ReorderIssueParams, reorder_issues};
 use crate::http::handlers::boards::{EpicSummaryMini, build_board_issue_dtos};
 use crate::models::{
-    Component, ConfluenceInstance, ConfluenceSpaceMapping, Issue, IssueLink, IssueLinkType, IssuePolicy, IssueType,
-    Label, OrganizationMember, Priority, Project, ProjectPolicy, Resolution, Sprint, SprintState, Status,
-    StatusCategory, Team, User, UserSummary, Version,
+    BoardQuickFilter, Component, ConfluenceInstance, ConfluenceSpaceMapping, Issue, IssueLink, IssueLinkType,
+    IssuePolicy, IssueType, Label, OrganizationMember, Priority, Project, ProjectPolicy, Resolution, Sprint,
+    SprintState, Status, StatusCategory, Team, User, UserSummary, Version,
 };
+use crate::services::board_filters::{BoardFilterContext, eval_jql_matching_ids, matches_filter_spec};
 use crate::services::enterprise_integrations::{confluence_instance_to_dto, confluence_space_mapping_to_dto};
 use crate::services::issue_security::IssueSecurityService;
+use crate::services::jql_executor::{JqlExecError, JqlExecutor};
 use crate::services::workflow_engine::{TransitionError, TransitionInput};
+
+#[laravel::query]
+pub struct BacklogQuery {
+    pub qf: Option<String>,
+    pub jql: Option<String>,
+}
 
 #[derive(Serialize)]
 pub struct EpicBacklogProgressDto {
@@ -36,8 +45,10 @@ pub struct EpicBacklogProgressDto {
 #[validate(authenticated)]
 pub struct RankIssueInput {
     #[serde(default)]
-    pub sprint_id: Option<Option<u64>>,
-    pub target_sprint_id: Option<Option<u64>>,
+    pub sprint_id: Sometimes<Option<u64>>,
+    pub target_sprint_id: Sometimes<Option<u64>>,
+    #[serde(default)]
+    pub issue_ids: Vec<u64>,
     pub target_status_id: Option<u64>,
     pub prev_issue_id: Option<u64>,
     pub next_issue_id: Option<u64>,
@@ -55,9 +66,20 @@ pub struct RankIssueInput {
     pub fields: HashMap<String, Value>,
 }
 
-pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Page> {
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    Query(query): Query<BacklogQuery>,
+) -> laravel::Result<Page> {
     user.authorize(ProjectPolicy::browse, &project).await?;
     ensure_organization_metadata_defaults(project.organization_id).await?;
+    let board = ensure_project_default_board(&project).await?;
+    let quick_filters = BoardQuickFilter::query()
+        .filter(BoardQuickFilter::board_id.eq(board.id))
+        .order_by(BoardQuickFilter::position.asc())
+        .order_by(BoardQuickFilter::id.asc())
+        .get()
+        .await?;
 
     let sprints = Sprint::query()
         .filter(
@@ -153,10 +175,70 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
         })
         .collect();
 
-    let backlog_candidates: Vec<Issue> = all_issues
+    let mut backlog_candidates: Vec<Issue> = all_issues
         .into_iter()
         .filter(|i| !epic_type_ids.contains(&i.issue_type_id))
         .filter(|i| i.sprint_id.is_none_or(|sid| !closed_sprint_ids.contains(&sid)))
+        .collect();
+
+    let active_qf_ids: HashSet<u64> = query
+        .qf
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .filter_map(|s| s.trim().parse::<u64>().ok())
+        .filter(|id| quick_filters.iter().any(|qf| qf.id == *id))
+        .collect();
+    let active_qfs: Vec<&BoardQuickFilter> = quick_filters
+        .iter()
+        .filter(|qf| active_qf_ids.contains(&qf.id))
+        .collect();
+    let jql_query = query.jql.as_deref().map(str::trim).unwrap_or("").to_owned();
+
+    let (jql_match_set, jql_error) = if jql_query.is_empty() {
+        (None, None)
+    } else {
+        match JqlExecutor::matching_issue_ids_in_set(&user, project.organization_id, project.id, &jql_query).await {
+            Ok(ids) => (Some(ids), None),
+            Err(JqlExecError::Jql(err)) => (None, Some(err.to_string())),
+            Err(JqlExecError::Framework(e)) => return Err(e),
+        }
+    };
+
+    if !active_qfs.is_empty() || jql_match_set.is_some() {
+        let raw_ids: Vec<u64> = backlog_candidates.iter().map(|i| i.id).collect();
+        let filter_ctx = BoardFilterContext::load_for_issues(user.id, &raw_ids).await?;
+        let mut qf_eval_sets: HashMap<u64, HashSet<u64>> = HashMap::new();
+        for qf in &active_qfs {
+            if let Some(ref jql_str) = qf.jql
+                && !jql_str.trim().is_empty()
+                && let Some(set) = eval_jql_matching_ids(&user, project.organization_id, project.id, jql_str).await?
+            {
+                qf_eval_sets.insert(qf.id, set);
+            }
+        }
+        backlog_candidates.retain(|iss| {
+            if let Some(ref set) = jql_match_set
+                && !set.contains(&iss.id)
+            {
+                return false;
+            }
+            for qf in &active_qfs {
+                if let Some(set) = qf_eval_sets.get(&qf.id) {
+                    if !set.contains(&iss.id) {
+                        return false;
+                    }
+                } else if !matches_filter_spec(iss, &qf.filter_spec, &filter_ctx) {
+                    return false;
+                }
+            }
+            true
+        });
+    }
+    let active_qf_list: Vec<u64> = quick_filters
+        .iter()
+        .filter(|qf| active_qf_ids.contains(&qf.id))
+        .map(|qf| qf.id)
         .collect();
 
     let candidate_ids: Vec<u64> = backlog_candidates.iter().map(|i| i.id).collect();
@@ -224,8 +306,13 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
         .await?;
 
     let epics_mini: Vec<EpicSummaryMini> = epics_map.into_values().collect();
+    let can_create = user.can(ProjectPolicy::create_issues, &project).await?;
+    let creation_types: Vec<_> = issue_types
+        .iter()
+        .filter(|t| can_create && project.allows_issue_type(t.id) && !t.is_subtask)
+        .collect();
     let permissions = json!({
-        "canCreate": user.can(ProjectPolicy::create_issues, &project).await?,
+        "canCreate": can_create,
         "canEdit": user.can(ProjectPolicy::edit_issues, &project).await?,
         "canTransition": user.can(ProjectPolicy::transition_issues, &project).await?,
         "canAssign": user.can(ProjectPolicy::assign_issues, &project).await?,
@@ -262,7 +349,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
 
     let mut sprint_counts: HashMap<u64, SprintCompletionCountsDto> = HashMap::new();
     for sp in &sprints {
-        sprint_counts.insert(sp.id, sprint_completion_counts(sp).await?);
+        sprint_counts.insert(sp.id, sprint_completion_counts(sp, &project, &user).await?);
     }
 
     Ok(inertia::render(
@@ -274,8 +361,13 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
             "epics" => epics_progress,
             "issues" => issue_dtos,
             "permissions" => permissions,
+            "quickFilters" => quick_filters,
+            "activeQuickFilterIds" => active_qf_list,
+            "jqlQuery" => jql_query,
+            "jqlError" => jql_error,
             "confluenceInstances" => confluence_instances,
             "confluenceSpaceMappings" => confluence_space_mappings,
+            "creationTypes" => creation_types,
             "metadata" => json!({
                 "issueTypes": issue_types,
                 "statuses": statuses,
@@ -300,8 +392,28 @@ pub async fn rank(
     user.authorize(IssuePolicy::view, &issue).await?;
     let (form, request) = input.into_parts();
 
-    let target_sprint_id = form.target_sprint_id.or(form.sprint_id);
-    let transition_input = if form.target_status_id.is_some() || form.transition_id.is_some() {
+    let target_sprint_id = match (form.target_sprint_id, form.sprint_id) {
+        (Sometimes::Present(id), _) | (_, Sometimes::Present(id)) => Some(id),
+        _ => None,
+    };
+    let batch = !form.issue_ids.is_empty();
+    if batch {
+        let unique: HashSet<_> = form.issue_ids.iter().copied().collect();
+        if unique.len() != form.issue_ids.len()
+            || unique.len() > 100
+            || !unique.contains(&issue.id)
+            || [form.prev_issue_id, form.next_issue_id]
+                .into_iter()
+                .flatten()
+                .any(|id| unique.contains(&id))
+        {
+            invalid!(issue_ids => "Select up to 100 distinct issues including the dragged issue, excluding its rank neighbors.");
+        }
+        if form.transition_id.is_some() || (target_sprint_id.is_some() && form.target_status_id.is_some()) {
+            invalid!(issue_ids => "Move multiple issues within the board or between sprints in one operation.");
+        }
+    }
+    let transition_input = if !batch && (form.target_status_id.is_some() || form.transition_id.is_some()) {
         Some(TransitionInput {
             transition_id: form.transition_id,
             to_status_id: form.target_status_id,
@@ -322,22 +434,33 @@ pub async fn rank(
         None
     };
 
-    let result = reorder_issue(
-        issue,
-        &user,
-        ReorderIssueParams {
-            target_sprint_id,
-            target_status_id: form.target_status_id,
-            prev_issue_id: form.prev_issue_id,
-            next_issue_id: form.next_issue_id,
-            transition_input,
-        },
-    )
-    .await;
+    let params = ReorderIssueParams {
+        target_sprint_id,
+        target_status_id: form.target_status_id,
+        prev_issue_id: form.prev_issue_id,
+        next_issue_id: form.next_issue_id,
+        transition_input,
+    };
+    let issue_ids = if batch { form.issue_ids } else { vec![issue.id] };
+    let result = reorder_issues(issue.project_id, issue_ids, &user, params).await;
 
     match result {
-        Ok(updated) => {
+        Ok(moved) => {
             if request.wants_json() && request.header("x-inertia").is_none() {
+                let mut visible = Vec::new();
+                for issue in moved {
+                    if let Some(current) = Issue::find(issue.id).await?
+                        && current.archived_at.is_none()
+                        && user.can(IssuePolicy::view, &current).await?
+                    {
+                        visible.push(current);
+                    }
+                }
+                let updated = if batch {
+                    json!({ "issues": visible })
+                } else {
+                    visible.pop().map_or_else(|| json!({}), |issue| json!(issue))
+                };
                 Ok(Json(updated).into_response())
             } else {
                 Ok(Redirect::back().into_response())

@@ -13,35 +13,43 @@ import {
 import { Head, Link, router } from '@inertiajs/react';
 import {
     Calendar as CalendarIcon,
-    CalendarDays,
     ChevronLeft,
     ChevronRight,
     GripVertical,
     Inbox,
     Plus,
     Rocket,
-    Search,
     X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { type BoardFilters, EMPTY_FILTERS, hasAnyFilter } from '@/components/boards/boardView';
+import { BoardToolbar } from '@/components/boards/BoardToolbar';
 import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { Badge } from '@/components/ui/badge';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { ViewSettingsPanel } from '@/components/projects/ViewSettingsPanel';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import {
+    useProjectPreferences,
+    useProjectViewPreferences,
+    type ProjectViewSettings,
+} from '@/hooks/useProjectPreferences';
 import { useTranslation } from '@/i18n';
+import { openIssueCreate } from '@/layouts/AppShell';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import { buildJsonHeaders } from '@/lib/http';
 import {
     buildCalendarGrid,
     type CalendarDayCell,
     computeDroppedIssueDates,
+    resizeIssueDates,
+    addDays,
     filtersToQueryParams,
     formatIsoDateUtc,
     getReleaseMilestoneDate,
@@ -53,9 +61,7 @@ import {
     normalizeIssueDateRange,
     parseIsoDateUtc,
     queryParamsToFilters,
-    readStoredProjectFilters,
     type WeekSpanSegment,
-    writeStoredProjectFilters,
 } from '@/lib/views/calendarUtils';
 import type { CalendarIssueDto, CalendarReleaseDto, CalendarViewMode, ProjectCalendarPageProps } from '@/types/views';
 
@@ -73,7 +79,17 @@ function extractErrorMessage(body: unknown, fallback: string): string {
     return fallback;
 }
 
-function DayDropBackdrop({ day, minHeightClass }: { day: CalendarDayCell; minHeightClass: string }) {
+function DayDropBackdrop({
+    day,
+    selected,
+    dayOff,
+    minHeightClass,
+}: {
+    day: CalendarDayCell;
+    selected: boolean;
+    dayOff: boolean;
+    minHeightClass: string;
+}) {
     const { setNodeRef, isOver } = useDroppable({
         id: `day-${day.date}`,
         data: { date: day.date },
@@ -82,70 +98,146 @@ function DayDropBackdrop({ day, minHeightClass }: { day: CalendarDayCell; minHei
     return (
         <div
             ref={setNodeRef}
+            data-calendar-date={day.date}
             data-testid={`calendar-day-${day.date}`}
             className={`${minHeightClass} border-r border-[var(--border-subtle)] last:border-r-0 transition-colors ${
-                isOver
+                isOver || selected
                     ? 'bg-[var(--accent-subtle)]/70 ring-1 ring-inset ring-[var(--accent-primary)]'
-                    : day.isToday
-                      ? 'bg-[var(--accent-subtle)]/25'
-                      : day.inCurrentMonth
-                        ? day.isWeekend
-                            ? 'bg-[var(--bg-surface)]/45'
-                            : 'bg-[var(--bg-canvas)]'
-                        : 'bg-[var(--bg-subtle)]/55'
+                    : dayOff
+                      ? 'bg-[var(--warning-bg)]'
+                      : day.isToday
+                        ? 'bg-[var(--accent-subtle)]/25'
+                        : day.inCurrentMonth
+                          ? day.isWeekend
+                              ? 'bg-[var(--bg-surface)]/45'
+                              : 'bg-[var(--bg-canvas)]'
+                          : 'bg-[var(--bg-subtle)]/55'
             }`}
         />
     );
 }
 
+type ResizeHandler = (issue: CalendarIssueDto, edge: 'start' | 'end', date: string) => void;
+type CalendarColor = NonNullable<ProjectViewSettings['calendarColor']>;
+
+function ResizeHandle({
+    issue,
+    edge,
+    onResize,
+    weekends,
+}: {
+    issue: CalendarIssueDto;
+    edge: 'start' | 'end';
+    onResize: ResizeHandler;
+    weekends: boolean;
+}) {
+    const { t } = useTranslation();
+    const { attributes, listeners, setNodeRef } = useDraggable({
+        id: `resize-${edge}-${issue.id}`,
+        data: { issue, edge },
+    });
+    const date = (edge === 'start' ? issue.start_date : issue.due_date) ?? issue.start_date ?? issue.due_date;
+    const label = `${t(edge === 'start' ? 'projectUi.resizeStart' : 'projectUi.resizeEnd')} · ${issue.key} · ${date}`;
+    return (
+        <Tooltip delayDuration={200}>
+            <TooltipTrigger asChild>
+                <button
+                    ref={setNodeRef}
+                    type="button"
+                    {...attributes}
+                    {...listeners}
+                    aria-label={label}
+                    className={`absolute inset-y-0 z-10 w-1.5 touch-none cursor-ew-resize rounded-sm bg-[var(--accent-primary)] opacity-0 group-hover/bar:opacity-60 focus-visible:opacity-100 ${edge === 'start' ? 'left-0' : 'right-0'}`}
+                    onKeyDown={(event) => {
+                        if (!date || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        const step = event.key === 'ArrowLeft' ? -1 : 1;
+                        let target = addDays(date, step);
+                        while (!weekends && [0, 6].includes(parseIsoDateUtc(target).getUTCDay()))
+                            target = addDays(target, step);
+                        onResize(issue, edge, target);
+                    }}
+                />
+            </TooltipTrigger>
+            <TooltipContent>
+                {label}
+                <br />
+                {t('projectUi.resizeHint')}
+            </TooltipContent>
+        </Tooltip>
+    );
+}
+
 function DraggableCalendarIssueBar({
+    onResize,
+    weekends,
+    segment,
+    sourceDate,
+    showKey,
     issue,
     canEdit,
     startsBeforeWeek,
     endsAfterWeek,
+    colorBy,
 }: {
     issue: CalendarIssueDto;
     canEdit: boolean;
     startsBeforeWeek: boolean;
+    showKey: boolean;
     endsAfterWeek: boolean;
+    onResize: ResizeHandler;
+    weekends: boolean;
+    segment: number;
+    sourceDate: string;
+    colorBy: CalendarColor;
 }) {
     const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
-        id: `cal-issue-${issue.id}`,
-        data: { issue },
+        id: `cal-issue-${issue.id}-${segment}`,
+        data: { issue, sourceDate },
         disabled: !canEdit,
     });
 
-    const style = transform
-        ? {
-              transform: `translate3d(${transform.x}px, ${transform.y}px, 0)`,
-          }
-        : undefined;
+    const color =
+        colorBy === 'priority' ? issue.priority.color : colorBy === 'type' ? issue.issue_type.color : undefined;
+    const style = {
+        transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
+        boxShadow: color ? `inset 3px 0 ${color}` : undefined,
+    };
 
     const statusTint =
-        issue.status.category === 'done'
-            ? 'border-[var(--status-done-fg)]/30 bg-[var(--status-done-bg)] text-[var(--status-done-fg)]'
-            : issue.status.category === 'in_progress'
-              ? 'border-[var(--status-in-progress-fg)]/30 bg-[var(--status-in-progress-bg)] text-[var(--status-in-progress-fg)]'
-              : 'border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)]';
+        colorBy !== 'status' && color
+            ? 'border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+            : issue.status.category === 'done'
+              ? 'border-[var(--status-done-fg)]/30 bg-[var(--status-done-bg)] text-[var(--status-done-fg)]'
+              : issue.status.category === 'in_progress'
+                ? 'border-[var(--status-in-progress-fg)]/30 bg-[var(--status-in-progress-bg)] text-[var(--status-in-progress-fg)]'
+                : 'border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)]';
 
     return (
         <div
             ref={setNodeRef}
             style={style}
             data-testid={`calendar-issue-${issue.key}`}
-            className={`pointer-events-auto flex h-6 items-center gap-1.5 border px-1.5 text-[11px] font-medium shadow-2xs transition-opacity ${statusTint} ${
+            className={`group/bar relative pointer-events-auto flex h-6 items-center gap-1.5 border px-1.5 text-[11px] font-medium shadow-2xs transition-opacity ${statusTint} ${
                 startsBeforeWeek ? 'rounded-l-none border-l-0' : 'rounded-l-md'
             } ${endsAfterWeek ? 'rounded-r-none border-r-0' : 'rounded-r-md'} ${
                 isDragging ? 'opacity-40' : 'hover:border-[var(--accent-primary)]'
             }`}
         >
+            {canEdit && !startsBeforeWeek && (
+                <ResizeHandle edge="start" issue={issue} onResize={onResize} weekends={weekends} />
+            )}
+            {canEdit && !endsAfterWeek && (
+                <ResizeHandle edge="end" issue={issue} onResize={onResize} weekends={weekends} />
+            )}
             {canEdit && (
                 <button
                     type="button"
                     {...attributes}
                     {...listeners}
                     aria-label={issue.key}
-                    className="shrink-0 cursor-grab text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    className="shrink-0 touch-none cursor-grab text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 >
                     <GripVertical className="h-3 w-3" />
                 </button>
@@ -159,10 +251,11 @@ function DraggableCalendarIssueBar({
             <PriorityIcon slug={issue.priority.slug} color={issue.priority.color} size={11} />
             <Link
                 href={`/browse/${issue.key}`}
+                data-issue-preview={issue.id}
                 className="min-w-0 flex-1 truncate hover:underline"
                 title={`${issue.key}: ${issue.summary}`}
             >
-                <span className="font-mono font-semibold mr-1">{issue.key}</span>
+                {showKey && <span className="mr-1">{issue.key}</span>}
                 <span>{issue.summary}</span>
             </Link>
             {issue.assignee && (
@@ -223,6 +316,7 @@ function UnscheduledDraggableItem({ issue, canEdit }: { issue: CalendarIssueDto;
                         />
                         <Link
                             href={`/browse/${issue.key}`}
+                            data-issue-preview={issue.id}
                             className="font-mono font-semibold text-[var(--accent-fg)] hover:underline"
                         >
                             {issue.key}
@@ -246,7 +340,12 @@ function UnscheduledDraggableItem({ issue, canEdit }: { issue: CalendarIssueDto;
     );
 }
 
-export default function ProjectCalendar({
+export default function ProjectCalendar(props: ProjectCalendarPageProps) {
+    const { scope } = useProjectViewPreferences(props.project.id, 'calendar');
+    return <CalendarView key={`${props.project.id}:${scope}`} {...props} />;
+}
+
+function CalendarView({
     project,
     view: initialView,
     anchorDate: initialAnchorDate,
@@ -261,12 +360,58 @@ export default function ProjectCalendar({
     const [viewMode, setViewMode] = useState<CalendarViewMode>(initialView);
     const [anchorDate, setAnchorDate] = useState<string>(initialAnchorDate);
     const [todayDate, setTodayDate] = useState<string>(initialAnchorDate);
-    const [showSprints, setShowSprints] = useState(true);
-    const [showReleases, setShowReleases] = useState(true);
+    const { pin, scope, unavailable, preferences, settings, save } = useProjectViewPreferences(project.id, 'calendar');
+    const pinnedId = unavailable ? scope : pin?.id;
+    const { save: saveProjectPreferences } = useProjectPreferences(project.id);
+    const [display, setDisplay] = useState<
+        Pick<ProjectViewSettings, 'weekends' | 'showKey' | 'showSprints' | 'showReleases' | 'calendarColor'>
+    >({});
+    const {
+        weekends = false,
+        showKey = true,
+        showSprints = true,
+        showReleases = true,
+        calendarColor = 'status',
+    } = { ...(pin ? {} : preferences), ...settings, ...display };
+    const pendingDisplay = useRef(new Map<keyof typeof display, Promise<boolean>>());
+    async function changeDisplay<K extends keyof typeof display>(key: K, value: (typeof display)[K]) {
+        const patch = { [key]: value };
+        setDisplay((current) => ({ ...current, ...patch }));
+        const pending = save(patch);
+        pendingDisplay.current.set(key, pending);
+        await pending;
+        if (pendingDisplay.current.get(key) !== pending) return;
+        pendingDisplay.current.delete(key);
+        setDisplay((current) => {
+            const next = { ...current };
+            delete next[key];
+            return next;
+        });
+    }
+    const columns = weekends ? 'grid-cols-7' : 'grid-cols-5';
     const [unscheduledOpen, setUnscheduledOpen] = useState(false);
     const [activeDragIssue, setActiveDragIssue] = useState<CalendarIssueDto | null>(null);
     const [filters, setFilters] = useState<BoardFilters>(EMPTY_FILTERS);
     const [filtersHydrated, setFiltersHydrated] = useState(false);
+    const [dayOffDate, setDayOffDate] = useState('');
+    const [savingDaysOff, setSavingDaysOff] = useState(false);
+    const daysOff = preferences.daysOff ?? [];
+    async function saveDaysOff(next: string[]) {
+        setSavingDaysOff(true);
+        if (await saveProjectPreferences({ daysOff: next })) setDayOffDate('');
+        setSavingDaysOff(false);
+    }
+
+    const rangeStart = useRef<{ pointerId: number; date: string } | null>(null);
+    const [selectedRange, setSelectedRange] = useState<{ start: string; end: string } | null>(null);
+    function rangeTarget(event: React.PointerEvent) {
+        return document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-calendar-date]')
+            ?.dataset.calendarDate;
+    }
+    function clearRange() {
+        rangeStart.current = null;
+        setSelectedRange(null);
+    }
 
     const creatableTypes = useMemo(() => metadata.issueTypes.filter((it) => !it.is_subtask), [metadata.issueTypes]);
     const defaultTypeId = useMemo(() => {
@@ -322,6 +467,7 @@ export default function ProjectCalendar({
         const url = new URL(window.location.href);
         url.searchParams.set('view', nextView);
         url.searchParams.set('date', nextDate);
+        url.searchParams.set('shared', '1');
         for (const key of ['q', 'assignee', 'type', 'priority', 'label', 'epic', 'status']) {
             url.searchParams.delete(key);
         }
@@ -334,13 +480,15 @@ export default function ProjectCalendar({
 
     useEffect(() => {
         if (typeof window === 'undefined') return;
-        if (hasCalendarFilterInQuery(window.location.search)) {
+        if (
+            hasCalendarFilterInQuery(window.location.search) ||
+            new URLSearchParams(window.location.search).has('shared')
+        ) {
             const fromQuery = queryParamsToFilters(window.location.search);
             const merged: BoardFilters = { ...EMPTY_FILTERS, ...fromQuery };
             setFilters(merged);
-            writeStoredProjectFilters(project.id, merged);
         } else {
-            const stored = readStoredProjectFilters(project.id);
+            const stored = settings.filters ?? preferences.filters;
             const merged: BoardFilters = { ...EMPTY_FILTERS, ...stored };
             setFilters(merged);
             if (hasAnyFilter(merged)) {
@@ -348,13 +496,15 @@ export default function ProjectCalendar({
             }
         }
         setFiltersHydrated(true);
-    }, [project.id, initialView, initialAnchorDate, syncUrlWithState]);
+    }, [project.id, initialView, initialAnchorDate, syncUrlWithState, settings.filters, preferences.filters]);
 
     const reloadCalendarIssues = useCallback(
         (nextView: CalendarViewMode, nextDate: string, nextFilters: BoardFilters) => {
             const params: Record<string, string> = {
                 view: nextView,
                 date: nextDate,
+                shared: '1',
+                ...(pinnedId !== undefined ? { pinned: pinnedId } : {}),
                 ...filtersToQueryParams(nextFilters),
             };
             router.get(`/projects/${project.id}/calendar`, params, {
@@ -364,13 +514,12 @@ export default function ProjectCalendar({
                 only: ['issues'],
             });
         },
-        [project.id],
+        [project.id, pinnedId],
     );
 
     const updateFilters = (next: BoardFilters, options?: { debounce?: boolean }) => {
         setFilters(next);
         if (filtersHydrated) {
-            writeStoredProjectFilters(project.id, next);
             syncUrlWithState(viewMode, anchorDate, next);
             if (filterReloadTimerRef.current !== null) {
                 clearTimeout(filterReloadTimerRef.current);
@@ -396,9 +545,12 @@ export default function ProjectCalendar({
         }
         setViewMode(nextView);
         setAnchorDate(nextDate);
+        if (nextView !== viewMode) void save({ calendarMode: nextView });
         const params: Record<string, string> = {
             view: nextView,
             date: nextDate,
+            shared: '1',
+            ...(pinnedId !== undefined ? { pinned: pinnedId } : {}),
             ...filtersToQueryParams(filters),
         };
         router.get(`/projects/${project.id}/calendar`, params, {
@@ -422,7 +574,14 @@ export default function ProjectCalendar({
         [filteredIssues],
     );
 
-    const grid = useMemo(() => buildCalendarGrid(viewMode, anchorDate, todayDate), [viewMode, anchorDate, todayDate]);
+    const grid = useMemo(() => {
+        const full = buildCalendarGrid(viewMode, anchorDate, todayDate);
+        if (weekends) return full;
+        const weeks = full.weeks
+            .map((week) => week.slice(0, 5))
+            .filter((week) => viewMode === 'week' || week.some((day) => day.inCurrentMonth));
+        return { ...full, weeks, rangeEnd: weeks[weeks.length - 1][4].date };
+    }, [viewMode, anchorDate, todayDate, weekends]);
 
     const sprintWeekSegments = useMemo(
         () => (showSprints ? layoutWeekSegments(sprints, mapSprintRange, grid.weeks) : grid.weeks.map(() => [])),
@@ -471,7 +630,7 @@ export default function ProjectCalendar({
             return `${fmt.format(parseIsoDateUtc(grid.rangeStart))} – ${fmt.format(parseIsoDateUtc(grid.rangeEnd))}`;
         }
         return new Intl.DateTimeFormat(locale === 'vi' ? 'vi-VN' : 'en-US', {
-            month: 'long',
+            month: 'short',
             year: 'numeric',
             timeZone: 'UTC',
         }).format(dt);
@@ -479,12 +638,26 @@ export default function ProjectCalendar({
 
     const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
+    const dragSourceDate = useRef<string | undefined>(undefined);
     const handleDragStart = (event: DragStartEvent) => {
-        const iss = event.active.data.current?.issue as CalendarIssueDto | undefined;
+        const data = event.active.data.current;
+        const iss = data?.issue as CalendarIssueDto | undefined;
+        dragSourceDate.current = data?.sourceDate;
+        const pointer = event.activatorEvent;
+        if (data?.sourceDate && pointer instanceof MouseEvent) {
+            const day = document
+                .elementsFromPoint(pointer.clientX, pointer.clientY)
+                .find(
+                    (element): element is HTMLElement =>
+                        element instanceof HTMLElement && Boolean(element.dataset.calendarDate),
+                );
+            dragSourceDate.current = day?.dataset.calendarDate ?? data.sourceDate;
+        }
         if (iss) setActiveDragIssue(iss);
     };
 
-    const handleDragEnd = async (event: DragEndEvent) => {
+    const updatingDates = useRef(new Set<number>());
+    const handleDragEnd = (event: DragEndEvent) => {
         setActiveDragIssue(null);
         const { active, over } = event;
         if (!over || !permissions.canEdit) return;
@@ -492,12 +665,35 @@ export default function ProjectCalendar({
         const targetDate = over.data.current?.date as string | undefined;
         if (!dragged || !targetDate) return;
 
-        const nextDates = computeDroppedIssueDates(dragged, targetDate);
+        const edge = active.data.current?.edge;
+        void saveDates(
+            dragged,
+            edge === 'start' || edge === 'end'
+                ? resizeIssueDates(dragged, edge, targetDate)
+                : computeDroppedIssueDates(
+                      dragged,
+                      targetDate,
+                      dragSourceDate.current ?? active.data.current?.sourceDate,
+                  ),
+        );
+    };
+    const saveDates = async (dragged: CalendarIssueDto, nextDates: ReturnType<typeof computeDroppedIssueDates>) => {
+        if (!permissions.canEdit || updatingDates.current.has(dragged.id)) return;
         if (nextDates.start_date === dragged.start_date && nextDates.due_date === dragged.due_date) {
             return;
         }
 
-        const snapshot = issues;
+        updatingDates.current.add(dragged.id);
+        const rollback = () =>
+            setIssues((current) =>
+                current.map((item) =>
+                    item.id === dragged.id &&
+                    item.start_date === nextDates.start_date &&
+                    item.due_date === nextDates.due_date
+                        ? { ...item, start_date: dragged.start_date, due_date: dragged.due_date }
+                        : item,
+                ),
+            );
         setIssues((prev) =>
             prev.map((item) =>
                 item.id === dragged.id
@@ -510,50 +706,67 @@ export default function ProjectCalendar({
             const res = await fetch(`/issues/${dragged.id}`, {
                 method: 'PATCH',
                 headers: buildJsonHeaders(),
-                body: JSON.stringify(nextDates),
+                body: JSON.stringify({
+                    ...nextDates,
+                    expected_start_date: dragged.start_date,
+                    expected_due_date: dragged.due_date,
+                }),
             });
             if (!res.ok) {
                 const body = await res.json().catch(() => null);
-                setIssues(snapshot);
+                rollback();
                 toast.error(extractErrorMessage(body, t('views.calendar.dateUpdateFailed')));
+                if (res.status === 409) router.reload({ only: ['issues'] });
                 return;
             }
             toast.success(t('views.calendar.dateUpdated', { key: dragged.key }));
         } catch {
-            setIssues(snapshot);
+            rollback();
             toast.error(t('views.calendar.dateUpdateFailed'));
+        } finally {
+            updatingDates.current.delete(dragged.id);
         }
     };
 
-    const openQuickCreateForDay = (dayDate: string) => {
+    const openQuickCreateForDay = (dayDate: string, dueDate = dayDate) => {
         setQuickCreateDate(dayDate);
         setQuickSummary('');
         setQuickTypeId(defaultTypeId);
         setQuickPriorityId(defaultPriorityId);
         setQuickAssigneeId('unassigned');
         setQuickStartDate(dayDate);
-        setQuickDueDate(dayDate);
+        setQuickDueDate(dueDate);
     };
 
     const submitQuickCreate = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!quickSummary.trim() || !quickTypeId || quickSubmitting) return;
+        if (!permissions.canCreate || !quickSummary.trim() || !quickTypeId || quickSubmitting) return;
+        if (quickStartDate && quickDueDate && quickStartDate > quickDueDate) {
+            toast.error(t('projectScheduling.dateOrder'));
+            return;
+        }
         setQuickSubmitting(true);
+        const draft = {
+            issue_type_id: Number(quickTypeId),
+            summary: quickSummary.trim(),
+            priority_id: quickPriorityId ? Number(quickPriorityId) : undefined,
+            assignee_id: quickAssigneeId === 'unassigned' ? null : Number(quickAssigneeId),
+            start_date: quickStartDate || null,
+            due_date: quickDueDate || null,
+        };
         try {
             const res = await fetch(`/projects/${project.id}/issues`, {
                 method: 'POST',
                 headers: buildJsonHeaders(),
-                body: JSON.stringify({
-                    issue_type_id: Number(quickTypeId),
-                    summary: quickSummary.trim(),
-                    priority_id: quickPriorityId ? Number(quickPriorityId) : undefined,
-                    assignee_id: quickAssigneeId === 'unassigned' ? null : Number(quickAssigneeId),
-                    start_date: quickStartDate || null,
-                    due_date: quickDueDate || null,
-                }),
+                body: JSON.stringify(draft),
             });
             if (!res.ok) {
                 const body = await res.json().catch(() => null);
+                if (body?.errors?.custom_fields) {
+                    setQuickCreateDate(null);
+                    openIssueCreate({ ...draft, projectId: project.id, redirect_back: true });
+                    return;
+                }
                 toast.error(extractErrorMessage(body, t('views.calendar.dateUpdateFailed')));
                 return;
             }
@@ -569,14 +782,6 @@ export default function ProjectCalendar({
         }
     };
 
-    const selectedAssigneeVal = filters.assigneeIds.length === 1 ? String(filters.assigneeIds[0]) : 'all';
-    const selectedTypeVal = filters.typeIds.length === 1 ? String(filters.typeIds[0]) : 'all';
-    const selectedPriorityVal = filters.priorityIds.length === 1 ? String(filters.priorityIds[0]) : 'all';
-    const selectedStatusVal = filters.statusIds.length === 1 ? String(filters.statusIds[0]) : 'all';
-    const selectedLabelVal = filters.labelIds.length === 1 ? String(filters.labelIds[0]) : 'all';
-    const selectedEpicVal = filters.epicIds.length === 1 ? String(filters.epicIds[0]) : 'all';
-    const hasFilters = hasAnyFilter(filters);
-
     const groupSegmentsByLane = <T,>(segments: WeekSpanSegment<T>[]) => {
         const maxLane = segments.reduce((acc, s) => Math.max(acc, s.lane), -1);
         const lanes: WeekSpanSegment<T>[][] = [];
@@ -586,7 +791,7 @@ export default function ProjectCalendar({
         return lanes;
     };
 
-    const minCellHeightClass = viewMode === 'week' ? 'min-h-[300px]' : 'min-h-[124px]';
+    const minCellHeightClass = 'min-h-[max(5rem,calc((100dvh-20.25rem)/var(--week-count)))]';
 
     return (
         <ProjectLayout project={project} wide tabs activeTab="calendar">
@@ -594,9 +799,30 @@ export default function ProjectCalendar({
 
             <div className="space-y-4">
                 {/* Top Calendar Toolbar */}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                        <div className="flex items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] p-0.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div data-testid="calendar-filter-toolbar">
+                        <BoardToolbar
+                            scope="calendar"
+                            projectId={project.id}
+                            issues={issues}
+                            metadata={metadata}
+                            filters={filters}
+                            onFiltersChange={(next) => updateFilters(next, { debounce: next.text !== filters.text })}
+                            onClearAll={() => updateFilters(EMPTY_FILTERS)}
+                        />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-8"
+                            data-testid="calendar-today-btn"
+                            onClick={() => navigateCalendar(viewMode, todayDate || formatIsoDateUtc(new Date()))}
+                        >
+                            {t('views.calendar.today')}
+                        </Button>
+                        <div className="flex h-8 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)]">
                             <Button
                                 type="button"
                                 variant="ghost"
@@ -608,16 +834,9 @@ export default function ProjectCalendar({
                             >
                                 <ChevronLeft className="h-4 w-4" />
                             </Button>
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                className="h-7 px-2.5 text-xs font-medium"
-                                data-testid="calendar-today-btn"
-                                onClick={() => navigateCalendar(viewMode, todayDate || formatIsoDateUtc(new Date()))}
-                            >
-                                {t('views.calendar.today')}
-                            </Button>
+                            <h2 className="text-xs font-medium" data-testid="calendar-heading">
+                                {headerLabel}
+                            </h2>
                             <Button
                                 type="button"
                                 variant="ghost"
@@ -631,256 +850,152 @@ export default function ProjectCalendar({
                             </Button>
                         </div>
 
-                        <h2
-                            className="flex items-center gap-2 text-base font-bold text-[var(--text-primary)]"
-                            data-testid="calendar-heading"
-                        >
-                            <CalendarDays className="h-4 w-4 text-[var(--accent-fg)]" />
-                            <span>{headerLabel}</span>
-                        </h2>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-3">
-                        <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
-                            <Switch
-                                checked={showSprints}
-                                onCheckedChange={setShowSprints}
-                                data-testid="calendar-toggle-sprints"
-                            />
-                            <span>{t('views.calendar.showSprints')}</span>
-                        </label>
-
-                        <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
-                            <Switch
-                                checked={showReleases}
-                                onCheckedChange={setShowReleases}
-                                data-testid="calendar-toggle-releases"
-                            />
-                            <span>{t('views.calendar.showReleases')}</span>
-                        </label>
-
-                        <div className="inline-flex rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] p-0.5">
-                            <button
-                                type="button"
-                                data-testid="calendar-view-month"
-                                onClick={() => navigateCalendar('month', anchorDate)}
-                                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                                    viewMode === 'month'
-                                        ? 'bg-[var(--accent-primary)] text-white'
-                                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                                }`}
-                            >
-                                {t('views.calendar.monthView')}
-                            </button>
-                            <button
-                                type="button"
-                                data-testid="calendar-view-week"
-                                onClick={() => navigateCalendar('week', anchorDate)}
-                                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                                    viewMode === 'week'
-                                        ? 'bg-[var(--accent-primary)] text-white'
-                                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                                }`}
-                            >
-                                {t('views.calendar.weekView')}
-                            </button>
-                        </div>
-
-                        <Button
-                            type="button"
-                            variant={unscheduledOpen ? 'default' : 'outline'}
-                            size="sm"
-                            className="h-8 gap-1.5 text-xs"
-                            data-testid="calendar-unscheduled-btn"
-                            onClick={() => setUnscheduledOpen((o) => !o)}
-                        >
-                            <Inbox className="h-3.5 w-3.5" />
-                            <span>{t('views.calendar.unscheduled')}</span>
-                            <Badge variant="outline" className="ml-0.5 bg-[var(--bg-canvas)] text-[10px]">
-                                {unscheduledIssues.length}
-                            </Badge>
-                        </Button>
-                    </div>
-                </div>
-
-                {/* Filter Toolbar */}
-                <div
-                    className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 py-2"
-                    data-testid="calendar-filter-toolbar"
-                >
-                    <div className="relative w-56">
-                        <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
-                        <Input
-                            value={filters.text}
-                            onChange={(e) => updateFilters({ ...filters, text: e.target.value }, { debounce: true })}
-                            placeholder={t('views.calendar.searchPlaceholder')}
-                            aria-label={t('views.calendar.searchPlaceholder')}
-                            data-testid="calendar-search-input"
-                            className="h-8 pl-8 pr-7 text-xs"
-                        />
-                        {filters.text && (
-                            <button
-                                type="button"
-                                aria-label={t('common.close')}
-                                onClick={() => updateFilters({ ...filters, text: '' })}
-                                className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                            >
-                                <X className="h-3 w-3" />
-                            </button>
-                        )}
-                    </div>
-
-                    <Select
-                        value={selectedAssigneeVal}
-                        onValueChange={(val) =>
-                            updateFilters({
-                                ...filters,
-                                assigneeIds: val === 'all' ? [] : val === 'none' ? ['none'] : [Number(val)],
-                            })
-                        }
-                    >
-                        <SelectTrigger className="h-8 w-40 text-xs" data-testid="calendar-filter-assignee">
-                            <SelectValue placeholder={t('views.calendar.allAssignees')} />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="all">{t('views.calendar.allAssignees')}</SelectItem>
-                            <SelectItem value="none">{t('globalCreate.unassigned')}</SelectItem>
-                            {metadata.users.map((u) => (
-                                <SelectItem key={u.id} value={String(u.id)}>
-                                    {u.name}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-
-                    <Select
-                        value={selectedTypeVal}
-                        onValueChange={(val) =>
-                            updateFilters({
-                                ...filters,
-                                typeIds: val === 'all' ? [] : [Number(val)],
-                            })
-                        }
-                    >
-                        <SelectTrigger className="h-8 w-36 text-xs" data-testid="calendar-filter-type">
-                            <SelectValue placeholder={t('views.calendar.allTypes')} />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="all">{t('views.calendar.allTypes')}</SelectItem>
-                            {metadata.issueTypes.map((it) => (
-                                <SelectItem key={it.id} value={String(it.id)}>
-                                    {it.name}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-
-                    <Select
-                        value={selectedPriorityVal}
-                        onValueChange={(val) =>
-                            updateFilters({
-                                ...filters,
-                                priorityIds: val === 'all' ? [] : [Number(val)],
-                            })
-                        }
-                    >
-                        <SelectTrigger className="h-8 w-36 text-xs" data-testid="calendar-filter-priority">
-                            <SelectValue placeholder={t('views.calendar.allPriorities')} />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="all">{t('views.calendar.allPriorities')}</SelectItem>
-                            {metadata.priorities.map((p) => (
-                                <SelectItem key={p.id} value={String(p.id)}>
-                                    {p.name}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-
-                    <Select
-                        value={selectedStatusVal}
-                        onValueChange={(val) =>
-                            updateFilters({
-                                ...filters,
-                                statusIds: val === 'all' ? [] : [Number(val)],
-                            })
-                        }
-                    >
-                        <SelectTrigger className="h-8 w-36 text-xs" data-testid="calendar-filter-status">
-                            <SelectValue placeholder={t('views.calendar.allStatuses')} />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="all">{t('views.calendar.allStatuses')}</SelectItem>
-                            {metadata.statuses.map((st) => (
-                                <SelectItem key={st.id} value={String(st.id)}>
-                                    {st.name}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-
-                    {metadata.labels.length > 0 && (
                         <Select
-                            value={selectedLabelVal}
-                            onValueChange={(val) =>
-                                updateFilters({
-                                    ...filters,
-                                    labelIds: val === 'all' ? [] : [Number(val)],
-                                })
-                            }
+                            value={viewMode}
+                            onValueChange={(v) => navigateCalendar(v as CalendarViewMode, anchorDate)}
                         >
-                            <SelectTrigger className="h-8 w-36 text-xs" data-testid="calendar-filter-label">
-                                <SelectValue placeholder={t('agile.board.filterLabels')} />
+                            <SelectTrigger className="h-8 w-28 text-xs" aria-label={t('views.calendar.title')}>
+                                <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="all">{t('agile.board.filterLabels')}</SelectItem>
-                                {metadata.labels.map((lbl) => (
-                                    <SelectItem key={lbl.id} value={String(lbl.id)}>
-                                        {lbl.name}
-                                    </SelectItem>
-                                ))}
+                                <SelectItem data-testid="calendar-view-month" value="month">
+                                    {t('views.calendar.monthView')}
+                                </SelectItem>
+                                <SelectItem data-testid="calendar-view-week" value="week">
+                                    {t('views.calendar.weekView')}
+                                </SelectItem>
                             </SelectContent>
                         </Select>
-                    )}
-
-                    {metadata.epics.length > 0 && (
-                        <Select
-                            value={selectedEpicVal}
-                            onValueChange={(val) =>
-                                updateFilters({
-                                    ...filters,
-                                    epicIds: val === 'all' ? [] : val === 'none' ? ['none'] : [Number(val)],
-                                })
-                            }
+                        <Tooltip delayDuration={200}>
+                            <TooltipTrigger asChild>
+                                <Button
+                                    variant={unscheduledOpen ? 'default' : 'outline'}
+                                    size="icon"
+                                    className="size-8"
+                                    data-testid="calendar-unscheduled-btn"
+                                    aria-label={t('views.calendar.unscheduled')}
+                                    aria-pressed={unscheduledOpen}
+                                    onClick={() => setUnscheduledOpen((o) => !o)}
+                                >
+                                    <Inbox className="size-4" />
+                                </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                                {t('views.calendar.unscheduled')} ({unscheduledIssues.length})
+                            </TooltipContent>
+                        </Tooltip>
+                        <ViewSettingsPanel
+                            testId="calendar-view-settings-btn"
+                            onReset={() => {
+                                setDisplay({});
+                                void save({});
+                            }}
                         >
-                            <SelectTrigger className="h-8 w-36 text-xs" data-testid="calendar-filter-epic">
-                                <SelectValue placeholder={t('agile.board.filterEpic')} />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="all">{t('agile.board.filterEpic')}</SelectItem>
-                                <SelectItem value="none">{t('agile.board.noEpicLane')}</SelectItem>
-                                {metadata.epics.map((ep) => (
-                                    <SelectItem key={ep.id} value={String(ep.id)}>
-                                        {ep.key} · {ep.summary}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                    )}
-
-                    {hasFilters && (
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-8 text-xs"
-                            data-testid="calendar-clear-filters"
-                            onClick={() => updateFilters(EMPTY_FILTERS)}
-                        >
-                            {t('views.calendar.clearFilters')}
-                        </Button>
-                    )}
+                            <div className="space-y-2">
+                                <label className="flex cursor-pointer items-center justify-between">
+                                    <span>{t('projectUi.weekends')}</span>
+                                    <Switch
+                                        aria-label={t('projectUi.weekends')}
+                                        checked={weekends}
+                                        onCheckedChange={(checked) => changeDisplay('weekends', checked)}
+                                    />
+                                </label>
+                                <label className="flex cursor-pointer items-center justify-between">
+                                    <span>{t('views.table.columnsKey')}</span>
+                                    <Switch
+                                        aria-label={t('views.table.columnsKey')}
+                                        checked={showKey}
+                                        onCheckedChange={(checked) => changeDisplay('showKey', checked)}
+                                    />
+                                </label>
+                                <label className="flex cursor-pointer items-center justify-between">
+                                    <span>{t('views.calendar.showSprints')}</span>
+                                    <Switch
+                                        checked={showSprints}
+                                        aria-label={t('views.calendar.showSprints')}
+                                        onCheckedChange={(checked) => changeDisplay('showSprints', checked)}
+                                        data-testid="calendar-toggle-sprints"
+                                    />
+                                </label>
+                                <label className="flex cursor-pointer items-center justify-between">
+                                    <span>{t('views.calendar.showReleases')}</span>
+                                    <Switch
+                                        checked={showReleases}
+                                        aria-label={t('views.calendar.showReleases')}
+                                        onCheckedChange={(checked) => changeDisplay('showReleases', checked)}
+                                        data-testid="calendar-toggle-releases"
+                                    />
+                                </label>
+                            </div>
+                            <label className="grid gap-1 border-t border-[var(--border-subtle)] pt-2">
+                                <span className="font-semibold text-[var(--text-secondary)]">
+                                    {t('projectScheduling.colorBy')}
+                                </span>
+                                <Select
+                                    value={calendarColor}
+                                    onValueChange={(value) => changeDisplay('calendarColor', value as CalendarColor)}
+                                >
+                                    <SelectTrigger className="h-8 text-xs">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="status">{t('views.table.columnsStatus')}</SelectItem>
+                                        <SelectItem value="priority">{t('views.table.columnsPriority')}</SelectItem>
+                                        <SelectItem value="type">{t('views.table.columnsType')}</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </label>
+                            <fieldset
+                                className="grid gap-1.5 border-t border-[var(--border-subtle)] pt-2"
+                                disabled={savingDaysOff}
+                            >
+                                <legend className="font-semibold text-[var(--text-secondary)]">
+                                    {t('projectScheduling.daysOff')}
+                                </legend>
+                                <div className="flex items-center gap-1">
+                                    <Input
+                                        type="date"
+                                        className="h-7 min-w-0 text-xs"
+                                        aria-label={t('projectScheduling.daysOff')}
+                                        value={dayOffDate}
+                                        onChange={(event) => setDayOffDate(event.target.value)}
+                                    />
+                                    <Button
+                                        type="button"
+                                        size="icon"
+                                        variant="outline"
+                                        className="size-7 shrink-0"
+                                        aria-label={t('projectScheduling.addDayOff')}
+                                        disabled={!dayOffDate || daysOff.length >= 100 || daysOff.includes(dayOffDate)}
+                                        onClick={() => void saveDaysOff([...daysOff, dayOffDate].sort())}
+                                    >
+                                        <Plus className="size-3.5" />
+                                    </Button>
+                                </div>
+                                <ul className="max-h-28 overflow-y-auto">
+                                    {daysOff.map((date) => (
+                                        <li key={date} className="flex items-center justify-between">
+                                            <time dateTime={date}>{date}</time>
+                                            <Button
+                                                type="button"
+                                                size="icon"
+                                                variant="ghost"
+                                                className="size-6"
+                                                aria-label={t('projectScheduling.removeDayOff', { date })}
+                                                onClick={() => void saveDaysOff(daysOff.filter((day) => day !== date))}
+                                            >
+                                                <X className="size-3" />
+                                            </Button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </fieldset>
+                        </ViewSettingsPanel>
+                    </div>
                 </div>
+                {permissions.canCreate && (
+                    <p className="text-xs text-[var(--text-muted)]">{t('projectScheduling.selectRange')}</p>
+                )}
 
                 {/* Main Calendar + Unscheduled Side Drawer */}
                 <DndContext
@@ -888,15 +1003,18 @@ export default function ProjectCalendar({
                     collisionDetection={pointerWithin}
                     onDragStart={handleDragStart}
                     onDragEnd={handleDragEnd}
+                    onDragCancel={() => setActiveDragIssue(null)}
                 >
                     <div className="flex items-start gap-4">
                         <div className="min-w-0 flex-1 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-canvas)] shadow-2xs">
                             {/* Weekday Header */}
-                            <div className="grid grid-cols-7 border-b border-[var(--border-default)] bg-[var(--bg-surface)]">
-                                {weekdayHeaders.map((label, idx) => (
+                            <div
+                                className={`grid ${columns} border-b border-[var(--border-default)] bg-[var(--bg-surface)]`}
+                            >
+                                {weekdayHeaders.slice(0, weekends ? 7 : 5).map((label, idx) => (
                                     <div
                                         key={idx}
-                                        className="border-r border-[var(--border-subtle)] px-2.5 py-2 text-center text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)] last:border-r-0"
+                                        className="border-r border-[var(--border-subtle)] px-2 py-2 text-center text-xs font-medium text-[var(--text-secondary)] last:border-r-0"
                                     >
                                         {label}
                                     </div>
@@ -904,7 +1022,39 @@ export default function ProjectCalendar({
                             </div>
 
                             {/* Weeks */}
-                            <div>
+                            <div
+                                style={{ '--week-count': grid.weeks.length } as React.CSSProperties}
+                                className={permissions.canCreate ? 'select-none' : undefined}
+                                onPointerDown={(event) => {
+                                    if (!permissions.canCreate || !event.isPrimary || event.button !== 0) return;
+                                    const date = rangeTarget(event);
+                                    if (!date) return;
+                                    rangeStart.current = { pointerId: event.pointerId, date };
+                                    event.currentTarget.setPointerCapture(event.pointerId);
+                                }}
+                                onPointerMove={(event) => {
+                                    const origin = rangeStart.current;
+                                    if (origin?.pointerId !== event.pointerId) return;
+                                    const date = rangeTarget(event);
+                                    if (date)
+                                        setSelectedRange({
+                                            start: date < origin.date ? date : origin.date,
+                                            end: date > origin.date ? date : origin.date,
+                                        });
+                                }}
+                                onPointerUp={(event) => {
+                                    const origin = rangeStart.current;
+                                    if (origin?.pointerId !== event.pointerId) return;
+                                    const date = rangeTarget(event);
+                                    clearRange();
+                                    if (date)
+                                        openQuickCreateForDay(
+                                            date < origin.date ? date : origin.date,
+                                            date > origin.date ? date : origin.date,
+                                        );
+                                }}
+                                onLostPointerCapture={clearRange}
+                            >
                                 {grid.weeks.map((weekDays, weekIdx) => {
                                     const sprintLanes = groupSegmentsByLane(sprintWeekSegments[weekIdx] ?? []);
                                     const issueLanes = groupSegmentsByLane(issueWeekSegments[weekIdx] ?? []);
@@ -914,11 +1064,17 @@ export default function ProjectCalendar({
                                             className={`relative border-b border-[var(--border-default)] last:border-b-0 ${minCellHeightClass}`}
                                         >
                                             {/* Layer 1: Full-height droppable day columns */}
-                                            <div className="absolute inset-0 grid grid-cols-7">
+                                            <div className={`absolute inset-0 grid ${columns}`}>
                                                 {weekDays.map((day) => (
                                                     <DayDropBackdrop
                                                         key={day.date}
                                                         day={day}
+                                                        dayOff={daysOff.includes(day.date)}
+                                                        selected={Boolean(
+                                                            selectedRange &&
+                                                            day.date >= selectedRange.start &&
+                                                            day.date <= selectedRange.end,
+                                                        )}
                                                         minHeightClass={minCellHeightClass}
                                                     />
                                                 ))}
@@ -927,7 +1083,7 @@ export default function ProjectCalendar({
                                             {/* Layer 2: Headers, Release pills, Sprint bars, Issue bars */}
                                             <div className="relative z-10 pointer-events-none flex flex-col gap-1 pb-2">
                                                 {/* Day number + quick create + release milestone pills */}
-                                                <div className="grid grid-cols-7">
+                                                <div className={`grid ${columns}`}>
                                                     {weekDays.map((day) => {
                                                         const dayReleases = releasesByDate.get(day.date) ?? [];
                                                         return (
@@ -945,7 +1101,15 @@ export default function ProjectCalendar({
                                                                                   : 'text-[var(--text-muted)]'
                                                                         }`}
                                                                     >
-                                                                        {day.dayOfMonth}
+                                                                        {day.dayOfMonth === 1
+                                                                            ? parseIsoDateUtc(
+                                                                                  day.date,
+                                                                              ).toLocaleDateString(locale, {
+                                                                                  month: 'short',
+                                                                                  day: 'numeric',
+                                                                                  timeZone: 'UTC',
+                                                                              })
+                                                                            : day.dayOfMonth}
                                                                     </span>
 
                                                                     {permissions.canCreate && (
@@ -971,6 +1135,14 @@ export default function ProjectCalendar({
                                                                         </button>
                                                                     )}
                                                                 </div>
+                                                                {daysOff.includes(day.date) && (
+                                                                    <span
+                                                                        className="truncate text-[10px] text-[var(--warning-fg)]"
+                                                                        title={t('projectScheduling.daysOff')}
+                                                                    >
+                                                                        {t('projectScheduling.daysOff')}
+                                                                    </span>
+                                                                )}
 
                                                                 {dayReleases.map((rel) => (
                                                                     <Link
@@ -995,7 +1167,7 @@ export default function ProjectCalendar({
                                                 {sprintLanes.map((laneSegs, laneIdx) => (
                                                     <div
                                                         key={`sp-${laneIdx}`}
-                                                        className="grid grid-cols-7 gap-x-1 px-1"
+                                                        className={`grid ${columns} gap-x-1 px-1`}
                                                     >
                                                         {laneSegs.map((seg) => (
                                                             <div
@@ -1032,7 +1204,7 @@ export default function ProjectCalendar({
                                                 {issueLanes.map((laneSegs, laneIdx) => (
                                                     <div
                                                         key={`iss-${laneIdx}`}
-                                                        className="grid grid-cols-7 gap-x-1 px-1"
+                                                        className={`grid ${columns} gap-x-1 px-1`}
                                                     >
                                                         {laneSegs.map((seg) => (
                                                             <div
@@ -1043,6 +1215,17 @@ export default function ProjectCalendar({
                                                                 className="min-w-0"
                                                             >
                                                                 <DraggableCalendarIssueBar
+                                                                    segment={seg.weekIndex}
+                                                                    sourceDate={seg.sourceDate}
+                                                                    weekends={weekends}
+                                                                    onResize={(issue, edge, date) =>
+                                                                        void saveDates(
+                                                                            issue,
+                                                                            resizeIssueDates(issue, edge, date),
+                                                                        )
+                                                                    }
+                                                                    showKey={showKey}
+                                                                    colorBy={calendarColor}
                                                                     issue={seg.item}
                                                                     canEdit={permissions.canEdit}
                                                                     startsBeforeWeek={seg.startsBeforeWeek}
@@ -1120,6 +1303,11 @@ export default function ProjectCalendar({
                         )}
                     </DragOverlay>
                 </DndContext>
+                {issueWeekSegments.every((segments) => !segments.length) && (
+                    <p role="status" className="text-xs text-[var(--text-muted)]">
+                        {t('views.calendar.noIssuesInRange')}
+                    </p>
+                )}
             </div>
 
             {/* Quick Issue Creation Modal */}
@@ -1127,9 +1315,11 @@ export default function ProjectCalendar({
                 <DialogContent className="max-w-md" data-testid="calendar-quick-create-modal">
                     <DialogHeader>
                         <DialogTitle>
-                            {quickCreateDate
-                                ? t('views.calendar.quickCreateOnDay', { date: quickCreateDate })
-                                : t('views.calendar.quickCreate')}
+                            {quickCreateDate && quickStartDate && quickDueDate && quickStartDate !== quickDueDate
+                                ? t('projectScheduling.createRange', { start: quickStartDate, end: quickDueDate })
+                                : quickCreateDate
+                                  ? t('views.calendar.quickCreateOnDay', { date: quickCreateDate })
+                                  : t('views.calendar.quickCreate')}
                         </DialogTitle>
                     </DialogHeader>
                     <form onSubmit={submitQuickCreate} className="space-y-3.5">

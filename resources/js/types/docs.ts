@@ -19,6 +19,7 @@ export interface DocsSpace {
 }
 
 export interface PageTreeItem {
+    can_move?: boolean;
     id: number;
     parent_id: number | null;
     title: string;
@@ -250,6 +251,7 @@ export interface SaveContentOk {
     updated_at: string;
     stats: DocStats;
     headings: DocHeading[];
+    links?: DocsShowPayload['links'] | null;
 }
 
 export interface SaveContentConflict {

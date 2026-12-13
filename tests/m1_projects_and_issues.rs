@@ -106,6 +106,7 @@ async fn atomic_issue_keys_hierarchy_activity_history_and_move_redirects_work(ap
     let outsider = User::factory().create().await?;
 
     let org = create_organization_with_defaults(&owner, "Orion Workspace", Some("orion-ws")).await?;
+    create_organization_with_defaults(&outsider, "Other Workspace", Some("other-ws")).await?;
     create!(OrganizationMember {
         organization_id: org.id,
         user_id: teammate.id,

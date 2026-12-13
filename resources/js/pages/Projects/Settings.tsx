@@ -1,4 +1,4 @@
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import {
     Activity,
     Archive,
@@ -71,6 +71,8 @@ export default function ProjectSettings({
     users,
     roleAssignments,
     canAdminister,
+    canManageSchemes,
+    canManageAgents,
     grantedPermissions,
     confluenceInstances = [],
     confluenceSpaceMappings = [],
@@ -95,6 +97,8 @@ export default function ProjectSettings({
     users: UserSummary[];
     roleAssignments: RoleAssignmentDto[];
     canAdminister: boolean;
+    canManageSchemes: boolean;
+    canManageAgents: boolean;
     grantedPermissions: string[];
     confluenceInstances?: ConfluenceInstanceDto[];
     confluenceSpaceMappings?: ConfluenceSpaceMappingDto[];
@@ -394,6 +398,11 @@ export default function ProjectSettings({
                     </div>
                     {canAdminister && (
                         <div className="flex flex-wrap items-center gap-2">
+                            {canManageAgents && (
+                                <Button variant="outline" size="sm" asChild>
+                                    <Link href={`/projects/${project.id}/agents`}>{t('projects.agents.title')}</Link>
+                                </Button>
+                            )}
                             <Button
                                 type="button"
                                 variant="outline"
@@ -514,7 +523,7 @@ export default function ProjectSettings({
                                 <div className="space-y-1">
                                     <Label>{t('projects.permissionSchemeLabel')}</Label>
                                     <Select
-                                        disabled={!canAdminister}
+                                        disabled={!canManageSchemes}
                                         value={settingsForm.data.permission_scheme_id}
                                         onValueChange={(val) => settingsForm.setData('permission_scheme_id', val)}
                                     >
@@ -534,7 +543,7 @@ export default function ProjectSettings({
                                 <div className="space-y-1">
                                     <Label>{t('projects.notificationSchemeLabel')}</Label>
                                     <Select
-                                        disabled={!canAdminister}
+                                        disabled={!canManageSchemes}
                                         value={settingsForm.data.notification_scheme_id}
                                         onValueChange={(val) => settingsForm.setData('notification_scheme_id', val)}
                                     >
@@ -555,7 +564,7 @@ export default function ProjectSettings({
                                 <div className="space-y-1">
                                     <Label>{t('agile.workflows.schemeLabel')}</Label>
                                     <Select
-                                        disabled={!canAdminister}
+                                        disabled={!canManageSchemes}
                                         value={settingsForm.data.workflow_scheme_id}
                                         onValueChange={(val) => settingsForm.setData('workflow_scheme_id', val)}
                                     >
@@ -576,7 +585,7 @@ export default function ProjectSettings({
                                 <div className="space-y-1">
                                     <Label>{t('nav.fieldScreens')}</Label>
                                     <Select
-                                        disabled={!canAdminister}
+                                        disabled={!canManageSchemes}
                                         value={settingsForm.data.field_screen_scheme_id}
                                         onValueChange={(val) => settingsForm.setData('field_screen_scheme_id', val)}
                                     >
@@ -597,7 +606,7 @@ export default function ProjectSettings({
                                 <div className="space-y-1">
                                     <Label>{t('nav.securitySchemes')}</Label>
                                     <Select
-                                        disabled={!canAdminister}
+                                        disabled={!canManageSchemes}
                                         value={settingsForm.data.issue_security_scheme_id}
                                         onValueChange={(val) => settingsForm.setData('issue_security_scheme_id', val)}
                                     >
@@ -627,6 +636,9 @@ export default function ProjectSettings({
                                 />
                             </div>
 
+                            {Object.values(settingsForm.errors).map((error, index) => (
+                                <p key={index} role="alert" className="text-sm text-rose-500">{error}</p>
+                            ))}
                             {canAdminister && (
                                 <Button type="submit" disabled={settingsForm.processing}>
                                     {settingsForm.processing ? t('common.saving') : t('common.save')}

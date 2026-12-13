@@ -1,5 +1,5 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { Archive, CheckCircle2, Plus, Trash2 } from 'lucide-react';
+import { Archive, CheckCircle2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { EmptyState } from '@/components/empty/EmptyState';
 import {
@@ -18,9 +18,12 @@ import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
+import { ProjectSearch, useProjectSearch } from '@/components/shell/ProjectSearch';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
+import type { UserSummary } from '@/types/auth';
 import type { Project } from '@/types/org';
 
 interface VersionSummaryDto {
@@ -32,6 +35,8 @@ interface VersionSummaryDto {
     start_date: string | null;
     release_date: string | null;
     released_at: string | null;
+    lead_id: number | null;
+    lead: Pick<UserSummary, 'id' | 'name'> | null;
     total_count: number;
     to_do_count: number;
     in_progress_count: number;
@@ -41,14 +46,21 @@ interface VersionSummaryDto {
 export default function ProjectReleases({
     project,
     versions,
+    users = [],
     canAdminister,
 }: {
     project: Project;
     versions: VersionSummaryDto[];
+    users?: Pick<UserSummary, 'id' | 'name'>[];
     canAdminister: boolean;
 }) {
     const { t } = useTranslation();
+    const search = useProjectSearch();
+    const visible = versions.filter(
+        (v) => search.includes(v.status) && search.matches(v.name, v.description, v.lead?.name),
+    );
     const [open, setOpen] = useState(false);
+    const [editingId, setEditingId] = useState<number | null>(null);
     const [deleteVersionId, setDeleteVersionId] = useState<number | null>(null);
 
     const form = useForm({
@@ -56,21 +68,34 @@ export default function ProjectReleases({
         description: '',
         start_date: '',
         release_date: '',
+        lead_id: 'none',
     });
 
-    const submitCreate = (e: React.FormEvent) => {
+    const openEditor = (version?: VersionSummaryDto) => {
+        form.clearErrors();
+        form.setData({
+            name: version?.name ?? '',
+            description: version?.description ?? '',
+            start_date: version?.start_date ?? '',
+            release_date: version?.release_date ?? '',
+            lead_id: version?.lead_id == null ? 'none' : String(version.lead_id),
+        });
+        setEditingId(version?.id ?? null);
+        setOpen(true);
+    };
+
+    const submit = (e: React.FormEvent) => {
         e.preventDefault();
         form.transform((data) => ({
             ...data,
             start_date: data.start_date || null,
             release_date: data.release_date || null,
+            lead_id: data.lead_id === 'none' ? null : Number(data.lead_id),
         }));
-        form.post(`/projects/${project.id}/releases`, {
-            onSuccess: () => {
-                form.reset();
-                setOpen(false);
-            },
-        });
+        const baseUrl = `/projects/${project.id}/releases`;
+        const options = { preserveScroll: true, onSuccess: () => setOpen(false) };
+        if (editingId === null) form.post(baseUrl, options);
+        else form.patch(`${baseUrl}/${editingId}`, options);
     };
 
     const setStatus = (versionId: number, status: 'unreleased' | 'released' | 'archived') => {
@@ -89,17 +114,20 @@ export default function ProjectReleases({
         <ProjectLayout project={project} tabs>
             <Head title={`${project.key} · ${t('agile.releases.title')}`} />
             <div className="space-y-5">
-                <div className="flex items-center justify-between gap-3">
-                    <div>
-                        <h1 className="text-2xl font-bold tracking-tight" data-testid="releases-title">
-                            {t('agile.releases.title')}
-                        </h1>
-                        <p className="text-sm text-[var(--text-muted)]">
-                            {project.name} ({project.key})
-                        </p>
-                    </div>
+                <div className="flex flex-wrap items-center justify-end empty:hidden gap-3">
+                    {versions.length > 0 && (
+                        <ProjectSearch
+                            {...search.controls}
+                            empty={!visible.length}
+                            options={{
+                                unreleased: t('agile.releases.statusUnreleased'),
+                                released: t('agile.releases.statusReleased'),
+                                archived: t('agile.releases.statusArchived'),
+                            }}
+                        />
+                    )}
                     {canAdminister && (
-                        <Button type="button" size="sm" onClick={() => setOpen(true)} data-testid="create-version-btn">
+                        <Button type="button" size="sm" onClick={() => openEditor()} data-testid="create-version-btn">
                             <Plus className="h-4 w-4" />
                             <span>{t('agile.releases.createVersion')}</span>
                         </Button>
@@ -112,8 +140,10 @@ export default function ProjectReleases({
                         title={t('agile.releases.noVersions')}
                         description={t('agile.releases.title')}
                         actionLabel={canAdminister ? t('agile.releases.createVersion') : undefined}
-                        onAction={canAdminister ? () => setOpen(true) : undefined}
+                        onAction={canAdminister ? () => openEditor() : undefined}
                     />
+                ) : visible.length === 0 ? (
+                    <p className="py-8 text-center text-sm text-[var(--text-muted)]">{t('common.noResults')}</p>
                 ) : (
                     <Card className="overflow-hidden">
                         <CardHeader className="py-3 px-4 border-b border-[var(--border-default)]">
@@ -127,11 +157,12 @@ export default function ProjectReleases({
                                         <th className="px-4 py-2.5">{t('issues.status')}</th>
                                         <th className="px-4 py-2.5">{t('agile.releases.progress')}</th>
                                         <th className="px-4 py-2.5">{t('agile.releases.releaseDate')}</th>
+                                        <th className="px-4 py-2.5">{t('agile.releases.lead')}</th>
                                         <th className="px-4 py-2.5 text-right">{t('common.actions')}</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-[var(--border-subtle)]">
-                                    {versions.map((v) => {
+                                    {visible.map((v) => {
                                         const total = v.total_count || 0;
                                         const donePct = total > 0 ? Math.round((v.done_count / total) * 100) : 0;
                                         const inProgPct =
@@ -180,19 +211,36 @@ export default function ProjectReleases({
                                                             style={{ width: `${inProgPct}%` }}
                                                         />
                                                     </div>
-                                                    <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                                                    <Link
+                                                        href={`/projects/${project.id}/issues?fix_version_id=${v.id}`}
+                                                        aria-label={`${t('agile.openInList')} — ${v.name}`}
+                                                        className="mt-1 block text-[11px] text-[var(--accent-fg)] hover:underline"
+                                                    >
                                                         {t('ui.releaseDoneCount', {
                                                             done: v.done_count,
                                                             total: v.total_count,
                                                         })}
-                                                    </p>
+                                                    </Link>
                                                 </td>
                                                 <td className="px-4 py-3 text-xs text-[var(--text-muted)]">
                                                     {v.release_date ?? '—'}
                                                 </td>
+                                                <td className="px-4 py-3 text-xs text-[var(--text-secondary)]">
+                                                    {v.lead?.name ?? '—'}
+                                                </td>
                                                 <td className="px-4 py-3 text-right">
                                                     {canAdminister && (
                                                         <div className="inline-flex items-center gap-1">
+                                                            <Button
+                                                                type="button"
+                                                                size="icon"
+                                                                variant="ghost"
+                                                                className="h-7 w-7"
+                                                                aria-label={t('common.edit')}
+                                                                onClick={() => openEditor(v)}
+                                                            >
+                                                                <Pencil className="h-3.5 w-3.5" />
+                                                            </Button>
                                                             {v.status !== 'released' ? (
                                                                 <Button
                                                                     type="button"
@@ -253,9 +301,11 @@ export default function ProjectReleases({
             <Dialog open={open} onOpenChange={setOpen}>
                 <DialogContent className="max-w-md" data-testid="create-version-modal">
                     <DialogHeader>
-                        <DialogTitle>{t('agile.releases.createVersion')}</DialogTitle>
+                        <DialogTitle>
+                            {t(editingId === null ? 'agile.releases.createVersion' : 'agile.releases.editVersion')}
+                        </DialogTitle>
                     </DialogHeader>
-                    <form onSubmit={submitCreate} className="space-y-4">
+                    <form onSubmit={submit} className="space-y-4">
                         <div className="space-y-1">
                             <Label>{t('agile.releases.versionName')}</Label>
                             <Input
@@ -285,6 +335,22 @@ export default function ProjectReleases({
                             </div>
                         </div>
                         <div className="space-y-1">
+                            <Label htmlFor="version-lead">{t('agile.releases.lead')}</Label>
+                            <Select value={form.data.lead_id} onValueChange={(id) => form.setData('lead_id', id)}>
+                                <SelectTrigger id="version-lead">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="none">{t('common.none')}</SelectItem>
+                                    {users.map((user) => (
+                                        <SelectItem key={user.id} value={String(user.id)}>
+                                            {user.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <div className="space-y-1">
                             <Label>{t('common.description')}</Label>
                             <Textarea
                                 value={form.data.description}
@@ -297,9 +363,14 @@ export default function ProjectReleases({
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit" disabled={form.processing} data-testid="version-submit-btn">
-                                {t('common.create')}
+                                {t(editingId === null ? 'common.create' : 'common.save')}
                             </Button>
                         </div>
+                        {Object.entries(form.errors).map(([field, message]) => (
+                            <p key={field} className="text-xs text-[var(--danger-fg)]" role="alert">
+                                {message}
+                            </p>
+                        ))}
                     </form>
                 </DialogContent>
             </Dialog>

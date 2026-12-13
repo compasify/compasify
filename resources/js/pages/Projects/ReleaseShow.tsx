@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { ArrowLeft, BookOpen, Check, Copy } from 'lucide-react';
+import { ArrowLeft, BookOpen, Check, Copy, FileText, Pencil, Save, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { IssueTypeIcon, StatusBadge } from '@/components/icons/JiraIcons';
@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { UserSummary } from '@/types/auth';
@@ -24,7 +25,7 @@ interface ReleaseIssueItem {
     status_name: string;
     status_category: StatusCategory;
     priority_name: string;
-    assignee: UserSummary | null;
+    assignee: Pick<UserSummary, 'id' | 'name'> | null;
 }
 
 interface ReleaseNoteGroup {
@@ -35,6 +36,8 @@ interface ReleaseNoteGroup {
 export default function ReleaseShow({
     project,
     version,
+    lead,
+    members = [],
     progress,
     issues,
     releaseNotes,
@@ -44,6 +47,8 @@ export default function ReleaseShow({
 }: {
     project: Project;
     version: VersionDto;
+    lead?: Pick<UserSummary, 'id' | 'name'> | null;
+    members?: Pick<UserSummary, 'id' | 'name'>[];
     progress: { total: number; to_do: number; in_progress: number; done: number };
     issues: ReleaseIssueItem[];
     releaseNotes: ReleaseNoteGroup[];
@@ -53,6 +58,17 @@ export default function ReleaseShow({
 }) {
     const { t } = useTranslation();
     const [copied, setCopied] = useState(false);
+    const [notesDraft, setNotesDraft] = useState(version.release_notes ?? '');
+    const [editingNotes, setEditingNotes] = useState(false);
+    const [savingNotes, setSavingNotes] = useState(false);
+    const [creatingDoc, setCreatingDoc] = useState(false);
+    const [editOpen, setEditOpen] = useState(false);
+    const [editName, setEditName] = useState(version.name);
+    const [editDescription, setEditDescription] = useState(version.description ?? '');
+    const [editStartDate, setEditStartDate] = useState(version.start_date ?? '');
+    const [editReleaseDate, setEditReleaseDate] = useState(version.release_date ?? '');
+    const [editLeadId, setEditLeadId] = useState(version.lead_id ? String(version.lead_id) : 'none');
+    const [savingVersion, setSavingVersion] = useState(false);
     const [publishOpen, setPublishOpen] = useState(false);
     const [pubInstanceId, setPubInstanceId] = useState(
         confluenceSpaceMappings[0]?.confluence_instance_id
@@ -66,7 +82,7 @@ export default function ReleaseShow({
     const [publishing, setPublishing] = useState(false);
     const [publishError, setPublishError] = useState<string | null>(null);
 
-    const copyMarkdown = () => {
+    const buildGeneratedMarkdown = () => {
         const lines: string[] = [`# ${project.name} - ${version.name}`, ''];
         if (version.description) lines.push(version.description, '');
         for (const group of releaseNotes) {
@@ -76,9 +92,75 @@ export default function ReleaseShow({
             }
             lines.push('');
         }
-        void navigator.clipboard?.writeText(lines.join('\n'));
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1800);
+        return lines.join('\n').trim();
+    };
+
+    const copyMarkdown = async () => {
+        const content = notesDraft.trim() || buildGeneratedMarkdown();
+        try {
+            await navigator.clipboard.writeText(content);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1800);
+        } catch {
+            toast.error(t('projectUi.copyFailed'));
+        }
+    };
+
+    const saveReleaseNotes = () => {
+        setSavingNotes(true);
+        router.patch(
+            `/projects/${project.id}/releases/${version.id}`,
+            { release_notes: notesDraft.trim() || null },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setEditingNotes(false);
+                    toast.success(t('agile.releases.notesSaved'));
+                },
+                onFinish: () => setSavingNotes(false),
+            },
+        );
+    };
+
+    const saveVersionDetails = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!editName.trim() || savingVersion) return;
+        setSavingVersion(true);
+        router.patch(
+            `/projects/${project.id}/releases/${version.id}`,
+            {
+                name: editName.trim(),
+                description: editDescription.trim() || null,
+                start_date: editStartDate || null,
+                release_date: editReleaseDate || null,
+                lead_id: editLeadId === 'none' ? null : Number(editLeadId),
+            },
+            {
+                preserveScroll: true,
+                onSuccess: () => setEditOpen(false),
+                onFinish: () => setSavingVersion(false),
+            },
+        );
+    };
+
+    const createNativeDoc = () => {
+        if (creatingDoc) return;
+        setCreatingDoc(true);
+        const markdown = notesDraft.trim() || buildGeneratedMarkdown();
+        const paragraphs = markdown.split(/\r?\n/).map((line) => ({
+            type: 'paragraph',
+            content: line ? [{ type: 'text', text: line }] : [],
+        }));
+        router.post(
+            `/projects/${project.id}/docs`,
+            {
+                title: `${project.key} — ${version.name} ${t('agile.releases.releaseNotes')}`,
+                content_json: { type: 'doc', content: paragraphs },
+            } as never,
+            {
+                onFinish: () => setCreatingDoc(false),
+            },
+        );
     };
 
     const donePct = progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
@@ -107,18 +189,46 @@ export default function ReleaseShow({
                         {version.description && (
                             <p className="text-sm text-[var(--text-muted)]">{version.description}</p>
                         )}
+                        {lead && (
+                            <p className="text-sm text-[var(--text-secondary)]">
+                                {t('agile.releases.lead')}: {lead.name}
+                            </p>
+                        )}
                     </div>
 
-                    {canAdminister && version.status !== 'released' && (
-                        <Button
-                            type="button"
-                            size="sm"
-                            onClick={() =>
-                                router.patch(`/projects/${project.id}/releases/${version.id}`, { status: 'released' })
-                            }
-                        >
-                            {t('agile.releases.markReleased')}
-                        </Button>
+                    {canAdminister && (
+                        <div className="flex items-center gap-2">
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                    setEditName(version.name);
+                                    setEditDescription(version.description ?? '');
+                                    setEditStartDate(version.start_date ?? '');
+                                    setEditReleaseDate(version.release_date ?? '');
+                                    setEditLeadId(version.lead_id ? String(version.lead_id) : 'none');
+                                    setEditOpen(true);
+                                }}
+                                className="gap-1.5"
+                            >
+                                <Pencil className="h-3.5 w-3.5" />
+                                <span>{t('common.edit')}</span>
+                            </Button>
+                            {version.status !== 'released' && (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    onClick={() =>
+                                        router.patch(`/projects/${project.id}/releases/${version.id}`, {
+                                            status: 'released',
+                                        })
+                                    }
+                                >
+                                    {t('agile.releases.markReleased')}
+                                </Button>
+                            )}
+                        </div>
                     )}
                 </div>
 
@@ -145,34 +255,63 @@ export default function ReleaseShow({
                                 }}
                             />
                         </div>
-                        <div className="flex gap-4 text-xs text-[var(--text-muted)]">
+                        <div className="flex flex-wrap gap-4 text-xs text-[var(--text-muted)]">
                             <span>{t('ui.statusToDoCount', { count: progress.to_do })}</span>
                             <span>{t('ui.statusInProgressCount', { count: progress.in_progress })}</span>
                             <span>{t('ui.statusDoneCount', { count: progress.done })}</span>
+                            <Link
+                                href={`/projects/${project.id}/issues?fix_version_id=${version.id}`}
+                                className="text-[var(--accent-fg)] hover:underline"
+                            >
+                                {t('agile.openInList')}
+                            </Link>
                         </div>
                     </CardContent>
                 </Card>
 
                 {/* Generated Release Notes */}
                 <Card data-testid="release-notes-card">
-                    <CardHeader className="flex flex-row items-center justify-between py-3 px-4 border-b border-[var(--border-default)]">
+                    <CardHeader className="flex flex-wrap items-center justify-between gap-2 py-3 px-4 border-b border-[var(--border-default)]">
                         <CardTitle className="text-base">{t('agile.releases.releaseNotes')}</CardTitle>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                             {canAdminister && (
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() => {
-                                        setPublishError(null);
-                                        setPublishOpen(true);
-                                    }}
-                                    data-testid="publish-release-confluence-btn"
-                                    className="gap-1.5"
-                                >
-                                    <BookOpen className="h-3.5 w-3.5" />
-                                    <span>{t('enterpriseIntegrations.confluence.publishReleaseNotes')}</span>
-                                </Button>
+                                <>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => setEditingNotes((v) => !v)}
+                                        className="gap-1.5"
+                                    >
+                                        <Pencil className="h-3.5 w-3.5" />
+                                        <span>{editingNotes ? t('common.cancel') : t('common.edit')}</span>
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={creatingDoc}
+                                        onClick={createNativeDoc}
+                                        className="gap-1.5"
+                                    >
+                                        <FileText className="h-3.5 w-3.5" />
+                                        <span>{t('agile.releases.createDoc')}</span>
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => {
+                                            setPublishError(null);
+                                            setPublishOpen(true);
+                                        }}
+                                        data-testid="publish-release-confluence-btn"
+                                        className="gap-1.5"
+                                    >
+                                        <BookOpen className="h-3.5 w-3.5" />
+                                        <span>{t('enterpriseIntegrations.confluence.publishReleaseNotes')}</span>
+                                    </Button>
+                                </>
                             )}
                             <Button
                                 type="button"
@@ -191,6 +330,59 @@ export default function ReleaseShow({
                         </div>
                     </CardHeader>
                     <CardContent className="p-4 space-y-4">
+                        {editingNotes && canAdminister ? (
+                            <div className="space-y-2.5">
+                                <div className="flex items-center justify-between">
+                                    <Label className="text-xs text-[var(--text-muted)]">
+                                        {t('agile.releases.customNotesLabel')}
+                                    </Label>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="ghost"
+                                        className="h-7 gap-1 text-xs"
+                                        onClick={() => setNotesDraft(buildGeneratedMarkdown())}
+                                    >
+                                        <Sparkles className="h-3.5 w-3.5" />
+                                        <span>{t('agile.releases.generateFromIssues')}</span>
+                                    </Button>
+                                </div>
+                                <Textarea
+                                    value={notesDraft}
+                                    onChange={(e) => setNotesDraft(e.target.value)}
+                                    rows={10}
+                                    className="font-mono text-xs"
+                                    placeholder={t('agile.releases.customNotesPlaceholder')}
+                                />
+                                <div className="flex justify-end gap-2">
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => {
+                                            setNotesDraft(version.release_notes ?? '');
+                                            setEditingNotes(false);
+                                        }}
+                                    >
+                                        {t('common.cancel')}
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        disabled={savingNotes}
+                                        onClick={saveReleaseNotes}
+                                        className="gap-1.5"
+                                    >
+                                        <Save className="h-3.5 w-3.5" />
+                                        <span>{savingNotes ? t('common.saving') : t('common.save')}</span>
+                                    </Button>
+                                </div>
+                            </div>
+                        ) : version.release_notes ? (
+                            <pre className="whitespace-pre-wrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 font-sans text-sm text-[var(--text-primary)]">
+                                {version.release_notes}
+                            </pre>
+                        ) : null}
                         {releaseNotes.length === 0 ? (
                             <p className="text-sm text-[var(--text-muted)]">{t('common.noResults')}</p>
                         ) : (
@@ -274,6 +466,72 @@ export default function ReleaseShow({
                     </Card>
                 )}
             </div>
+
+            <Dialog open={editOpen} onOpenChange={setEditOpen}>
+                <DialogContent className="max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>
+                            {t('common.edit')} — {version.name}
+                        </DialogTitle>
+                    </DialogHeader>
+                    <form onSubmit={saveVersionDetails} className="space-y-3 text-xs">
+                        <div className="space-y-1">
+                            <Label>{t('common.name')}</Label>
+                            <Input value={editName} onChange={(e) => setEditName(e.target.value)} required />
+                        </div>
+                        <div className="space-y-1">
+                            <Label>{t('issues.description')}</Label>
+                            <Textarea
+                                value={editDescription}
+                                onChange={(e) => setEditDescription(e.target.value)}
+                                rows={3}
+                            />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                            <div className="space-y-1">
+                                <Label>{t('issues.startDate')}</Label>
+                                <Input
+                                    type="date"
+                                    value={editStartDate}
+                                    onChange={(e) => setEditStartDate(e.target.value)}
+                                />
+                            </div>
+                            <div className="space-y-1">
+                                <Label>{t('agile.releases.releaseDate')}</Label>
+                                <Input
+                                    type="date"
+                                    value={editReleaseDate}
+                                    onChange={(e) => setEditReleaseDate(e.target.value)}
+                                />
+                            </div>
+                        </div>
+                        <div className="space-y-1">
+                            <Label>{t('agile.releases.lead')}</Label>
+                            <Select value={editLeadId} onValueChange={setEditLeadId}>
+                                <SelectTrigger className="h-8 text-xs">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="none">{t('common.none')}</SelectItem>
+                                    {members.map((m) => (
+                                        <SelectItem key={m.id} value={String(m.id)}>
+                                            {m.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <div className="flex justify-end gap-2 pt-2">
+                            <Button type="button" size="sm" variant="ghost" onClick={() => setEditOpen(false)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit" size="sm" disabled={savingVersion || !editName.trim()}>
+                                {savingVersion ? t('common.saving') : t('common.save')}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
 
             <Dialog open={publishOpen} onOpenChange={setPublishOpen}>
                 <DialogContent className="max-w-md" data-testid="publish-release-confluence-modal">

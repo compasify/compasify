@@ -104,6 +104,8 @@ impl JqlExecutor {
         let mut ctx = JqlContext {
             organization_id,
             current_user_id: user.id,
+            restrict_user_operands: user.is_agent(),
+            restrict_redacted_fields: user.is_agent(),
             now: laravel::now().timestamp(),
             ..Default::default()
         };
@@ -216,8 +218,10 @@ impl JqlExecutor {
         }
 
         for om in org_members {
-            ctx.users.insert(om.user.name.clone(), om.user.id);
-            ctx.users.insert(om.user.email.clone(), om.user.id);
+            if !user.is_agent() {
+                ctx.users.insert(om.user.name.clone(), om.user.id);
+                ctx.users.insert(om.user.email.clone(), om.user.id);
+            }
             lookups.users.insert(om.user.id, om.user.to_summary());
         }
 
@@ -373,14 +377,12 @@ impl JqlExecutor {
         offset: u64,
         with_count: bool,
     ) -> Result<(Vec<u64>, u64, HydrateLookups), JqlExecError> {
-        let browsable = PermissionService::browsable_projects(user, organization_id).await?;
-        let allowed_ids: Vec<u64> = match scoped_project_ids {
-            Some(scoped) => {
-                let set: HashSet<u64> = scoped.iter().copied().collect();
-                browsable.iter().filter(|p| set.contains(&p.id)).map(|p| p.id).collect()
-            }
-            None => browsable.iter().map(|p| p.id).collect(),
-        };
+        let mut browsable = PermissionService::browsable_projects(user, organization_id).await?;
+        if let Some(scoped) = scoped_project_ids {
+            let set: HashSet<u64> = scoped.iter().copied().collect();
+            browsable.retain(|p| set.contains(&p.id));
+        }
+        let allowed_ids: Vec<u64> = browsable.iter().map(|p| p.id).collect();
 
         if allowed_ids.is_empty() {
             return Ok((Vec::new(), 0, HydrateLookups::default()));
@@ -465,9 +467,51 @@ impl JqlExecutor {
         Ok((page_ids, total, lookups))
     }
 
+    /// Derive continuation from the authorized ID query, never from hydrated rows:
+    /// the lookahead may disappear before the second query. Do not expose its ID.
+    pub async fn assignment_batch(
+        user: &User,
+        organization_id: u64,
+        projects: &[u64],
+        after: u64,
+        limit: u64,
+    ) -> Result<(Vec<NavigatorIssueDto>, Option<u64>), JqlExecError> {
+        let query = format!("assignee = currentUser() AND resolution IS EMPTY AND id > {after} ORDER BY id ASC");
+        let (mut ids, _, lookups) =
+            Self::search_ids_with_lookups(user, organization_id, Some(projects), &query, limit + 1, 0, false).await?;
+        let more = ids.len() > limit as usize;
+        ids.truncate(limit as usize);
+        let rows = Self::hydrate_issues_with_lookups(&ids, &lookups, Some((user, organization_id))).await?;
+        // Retry the same cursor if a selected row disappeared or changed scope.
+        if rows.len() != ids.len()
+            || rows.iter().zip(&ids).any(|(row, id)| {
+                row.id != *id
+                    || row.organization_id != organization_id
+                    || !projects.contains(&row.project_id)
+                    || row.assignee.as_ref().map(|u| u.id) != Some(user.id)
+                    || row.resolution.is_some()
+            })
+        {
+            return Err(laravel::abort(409).into());
+        }
+        let next = if more { ids.last().copied() } else { None };
+        Ok((rows, next))
+    }
+
     pub async fn search_paginated(
         user: &User,
         organization_id: u64,
+        jql_str: &str,
+        page: u64,
+        per_page: u64,
+    ) -> Result<Paginator<NavigatorIssueDto>, JqlExecError> {
+        Self::search_paginated_scoped(user, organization_id, None, jql_str, page, per_page).await
+    }
+
+    pub async fn search_paginated_scoped(
+        user: &User,
+        organization_id: u64,
+        scoped_project_ids: Option<&[u64]>,
         jql_str: &str,
         page: u64,
         per_page: u64,
@@ -479,14 +523,19 @@ impl JqlExecutor {
         let (ids, total, lookups) = Box::pin(Self::search_ids_with_lookups(
             user,
             organization_id,
-            None,
+            scoped_project_ids,
             jql_str,
             per_page,
             offset,
             true,
         ))
         .await?;
-        let items = Box::pin(Self::hydrate_issues_with_lookups(&ids, &lookups)).await?;
+        let agent = user.is_agent().then_some((user, organization_id));
+        let mut items = Box::pin(Self::hydrate_issues_with_lookups(&ids, &lookups, agent)).await?;
+        // A move between the ID query and hydration must not cross the token boundary.
+        if let Some(scoped) = scoped_project_ids {
+            items.retain(|row| scoped.contains(&row.project_id) && row.organization_id == organization_id);
+        }
 
         Ok(Paginator::new(items, total, per_page, page))
     }
@@ -507,7 +556,7 @@ impl JqlExecutor {
             false,
         ))
         .await?;
-        let items = Box::pin(Self::hydrate_issues_with_lookups(&ids, &lookups)).await?;
+        let items = Box::pin(Self::hydrate_issues_with_lookups(&ids, &lookups, None)).await?;
         Ok(items)
     }
 
@@ -547,6 +596,7 @@ impl JqlExecutor {
     async fn hydrate_issues_with_lookups(
         ids: &[u64],
         lookups: &HydrateLookups,
+        agent: Option<(&User, u64)>,
     ) -> laravel::Result<Vec<NavigatorIssueDto>> {
         if ids.is_empty() {
             return Ok(Vec::new());
@@ -569,6 +619,25 @@ impl JqlExecutor {
                     .await
             }
         })?;
+        // Recheck the actual rows returned by the second read. An issue may have
+        // moved, been archived, or acquired a security level since ID selection.
+        let issues = if let Some((user, org)) = agent {
+            if issues.iter().any(|i| {
+                i.organization_id != org
+                    || !lookups.projects.contains_key(&i.project_id)
+                    || i.archived_at.is_some()
+                    || i.deleted_at.is_some()
+            }) {
+                return Err(laravel::abort(409));
+            }
+            let visible = IssueSecurityService::filter_visible_issues(user, org, issues).await?;
+            if visible.len() != ids.len() {
+                return Err(laravel::abort(409));
+            }
+            visible
+        } else {
+            issues
+        };
         if issues.is_empty() {
             return Ok(Vec::new());
         }
@@ -644,6 +713,10 @@ impl JqlExecutor {
                     .get(&i.reporter_id)
                     .or_else(|| extra_users.get(&i.reporter_id)),
             ) else {
+                // Never fetch a new, unchecked copy for an agent.
+                if agent.is_some() {
+                    return Err(laravel::abort(409));
+                }
                 // Rare fallback if a lookup wasn't preloaded
                 return Self::hydrate_issues_in_order(ids).await;
             };

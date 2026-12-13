@@ -307,6 +307,8 @@ async fn issue_embeds_build_backlinks_filtered_per_viewer(app: Application) -> l
         .assert_ok()
         .json();
     assert_eq!(saved["content_version"], 2);
+    assert_eq!(saved["links"]["issues"].as_array().unwrap().len(), 2);
+    assert_eq!(saved["links"]["forward_links"][0]["id"], target);
 
     let page = Page::find_or_fail(source).await?;
     let embed = &page.content_json["content"][1]["attrs"];
@@ -337,6 +339,7 @@ async fn issue_embeds_build_backlinks_filtered_per_viewer(app: Application) -> l
         .assert_ok()
         .json();
     assert_eq!(shown["title"], "Target doc");
+    assert_eq!(shown["links"]["backlinks"][0]["id"], source);
     let source_json = app
         .get(format!("/docs/{source}"))
         .acting_as(&f.viewer)
@@ -418,6 +421,59 @@ async fn issue_embeds_build_backlinks_filtered_per_viewer(app: Application) -> l
         .assert_ok()
         .json();
     assert_eq!(search["issues"][0]["key"], issue.key.as_str());
+
+    let snapshot = app
+        .post(format!("/docs/{source}/versions"))
+        .acting_as(&f.dev)
+        .header("accept", "application/json")
+        .await
+        .assert_created()
+        .json();
+    let snapshot_id = snapshot["version"]["id"].as_u64().unwrap();
+    let cleared = app
+        .patch(format!("/docs/{source}/content"))
+        .acting_as(&f.dev)
+        .json(json!({
+            "content_json": { "type": "doc", "content": [{ "type": "paragraph" }] },
+            "expected_version": 2,
+        }))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(cleared["links"]["issues"], json!([]));
+    let stale = app
+        .patch(format!("/docs/{source}/content"))
+        .acting_as(&f.dev)
+        .json(json!({
+            "content_json": content, "expected_version": 2,
+        }))
+        .await
+        .assert_status(409)
+        .json();
+    assert_eq!(stale["current_version"], cleared["content_version"]);
+    let restored = app
+        .post(format!("/docs/{source}/versions/{snapshot_id}/restore"))
+        .acting_as(&f.dev)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    let refreshed = app
+        .get(format!("/docs/{source}"))
+        .acting_as(&f.viewer)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(refreshed["content_version"], restored["content_version"]);
+    assert_eq!(refreshed["links"]["forward_links"][0]["id"], target);
+    assert!(
+        refreshed["links"]["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["id"] == issue.id)
+    );
 
     Ok(())
 }

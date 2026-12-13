@@ -36,6 +36,7 @@ export type ProjectViewKey =
     | 'components'
     | 'reports'
     | 'docs'
+    | 'memory'
     | 'deployments'
     | 'archived'
     | 'attachments'
@@ -117,6 +118,12 @@ export const ALL_PROJECT_VIEWS: readonly ProjectViewDefinition[] = [
     },
     { key: 'docs', defaultLabelKey: 'projects.views.docs', icon: FileText, href: (id) => `/projects/${id}/docs` },
     {
+        key: 'memory',
+        defaultLabelKey: 'projects.views.memory',
+        icon: ClipboardList,
+        href: (id) => `/projects/${id}/memory`,
+    },
+    {
         key: 'deployments',
         defaultLabelKey: 'projects.views.deployments',
         icon: Rocket,
@@ -150,7 +157,7 @@ export const ALL_PROJECT_VIEWS: readonly ProjectViewDefinition[] = [
 
 const VIEW_BY_KEY = new Map<ProjectViewKey, ProjectViewDefinition>(ALL_PROJECT_VIEWS.map((v) => [v.key, v]));
 
-export const ALWAYS_ON_DEFAULT_VIEWS: readonly ProjectViewKey[] = ['docs', 'deployments'];
+export const ALWAYS_ON_DEFAULT_VIEWS: readonly ProjectViewKey[] = ['docs', 'memory', 'deployments'];
 
 export function isValidProjectViewKey(key: string): key is ProjectViewKey {
     return VIEW_BY_KEY.has(key as ProjectViewKey);

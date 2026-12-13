@@ -114,6 +114,7 @@ export default function CreatedVsResolvedReportPage({
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
+                                <SelectItem value="7">{t('projectWidgets.weekly')}</SelectItem>
                                 <SelectItem value="14">{t('ui.days14')}</SelectItem>
                                 <SelectItem value="30">{t('ui.days30')}</SelectItem>
                                 <SelectItem value="60">{t('ui.days60')}</SelectItem>
@@ -125,7 +126,15 @@ export default function CreatedVsResolvedReportPage({
 
                 <Card>
                     <CardContent className="pt-5">
-                        <EChart option={option} height={380} testId="created-resolved-chart" />
+                        {report.series.some(
+                            (point) => point.created || point.resolved || point.cumulative_unresolved,
+                        ) ? (
+                            <EChart option={option} height={380} testId="created-resolved-chart" />
+                        ) : (
+                            <p role="status" className="py-8 text-center text-sm text-[var(--text-muted)]">
+                                {t('projects.summaryPage.noData')}
+                            </p>
+                        )}
                     </CardContent>
                 </Card>
             </div>

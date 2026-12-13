@@ -10,18 +10,20 @@ use laravel::prelude::*;
 use laravel::storage::FileResponse;
 use laravel::time::Timestamp;
 use laravel::time::civil::Date;
-use laravel::validation::{Sometimes, Valid, invalid};
+use laravel::validation::{Sometimes, Valid, ValidRequest, invalid};
 use serde_json::{Value, json};
 
-use crate::actions::issues::create::{CreateIssueParams, create_issue_with_options, resolve_mentioned_targets};
-use crate::actions::issues::update::{UpdateIssueParams, record_activity, update_issue};
+use crate::actions::issues::create::{
+    CreateIssueParams, create_user_issue_with_options, create_user_subtask, resolve_mentioned_targets,
+};
+use crate::actions::issues::update::{UpdateIssueParams, record_activity, update_issue_from_api};
 use crate::actions::issues::worklog::parse_jira_duration;
 use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defaults, ensure_user_has_organization};
 use crate::events::{IssueCommented, IssueUpdated};
 use crate::http::guards;
 use crate::models::{
     ActivityAction, Attachment, Comment, Issue, IssueActivity, IssueKeyRedirect, IssueLink, IssueLinkType, IssuePolicy,
-    IssueType, IssueWatcher, OrganizationMember, Project, ProjectPolicy, Sprint, SprintState, Status, User, Worklog,
+    IssueType, IssueWatcher, OrganizationMember, Project, ProjectPolicy, Status, User, Worklog,
 };
 use crate::services::file_storage::{self, UploadPolicy};
 use crate::services::issue_security::IssueSecurityService;
@@ -34,8 +36,9 @@ pub struct ApiIssueSearchQuery {
     #[default]
     pub jql: String,
     #[default = 1]
-    #[validate(min_value(1))]
+    #[validate(min_value(1), max_value(100000000))]
     pub page: u64,
+    pub after_id: Option<u64>,
     #[default = 25]
     #[validate(min_value(1), max_value(100))]
     pub per_page: u64,
@@ -173,26 +176,51 @@ pub struct ApiStoreSubtaskInput {
     pub labels: Vec<String>,
 }
 
-pub async fn search(
+pub async fn work_queue(
     Authenticated(mut user): Authenticated<User>,
+    Query(mut q): Query<ApiIssueSearchQuery>,
+    request: Request,
+) -> laravel::Result<Response> {
+    laravel::abort_unless(user.is_agent(), 403)?;
+    laravel::abort_unless(q.jql.is_empty(), 422)?;
+    if let Some(after) = q.after_id {
+        laravel::abort_unless(q.page == 1 && after <= i64::MAX as u64, 422)?;
+        let org = ensure_user_has_organization(&mut user).await?;
+        let allowed = guards::token_allowed_project_ids(&request).or_abort(403)?;
+        let (items, next) = JqlExecutor::assignment_batch(&user, org.id, allowed, after, q.per_page)
+            .await
+            .map_err(|err| match err {
+                JqlExecError::Framework(error) => error,
+                JqlExecError::Jql(_) => laravel::abort(500),
+            })?;
+        let rows = items.iter().map(agent_search_row).collect::<Vec<_>>();
+        return Ok(Json(json!({"data":rows,"next_after_id":next})).into_response());
+    }
+    q.jql = "assignee = currentUser() AND resolution IS EMPTY ORDER BY updated ASC".to_owned();
+    issue_page(user, q, request).await
+}
+
+pub async fn search(
+    Authenticated(user): Authenticated<User>,
     Query(q): Query<ApiIssueSearchQuery>,
     request: Request,
 ) -> laravel::Result<Response> {
+    laravel::abort_unless(q.after_id.is_none(), 422)?;
+    issue_page(user, q, request).await
+}
+
+async fn issue_page(mut user: User, q: ApiIssueSearchQuery, request: Request) -> laravel::Result<Response> {
     let org = ensure_user_has_organization(&mut user).await?;
-    match JqlExecutor::search_paginated(&user, org.id, &q.jql, q.page, q.per_page).await {
+    let allowed = guards::token_allowed_project_ids(&request);
+    laravel::abort_unless(!user.is_agent() || allowed.is_some(), 403)?;
+    match JqlExecutor::search_paginated_scoped(&user, org.id, allowed, &q.jql, q.page, q.per_page).await {
         Ok(page) => {
-            let page = if let Some(allowed) = guards::token_allowed_project_ids(&request) {
-                let filtered: Vec<NavigatorIssueDto> = page
-                    .items()
-                    .iter()
-                    .filter(|item| allowed.contains(&item.project_id))
-                    .cloned()
-                    .collect();
-                let total = filtered.len() as u64;
-                Paginator::new(filtered, total, page.per_page(), page.current_page())
-            } else {
-                page
-            };
+            if user.is_agent() {
+                let rows = page.items().iter().map(agent_search_row).collect::<Vec<_>>();
+                return Ok(
+                    Json(Paginator::new(rows, page.total(), page.per_page(), page.current_page())).into_response(),
+                );
+            }
             Ok(Json::<Paginator<NavigatorIssueDto>>(page).into_response())
         }
         Err(JqlExecError::Jql(err)) => Ok((
@@ -231,7 +259,7 @@ pub async fn store(
         _ => None,
     };
 
-    let issue = create_issue_with_options(
+    let issue = create_user_issue_with_options(
         CreateIssueParams {
             project,
             reporter: user,
@@ -263,12 +291,37 @@ pub async fn store(
     Ok(Created(issue))
 }
 
+fn agent_search_row(i: &NavigatorIssueDto) -> Value {
+    json!({
+        "id":i.id, "key":i.key, "summary":i.summary, "project_id":i.project_id,
+        "status":i.status.name, "priority":i.priority.name, "issue_type":i.issue_type.name,
+        "reporter":{"id":i.reporter.id,"name":i.reporter.name},
+        "assignee":i.assignee.as_ref().map(|u| json!({"id":u.id,"name":u.name})),
+        "updated_at":i.updated_at,
+    })
+}
+
+fn agent_issue(i: &Issue) -> Value {
+    json!({
+        "id":i.id, "key":i.key, "summary":i.summary, "project_id":i.project_id,
+        "status_id":i.status_id, "priority_id":i.priority_id, "issue_type_id":i.issue_type_id,
+        "reporter":{"id":i.reporter.id,"name":i.reporter.name},
+        "assignee":i.assignee.as_ref().map(|u| json!({"id":u.id,"name":u.name})),
+        "description_json":i.description_json.as_ref().map(crate::services::tiptap::agent_document),
+        "updated_at":i.updated_at,
+    })
+}
+
 pub async fn show(
     Authenticated(mut user): Authenticated<User>,
     Params(key): Params<String>,
-) -> laravel::Result<Json<Issue>> {
+) -> laravel::Result<Response> {
     let mut issue = resolve_issue_param(&mut user, &key).await?;
     user.authorize(IssuePolicy::view, &issue).await?;
+    if user.is_agent() {
+        issue.load((Issue::assignee, Issue::reporter)).await?;
+        return Ok(Json(agent_issue(&issue)).into_response());
+    }
     issue
         .load((
             Issue::project,
@@ -280,85 +333,21 @@ pub async fn show(
             Issue::labels,
         ))
         .await?;
-    Ok(Json(issue))
+    Ok(Json(issue).into_response())
 }
 
 pub async fn update_handler(
     Authenticated(mut user): Authenticated<User>,
     Params(key): Params<String>,
-    Valid(mut form): Valid<ApiUpdateIssueInput>,
+    input: ValidRequest<ApiUpdateIssueInput>,
 ) -> laravel::Result<Response> {
-    let mut issue = resolve_issue_param(&mut user, &key).await?;
-    user.authorize(IssuePolicy::update, &issue).await?;
-    if form.assignee_id.present().is_some() || form.team_id.present().is_some() {
-        user.authorize(IssuePolicy::assign, &issue).await?;
-    }
-
-    let project = Project::find_or_fail(issue.project_id).await?;
-    if let Sometimes::Present(next_sprint_opt) = form.sprint_id {
-        user.authorize(ProjectPolicy::manage_sprints, &project).await?;
-        if let Some(sid) = next_sprint_opt {
-            let Some(sprint) =
-                Sprint::first_where(Sprint::id.eq(sid) & Sprint::project_id.eq(issue.project_id)).await?
-            else {
-                invalid!(sprint_id => "Sprint does not belong to this project.");
-            };
-            if sprint.state == SprintState::Closed {
-                invalid!(sprint_id => "Cannot move issue into a closed sprint.");
-            }
-        }
-    }
-
-    if let Sometimes::Present(target_status_id) = form.status_id {
-        user.authorize(IssuePolicy::transition, &issue).await?;
-        if target_status_id != issue.status_id {
-            let res = WorkflowEngine::execute_transition(
-                issue,
-                &user,
-                TransitionInput {
-                    to_status_id: Some(target_status_id),
-                    resolution_id: form.resolution_id.present().and_then(|r| *r),
-                    assignee_id: form.assignee_id.present().and_then(|a| *a),
-                    ..Default::default()
-                },
-                0,
-            )
-            .await;
-
-            match res {
-                Ok(transitioned) => {
-                    issue = transitioned;
-                }
-                Err(TransitionError::NotFound) => return Err(laravel::abort(404)),
-                Err(TransitionError::Forbidden(msg)) => {
-                    return Ok((StatusCode::FORBIDDEN, Json(json!({ "message": msg }))).into_response());
-                }
-                Err(TransitionError::Validation {
-                    message,
-                    requires_screen,
-                    requires_comment,
-                    missing_fields,
-                    transition_fields,
-                }) => {
-                    return Ok((
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        Json(json!({
-                            "message": message,
-                            "requires_screen": requires_screen,
-                            "requires_comment": requires_comment,
-                            "missing_fields": missing_fields,
-                            "transition_fields": transition_fields,
-                        })),
-                    )
-                        .into_response());
-                }
-                Err(TransitionError::Internal(err)) => return Err(err),
-            }
-        }
-        form.status_id = Sometimes::Missing;
-    }
-
-    let updated = update_issue(
+    let (form, request) = input.into_parts();
+    let issue = resolve_issue_param(&mut user, &key).await?;
+    laravel::abort_unless(
+        guards::token_allowed_project_ids(&request).is_none_or(|allowed| allowed.contains(&issue.project_id)),
+        404,
+    )?;
+    let result = update_issue_from_api(
         issue,
         &user,
         UpdateIssueParams {
@@ -379,11 +368,36 @@ pub async fn update_handler(
             custom_fields: form.custom_fields,
             ..Default::default()
         },
-        0,
     )
-    .await?;
+    .await;
 
-    Ok(Json(updated).into_response())
+    match result {
+        Ok(updated) => Ok(Json(updated).into_response()),
+        Err(err) => match TransitionError::from_laravel_error(err) {
+            TransitionError::NotFound => Err(laravel::abort(404)),
+            TransitionError::Forbidden(message) => {
+                Ok((StatusCode::FORBIDDEN, Json(json!({ "message": message }))).into_response())
+            }
+            TransitionError::Validation {
+                message,
+                requires_screen,
+                requires_comment,
+                missing_fields,
+                transition_fields,
+            } => Ok((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({
+                    "message": message,
+                    "requires_screen": requires_screen,
+                    "requires_comment": requires_comment,
+                    "missing_fields": missing_fields,
+                    "transition_fields": transition_fields,
+                })),
+            )
+                .into_response()),
+            TransitionError::Internal(err) => Err(err),
+        },
+    }
 }
 
 pub async fn destroy(
@@ -421,9 +435,14 @@ pub async fn transitions_index(
 pub async fn transitions(
     Authenticated(mut user): Authenticated<User>,
     Params(key): Params<String>,
-    Valid(form): Valid<ApiTransitionInput>,
+    input: ValidRequest<ApiTransitionInput>,
 ) -> laravel::Result<Response> {
+    let (form, request) = input.into_parts();
     let issue = resolve_issue_param(&mut user, &key).await?;
+    laravel::abort_unless(
+        guards::token_allowed_project_ids(&request).is_none_or(|allowed| allowed.contains(&issue.project_id)),
+        404,
+    )?;
     let mut to_status_id = form.to_status_id;
     if to_status_id.is_none()
         && form.transition_id.is_none()
@@ -878,17 +897,13 @@ pub async fn links_store(
 
         let target = if let Some(tid) = form.target_issue_id {
             Issue::first_where(
-                Issue::id.eq(tid)
-                    & Issue::organization_id.eq(issue.organization_id)
-                    & Issue::deleted_at.is_null(),
+                Issue::id.eq(tid) & Issue::organization_id.eq(issue.organization_id) & Issue::deleted_at.is_null(),
             )
             .await?
         } else if let Some(ref target_key) = form.target_key {
             let upper = target_key.trim().to_uppercase();
             Issue::first_where(
-                Issue::key.eq(&upper)
-                    & Issue::organization_id.eq(issue.organization_id)
-                    & Issue::deleted_at.is_null(),
+                Issue::key.eq(&upper) & Issue::organization_id.eq(issue.organization_id) & Issue::deleted_at.is_null(),
             )
             .await?
         } else {
@@ -1082,26 +1097,41 @@ pub async fn watchers_destroy(
 pub async fn subtasks_index(
     Authenticated(mut user): Authenticated<User>,
     Params(key): Params<String>,
-) -> laravel::Result<Json<Vec<Issue>>> {
+) -> laravel::Result<Response> {
     let parent = resolve_issue_param(&mut user, &key).await?;
     user.authorize(IssuePolicy::view, &parent).await?;
 
-    let raw = Issue::query()
+    let children = Issue::query()
         .filter(Issue::parent_id.eq(parent.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
+        .order_by(Issue::id.asc());
+    if user.is_agent() {
+        let raw = children
+            .filter(Issue::project_id.eq(parent.project_id))
+            .with((Issue::assignee, Issue::reporter))
+            .get()
+            .await?;
+        let visible = IssueSecurityService::filter_visible_issues(&user, parent.organization_id, raw).await?;
+        return Ok(Json(visible.iter().map(agent_issue).collect::<Vec<_>>()).into_response());
+    }
+    let raw = children
         .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
-        .order_by(Issue::id.asc())
         .get()
         .await?;
     let visible = IssueSecurityService::filter_visible_issues(&user, parent.organization_id, raw).await?;
-    Ok(Json(visible))
+    Ok(Json(visible).into_response())
 }
 
 pub async fn subtasks_store(
     Authenticated(mut user): Authenticated<User>,
     Params(key): Params<String>,
-    Valid(form): Valid<ApiStoreSubtaskInput>,
+    input: ValidRequest<ApiStoreSubtaskInput>,
 ) -> laravel::Result<Created<Issue>> {
+    let (form, request) = input.into_parts();
     let parent = resolve_issue_param(&mut user, &key).await?;
+    laravel::abort_unless(
+        guards::token_allowed_project_ids(&request).is_none_or(|allowed| allowed.contains(&parent.project_id)),
+        404,
+    )?;
     user.authorize(IssuePolicy::view, &parent).await?;
     let project = Project::find_or_fail(parent.project_id).await?;
     user.authorize(ProjectPolicy::create_issues, &project).await?;
@@ -1125,39 +1155,34 @@ pub async fn subtasks_store(
         _ => None,
     };
 
-    let subtask = create_issue_with_options(
-        CreateIssueParams {
-            project,
-            reporter: user,
-            issue_type_id,
-            status_id: None,
-            priority_id: form.priority_id,
-            summary: form.summary,
-            description_json,
-            assignee_id: form.assignee_id,
-            team_id: None,
-            parent_id: Some(parent.id),
-            epic_id: parent.epic_id,
-            story_points: form.story_points,
-            original_estimate_minutes: None,
-            start_date: form.start_date,
-            due_date: form.due_date,
-            labels: form.labels,
-            component_ids: Vec::new(),
-            fix_version_ids: Vec::new(),
-            affects_version_ids: Vec::new(),
-            automation_depth: 0,
-        },
-        parent.sprint_id,
-        serde_json::Map::new(),
-        parent.security_level_id,
-    )
+    let subtask = create_user_subtask(CreateIssueParams {
+        project,
+        reporter: user,
+        issue_type_id,
+        status_id: None,
+        priority_id: form.priority_id,
+        summary: form.summary,
+        description_json,
+        assignee_id: form.assignee_id,
+        team_id: None,
+        parent_id: Some(parent.id),
+        epic_id: None,
+        story_points: form.story_points,
+        original_estimate_minutes: None,
+        start_date: form.start_date,
+        due_date: form.due_date,
+        labels: form.labels,
+        component_ids: Vec::new(),
+        fix_version_ids: Vec::new(),
+        affects_version_ids: Vec::new(),
+        automation_depth: 0,
+    })
     .await?;
 
     Ok(Created(subtask))
 }
 
-async fn resolve_issue_param(user: &mut User, raw_key: &str) -> laravel::Result<Issue> {
+pub(super) async fn resolve_issue_param(user: &mut User, raw_key: &str) -> laravel::Result<Issue> {
     let trimmed = raw_key.trim();
     if let Ok(id) = trimmed.parse::<u64>() {
         let issue = Issue::find_or_fail(id).await?;

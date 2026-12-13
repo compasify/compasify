@@ -6,6 +6,7 @@ import {
     buildCalendarGrid,
     clipRangeToWeek,
     computeDroppedIssueDates,
+    resizeIssueDates,
     computeDueBucket,
     filtersToQueryParams,
     getReleaseMilestoneDate,
@@ -102,6 +103,19 @@ describe('calendarUtils grid & navigation', () => {
 });
 
 describe('calendarUtils spans, clipping, sprints, releases & drag-drop', () => {
+    it('resizes across weekends, anchors one-sided dates and clamps crossed edges', () => {
+        const friday = { start_date: null, due_date: '2026-12-11' };
+        const extended = resizeIssueDates(friday, 'end', '2026-12-14');
+        expect(extended).toEqual({ start_date: '2026-12-11', due_date: '2026-12-14' });
+        expect(resizeIssueDates(extended, 'start', '2026-12-16')).toEqual({
+            start_date: '2026-12-14',
+            due_date: '2026-12-14',
+        });
+        expect(resizeIssueDates(extended, 'end', '2026-12-01')).toEqual({
+            start_date: '2026-12-11',
+            due_date: '2026-12-11',
+        });
+    });
     it('clips multi-week issue bars and packs non-overlapping lanes', () => {
         const grid = buildCalendarGrid('month', '2026-12-14');
         const issueA = makeCalendarIssue({ id: 1, start_date: '2026-12-11', due_date: '2026-12-16' });
@@ -189,6 +203,21 @@ describe('calendarUtils spans, clipping, sprints, releases & drag-drop', () => {
         expect(computeDroppedIssueDates(makeCalendarIssue(), '2026-12-19')).toEqual({
             start_date: '2026-12-19',
             due_date: '2026-12-19',
+        });
+    });
+
+    it('uses the clipped start of a continuation segment as the drag anchor', () => {
+        const issue = makeCalendarIssue({ start_date: '2026-12-18', due_date: '2026-12-23' });
+        const grid = buildCalendarGrid('week', '2026-12-21');
+        const [[segment]] = layoutWeekSegments([issue], normalizeIssueDateRange, grid.weeks);
+        expect(segment).toMatchObject({ startsBeforeWeek: true, sourceDate: '2026-12-21' });
+        expect(computeDroppedIssueDates(issue, segment.sourceDate, segment.sourceDate)).toEqual({
+            start_date: issue.start_date,
+            due_date: issue.due_date,
+        });
+        expect(computeDroppedIssueDates(issue, '2026-12-23', segment.sourceDate)).toEqual({
+            start_date: '2026-12-20',
+            due_date: '2026-12-25',
         });
     });
 });

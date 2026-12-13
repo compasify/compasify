@@ -96,24 +96,17 @@ export default function ProjectDevelopment({
         <ProjectLayout project={project} activeTab="development" tabs>
             <Head title={`${project.key} · ${t('projects.developmentPage.title')}`} />
             <div className="space-y-6" data-testid="project-development-page">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <h1 className="text-2xl font-bold tracking-tight" data-testid="development-title">
-                            {t('projects.developmentPage.title')}
-                        </h1>
-                        <p className="text-sm text-[var(--text-muted)]">
-                            {t('projects.developmentPage.subtitle', { name: project.name })}
-                        </p>
-                    </div>
-
-                    <form onSubmit={submitSearch} className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                    <form onSubmit={submitSearch} className="flex max-w-full items-center gap-1.5">
                         <div className="relative">
                             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
                             <Input
                                 value={q}
                                 onChange={(e) => setQ(e.target.value)}
                                 placeholder={t('projects.developmentPage.searchPlaceholder')}
-                                className="h-8 w-64 pl-8 text-xs"
+                                type="search"
+                                aria-label={t('projects.developmentPage.searchPlaceholder')}
+                                className="h-8 w-48 max-w-full pl-7 text-[13px]"
                                 data-testid="development-search-input"
                             />
                         </div>
@@ -121,10 +114,6 @@ export default function ProjectDevelopment({
                             {t('common.search')}
                         </Button>
                     </form>
-                </div>
-
-                {/* Kind filter tabs with counts */}
-                <div className="flex flex-wrap items-center gap-2">
                     {filters.map((f) => (
                         <Button
                             key={f.key}
@@ -144,7 +133,9 @@ export default function ProjectDevelopment({
                 </div>
 
                 {/* Dev Links List */}
-                {devLinks.length === 0 ? (
+                {devLinks.length === 0 && (searchQuery || kindFilter !== 'all') ? (
+                    <p role="status">{t('common.noResults')}</p>
+                ) : devLinks.length === 0 ? (
                     <EmptyState
                         variant="generic"
                         title={t('projects.developmentPage.emptyTitle')}

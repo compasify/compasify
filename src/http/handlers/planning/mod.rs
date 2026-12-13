@@ -92,9 +92,20 @@ async fn timeline(
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Json(data).into_response());
     }
+    let creation_types =
+        if plan.is_none() && !project.is_archived() && user.can(ProjectPolicy::create_issues, project).await? {
+            use crate::models::IssueType;
+            IssueType::for_project(project, &[])
+                .await?
+                .into_iter()
+                .filter(|issue_type| !issue_type.is_subtask)
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
     Ok(inertia::render(
         "Projects/Timeline",
-        props! {"project" => project.clone(), "schedule" => data},
+        props! {"project" => project.clone(), "schedule" => data, "creationTypes" => creation_types},
     )
     .into_response())
 }
@@ -141,7 +152,7 @@ async fn visible(user: &User, project: &Project) -> laravel::Result<Vec<Issue>> 
 
 fn task_data(i: &Issue, ids: &HashSet<u64>) -> Value {
     json!({"id":i.id,"key":i.key,"summary":i.summary,"project":i.project_id,
-        "epic":i.issue_type.hierarchy_level >= 2,"parent":i.parent_id.filter(|id| ids.contains(id)).or(i.epic_id.filter(|id| ids.contains(id))),
+        "epic":i.issue_type.hierarchy_level >= 2,"parent":i.parent_id.filter(|id| ids.contains(id)).or(i.epic_id.filter(|id| ids.contains(id))),"rank":i.rank,
         "start":i.start_date,"end":i.due_date,"sprint":i.sprint_id,"priority":i.priority.rank,
         "minutes":i.remaining_estimate_minutes.or(i.original_estimate_minutes),"points":i.story_points,
         "done":i.status.category == crate::models::StatusCategory::Done,

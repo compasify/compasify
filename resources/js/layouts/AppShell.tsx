@@ -2,6 +2,7 @@ import { usePage } from '@inertiajs/react';
 import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { PageSkeleton } from '@/components/shell/PageSkeleton';
+import { AppNavigation } from '@/components/shell/AppNavigation';
 import { TopNav } from '@/components/shell/TopNav';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -9,6 +10,7 @@ import { useDensity } from '@/hooks/useDensity';
 import { useJiraShortcuts } from '@/hooks/useJiraShortcuts';
 import { useTheme } from '@/hooks/useTheme';
 import type { SharedPageProps } from '@/types/auth';
+import type { Project } from '@/types/org';
 
 const GlobalCreateModal = lazy(() =>
     import('@/components/shell/GlobalCreateModal').then((m) => ({ default: m.GlobalCreateModal })),
@@ -20,16 +22,62 @@ const KeyboardShortcutsModal = lazy(() =>
     import('@/components/shell/KeyboardShortcutsModal').then((m) => ({ default: m.KeyboardShortcutsModal })),
 );
 
-export function AppShell({ children, fullBleed = false }: { children: ReactNode; fullBleed?: boolean }) {
+export interface IssueCreateDraft {
+    projectId?: number;
+    issue_type_id?: number;
+    summary?: string;
+    sprint_id?: number | null;
+    status_id?: number;
+    epic_id?: number | null;
+    parent_id?: number | null;
+    start_date?: string | null;
+    due_date?: string | null;
+    priority_id?: number | null;
+    assignee_id?: number | null;
+    fix_version_ids?: number[];
+    redirect_back?: boolean;
+    onCreated?: () => void;
+}
+
+export function openIssueCreate(draft: IssueCreateDraft) {
+    window.dispatchEvent(new CustomEvent('compasify:create-issue', { detail: draft }));
+}
+
+export function AppShell({
+    children,
+    fullBleed = false,
+    sidebarProject,
+}: {
+    children: ReactNode;
+    fullBleed?: boolean | 'viewport';
+    sidebarProject?: Project | null;
+}) {
     useTheme();
     useDensity();
     const page = usePage<SharedPageProps>();
     const flashToast = typeof page.flash?.toast === 'string' ? page.flash.toast : null;
     const status = typeof page.props.status === 'string' ? page.props.status : null;
 
+    const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+    useEffect(() => {
+        try {
+            setSidebarCollapsed(localStorage.getItem('compasify.sidebar.hidden') === 'true');
+        } catch {
+            // Storage may be disabled in private browsing.
+        }
+    }, []);
     const [searchOpen, setSearchOpen] = useState(false);
-    const [createOpen, setCreateOpen] = useState(false);
+    const [createDraft, setCreateDraft] = useState<IssueCreateDraft>();
+    const openCreate = () => setCreateDraft({ projectId: sidebarProject?.id });
     const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
+    useEffect(() => {
+        function showCreate(event: Event) {
+            setCreateDraft((event as CustomEvent<IssueCreateDraft>).detail);
+        }
+        window.addEventListener('compasify:create-issue', showCreate);
+        return () => window.removeEventListener('compasify:create-issue', showCreate);
+    }, []);
 
     useEffect(() => {
         if (flashToast) {
@@ -45,39 +93,61 @@ export function AppShell({ children, fullBleed = false }: { children: ReactNode;
 
     useJiraShortcuts({
         onOpenCommandPalette: () => setSearchOpen(true),
-        onOpenCreate: () => setCreateOpen(true),
+        onOpenCreate: openCreate,
         onOpenShortcuts: () => setShortcutsOpen(true),
     });
 
     return (
         <TooltipProvider>
-            <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+            <div
+                className={`flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] ${fullBleed === 'viewport' ? 'h-dvh overflow-hidden' : 'min-h-screen'}`}
+            >
                 <TopNav
+                    project={sidebarProject}
+                    sidebarCollapsed={sidebarCollapsed}
+                    onToggleSidebar={() => {
+                        setSidebarCollapsed(!sidebarCollapsed);
+                        try {
+                            localStorage.setItem('compasify.sidebar.hidden', String(!sidebarCollapsed));
+                        } catch {
+                            // The toggle still works without persistence.
+                        }
+                    }}
                     onOpenSearch={() => setSearchOpen(true)}
-                    onOpenCreate={() => setCreateOpen(true)}
+                    onOpenCreate={openCreate}
                     onOpenShortcuts={() => setShortcutsOpen(true)}
                 />
                 <PageSkeleton />
 
-                {fullBleed ? (
-                    <div className="flex flex-1 min-h-0">{children}</div>
-                ) : (
-                    <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">{children}</main>
-                )}
+                <div className="flex flex-1 min-h-0">
+                    <aside
+                        id="project-sidebar"
+                        data-testid="project-sidebar"
+                        data-print-hidden
+                        className={`sticky top-14 h-[calc(100dvh-3.5rem)] w-60 shrink-0 overflow-y-auto border-r border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 hidden ${sidebarCollapsed ? '' : 'md:block'}`}
+                    >
+                        <AppNavigation project={sidebarProject} />
+                    </aside>
+                    {fullBleed ? (
+                        children
+                    ) : (
+                        <main className="mx-auto min-w-0 w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">{children}</main>
+                    )}
+                </div>
 
                 {searchOpen && (
                     <Suspense fallback={null}>
                         <QuickSearchModal
                             open={searchOpen}
                             onOpenChange={setSearchOpen}
-                            onOpenCreate={() => setCreateOpen(true)}
+                            onOpenCreate={openCreate}
                             onOpenShortcuts={() => setShortcutsOpen(true)}
                         />
                     </Suspense>
                 )}
-                {createOpen && (
+                {createDraft && (
                     <Suspense fallback={null}>
-                        <GlobalCreateModal open={createOpen} onOpenChange={setCreateOpen} />
+                        <GlobalCreateModal open draft={createDraft} onOpenChange={(open) => !open && setCreateDraft(undefined)} />
                     </Suspense>
                 )}
                 {shortcutsOpen && (

@@ -1,0 +1,165 @@
+import { Link, usePage } from '@inertiajs/react';
+import {
+    BookOpen,
+    ChevronRight,
+    Files,
+    Filter,
+    FolderKanban,
+    GitFork,
+    House,
+    LayoutDashboard,
+    ListChecks,
+    ListTodo,
+    Plus,
+    Settings,
+    SlidersHorizontal,
+    Star,
+    Target,
+    Trash2,
+    Users,
+    Zap,
+} from 'lucide-react';
+import { ProjectAvatar } from '@/components/icons/JiraIcons';
+import { PluginIcon } from '@/components/integrations/PluginUiSlotRenderer';
+import { useTranslation } from '@/i18n';
+import type { SharedPageProps } from '@/types/auth';
+import type { Project } from '@/types/org';
+
+const linkClass =
+    'flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] aria-[current=page]:bg-[var(--accent-subtle)] aria-[current=page]:text-[var(--accent-fg)] aria-[current=page]:font-medium';
+
+export function AppNavigation({ project, onNavigate }: { project?: Project | null; onNavigate?: () => void }) {
+    const { t } = useTranslation();
+    const { url, props } = usePage<SharedPageProps>();
+    const path = url.split('?')[0];
+    const starred = new Set(props.starredProjectIds);
+    const projects = (props.navProjects ?? [])
+        .map((p) => ({ ...p, starred: p.is_starred || starred.has(p.id) }))
+        .sort((a, b) => Number(b.starred) - Number(a.starred));
+    const links = [
+        { href: '/your-work', icon: House, label: t('nav.yourWork') },
+        { href: '/my-tasks', icon: ListChecks, label: t('nav.myTasks') },
+        { href: '/issues', icon: ListTodo, label: t('nav.allIssues') },
+        { href: '/filters', icon: Filter, label: t('nav.filters') },
+        { href: '/dashboards', icon: LayoutDashboard, label: t('nav.dashboards') },
+        { href: '/goals', icon: Target, label: t('nav.goals') },
+        { href: '/docs', icon: Files, label: t('docs.nav') },
+        { href: '/teams', icon: Users, label: t('nav.teams') },
+    ];
+    const base = `/projects/${project?.id}`;
+    const tools = project
+        ? [
+              { href: `${base}/settings`, icon: Settings, label: t('projects.sidebar.settings') },
+              { href: `${base}/board/settings`, icon: SlidersHorizontal, label: t('agile.board.boardSettings') },
+              {
+                  href: `/organizations/workflows?project_id=${project.id}`,
+                  icon: GitFork,
+                  label: t('agile.board.workflowSettings'),
+              },
+              { href: `${base}/automation`, icon: Zap, label: t('nav.automation') },
+              { href: `${base}/confluence`, icon: BookOpen, label: t('enterpriseIntegrations.sidebar.confluence') },
+              { href: `${base}/trash`, icon: Trash2, label: t('trash.sidebarLink') },
+          ]
+        : [];
+    return (
+        <nav aria-label={t('nav.menu')} className="space-y-3 py-2">
+            <div>
+                {links.map(({ href, icon: Icon, label }) => (
+                    <Link
+                        key={href}
+                        href={href}
+                        onClick={onNavigate}
+                        data-testid={`${onNavigate ? 'mobile-' : ''}nav-${href.slice(1)}`}
+                        aria-current={
+                            path === href || path.startsWith(`${href}/`) || (path === '/' && href === '/your-work')
+                                ? 'page'
+                                : undefined
+                        }
+                        className={linkClass}
+                    >
+                        <Icon className="size-4 shrink-0" />
+                        {label}
+                    </Link>
+                ))}
+            </div>
+            <div className="border-t border-[var(--border-subtle)] pt-2">
+                <div className="flex items-center">
+                    <Link
+                        href="/projects"
+                        onClick={onNavigate}
+                        aria-current={path === '/projects' ? 'page' : undefined}
+                        className={`${linkClass} flex-1 font-medium`}
+                    >
+                        <FolderKanban className="size-4" />
+                        {t('nav.projects')}
+                    </Link>
+                    {props.canCreateProject && (
+                        <Link
+                            href="/projects/create"
+                            onClick={onNavigate}
+                            aria-label={t('nav.createProject')}
+                            title={t('nav.createProject')}
+                            className={linkClass}
+                        >
+                            <Plus className="size-4" />
+                        </Link>
+                    )}
+                </div>
+                {projects.map((p) => (
+                    <Link
+                        key={p.id}
+                        href={`/projects/${p.id}/issues`}
+                        onClick={onNavigate}
+                        className={linkClass}
+                        aria-current={path.startsWith(`/projects/${p.id}/`) ? 'page' : undefined}
+                    >
+                        <ProjectAvatar projectKey={p.key} name={p.name} color={p.avatar_color} size="xs" />
+                        <span className="flex-1 truncate">{p.name}</span>
+                        {p.starred && (
+                            <Star
+                                data-testid={`topnav-project-star-${p.id}`}
+                                className="size-3.5 fill-amber-400 text-amber-400"
+                            />
+                        )}
+                    </Link>
+                ))}
+            </div>
+            {project && (
+                <details
+                    className="group border-t border-[var(--border-subtle)] pt-2"
+                    open={tools.some((item) => path === item.href) || path.startsWith(`${base}/apps/`)}
+                >
+                    <summary className={`${linkClass} cursor-pointer list-none`}>
+                        <Settings className="size-4 shrink-0" />
+                        <span className="truncate">{t('projects.sidebar.tools')}</span>
+                        <ChevronRight className="ml-auto size-4 shrink-0 group-open:rotate-90" />
+                    </summary>
+                    {tools.map(({ href, icon: Icon, label }) => (
+                        <Link
+                            key={href}
+                            href={href}
+                            onClick={onNavigate}
+                            className={linkClass}
+                            aria-current={path === href ? 'page' : undefined}
+                        >
+                            <Icon className="size-4 shrink-0" />
+                            {label}
+                        </Link>
+                    ))}
+                    {props.pluginSidebarTabs?.map((tab) => (
+                        <Link
+                            key={`${tab.plugin_id}:${tab.slot_id}`}
+                            href={`${base}/apps/${tab.plugin_id}`}
+                            onClick={onNavigate}
+                            data-testid={`sidebar-plugin-tab-${tab.plugin_id}`}
+                            className={linkClass}
+                        >
+                            <PluginIcon icon={tab.icon} className="size-4 shrink-0" />
+                            {tab.title}
+                        </Link>
+                    ))}
+                </details>
+            )}
+        </nav>
+    );
+}

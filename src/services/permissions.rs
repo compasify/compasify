@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use laravel::auth::Access;
 
 use crate::models::{
-    GranteeType, Group, GroupMember, OrganizationMember, PermissionSchemeGrant, Project, ProjectPermission,
-    ProjectRoleAssignment, SubjectType, User,
+    AgentAccount, GranteeType, Group, GroupMember, OrganizationMember, PermissionSchemeGrant, Project,
+    ProjectPermission, ProjectRoleAssignment, SubjectType, User,
 };
 pub use crate::services::issue_security::IssueSecurityService;
 
@@ -31,6 +31,13 @@ impl PermissionService {
         permission: ProjectPermission,
         ctx: PermissionContext,
     ) -> laravel::Result<Access> {
+        if user.is_agent()
+            && AgentAccount::for_user(user)
+                .await?
+                .is_none_or(|a| a.project_id != project.id || a.organization_id != project.organization_id)
+        {
+            return Ok(Access::deny_as_not_found());
+        }
         let Some(member) = OrganizationMember::first_where(
             OrganizationMember::organization_id.eq(project.organization_id) & OrganizationMember::user_id.eq(user.id),
         )
@@ -141,6 +148,21 @@ impl PermissionService {
     }
 
     pub async fn browsable_projects(user: &User, organization_id: u64) -> laravel::Result<Vec<Project>> {
+        if user.is_agent() {
+            let Some(agent) = AgentAccount::for_user(user).await? else {
+                return Ok(Vec::new());
+            };
+            let Some(project) = Project::find(agent.project_id).await? else {
+                return Ok(Vec::new());
+            };
+            if project.organization_id == organization_id
+                && project.archived_at.is_none()
+                && Self::authorize_project(user, &project, ProjectPermission::BrowseProjects).await? == Access::allow()
+            {
+                return Ok(vec![project]);
+            }
+            return Ok(Vec::new());
+        }
         let Some(member) = OrganizationMember::first_where(
             OrganizationMember::organization_id.eq(organization_id) & OrganizationMember::user_id.eq(user.id),
         )

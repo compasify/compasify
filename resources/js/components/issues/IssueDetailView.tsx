@@ -19,7 +19,6 @@ import { TransitionScreenModal, type TransitionSubmitPayload } from '@/component
 import { TipTapEditor, TipTapRenderer } from '@/components/editor/TipTapEditor';
 import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { PluginIssueActionItems, PluginIssueDetailPanels } from '@/components/integrations/PluginUiSlotRenderer';
-import { CustomFieldInput } from '@/components/issues/CustomFieldRenderer';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -71,6 +70,7 @@ import { ConfluencePagesPanel } from './ConfluencePagesPanel';
 import { DevPanel } from './DevPanel';
 import { IssueChecklistPanel } from './IssueChecklistPanel';
 import { IssueLinksPanel } from './IssueLinksPanel';
+import { IssueCustomFields } from './IssueCustomFields';
 import { PresenceBar } from './PresenceBar';
 import { WatchersVotersBar } from './WatchersVotersBar';
 import { WorklogModal } from './WorklogModal';
@@ -1201,38 +1201,15 @@ export function IssueDetailView({
                                 </div>
                             )}
 
-                            {metadata.customFields && metadata.customFields.length > 0 && (
-                                <div className="border-t border-[var(--border-subtle)] pt-3 space-y-2.5">
-                                    <span className="text-xs font-medium text-[var(--text-secondary)]">
-                                        {t('nav.customFields')}
-                                    </span>
-                                    {metadata.customFields.map((cf) => {
-                                        const key = `cf_${cf.id}`;
-                                        const val = issue.custom_fields?.[key];
-                                        return (
-                                            <div key={cf.id} className="space-y-1">
-                                                <span className="text-[11px] text-[var(--text-muted)]">
-                                                    {cf.name}
-                                                    {cf.is_required && <span className="ml-1 text-rose-500">*</span>}
-                                                </span>
-                                                <CustomFieldInput
-                                                    field={cf}
-                                                    value={val}
-                                                    users={metadata.users}
-                                                    disabled={!permissions.canEdit}
-                                                    onChange={(nextVal) =>
-                                                        patchIssue({
-                                                            custom_fields: {
-                                                                [key]: nextVal,
-                                                            },
-                                                        })
-                                                    }
-                                                />
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            )}
+                            <IssueCustomFields
+                                key={issue.id}
+                                issueId={issue.id}
+                                fields={metadata.customFields ?? []}
+                                values={issue.custom_fields}
+                                users={metadata.users}
+                                canEdit={permissions.canEdit}
+                                onSaved={() => router.reload({ only: ['issue', 'activities'] })}
+                            />
 
                             {/* Development Panel */}
                             <div className="border-t border-[var(--border-subtle)] pt-3">

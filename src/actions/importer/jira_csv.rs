@@ -4,11 +4,11 @@ use laravel::model::create;
 use serde_json::Value;
 
 use crate::actions::importer::{
-    ImportSummary, ensure_project_allows_issue_type, insert_issue_link_if_missing, parse_link_type,
+    ImportSummary, ensure_project_allows_issue_type, import_issue, insert_issue_link_if_missing, parse_link_type,
     resolve_or_create_issue_type, resolve_or_create_org_user, resolve_or_create_priority, resolve_or_create_project,
-    resolve_or_create_status, update_import_progress,
+    update_import_progress,
 };
-use crate::actions::issues::create::{CreateIssueParams, create_issue_with_options};
+use crate::actions::issues::create::CreateIssueParams;
 use crate::models::{ActivityAction, Comment, ImportJob, Issue, IssueActivity, Project, ProjectTemplate, User};
 use crate::services::tiptap;
 
@@ -111,8 +111,7 @@ pub async fn run_jira_csv_import(job: &mut ImportJob, raw_bytes: &[u8]) -> larav
         let issue_type = resolve_or_create_issue_type(org_id, &issue_type_name).await?;
         let project = ensure_project_allows_issue_type(project, issue_type.id, &mut projects_cache).await?;
 
-        let status_name = get_first(&["status"]).unwrap_or_else(|| "To Do".to_owned());
-        let status = resolve_or_create_status(org_id, &status_name).await?;
+        let status_name = get_first(&["status"]);
 
         let priority_name = get_first(&["priority"]).unwrap_or_else(|| "Medium".to_owned());
         let priority = resolve_or_create_priority(org_id, &priority_name).await?;
@@ -143,12 +142,12 @@ pub async fn run_jira_csv_import(job: &mut ImportJob, raw_bytes: &[u8]) -> larav
         let story_points = get_first(&["story points", "story_points", "custom field (story points)"])
             .and_then(|s| s.parse::<f64>().ok());
 
-        let created = create_issue_with_options(
+        let Some(created) = import_issue(
             CreateIssueParams {
                 project,
                 reporter: reporter.clone(),
                 issue_type_id: issue_type.id,
-                status_id: Some(status.id),
+                status_id: None,
                 priority_id: Some(priority.id),
                 summary: summary_text,
                 description_json,
@@ -166,11 +165,15 @@ pub async fn run_jira_csv_import(job: &mut ImportJob, raw_bytes: &[u8]) -> larav
                 affects_version_ids: Vec::new(),
                 automation_depth: 1,
             },
-            None,
-            serde_json::Map::new(),
-            None,
+            &starter,
+            &old_key,
+            status_name.as_deref(),
+            &mut errors,
         )
-        .await?;
+        .await?
+        else {
+            continue;
+        };
 
         summary.issues_imported += 1;
         summary.key_map.insert(old_key.clone(), created.key.clone());

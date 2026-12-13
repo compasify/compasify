@@ -583,7 +583,7 @@ async fn gitlab_instance_oauth_refresh_branch_mr_smart_commits_and_bidirectional
         .post(&hook_url)
         .header("x-gitlab-token", "gl-hook-secret")
         .header("x-gitlab-event", "Issue Hook")
-        .json(gl_issue_hook)
+        .json(gl_issue_hook.clone())
         .await
         .assert_status(200)
         .json();
@@ -613,6 +613,134 @@ async fn gitlab_instance_oauth_refresh_branch_mr_smart_commits_and_bidirectional
     .await?;
     GitLabService::sync_issue_to_gitlab(&updated_issue, None).await?;
     assert_eq!(mock_state.lock().unwrap().issues_updated.len(), 1);
+
+    let before = GitLabIssueSyncLink::first_where(GitLabIssueSyncLink::issue_id.eq(synced_issue_id))
+        .await?
+        .unwrap();
+    let workflow =
+        app::services::workflow_engine::WorkflowEngine::resolve_workflow(&project, updated_issue.issue_type_id)
+            .await?
+            .unwrap();
+    let done = app::models::Status::first_where(
+        app::models::Status::organization_id.eq(org.id) & app::models::Status::slug.eq("done"),
+    )
+    .await?
+    .unwrap();
+    use app::models::WorkflowTransition;
+    let mut edge = WorkflowTransition::first_where(
+        WorkflowTransition::workflow_id.eq(workflow.id) & WorkflowTransition::to_status_id.eq(done.id),
+    )
+    .await?
+    .unwrap();
+    update!(edge {
+        validators: json!([{"type":"handoff","version":1,"outputs":["test_report"]}])
+    })
+    .await?;
+    let mut close = gl_issue_hook;
+    close["object_attributes"]["state"] = json!("closed");
+    close["object_attributes"]["action"] = json!("close");
+    let mut first_seen_closed = close.clone();
+    first_seen_closed["object_attributes"]["id"] = json!(701);
+    first_seen_closed["object_attributes"]["iid"] = json!(78);
+    first_seen_closed["object_attributes"]["title"] = json!("Closed before first sync");
+    let rejected: Value = app
+        .post(&hook_url)
+        .header("x-gitlab-token", "gl-hook-secret")
+        .header("x-gitlab-event", "Issue Hook")
+        .json(first_seen_closed.clone())
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(rejected["synced_issue_ids"], json!([]));
+    assert_eq!(rejected["warnings"].as_array().unwrap().len(), 1);
+    assert!(
+        !GitLabIssueSyncLink::query()
+            .filter(GitLabIssueSyncLink::gitlab_issue_iid.eq(78u64))
+            .exists()
+            .await?
+    );
+    assert!(
+        !Issue::query()
+            .filter(Issue::summary.eq("Closed before first sync"))
+            .exists()
+            .await?
+    );
+    let rejected: Value = app
+        .post(&hook_url)
+        .header("x-gitlab-token", "gl-hook-secret")
+        .header("x-gitlab-event", "Issue Hook")
+        .json(close.clone())
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(rejected["synced_issue_ids"], json!([]));
+    assert_eq!(rejected["warnings"].as_array().unwrap().len(), 1);
+    use app::models::IntegrationDeliveryLog;
+    let logs = IntegrationDeliveryLog::query()
+        .filter(
+            IntegrationDeliveryLog::organization_id.eq(org.id)
+                & IntegrationDeliveryLog::event_name.eq("gitlab.issue_sync_denied"),
+        )
+        .get()
+        .await?;
+    assert_eq!(logs.len(), 2);
+    assert!(
+        logs.iter()
+            .all(|l| l.status_code == Some(422) && !l.payload_excerpt.to_string().contains("Incident"))
+    );
+    assert_eq!(
+        Issue::find_or_fail(synced_issue_id).await?.summary,
+        updated_issue.summary
+    );
+    assert_eq!(
+        GitLabIssueSyncLink::find_or_fail(before.id).await?.last_synced_hash,
+        before.last_synced_hash
+    );
+    assert_eq!(
+        Issue::find_or_fail(synced_issue_id).await?.status_id,
+        updated_issue.status_id
+    );
+    update!(edge { validators: json!([]) }).await?;
+    let retry: Value = app
+        .post(&hook_url)
+        .header("x-gitlab-token", "gl-hook-secret")
+        .header("x-gitlab-event", "Issue Hook")
+        .json(close)
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(retry["synced_issue_ids"], json!([synced_issue_id]));
+    assert_eq!(Issue::find_or_fail(synced_issue_id).await?.status_id, done.id);
+
+    // The organization-wide Done status is no longer reachable here.
+    use app::models::{Status, StatusCategory, WorkflowStatus};
+    let shipped = create!(Status {
+        organization_id: org.id,
+        name: "Shipped",
+        slug: "shipped",
+        category: StatusCategory::Done,
+        is_system: false
+    })
+    .await?;
+    create!(WorkflowStatus {
+        workflow_id: workflow.id,
+        status_id: shipped.id
+    })
+    .await?;
+    update!(edge {
+        to_status_id: shipped.id
+    })
+    .await?;
+    let imported: Value = app
+        .post(&hook_url)
+        .header("x-gitlab-token", "gl-hook-secret")
+        .header("x-gitlab-event", "Issue Hook")
+        .json(first_seen_closed)
+        .await
+        .assert_ok()
+        .json();
+    let imported_id = imported["synced_issue_ids"][0].as_u64().unwrap();
+    assert_eq!(Issue::find_or_fail(imported_id).await?.status_id, shipped.id);
 
     Ok(())
 }

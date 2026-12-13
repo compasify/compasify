@@ -3,7 +3,7 @@ use laravel::http::Created;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::validation::{Sometimes, ValidRequest};
+use laravel::validation::{Sometimes, ValidRequest, invalid};
 use serde::Serialize;
 use serde_json::json;
 
@@ -13,6 +13,33 @@ use crate::models::{
     ProjectRole, SecurityMemberType, User, UserSummary,
 };
 use crate::services::audit_logger::AuditLogger;
+
+// Writers take the parent first. Never let ON DELETE SET NULL acquire
+// project/issue locks in reverse order or silently declassify an issue.
+async fn lock_scheme(id: u64) -> laravel::Result<()> {
+    let sid = id as i64;
+    db::query!("SELECT id FROM issue_security_schemes WHERE id = {sid} FOR UPDATE")
+        .scalar::<i64>()
+        .await?
+        .or_abort(404)?;
+    Ok(())
+}
+
+async fn require_unused_level(id: u64) -> laravel::Result<()> {
+    let lid = id as i64;
+    db::query!("SELECT id FROM issue_security_levels WHERE id = {lid} FOR UPDATE")
+        .scalar::<i64>()
+        .await?
+        .or_abort(404)?;
+    if db::query!("SELECT EXISTS(SELECT 1 FROM issues WHERE security_level_id = {lid})")
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(true)
+    {
+        invalid!(levels => "This security level still protects issues. Reassign them before removing the level.");
+    }
+    Ok(())
+}
 
 #[derive(Serialize)]
 pub struct SecurityLevelDto {
@@ -240,6 +267,7 @@ pub async fn update(
     let (form, request) = input.into_parts();
 
     db::transaction(async |_| {
+        lock_scheme(scheme.id).await?;
         if let Sometimes::Present(ref name) = form.name {
             update!(scheme { name: name.trim() }).await?;
         }
@@ -260,6 +288,7 @@ pub async fn update(
 
             for old in existing {
                 if !incoming_ids.contains(&old.id) {
+                    require_unused_level(old.id).await?;
                     old.delete().await?;
                 }
             }
@@ -339,7 +368,28 @@ pub async fn destroy(
 
     let scheme_id = scheme.id;
     let scheme_name = scheme.name.clone();
-    scheme.delete().await?;
+    db::transaction(async |_| {
+        lock_scheme(scheme_id).await?;
+        let sid = scheme_id as i64;
+        if db::query!("SELECT EXISTS(SELECT 1 FROM projects WHERE issue_security_scheme_id = {sid})")
+            .scalar::<bool>()
+            .await?
+            .unwrap_or(true)
+        {
+            invalid!(scheme => "Reassign projects before deleting this security scheme.");
+        }
+        let levels = IssueSecurityLevel::query()
+            .filter(IssueSecurityLevel::issue_security_scheme_id.eq(scheme_id))
+            .order_by(IssueSecurityLevel::id)
+            .get()
+            .await?;
+        for level in levels {
+            require_unused_level(level.id).await?;
+        }
+        scheme.delete().await?;
+        Ok(())
+    })
+    .await?;
 
     let _ = AuditLogger::record_from_request(
         &request,

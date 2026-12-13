@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use laravel::db;
 use laravel::http::Created;
@@ -9,23 +9,16 @@ use laravel::validation::{Sometimes, Valid};
 use serde_json::{Value, json};
 
 use crate::actions::forms::{
-    FormSubmissionDto, ProjectFormDto, fields_config_to_json, generate_public_token, generate_unique_slug,
-    parse_and_validate_fields_config, project_form_to_dto, submission_to_dto, validate_default_reporter,
-    validate_form_issue_type,
+    ProjectFormDto, fields_config_to_json, generate_public_token, generate_unique_slug,
+    parse_and_validate_fields_config, project_form_to_dto, validate_default_reporter, validate_form_issue_type,
+    visible_submissions,
 };
 use crate::actions::organizations::bootstrap::ensure_organization_metadata_defaults;
 use crate::models::{
-    FormChannel, FormSubmission, FormSubmissionRoute, Issue, IssueType, Label, OrganizationMember, Priority, Project,
-    ProjectForm, ProjectFormPolicy, ProjectPolicy, Sprint, SprintState, Status, User, UserSummary, Version,
-    VersionStatus,
+    FormChannel, FormSubmissionRoute, Issue, IssueType, Label, OrganizationMember, Priority, Project, ProjectForm,
+    ProjectFormPolicy, ProjectPolicy, Sprint, SprintState, Status, User, UserSummary, Version, VersionStatus,
 };
 use crate::services::issue_security::IssueSecurityService;
-
-#[derive(db::FromRow)]
-struct FormSubmissionCountRow {
-    project_form_id: i64,
-    cnt: i64,
-}
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -95,6 +88,7 @@ fn default_true() -> bool {
 
 pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Json<Value>> {
     user.authorize(ProjectPolicy::browse, &project).await?;
+    let can_administer = user.can(ProjectPolicy::administer, &project).await?;
     ensure_organization_metadata_defaults(project.organization_id).await?;
 
     let forms = ProjectForm::query()
@@ -104,53 +98,20 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
         .get()
         .await?;
 
-    let pid = project.id as i64;
-    let count_rows = db::query!(
-        "SELECT project_form_id, COUNT(*)::bigint AS cnt
-         FROM form_submissions
-         WHERE project_id = {pid}
-         GROUP BY project_form_id"
-    )
-    .select_as::<FormSubmissionCountRow>()
-    .await?;
-    let counts_map: HashMap<u64, usize> = count_rows
-        .into_iter()
-        .map(|r| (r.project_form_id as u64, r.cnt.max(0) as usize))
-        .collect();
+    let (counts_map, submission_dtos) = visible_submissions(&user, &project, true).await?;
 
     let form_dtos: Vec<ProjectFormDto> = forms
         .into_iter()
         .map(|f| {
             let cnt = counts_map.get(&f.id).copied().unwrap_or(0);
             let it = Some((*f.issue_type).clone());
-            project_form_to_dto(f, it, cnt)
-        })
-        .collect();
-
-    let raw_submissions = FormSubmission::query()
-        .filter(FormSubmission::project_id.eq(project.id) & FormSubmission::organization_id.eq(project.organization_id))
-        .order_by(FormSubmission::id.desc())
-        .limit(50)
-        .get()
-        .await?;
-
-    let issue_ids: Vec<u64> = raw_submissions.iter().filter_map(|s| s.issue_id).collect();
-    let issue_key_map: HashMap<u64, String> = if issue_ids.is_empty() {
-        HashMap::new()
-    } else {
-        let issues = Issue::query()
-            .filter(Issue::id.is_in(issue_ids) & Issue::deleted_at.is_null())
-            .get()
-            .await?;
-        let visible = IssueSecurityService::filter_visible_issues(&user, project.organization_id, issues).await?;
-        visible.into_iter().map(|i| (i.id, i.key)).collect()
-    };
-
-    let submission_dtos: Vec<FormSubmissionDto> = raw_submissions
-        .into_iter()
-        .map(|s| {
-            let key = s.issue_id.and_then(|iid| issue_key_map.get(&iid).cloned());
-            submission_to_dto(s, key)
+            let mut form = project_form_to_dto(f, it, cnt);
+            if !can_administer {
+                for field in &mut form.fields_config {
+                    field.default_value = None;
+                }
+            }
+            form
         })
         .collect();
 
@@ -169,7 +130,14 @@ pub async fn store(
 
     let issue_type = validate_form_issue_type(&project, input.issue_type_id).await?;
     validate_default_reporter(project.organization_id, input.default_reporter_id).await?;
-    let validated_fields = parse_and_validate_fields_config(project.organization_id, &input.fields_config).await?;
+    let validated_fields = parse_and_validate_fields_config(
+        &project,
+        issue_type.id,
+        input.is_active && input.internal_enabled,
+        input.is_active && input.public_enabled,
+        &input.fields_config,
+    )
+    .await?;
 
     let title = input.title.trim().to_owned();
     let description = input
@@ -230,10 +198,41 @@ pub async fn update_form(
     if let Sometimes::Present(default_reporter_id) = input.default_reporter_id {
         validate_default_reporter(project.organization_id, default_reporter_id).await?;
     }
+    let issue_type_id = next_issue_type_id.unwrap_or(project_form.issue_type_id);
+    let active = match input.is_active {
+        Sometimes::Present(active) => active,
+        Sometimes::Missing => project_form.is_active,
+    };
+    let internal_enabled = active
+        && match input.internal_enabled {
+            Sometimes::Present(enabled) => enabled,
+            Sometimes::Missing => project_form.internal_enabled,
+        };
+    let public_enabled = active
+        && match input.public_enabled {
+            Sometimes::Present(enabled) => enabled,
+            Sometimes::Missing => project_form.public_enabled,
+        };
     let next_fields_json = if let Sometimes::Present(ref fields_val) = input.fields_config {
-        let validated_fields = parse_and_validate_fields_config(project.organization_id, fields_val).await?;
+        let validated_fields =
+            parse_and_validate_fields_config(&project, issue_type_id, internal_enabled, public_enabled, fields_val)
+                .await?;
         Some(fields_config_to_json(&validated_fields))
     } else {
+        if next_issue_type_id.is_some()
+            || matches!(input.is_active, Sometimes::Present(true))
+            || matches!(input.internal_enabled, Sometimes::Present(true))
+            || matches!(input.public_enabled, Sometimes::Present(true))
+        {
+            parse_and_validate_fields_config(
+                &project,
+                issue_type_id,
+                internal_enabled,
+                public_enabled,
+                &project_form.fields_config,
+            )
+            .await?;
+        }
         None
     };
     let next_title_slug = if let Sometimes::Present(ref raw_title) = input.title {
@@ -305,10 +304,8 @@ pub async fn update_form(
     .await?;
 
     let issue_type = IssueType::find(project_form.issue_type_id).await?;
-    let sub_count = FormSubmission::query()
-        .filter(FormSubmission::project_form_id.eq(project_form.id))
-        .count()
-        .await? as usize;
+    let (counts, _) = visible_submissions(&user, &project, false).await?;
+    let sub_count = counts.get(&project_form.id).copied().unwrap_or_default();
     Ok(Json(project_form_to_dto(project_form, issue_type, sub_count)))
 }
 

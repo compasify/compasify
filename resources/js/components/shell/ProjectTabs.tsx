@@ -1,4 +1,7 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
+import { useBoardFilterSnapshot, useTabQuery } from '@/hooks/useSharedFilters';
+import { type PinnedProjectView, type PinnedViewKind, useProjectPreferences } from '@/hooks/useProjectPreferences';
+import { List as ListIcon } from 'lucide-react';
 import {
     Archive,
     ArchiveRestore,
@@ -21,6 +24,7 @@ import {
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { ProjectAvatar } from '@/components/icons/JiraIcons';
+import { EMPTY_FILTERS } from '@/components/boards/boardView';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -45,10 +49,11 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
+import { initialSharedFilters, sharedFilters } from '@/lib/views/sharedFilters';
+import { resolvePinnedView, withoutPin } from '@/lib/views/preferenceWrites';
 import type { SharedPageProps } from '@/types/auth';
 import {
     BLUEPRINT_CATEGORIES,
@@ -280,7 +285,8 @@ export function ProjectTabs({ project, activeTab }: { project: Project; activeTa
     const { t } = useTranslation();
     const { url, props } = usePage<SharedPageProps>();
     const base = `/projects/${project.id}`;
-    const path = url.split('?')[0];
+    const location = new URL(url, 'http://project.local');
+    const path = location.pathname;
 
     const projectContext = props.projectContext?.projectId === project.id ? props.projectContext : null;
     const isStarred = projectContext?.isStarred ?? props.starredProjectIds?.includes(project.id) ?? false;
@@ -288,6 +294,95 @@ export function ProjectTabs({ project, activeTab }: { project: Project; activeTa
     const contributingTeams = projectContext?.contributingTeams ?? [];
 
     const visibleTabs = resolveProjectTabs(project, t);
+    const tabQuery = useTabQuery();
+    const boardFilters = useBoardFilterSnapshot();
+    const { preferences, save: savePreferences, saving: savingPreferences } = useProjectPreferences(project.id);
+    const pinnedLists = preferences.pinnedLists ?? [];
+    const pinnedViews = preferences.pinnedViews ?? [];
+    const params = location.searchParams;
+    const currentView = (['board', 'calendar', 'timeline'] as const).find((kind) => path === `${base}/${kind}`);
+    const { pin: activePin, unavailable: unavailablePin } = currentView ? resolvePinnedView(url, currentView, pinnedViews) : {};
+    const [pinDialog, setPinDialog] = useState<{ kind: PinnedViewKind; id?: string }>();
+    const pinBlocked = Boolean(pinDialog?.kind === 'board' && !pinDialog.id && boardFilters?.hasUnappliedJql);
+    const [pinName, setPinName] = useState('');
+    const [savingPins, setSavingPins] = useState(false);
+    const activeList =
+        path === `${base}/issues`
+            ? pinnedLists.find((v) => String(v.id) === params.get('list'))
+            : undefined;
+    async function changePins(index: number, move: number) {
+        const location = window.location.href;
+        const ids = pinnedLists.map((v) => v.id);
+        const [id] = ids.splice(index, 1);
+        if (move) ids.splice(index + move, 0, id);
+        if ((await savePreferences({ pinnedLists: ids })) && window.location.href === location && !move && activeList?.id === id)
+            router.visit(`${base}/issues`);
+    }
+
+    function pinnedHref(view: PinnedProjectView, settings = preferences.viewSettings?.[view.id]) {
+        const query = new URLSearchParams({ pinned: view.id });
+        if (view.kind === 'calendar' && settings?.calendarMode) query.set('view', settings.calendarMode);
+        return `${base}/${view.kind}?${query}`;
+    }
+
+    async function savePin() {
+        if (!pinDialog || !pinName.trim() || savingPins) return;
+        const { id, kind } = pinDialog;
+        if (pinBlocked || (!id && savingPreferences)) return;
+        if (id && !pinnedViews.some((view) => view.id === id)) {
+            toast.error(t('projectUi.pinAlreadyRemoved'));
+            setPinDialog(undefined);
+            return;
+        }
+        const location = window.location.href;
+        const pin = {
+            id: id ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join(''),
+            kind,
+            name: pinName.trim(),
+        };
+        const settings = { ...preferences.viewSettings?.[activePin?.id ?? kind] };
+        settings.filters = initialSharedFilters(`?${tabQuery}`, settings.filters ?? preferences.filters) ?? sharedFilters(EMPTY_FILTERS);
+        if (kind === 'board' && boardFilters) {
+            const { filters, quickFilterIds, jql, search } = boardFilters;
+            settings.boardFilters = { filters, quickFilterIds, jql, search };
+        }
+        if (!activePin && kind === 'calendar') {
+            settings.weekends ??= preferences.weekends;
+            settings.showKey ??= preferences.showKey;
+            settings.showSprints ??= preferences.showSprints;
+            settings.showReleases ??= preferences.showReleases;
+        }
+        if (!activePin && kind === 'timeline') settings.scale ??= preferences.scale;
+        if (!activePin && kind === 'board') settings.boardVersion ??= preferences.boardVersion;
+        if (kind === 'calendar') {
+            const mode = params.get('view');
+            if (mode === 'month' || mode === 'week') settings.calendarMode = mode;
+        }
+        setSavingPins(true);
+        const saved = await savePreferences(
+            id
+                ? { pinnedViews: pinnedViews.map((view) => (view.id === id ? pin : view)) }
+                : { pinnedViews: [...pinnedViews, pin], viewSettings: { [pin.id]: settings } },
+            { capturesCurrentView: !id },
+        );
+        setSavingPins(false);
+        if (!saved) return;
+        setPinDialog(undefined);
+        if (!id && window.location.href === location) router.visit(pinnedHref(pin, settings));
+    }
+
+    async function changePinnedView(index: number, move: number) {
+        if (savingPins) return;
+        const location = window.location.href;
+        const next = [...pinnedViews];
+        const [pin] = next.splice(index, 1);
+        if (!pin) return;
+        if (move) next.splice(index + move, 0, pin);
+        setSavingPins(true);
+        const saved = await savePreferences({ pinnedViews: next });
+        setSavingPins(false);
+        if (saved && window.location.href === location && !move && activePin?.id === pin.id) router.visit(withoutPin(url), { replace: true });
+    }
 
     const isActive = (tabKey: ProjectViewKey, href: string) => {
         if (activeTab) return tabKey === activeTab;
@@ -480,6 +575,11 @@ export function ProjectTabs({ project, activeTab }: { project: Project; activeTa
 
     // Tab views mutation helpers
     const [viewPickerOpen, setViewPickerOpen] = useState(false);
+    const [previewKey, setPreviewKey] = useState<ProjectViewKey>();
+    const availableViews = ALL_PROJECT_VIEWS.filter((view) => !visibleTabs.some((tab) => tab.key === view.key));
+    const preview =
+        ALL_PROJECT_VIEWS.find((view) => view.key === previewKey) ?? availableViews[0] ?? ALL_PROJECT_VIEWS[0];
+    const previewEnabled = visibleTabs.some((tab) => tab.key === preview.key);
     const [renameTarget, setRenameTarget] = useState<{ key: ProjectViewKey; label: string } | null>(null);
     const [renameInput, setRenameInput] = useState('');
 
@@ -583,7 +683,13 @@ export function ProjectTabs({ project, activeTab }: { project: Project; activeTa
     const overflowTeamCount = Math.max(0, contributingTeams.length - 3);
 
     return (
-        <header className="mb-4" data-testid="project-tabs">
+        <header className="shrink-0 px-4 pt-5 sm:px-6 sm:pt-6" data-testid="project-tabs">
+            {unavailablePin && (
+                <p role="status" className="mb-2 text-sm text-[var(--text-muted)]">
+                    {t('projectUi.pinUnavailable')}{' '}
+                    <Link href={withoutPin(url)} replace className="underline">{t('projectUi.openDefaultView')}</Link>
+                </p>
+            )}
             <nav
                 className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]"
                 aria-label={t('common.breadcrumb')}
@@ -776,11 +882,11 @@ export function ProjectTabs({ project, activeTab }: { project: Project; activeTa
             <div
                 role="tablist"
                 aria-label={t('projects.tabs.nav')}
-                className="mt-3 flex items-center gap-0.5 overflow-x-auto overflow-y-hidden border-b border-[var(--border-default)]"
+                className="-mx-4 mt-3 flex items-center gap-0.5 overflow-x-auto overflow-y-hidden border-b border-[var(--border-default)] px-4 sm:-mx-6 sm:px-6"
             >
                 {visibleTabs.map((tab, index) => {
                     const Icon = tab.icon;
-                    const active = isActive(tab.key, tab.href);
+                    const active = !activeList && !activePin && !unavailablePin && isActive(tab.key, tab.href);
                     return (
                         <div
                             key={tab.key}
@@ -790,26 +896,17 @@ export function ProjectTabs({ project, activeTab }: { project: Project; activeTa
                                     : 'border-transparent text-[var(--text-secondary)] hover:border-[var(--border-strong,var(--border-default))] hover:text-[var(--text-primary)]'
                             }`}
                         >
-                            <Link
-                                href={tab.href}
-                                role="tab"
-                                aria-selected={active}
-                                data-testid={`project-tab-${tab.key}`}
-                                className="flex items-center gap-1.5 px-2 pt-1 pb-2 text-sm font-medium whitespace-nowrap"
-                            >
-                                <Icon className="h-3.5 w-3.5" />
-                                <span>{tab.label}</span>
-                            </Link>
                             {canAdminister && (
-                                <DropdownMenu>
+                                <DropdownMenu modal={false}>
                                     <DropdownMenuTrigger asChild>
                                         <button
                                             type="button"
-                                            aria-label={t('projects.tabActions.more')}
+                                            aria-label={`${t('projects.tabActions.more')}: ${tab.label}`}
                                             data-testid={`project-tab-more-${tab.key}`}
-                                            className="mr-1 mb-1 rounded p-0.5 text-[var(--text-muted)] opacity-60 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 cursor-pointer"
+                                            className="group/menu ml-0.5 mb-1 grid size-6 cursor-pointer place-items-center rounded hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-inset"
                                         >
-                                            <MoreVertical className="h-3 w-3" />
+                                            <Icon className="size-3.5 group-hover:hidden group-focus-visible/menu:hidden group-aria-expanded/menu:hidden" />
+                                            <MoreVertical className="hidden size-3.5 group-hover:block group-focus-visible/menu:block group-aria-expanded/menu:block" />
                                         </button>
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent align="start" className="w-44">
@@ -851,10 +948,134 @@ export function ProjectTabs({ project, activeTab }: { project: Project; activeTa
                                     </DropdownMenuContent>
                                 </DropdownMenu>
                             )}
+                            <Link
+                                href={
+                                    tabQuery &&
+                                    ['summary', 'board', 'issues', 'backlog', 'calendar', 'timeline'].includes(tab.key)
+                                        ? `${tab.href}?${tabQuery}`
+                                        : tab.href
+                                }
+                                role="tab"
+                                aria-selected={active}
+                                data-testid={`project-tab-${tab.key}`}
+                                className={`flex items-center gap-1.5 pt-1 pr-2 pb-2 text-sm font-medium whitespace-nowrap ${canAdminister ? 'pl-0.5' : 'pl-2'}`}
+                            >
+                                {!canAdminister && <Icon className="size-3.5" />}
+                                <span>{tab.label}</span>
+                            </Link>
                         </div>
                     );
                 })}
 
+                {pinnedLists.map((view, index) => (
+                    <div
+                        key={`list-${view.id}`}
+                        className={`group flex shrink-0 items-center border-b-2 ${activeList?.id === view.id ? 'border-[var(--accent-primary)] text-[var(--accent-fg)]' : 'border-transparent text-[var(--text-secondary)]'}`}
+                    >
+                        <DropdownMenu modal={false}>
+                            <DropdownMenuTrigger asChild>
+                                <button
+                                    type="button"
+                                    aria-label={`${t('projects.tabActions.more')}: ${view.name}`}
+                                    className="mb-1 grid size-6 cursor-pointer place-items-center rounded hover:bg-[var(--bg-hover)]"
+                                >
+                                    <ListIcon className="size-3.5 group-hover:hidden" />
+                                    <MoreVertical className="hidden size-3.5 group-hover:block" />
+                                </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="start">
+                                <DropdownMenuItem disabled={!index} onSelect={() => void changePins(index, -1)}>
+                                    <ArrowLeft />
+                                    {t('projects.tabActions.moveLeft')}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                    disabled={index === pinnedLists.length - 1}
+                                    onSelect={() => void changePins(index, 1)}
+                                >
+                                    <ArrowRight />
+                                    {t('projects.tabActions.moveRight')}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => void changePins(index, 0)}>
+                                    <EyeOff />
+                                    {t('projectUi.remove')}
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                        <Link
+                            href={`${base}/issues?list=${view.id}`}
+                            role="tab"
+                            aria-selected={activeList?.id === view.id}
+                            className="max-w-48 truncate py-2 pr-2 text-sm font-medium"
+                        >
+                            {view.name}
+                        </Link>
+                    </div>
+                ))}
+                {pinnedViews.map((view, index) => {
+                    const Icon = ALL_PROJECT_VIEWS.find((definition) => definition.key === view.kind)!.icon;
+                    const active = activePin?.id === view.id;
+                    return (
+                        <div key={view.id} className={`group flex shrink-0 items-center border-b-2 ${active ? 'border-[var(--accent-primary)] text-[var(--accent-fg)]' : 'border-transparent text-[var(--text-secondary)]'}`}>
+                            <DropdownMenu modal={false}>
+                                <DropdownMenuTrigger asChild>
+                                    <button type="button" aria-label={`${t('projects.tabActions.more')}: ${view.name}`} className="mb-1 grid size-6 cursor-pointer place-items-center rounded hover:bg-[var(--bg-hover)]">
+                                        <Icon className="size-3.5 group-hover:hidden" />
+                                        <MoreVertical className="hidden size-3.5 group-hover:block" />
+                                    </button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="start">
+                                    <DropdownMenuItem disabled={savingPins} onSelect={() => {
+                                        setPinName(view.name);
+                                        setPinDialog({ kind: view.kind, id: view.id });
+                                    }}>
+                                        <Pencil />{t('projects.tabActions.rename')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem disabled={savingPins || !index} onSelect={() => void changePinnedView(index, -1)}>
+                                        <ArrowLeft />{t('projects.tabActions.moveLeft')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem disabled={savingPins || index === pinnedViews.length - 1} onSelect={() => void changePinnedView(index, 1)}>
+                                        <ArrowRight />{t('projects.tabActions.moveRight')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem disabled={savingPins} onSelect={() => void changePinnedView(index, 0)}>
+                                        <EyeOff />{t('projectUi.remove')}
+                                    </DropdownMenuItem>
+                                </DropdownMenuContent>
+                            </DropdownMenu>
+                            <Link href={pinnedHref(view)} role="tab" aria-selected={active} className="max-w-48 truncate py-2 pr-2 text-sm font-medium">
+                                {view.name}
+                            </Link>
+                        </div>
+                    );
+                })}
+                {currentView && !unavailablePin && (
+                    <Button type="button" variant="ghost" size="icon" className="mb-1 size-7 shrink-0" aria-label={t('projectUi.pinView')} title={t(savingPreferences ? 'projectUi.pinSettingsSaving' : 'projectUi.pinView')} disabled={savingPreferences} onClick={() => {
+                        if (pinnedViews.length >= 12) {
+                            toast.error(t('projectUi.pinnedViewLimit'));
+                            return;
+                        }
+                        setPinName('');
+                        setPinDialog({ kind: currentView });
+                    }}>
+                        <BookmarkPlus className="size-4" />
+                    </Button>
+                )}
+                <Dialog open={!!pinDialog} onOpenChange={(open) => !open && setPinDialog(undefined)}>
+                    <DialogContent>
+                        <DialogHeader>
+                            <DialogTitle>{t(pinDialog?.id ? 'projects.tabActions.rename' : 'projectUi.pinView')}</DialogTitle>
+                            <DialogDescription>{t('projectUi.privateViewHint')}</DialogDescription>
+                        </DialogHeader>
+                        <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void savePin(); }}>
+                            <Label htmlFor="pinned-view-name">{t('projectUi.pinnedViewName')}</Label>
+                            <Input id="pinned-view-name" value={pinName} onChange={(event) => setPinName(event.target.value)} maxLength={80} required autoFocus />
+                            {pinBlocked && <p role="status" className="text-sm text-[var(--text-muted)]">{t('projectUi.applyJqlBeforePin')}</p>}
+                            {!pinDialog?.id && savingPreferences && !savingPins && <p role="status" className="text-sm text-[var(--text-muted)]">{t('projectUi.pinSettingsSaving')}</p>}
+                            <div className="flex justify-end">
+                                <Button type="submit" disabled={savingPins || pinBlocked || (!pinDialog?.id && savingPreferences) || !pinName.trim()}>{t('common.save')}</Button>
+                            </div>
+                        </form>
+                    </DialogContent>
+                </Dialog>
                 {canAdminister && (
                     <Popover open={viewPickerOpen} onOpenChange={setViewPickerOpen}>
                         <PopoverTrigger asChild>
@@ -868,36 +1089,82 @@ export function ProjectTabs({ project, activeTab }: { project: Project; activeTa
                                 <Plus className="h-4 w-4" />
                             </button>
                         </PopoverTrigger>
-                        <PopoverContent align="start" className="w-72 p-3" data-testid="project-view-picker-popover">
-                            <div className="mb-2">
-                                <p className="text-sm font-semibold text-[var(--text-primary)]">
-                                    {t('projects.viewPicker.title')}
-                                </p>
-                                <p className="text-xs text-[var(--text-muted)]">{t('projects.viewPicker.desc')}</p>
-                            </div>
-                            <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
-                                {ALL_PROJECT_VIEWS.map((view) => {
+                        <PopoverContent
+                            align="start"
+                            className="grid h-[min(25rem,var(--radix-popover-content-available-height))] w-[min(38rem,94vw)] grid-cols-[43%_1fr] overflow-hidden p-0"
+                            data-testid="project-view-picker-popover"
+                        >
+                            <div className="overflow-y-auto py-2">
+                                <p className="px-4 py-1 text-xs font-semibold">{t('views.table.views')}</p>
+                                {[
+                                    ...availableViews,
+                                    ...ALL_PROJECT_VIEWS.filter((v) => visibleTabs.some((tab) => tab.key === v.key)),
+                                ].map((view) => {
                                     const Icon = view.icon;
                                     const enabled = visibleTabs.some((vt) => vt.key === view.key);
-                                    const disableToggle = enabled && visibleTabs.length <= 1;
                                     return (
-                                        <label
+                                        <button
+                                            type="button"
+                                            aria-pressed={preview.key === view.key}
+                                            onClick={() => setPreviewKey(view.key)}
+                                            onFocus={() => setPreviewKey(view.key)}
                                             key={view.key}
-                                            className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
+                                            className="flex w-full cursor-pointer items-center gap-2 border-l-2 border-transparent px-3 py-2 text-left text-sm hover:bg-[var(--bg-hover)] aria-pressed:border-[var(--accent-primary)] aria-pressed:bg-[var(--accent-subtle)] aria-pressed:text-[var(--accent-fg)]"
                                         >
-                                            <span className="flex items-center gap-2 text-[var(--text-primary)]">
-                                                <Icon className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                                                <span>{t(view.defaultLabelKey)}</span>
-                                            </span>
-                                            <Switch
-                                                checked={enabled}
-                                                disabled={disableToggle}
-                                                onCheckedChange={(checked) => toggleViewEnabled(view.key, checked)}
-                                                data-testid={`project-view-toggle-${view.key}`}
-                                            />
-                                        </label>
+                                            <Icon className="size-4 shrink-0" />
+                                            <span>{t(view.defaultLabelKey)}</span>
+                                            {enabled && <span className="ml-auto">✓</span>}
+                                        </button>
                                     );
                                 })}
+                            </div>
+                            <div className="overflow-y-auto border-l border-[var(--border-default)] bg-[var(--bg-subtle)] p-3 sm:p-6">
+                                <div
+                                    aria-hidden
+                                    className="mb-4 flex h-32 items-center justify-center rounded bg-[var(--accent-subtle)] p-4"
+                                >
+                                    <div className="flex h-full w-full items-center gap-3 rounded bg-[var(--bg-canvas)] p-3 shadow-sm">
+                                        <preview.icon className="size-10 shrink-0 text-[var(--accent-fg)]" />
+                                        <div className="flex flex-1 flex-wrap gap-1">
+                                            {Array.from({ length: preview.key === 'calendar' ? 15 : 6 }, (_, i) => (
+                                                <span
+                                                    key={i}
+                                                    className="rounded-sm bg-[var(--accent-primary)]"
+                                                    style={{
+                                                        opacity: i % 3 === 0 ? 0.55 : 0.18,
+                                                        width:
+                                                            preview.key === 'calendar'
+                                                                ? '16%'
+                                                                : preview.key === 'board'
+                                                                  ? '28%'
+                                                                  : preview.key === 'timeline'
+                                                                    ? '54%'
+                                                                    : i % 2
+                                                                      ? '25%'
+                                                                      : '66%',
+                                                        height: preview.key === 'board' ? 27 : 12,
+                                                        marginLeft: preview.key === 'timeline' ? `${i * 6}%` : 0,
+                                                    }}
+                                                />
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
+                                <h3 className="font-semibold">{t(preview.defaultLabelKey)}</h3>
+                                <p className="my-3 text-sm text-[var(--text-secondary)]">
+                                    {t(`projectUi.descriptions.${preview.key}`)}
+                                </p>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    className="h-auto max-w-full whitespace-normal"
+                                    variant={previewEnabled ? 'outline' : 'default'}
+                                    disabled={previewEnabled && visibleTabs.length <= 1}
+                                    data-testid={`project-view-toggle-${preview.key}`}
+                                    onClick={() => toggleViewEnabled(preview.key, !previewEnabled)}
+                                >
+                                    {t(previewEnabled ? 'projectUi.remove' : 'projectUi.add')}
+                                </Button>
                             </div>
                         </PopoverContent>
                     </Popover>

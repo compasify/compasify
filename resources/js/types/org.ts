@@ -252,6 +252,7 @@ export interface ProjectTeamMiniDto {
 }
 
 export interface ProjectContextProp {
+    preferences?: import('@/hooks/useProjectPreferences').ProjectPreferences;
     projectId: number;
     isStarred: boolean;
     canAdminister: boolean;

@@ -10,10 +10,10 @@ import {
     useSensors,
 } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
-import { router } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
 import { useEcho } from '@laravel/echo-react';
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
-import { type CSSProperties, Fragment, useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Plus } from 'lucide-react';
+import { type CSSProperties, Fragment, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { IssueTypeIcon, PriorityIcon } from '@/components/icons/JiraIcons';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -40,11 +40,17 @@ import {
     type ColumnWidthMode,
     daysSince,
     initials,
+    issuesWithRankPreview,
     matchesFilters,
+    previewBoardRank,
+    readWipLimits,
+    resolveBoardTransition,
+    typesForCreationLane,
 } from './boardView';
 import { IssueCard, type IssueCardActions } from './IssueCard';
 import type { CardAction } from './IssueCardMenu';
 import { TransitionScreenModal, type TransitionSubmitPayload } from './TransitionScreenModal';
+import { matchesVersion, type VersionSelection } from './VersionFilter';
 
 interface SwimlaneGroup {
     id: string;
@@ -52,23 +58,29 @@ interface SwimlaneGroup {
     issues: BoardIssueDto[];
     icon?: React.ReactNode;
     createDefaults?: Record<string, unknown>;
+    creationTypeId?: number;
 }
 
 export function KanbanBoard({
     projectId,
     projectKey,
     projectName,
-    columns,
+    columns: configuredColumns,
+    columnsFingerprint,
     initialIssues,
+    statusTotals,
     querySwimlanes,
     metadata,
+    creationTypes,
     permissions,
+    canManageSchemes,
     groupBy,
     cardLayout,
     hideDoneDays = null,
     columnMode = 'fixed',
     scrollMode = 'board',
     filters,
+    version = 'all',
     collapsedColumns,
     currentUserId,
     onToggleColumn,
@@ -80,28 +92,38 @@ export function KanbanBoard({
     projectKey: string;
     projectName: string;
     columns: BoardColumnDto[];
+    columnsFingerprint: string;
     initialIssues: BoardIssueDto[];
+    statusTotals?: Record<number, number>;
     querySwimlanes: { name: string; issue_ids: number[] }[];
     metadata: BoardMetadata;
+    creationTypes: BoardMetadata['issueTypes'];
     permissions: BoardPermissions;
+    canManageSchemes: boolean;
     groupBy: BoardGroupBy;
     cardLayout: ExtendedBoardCardLayout;
     hideDoneDays?: number | null;
     columnMode?: ColumnWidthMode;
     scrollMode?: BoardScrollMode;
     filters: BoardFilters;
+    version?: VersionSelection;
     collapsedColumns: string[];
     currentUserId: number | null;
     onToggleColumn: (columnName: string) => void;
     onSelectIssue: (issue: BoardIssueDto) => void;
-    onCreateIssue?: (payload: Record<string, unknown>) => Promise<boolean>;
+    onCreateIssue?: (payload: Record<string, unknown>, onCreated: () => void) => Promise<void>;
     onError?: (msg: string) => void;
 }) {
     const { t } = useTranslation();
-    const [issues, setIssues] = useState<BoardIssueDto[]>(initialIssues);
+    const baseIssues = initialIssues;
+    const [rankPreview, setRankPreview] = useState<ReturnType<typeof previewBoardRank> | null>(null);
+    const issues = issuesWithRankPreview(baseIssues, rankPreview);
     const [activeIssue, setActiveIssue] = useState<BoardIssueDto | null>(null);
+    const [selectedIds, setSelectedIds] = useState(new Set<number>());
+    const [movingGroup, setMovingGroup] = useState(false);
     const [collapsedLanes, setCollapsedLanes] = useState<Record<string, boolean>>({});
     const [limitColumn, setLimitColumn] = useState<BoardColumnDto | null>(null);
+    const [columnDialogSnapshot, setColumnDialogSnapshot] = useState('');
     const [limitMin, setLimitMin] = useState('');
     const [limitMax, setLimitMax] = useState('');
     const [deletingColumn, setDeletingColumn] = useState<BoardColumnDto | null>(null);
@@ -117,13 +139,9 @@ export function KanbanBoard({
     const [transitionErr, setTransitionErr] = useState<string | null>(null);
     const [submittingTransition, setSubmittingTransition] = useState(false);
 
-    useEffect(() => {
-        setIssues(initialIssues);
-    }, [initialIssues]);
-
     useEcho(`projects.${projectId}.board`, ['BoardCardMoved', 'SprintUpdated'], () => {
         router.reload({
-            only: ['issues', 'activeSprint', 'querySwimlanes', 'activeSprintCounts', 'statusTimeStats'],
+            only: ['issues', 'activeSprint', 'querySwimlanes', 'activeSprintCounts', 'statusTimeStats', 'statusTotals'],
         });
     });
 
@@ -134,18 +152,28 @@ export function KanbanBoard({
 
     const statusToColumnId = useMemo(() => {
         const map = new Map<number, number>();
-        for (const col of columns) {
+        for (const col of configuredColumns) {
             for (const sid of col.status_ids) {
                 map.set(sid, col.id);
             }
         }
         return map;
-    }, [columns]);
+    }, [configuredColumns]);
+    const columns = useMemo(
+        () =>
+            configuredColumns.map((column) => ({
+                ...column,
+                status_ids: [...new Set(column.status_ids)].filter(
+                    (statusId) => statusToColumnId.get(statusId) === column.id,
+                ),
+            })),
+        [configuredColumns, statusToColumnId],
+    );
 
     const visibleIssues = useMemo(
         () =>
             issues.filter((i) => {
-                if (!matchesFilters(i, filters)) return false;
+                if (!matchesFilters(i, filters) || !matchesVersion(i, version)) return false;
                 if (
                     hideDoneDays !== null &&
                     hideDoneDays !== undefined &&
@@ -157,7 +185,7 @@ export function KanbanBoard({
                 }
                 return true;
             }),
-        [issues, filters, hideDoneDays],
+        [issues, filters, hideDoneDays, version],
     );
 
     const swimlanes = useMemo<SwimlaneGroup[]>(() => {
@@ -238,6 +266,7 @@ export function KanbanBoard({
                     (iss) => `type-${iss.issue_type.id}`,
                     (iss) => ({
                         title: iss.issue_type.name,
+                        creationTypeId: iss.issue_type.id,
                         icon: (
                             <IssueTypeIcon
                                 slug={iss.issue_type.slug}
@@ -395,12 +424,26 @@ export function KanbanBoard({
         }
     }, [groupBy, visibleIssues, issues, querySwimlanes, metadata.teams, projectId, projectKey, projectName, t]);
 
+    const selection = new Set(visibleIssues.filter((issue) => selectedIds.has(issue.id)).map((issue) => issue.id));
+
     const grouped = groupBy !== 'none';
     const isMultiLane = groupBy === 'labels' || groupBy === 'query';
 
     const columnTotals = useMemo(() => {
         const counts = new Map<number, number>();
-        for (const col of columns) counts.set(col.id, 0);
+        for (const col of columns) {
+            counts.set(
+                col.id,
+                col.status_ids.reduce((total, status) => total + (statusTotals?.[status] ?? 0), 0),
+            );
+        }
+        // Reconcile locally edited visible cards with the last complete server totals.
+        if (statusTotals) {
+            for (const issue of initialIssues) {
+                const id = statusToColumnId.get(issue.status_id);
+                if (id !== undefined) counts.set(id, (counts.get(id) ?? 0) - 1);
+            }
+        }
         for (const iss of issues) {
             const cid = statusToColumnId.get(iss.status_id);
             if (cid !== undefined) {
@@ -408,7 +451,7 @@ export function KanbanBoard({
             }
         }
         return counts;
-    }, [columns, issues, statusToColumnId]);
+    }, [columns, initialIssues, issues, statusToColumnId, statusTotals]);
 
     const canAddColumn = permissions.canAdminister;
     const colTrack = columnMode === 'flexible' ? 'minmax(14rem, 1fr)' : '17rem';
@@ -430,8 +473,9 @@ export function KanbanBoard({
         prevIssueId: number | null,
         nextIssueId: number | null,
         extra?: TransitionSubmitPayload,
+        requestedTransition?: AvailableTransitionDto,
     ) => {
-        const snapshot = issues;
+        let reloading = false;
         try {
             const res = await fetch(`/issues/${dragged.id}/rank`, {
                 method: 'PATCH',
@@ -441,6 +485,7 @@ export function KanbanBoard({
                     prev_issue_id: prevIssueId,
                     next_issue_id: nextIssueId,
                     ...extra,
+                    transition_id: extra?.transition_id || requestedTransition?.id || undefined,
                 }),
             });
 
@@ -448,8 +493,10 @@ export function KanbanBoard({
                 setPendingMove(null);
                 setTransitionErr(null);
                 router.reload({
-                    only: ['issues', 'querySwimlanes', 'activeSprintCounts', 'statusTimeStats'],
+                    only: ['issues', 'querySwimlanes', 'activeSprintCounts', 'statusTimeStats', 'statusTotals'],
+                    onFinish: () => setRankPreview(null),
                 });
+                reloading = true;
                 return;
             }
 
@@ -460,29 +507,33 @@ export function KanbanBoard({
                 transition_fields?: AvailableTransitionDto['transition_fields'];
                 requires_comment?: boolean;
             };
-            setIssues(snapshot);
-
             if (res.status === 422 && body.requires_screen && targetStatusId) {
-                const matched = dragged.available_transitions.find((tr) => tr.to_status_id === targetStatusId) ?? {
-                    id: extra?.transition_id ?? 0,
-                    workflow_id: 0,
-                    name: metadata.statuses.find((s) => s.id === targetStatusId)?.name ?? t('ui.transitionAction'),
-                    description: null,
-                    from_status_id: dragged.status_id,
-                    to_status_id: targetStatusId,
-                    to_status: metadata.statuses.find((s) => s.id === targetStatusId) ?? dragged.status,
-                    allowed: true,
-                    denial_reason: null,
-                    transition_fields: body.transition_fields ?? [],
-                    requires_comment: Boolean(body.requires_comment),
-                    requires_screen: true,
-                };
+                const matched = requestedTransition ??
+                    resolveBoardTransition(dragged, targetStatusId) ?? {
+                        id: extra?.transition_id ?? 0,
+                        workflow_id: 0,
+                        name: metadata.statuses.find((s) => s.id === targetStatusId)?.name ?? t('ui.transitionAction'),
+                        description: null,
+                        from_status_id: dragged.status_id,
+                        to_status_id: targetStatusId,
+                        to_status: metadata.statuses.find((s) => s.id === targetStatusId) ?? dragged.status,
+                        allowed: true,
+                        denial_reason: null,
+                        transition_fields: body.transition_fields ?? [],
+                        requires_comment: Boolean(body.requires_comment),
+                        requires_screen: true,
+                    };
                 setPendingMove({
                     issue: dragged,
                     targetStatusId,
                     prevIssueId,
                     nextIssueId,
-                    transition: matched,
+                    transition: {
+                        ...matched,
+                        requires_screen: true,
+                        transition_fields: body.transition_fields ?? matched.transition_fields,
+                        requires_comment: body.requires_comment ?? matched.requires_comment,
+                    },
                 });
                 setTransitionErr(extra ? body.message || t('ui.transitionRequiredFields') : null);
                 return;
@@ -490,8 +541,9 @@ export function KanbanBoard({
 
             onError?.(body.message || body.error || t('ui.boardMoveFailed'));
         } catch {
-            setIssues(snapshot);
             onError?.(t('ui.boardMoveNetworkError'));
+        } finally {
+            if (!reloading) setRankPreview(null);
         }
     };
 
@@ -500,18 +552,8 @@ export function KanbanBoard({
 
     const applyOptimisticMove = (dragged: BoardIssueDto, targetStatusId: number, nextIssueId: number | null) => {
         const targetStatusObj = metadata.statuses.find((s) => s.id === targetStatusId) ?? dragged.status;
-        setIssues((prev) => {
-            const without = prev.filter((i) => i.id !== dragged.id);
-            const updatedCard: BoardIssueDto = { ...dragged, status_id: targetStatusId, status: targetStatusObj };
-            if (nextIssueId !== null) {
-                const idx = without.findIndex((i) => i.id === nextIssueId);
-                if (idx >= 0) {
-                    without.splice(idx, 0, updatedCard);
-                    return without;
-                }
-            }
-            return [...without, updatedCard];
-        });
+        const moved = { ...dragged, status_id: targetStatusId, status: targetStatusObj };
+        setRankPreview(previewBoardRank(baseIssues, moved, nextIssueId));
     };
 
     const moveIssue = (
@@ -519,13 +561,15 @@ export function KanbanBoard({
         targetStatusId: number,
         prevIssueId: number | null,
         nextIssueId: number | null,
+        requestedTransition?: AvailableTransitionDto,
     ) => {
-        if (targetStatusId !== dragged.status_id) {
+        if (rankPreview || movingGroup || pendingMove || submittingTransition) return;
+        if (targetStatusId !== dragged.status_id || requestedTransition) {
             if (!permissions.canTransition) {
                 onError?.(t('agile.board.noPermissionTransition'));
                 return;
             }
-            const matchedTransition = dragged.available_transitions.find((tr) => tr.to_status_id === targetStatusId);
+            const matchedTransition = requestedTransition ?? resolveBoardTransition(dragged, targetStatusId);
             if (matchedTransition && !matchedTransition.allowed) {
                 onError?.(matchedTransition.denial_reason || t('ui.transitionBlocked'));
                 return;
@@ -541,23 +585,25 @@ export function KanbanBoard({
                 setTransitionErr(null);
                 return;
             }
-        }
+        } else if (!permissions.canEdit) return;
 
         applyOptimisticMove(dragged, targetStatusId, nextIssueId);
         void persistRankAndStatus(
             dragged,
-            targetStatusId !== dragged.status_id ? targetStatusId : null,
+            targetStatusId !== dragged.status_id || requestedTransition ? targetStatusId : null,
             prevIssueId,
             nextIssueId,
+            undefined,
+            requestedTransition,
         );
     };
 
     const handleDragEnd = (event: DragEndEvent) => {
         setActiveIssue(null);
         const { active, over } = event;
-        if (!over) return;
+        if (!over || movingGroup || rankPreview || pendingMove || submittingTransition) return;
 
-        const dragged = active.data.current?.issue as BoardIssueDto | undefined;
+        const dragged = issues.find((issue) => issue.id === active.data.current?.issue?.id);
         if (!dragged) return;
 
         const rawOverId = String(over.id);
@@ -581,17 +627,48 @@ export function KanbanBoard({
         if (!targetCol || targetCol.status_ids.length === 0) return;
 
         const sourceColId = statusToColumnId.get(dragged.status_id);
+        const below = Boolean(
+            overIssue && sourceColId === targetCol.id && issues.indexOf(overIssue) > issues.indexOf(dragged),
+        );
+        if (selection.size > 1 && selection.has(dragged.id)) {
+            if (overIssue && selection.has(overIssue.id)) return;
+            const group = issues.filter((issue) => selection.has(issue.id));
+            const sameColumn = group.every((issue) => statusToColumnId.get(issue.status_id) === targetCol.id);
+            const targetStatusId = sameColumn
+                ? null
+                : targetCol.status_ids.find((statusId) =>
+                      group.every((issue) => {
+                          if (issue.status_id === statusId) return permissions.canEdit;
+                          if (!permissions.canTransition) return false;
+                          const transition = resolveBoardTransition(issue, statusId);
+                          return transition?.allowed && !transition.requires_screen;
+                      }),
+                  );
+            if (targetStatusId === undefined || (sameColumn && !permissions.canEdit)) {
+                onError?.(t('projectScheduling.groupTransitionDenied'));
+                return;
+            }
+
+            const targetIssues = issues.filter(
+                (issue) => !selection.has(issue.id) && statusToColumnId.get(issue.status_id) === targetCol.id,
+            );
+            const overIndex = overIssue ? targetIssues.findIndex((issue) => issue.id === overIssue.id) : -1;
+            const insert = overIndex < 0 ? targetIssues.length : overIndex + (below ? 1 : 0);
+            void moveGroup(dragged.id, group, targetStatusId, targetIssues[insert - 1]?.id, targetIssues[insert]?.id);
+            return;
+        }
         const targetStatusId =
             sourceColId === targetCol.id
                 ? dragged.status_id
-                : (dragged.available_transitions.find((tr) => targetCol.status_ids.includes(tr.to_status_id))
-                      ?.to_status_id ?? targetCol.status_ids[0]);
+                : (targetCol.status_ids.find((id) => resolveBoardTransition(dragged, id)?.allowed) ??
+                  targetCol.status_ids.find((id) => resolveBoardTransition(dragged, id)) ??
+                  targetCol.status_ids[0]);
 
         const colIssues = issuesInColumn(targetCol.id, dragged.id);
         let insertIndex = colIssues.length;
         if (overIssue && overIssue.id !== dragged.id) {
             const idx = colIssues.findIndex((i) => i.id === overIssue.id);
-            if (idx >= 0) insertIndex = idx;
+            if (idx >= 0) insertIndex = idx + (below ? 1 : 0);
         }
 
         const prevIssueId = insertIndex > 0 ? colIssues[insertIndex - 1].id : null;
@@ -602,37 +679,33 @@ export function KanbanBoard({
         moveIssue(dragged, targetStatusId, prevIssueId, nextIssueId);
     };
 
-    const patchIssue = async (issue: BoardIssueDto, payload: Record<string, unknown>, optimistic: BoardIssueDto) => {
-        const snapshot = issues;
-        setIssues((prev) => prev.map((i) => (i.id === issue.id ? optimistic : i)));
-        try {
-            const res = await fetch(`/issues/${issue.id}`, {
-                method: 'PATCH',
-                headers: buildJsonHeaders(),
-                body: JSON.stringify(payload),
-            });
-            if (!res.ok) {
-                const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
-                setIssues(snapshot);
-                onError?.(body.message || body.error || t('agile.board.updateFailed'));
-                return;
-            }
-            toast.success(t('agile.board.updated', { key: issue.key }));
-            router.reload({ only: ['issues', 'querySwimlanes', 'activeSprintCounts', 'statusTimeStats'] });
-        } catch {
-            setIssues(snapshot);
-            onError?.(t('agile.board.updateFailed'));
-        }
+    const patchIssue = async (issue: BoardIssueDto, payload: Record<string, unknown>) => {
+        const err = await sendJson(`/issues/${issue.id}`, 'PATCH', payload);
+        if (err) onError?.(err);
+        else toast.success(t('agile.board.updated', { key: issue.key }));
+        reloadBoard();
     };
 
-    const sendJson = async (url: string, method: string, payload?: unknown): Promise<string | null> => {
+    const sendJson = async (
+        url: string,
+        method: string,
+        payload?: unknown,
+        columnsSnapshot?: string,
+    ): Promise<string | null> => {
         try {
+            const headers = buildJsonHeaders();
+            if (columnsSnapshot !== undefined) headers['X-Board-Columns-Fingerprint'] = columnsSnapshot;
             const res = await fetch(url, {
                 method,
-                headers: buildJsonHeaders(),
+                headers,
                 body: payload === undefined ? undefined : JSON.stringify(payload),
             });
             if (res.ok) return null;
+            if (res.status === 409 && columnsSnapshot !== undefined) {
+                setLimitColumn(null);
+                reloadBoard();
+                return t('agile.boardSettings.concurrentChange');
+            }
             const body = (await res.json().catch(() => ({}))) as {
                 message?: string;
                 error?: string;
@@ -650,37 +723,63 @@ export function KanbanBoard({
         }
     };
 
-    const reloadBoard = () =>
-        router.reload({ only: ['issues', 'querySwimlanes', 'columns', 'activeSprintCounts', 'statusTimeStats'] });
-
-    const setFlag = async (issue: BoardIssueDto, flagged: boolean) => {
-        const snapshot = issues;
-        setIssues((prev) => prev.map((i) => (i.id === issue.id ? { ...i, is_flagged: flagged } : i)));
-        const err = await sendJson(`/issues/${issue.id}/flag`, flagged ? 'POST' : 'DELETE');
-        if (err) {
-            setIssues(snapshot);
-            onError?.(err);
+    async function moveGroup(id: number, group: BoardIssueDto[], status: number | null, prev?: number, next?: number) {
+        if (group.length > 100) {
+            onError?.(t('projectScheduling.moveLimit'));
             return;
         }
-        toast.success(t(flagged ? 'agile.board.flagAdded' : 'agile.board.flagRemoved', { key: issue.key }));
+        setMovingGroup(true);
+        const error = await sendJson(`/issues/${id}/rank`, 'PATCH', {
+            issue_ids: group.map((issue) => issue.id),
+            target_status_id: status,
+            prev_issue_id: prev,
+            next_issue_id: next,
+        });
+        if (error) {
+            onError?.(error);
+            setMovingGroup(false);
+            return;
+        }
+        router.reload({
+            only: ['issues', 'querySwimlanes', 'activeSprintCounts', 'statusTimeStats', 'statusTotals'],
+            onFinish: () => setMovingGroup(false),
+        });
+    }
+
+    const reloadBoard = () =>
+        router.reload({
+            only: [
+                'issues',
+                'querySwimlanes',
+                'columns',
+                'columnsFingerprint',
+                'activeSprintCounts',
+                'statusTimeStats',
+                'statusTotals',
+            ],
+        });
+
+    const setFlag = async (issue: BoardIssueDto, flagged: boolean) => {
+        const err = await sendJson(`/issues/${issue.id}/flag`, flagged ? 'POST' : 'DELETE');
+        if (err) onError?.(err);
+        else toast.success(t(flagged ? 'agile.board.flagAdded' : 'agile.board.flagRemoved', { key: issue.key }));
+        reloadBoard();
     };
 
     const deleteIssue = async (issue: BoardIssueDto) => {
         setDeletingIssue(null);
-        const snapshot = issues;
-        setIssues((prev) => prev.filter((i) => i.id !== issue.id));
         const err = await sendJson(`/issues/${issue.id}`, 'DELETE');
-        if (err) {
-            setIssues(snapshot);
-            onError?.(err);
-            return;
-        }
-        toast.success(t('agile.board.issueDeleted', { key: issue.key }));
+        if (err) onError?.(err);
+        else toast.success(t('agile.board.issueDeleted', { key: issue.key }));
         reloadBoard();
     };
 
-    const updateColumn = async (column: BoardColumnDto, payload: Record<string, unknown>) => {
-        const err = await sendJson(`/projects/${projectId}/board/columns/${column.id}`, 'PATCH', payload);
+    const updateColumn = async (
+        column: BoardColumnDto,
+        payload: Record<string, unknown>,
+        snapshot: string,
+    ) => {
+        const err = await sendJson(`/projects/${projectId}/board/columns/${column.id}`, 'PATCH', payload, snapshot);
         if (err) {
             onError?.(err);
             return false;
@@ -696,14 +795,19 @@ export function KanbanBoard({
             return err;
         }
         toast.success(t('agile.board.columnAdded', { name }));
-        router.reload({ only: ['columns', 'issues', 'metadata'] });
+        router.reload({ only: ['columns', 'columnsFingerprint', 'issues', 'metadata', 'statusTotals'] });
         return null;
     };
 
     const deleteColumn = async (column: BoardColumnDto, moveToColumnId: number | null) => {
         setDeletingColumn(null);
         const query = moveToColumnId ? `?move_to_column_id=${moveToColumnId}` : '';
-        const err = await sendJson(`/projects/${projectId}/board/columns/${column.id}${query}`, 'DELETE');
+        const err = await sendJson(
+            `/projects/${projectId}/board/columns/${column.id}${query}`,
+            'DELETE',
+            undefined,
+            columnDialogSnapshot,
+        );
         if (err) {
             onError?.(err);
             return;
@@ -736,7 +840,7 @@ export function KanbanBoard({
                 void setFlag(issue, action.flagged);
                 return;
             case 'rename':
-                void patchIssue(issue, { summary: action.summary }, { ...issue, summary: action.summary });
+                void patchIssue(issue, { summary: action.summary });
                 return;
             case 'delete':
                 setDeletingIssue(issue);
@@ -745,18 +849,13 @@ export function KanbanBoard({
                 return;
             case 'assign': {
                 if (action.userId === issue.assignee_id) return;
-                const user = metadata.users.find((u) => u.id === action.userId) ?? null;
-                void patchIssue(
-                    issue,
-                    { assignee_id: action.userId },
-                    { ...issue, assignee_id: action.userId, assignee: user },
-                );
+                void patchIssue(issue, { assignee_id: action.userId });
                 return;
             }
             case 'priority': {
                 const priority = metadata.priorities.find((p) => p.id === action.priorityId);
                 if (!priority || priority.id === issue.priority_id) return;
-                void patchIssue(issue, { priority_id: priority.id }, { ...issue, priority_id: priority.id, priority });
+                void patchIssue(issue, { priority_id: priority.id });
                 return;
             }
             case 'move': {
@@ -776,18 +875,7 @@ export function KanbanBoard({
                 const targetColId = statusToColumnId.get(tr.to_status_id);
                 const others = targetColId === undefined ? [] : issuesInColumn(targetColId, issue.id);
                 const prev = others.length > 0 ? others[others.length - 1].id : null;
-                if (tr.requires_screen) {
-                    setPendingMove({
-                        issue,
-                        targetStatusId: tr.to_status_id,
-                        prevIssueId: prev,
-                        nextIssueId: null,
-                        transition: tr,
-                    });
-                    setTransitionErr(null);
-                    return;
-                }
-                moveIssue(issue, tr.to_status_id, prev, null);
+                moveIssue(issue, tr.to_status_id, prev, null, tr);
                 return;
             }
         }
@@ -797,45 +885,52 @@ export function KanbanBoard({
         router.patch(
             `/projects/${projectId}/board/settings`,
             {
+                expected_columns: columnsFingerprint,
                 columns: next.map((c) => ({
+                    id: c.id,
                     name: c.name,
                     min_wip: c.min_wip,
                     max_wip: c.max_wip,
                     status_ids: c.status_ids,
                 })),
             },
-            { preserveScroll: true },
+            {
+                preserveScroll: true,
+                onHttpException: (response) => {
+                    if (response.status !== 409) return;
+                    onError?.(t('agile.boardSettings.concurrentChange'));
+                    reloadBoard();
+                    return false;
+                },
+            },
         );
     };
 
     const handleColumnMenu = (column: BoardColumnDto, action: ColumnMenuAction) => {
         if (action === 'delete') {
+            setColumnDialogSnapshot(columnsFingerprint);
             setDeletingColumn(column);
             return;
         }
         if (action === 'setLimit') {
+            setColumnDialogSnapshot(columnsFingerprint);
             setLimitColumn(column);
             setLimitMin(column.min_wip !== null ? String(column.min_wip) : '');
             setLimitMax(column.max_wip !== null ? String(column.max_wip) : '');
             return;
         }
-        const idx = columns.findIndex((c) => c.id === column.id);
+        const idx = configuredColumns.findIndex((c) => c.id === column.id);
         const target = action === 'moveLeft' ? idx - 1 : idx + 1;
-        if (idx < 0 || target < 0 || target >= columns.length) return;
-        const next = [...columns];
+        if (idx < 0 || target < 0 || target >= configuredColumns.length) return;
+        const next = [...configuredColumns];
         [next[idx], next[target]] = [next[target], next[idx]];
         saveColumns(next);
     };
 
-    const parseLimit = (v: string) => (v.trim() === '' ? null : Math.max(0, Math.floor(Number(v))));
-    const limitMinValue = parseLimit(limitMin);
-    const limitMaxValue = parseLimit(limitMax);
-    const limitInvalid = limitMinValue !== null && limitMaxValue !== null && limitMinValue > limitMaxValue;
+    const limits = readWipLimits(limitMin, limitMax);
+    const limitInvalid = limits === null;
 
-    const creatableTypes = useMemo(
-        () => metadata.issueTypes.filter((it) => !it.is_subtask && it.hierarchy_level < 2),
-        [metadata.issueTypes],
-    );
+    const creatableTypes = creationTypes;
     const defaultCreateTypeId =
         (creatableTypes.find((it) => it.slug === 'task') ?? creatableTypes.find((it) => it.slug === 'story'))?.id ??
         creatableTypes[0]?.id ??
@@ -843,16 +938,21 @@ export function KanbanBoard({
 
     const createConfigFor = (lane: SwimlaneGroup): ColumnCreateConfig | undefined => {
         if (!onCreateIssue || !permissions.canCreate || creatableTypes.length === 0) return undefined;
+        const issueTypes = typesForCreationLane(creatableTypes, lane.creationTypeId);
+        if (!issueTypes.length) return undefined;
         return {
-            issueTypes: creatableTypes,
-            defaultTypeId: defaultCreateTypeId,
-            onCreate: (column, summary, issueTypeId) =>
-                onCreateIssue({
-                    issue_type_id: issueTypeId,
-                    summary,
-                    status_id: column.status_ids[0],
-                    ...lane.createDefaults,
-                }),
+            issueTypes,
+            defaultTypeId: lane.creationTypeId ?? defaultCreateTypeId,
+            onCreate: (column, summary, issueTypeId, onCreated) =>
+                onCreateIssue(
+                    {
+                        issue_type_id: issueTypeId,
+                        summary,
+                        status_id: column.status_ids[0],
+                        ...lane.createDefaults,
+                    },
+                    onCreated,
+                ),
         };
     };
 
@@ -868,6 +968,20 @@ export function KanbanBoard({
 
     return (
         <div className="space-y-2">
+            {selection.size > 0 && (
+                <div className="flex items-center gap-2 text-xs" role="status">
+                    <span>{t('search.navigator.selectedCount', { count: selection.size })}</span>
+                    <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={movingGroup}
+                        onClick={() => setSelectedIds(new Set())}
+                    >
+                        {t('search.navigator.clearBtn')}
+                    </Button>
+                </div>
+            )}
             {grouped && swimlanes.length > 1 && (
                 <div className="flex justify-end">
                     <button
@@ -894,6 +1008,7 @@ export function KanbanBoard({
                 collisionDetection={closestCorners}
                 onDragStart={handleDragStart}
                 onDragEnd={handleDragEnd}
+                onDragCancel={() => setActiveIssue(null)}
             >
                 <div className="overflow-x-auto pb-3">
                     <div
@@ -903,6 +1018,7 @@ export function KanbanBoard({
                     >
                         {columns.map((col, index) => (
                             <BoardColumnHeader
+                                columnsFingerprint={columnsFingerprint}
                                 key={`head-${col.id}`}
                                 column={col}
                                 count={columnTotals.get(col.id) ?? 0}
@@ -914,10 +1030,22 @@ export function KanbanBoard({
                                 detached={grouped}
                                 onToggleCollapse={() => onToggleColumn(col.name)}
                                 onMenuAction={(action) => handleColumnMenu(col, action)}
-                                onRename={(name) => void updateColumn(col, { name })}
+                                onRename={(name, snapshot) => void updateColumn(col, { name }, snapshot)}
                             />
                         ))}
-                        {canAddColumn && <AddColumnButton onAdd={addColumn} />}
+                        {canAddColumn &&
+                            (canManageSchemes ? (
+                                <AddColumnButton onAdd={addColumn} />
+                            ) : (
+                                <Link
+                                    href={`/projects/${projectId}/board/settings#board-columns`}
+                                    title={t('agile.board.addColumnMappingOnly')}
+                                    aria-label={t('agile.board.addColumnMappingOnly')}
+                                    className="flex h-10 w-10 items-center justify-center rounded-md bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                                >
+                                    <Plus className="h-4 w-4" />
+                                </Link>
+                            ))}
 
                         {swimlanes.map((lane) => {
                             const isCollapsed = collapsedLanes[lane.id] ?? false;
@@ -957,11 +1085,31 @@ export function KanbanBoard({
                                                 totalColumnCount={columnTotals.get(col.id) ?? 0}
                                                 cardLayout={cardLayout}
                                                 scrollMode={scrollMode}
-                                                canDrag={canDrag}
+                                                canDrag={
+                                                    canDrag &&
+                                                    !movingGroup &&
+                                                    !rankPreview &&
+                                                    !pendingMove &&
+                                                    !submittingTransition
+                                                }
                                                 collapsed={collapsedColumns.includes(col.name)}
                                                 detached={grouped}
                                                 onSelectIssue={onSelectIssue}
                                                 cardActions={cardActions}
+                                                selection={
+                                                    canDrag
+                                                        ? {
+                                                              ids: selection,
+                                                              toggle: (id, checked) => {
+                                                                  if (movingGroup) return;
+                                                                  const next = new Set(selection);
+                                                                  if (checked) next.add(id);
+                                                                  else next.delete(id);
+                                                                  setSelectedIds(next);
+                                                              },
+                                                          }
+                                                        : undefined
+                                                }
                                                 create={createConfigFor(lane)}
                                             />
                                         ))}
@@ -973,7 +1121,16 @@ export function KanbanBoard({
                 </div>
 
                 <DragOverlay>
-                    {activeIssue ? <IssueCard issue={activeIssue} layout={cardLayout} isOverlay /> : null}
+                    {activeIssue && (
+                        <div>
+                            {selection.size > 1 && selection.has(activeIssue.id) && (
+                                <span className="rounded bg-[var(--accent-primary)] px-2 py-1 text-xs text-white">
+                                    {t('agile.backlog.issuesCount', { count: selection.size })}
+                                </span>
+                            )}
+                            <IssueCard issue={activeIssue} layout={cardLayout} isOverlay />
+                        </div>
+                    )}
                 </DragOverlay>
             </DndContext>
 
@@ -991,7 +1148,7 @@ export function KanbanBoard({
                 submitting={submittingTransition}
                 error={transitionErr}
                 onSubmit={(payload) => {
-                    if (!pendingMove) return;
+                    if (!pendingMove || submittingTransition) return;
                     setSubmittingTransition(true);
                     void persistRankAndStatus(
                         pendingMove.issue,
@@ -999,6 +1156,7 @@ export function KanbanBoard({
                         pendingMove.prevIssueId,
                         pendingMove.nextIssueId,
                         payload,
+                        pendingMove.transition,
                     ).finally(() => setSubmittingTransition(false));
                 }}
             />
@@ -1030,10 +1188,8 @@ export function KanbanBoard({
                         className="space-y-4"
                         onSubmit={(e) => {
                             e.preventDefault();
-                            if (!limitColumn || limitInvalid) return;
-                            void updateColumn(limitColumn, { min_wip: limitMinValue, max_wip: limitMaxValue }).then(
-                                (ok) => ok && setLimitColumn(null),
-                            );
+                            if (!limitColumn || !limits) return;
+                            void updateColumn(limitColumn, limits, columnDialogSnapshot).then((ok) => ok && setLimitColumn(null));
                         }}
                     >
                         <div className="grid grid-cols-2 gap-3">

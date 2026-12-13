@@ -5,11 +5,11 @@ use laravel::storage;
 use serde_json::{Value, json};
 
 use crate::actions::importer::{
-    ImportSummary, ensure_project_allows_issue_type, insert_issue_link_if_missing, parse_link_type,
+    ImportSummary, ensure_project_allows_issue_type, import_issue, insert_issue_link_if_missing, parse_link_type,
     resolve_or_create_issue_type, resolve_or_create_org_user, resolve_or_create_priority, resolve_or_create_project,
-    resolve_or_create_status, update_import_progress,
+    update_import_progress,
 };
-use crate::actions::issues::create::{CreateIssueParams, create_issue_with_options};
+use crate::actions::issues::create::CreateIssueParams;
 use crate::models::{
     ActivityAction, Attachment, Comment, ImportJob, Issue, IssueActivity, Project, ProjectTemplate, User,
 };
@@ -181,9 +181,7 @@ pub async fn run_jira_json_import(job: &mut ImportJob, raw_bytes: &[u8]) -> lara
         let status_name = fields
             .pointer("/status/name")
             .and_then(Value::as_str)
-            .or_else(|| fields.get("status").and_then(Value::as_str))
-            .unwrap_or("To Do");
-        let status = resolve_or_create_status(org_id, status_name).await?;
+            .or_else(|| fields.get("status").and_then(Value::as_str));
 
         let priority_name = fields
             .pointer("/priority/name")
@@ -267,12 +265,12 @@ pub async fn run_jira_json_import(job: &mut ImportJob, raw_bytes: &[u8]) -> lara
             .and_then(|pk| imported_issues_by_old_key.get(pk))
             .map(|p| p.id);
 
-        let created = match create_issue_with_options(
+        let Some(created) = import_issue(
             CreateIssueParams {
                 project,
                 reporter: reporter.clone(),
                 issue_type_id: issue_type.id,
-                status_id: Some(status.id),
+                status_id: None,
                 priority_id: Some(priority.id),
                 summary: summary_text,
                 description_json,
@@ -290,17 +288,14 @@ pub async fn run_jira_json_import(job: &mut ImportJob, raw_bytes: &[u8]) -> lara
                 affects_version_ids: Vec::new(),
                 automation_depth: 1,
             },
-            None,
-            serde_json::Map::new(),
-            None,
+            &starter,
+            &old_key,
+            status_name,
+            &mut errors,
         )
-        .await
-        {
-            Ok(iss) => iss,
-            Err(e) => {
-                errors.push(format!("Issue '{old_key}': {e}"));
-                continue;
-            }
+        .await?
+        else {
+            continue;
         };
 
         summary.issues_imported += 1;

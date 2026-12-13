@@ -1,23 +1,33 @@
-import { Link } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
+import { useProjectPreferences } from '@/hooks/useProjectPreferences';
+import { BoardToolbar } from '@/components/boards/BoardToolbar';
+import { useInitialSharedFilters } from '@/hooks/useSharedFilters';
+import { type BoardFilters, EMPTY_FILTERS, matchesFilters, countActiveFilters } from '@/components/boards/boardView';
 import { flexRender, type SortingState } from '@tanstack/react-table';
 import { getCoreRowModel, getSortedRowModel, type LegacyColumnDef, useLegacyTable } from '@tanstack/react-table/legacy';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
     ArrowUpDown,
+    ArrowDown,
+    ArrowUp,
+    ArrowLeft,
+    ArrowRight,
+    Pin,
+    PinOff,
     Calculator,
     ChevronDown,
     ChevronRight,
     Columns,
     FolderPlus,
-    Layers,
     Loader2,
     Paintbrush,
+    Plus,
     Save,
-    Search,
+    RotateCcw,
     Sigma,
     Trash2,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { TransitionScreenModal, type TransitionSubmitPayload } from '@/components/boards/TransitionScreenModal';
 import { IssueTypeIcon } from '@/components/icons/JiraIcons';
@@ -37,12 +47,41 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuSub,
+    DropdownMenuSubContent,
+    DropdownMenuSubTrigger,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { TableGrouping } from './TableGrouping';
+import { TableCreateRow } from './TableCreateRow';
+import {
+    buildListPatches,
+    copyListCells,
+    isListColumn,
+    listCellRange,
+    listCellValue,
+    readListCells,
+    visibleListIssues,
+    type CellAddress,
+    type CellRange,
+    type ListColumn,
+    type ListRowPatch,
+} from './listCells';
+import { buildTableHierarchy } from './tableHierarchy';
+import { readColumnLayout, swapColumns } from './tableColumns';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { useDensity } from '@/hooks/useDensity';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import { evaluateConditionalFormatting } from '@/lib/views/conditionalFormatting';
@@ -50,7 +89,7 @@ import { evaluateAllFormulaColumns, formatFormulaValue } from '@/lib/views/formu
 import { computeAllRollups, formatRollupValue } from '@/lib/views/rollupEngine';
 import { type FlatTableItem, groupTableIssues } from '@/lib/views/tableGrouping';
 import { cn } from '@/lib/utils';
-import type { UserSummary } from '@/types/auth';
+import type { SharedPageProps, UserSummary } from '@/types/auth';
 import type { AvailableTransitionDto, SprintDto, TransitionFieldConfig } from '@/types/board';
 import type { IssueTypeDto, LabelDto, PriorityDto, ResolutionDto, StatusDto } from '@/types/issue';
 import type { CustomFieldDto } from '@/types/search';
@@ -67,14 +106,57 @@ import type {
 } from '@/types/views';
 import type { Project, TeamDto } from '@/types/org';
 
+function readFilters(config: TableViewDto['filters_config'] = {}): BoardFilters {
+    const ids = (key: string) =>
+        Array.isArray(config[key]) ? config[key].filter((v): v is number => Number.isSafeInteger(v)) : [];
+    const nullable = (key: string) =>
+        Array.isArray(config[key]) && config[key].includes('none') ? [...ids(key), 'none' as const] : ids(key);
+    const { q, flagged, due, subtasks } = config;
+    return {
+        ...EMPTY_FILTERS,
+        text: typeof q === 'string' ? q : '',
+        assigneeIds: nullable('assigneeIds'),
+        teamIds: nullable('teamIds'),
+        epicIds: nullable('epicIds'),
+        parentIds: nullable('parentIds'),
+        typeIds: ids('typeIds'),
+        statusIds: ids('statusIds'),
+        labelIds: ids('labelIds'),
+        priorityIds: ids('priorityIds'),
+        flagged: flagged === 'flagged' || flagged === 'unflagged' ? flagged : 'any',
+        due: due === 'overdue' || due === 'due_soon' || due === 'no_due_date' ? due : 'any',
+        subtasks: subtasks === 'has_subtasks' || subtasks === 'is_subtask' ? subtasks : 'any',
+    };
+}
+
+function TableAction({ label, ...props }: ComponentProps<typeof Button> & { label: string }) {
+    return (
+        <Tooltip delayDuration={200}>
+            <TooltipTrigger asChild>
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    className="relative size-8"
+                    aria-label={label}
+                    {...props}
+                />
+            </TooltipTrigger>
+            <TooltipContent>{label}</TooltipContent>
+        </Tooltip>
+    );
+}
+
 export interface DynamicTableLensProps {
     project: Project;
     issues: TableIssueRowDto[];
     totalCount: number;
     hasMore: boolean;
+    tableQuery?: string;
     canEdit: boolean;
     canAssign: boolean;
     canTransition: boolean;
+    canDelete?: boolean;
     issueTypes: IssueTypeDto[];
     statuses: StatusDto[];
     priorities: PriorityDto[];
@@ -115,10 +197,13 @@ export function DynamicTableLens({
     issues: initialIssues,
     totalCount,
     hasMore: initialHasMore,
+    tableQuery = '',
     canEdit,
     canAssign,
     canTransition,
+    canDelete = false,
     issueTypes,
+    statuses,
     priorities,
     resolutions = [],
     users,
@@ -128,26 +213,86 @@ export function DynamicTableLens({
     epics,
     customFields,
     savedTableViews: initialViews,
+    onOpenCreate,
 }: DynamicTableLensProps) {
     const { t } = useTranslation();
 
     const [rows, setRows] = useState<TableIssueRowDto[]>(initialIssues);
+    const [selectedIds, setSelectedIds] = useState(new Set<number>());
+    const [bulkPriority, setBulkPriority] = useState('');
+    const [bulkAssignee, setBulkAssignee] = useState('');
+    const [bulkStatus, setBulkStatus] = useState('');
+    const [bulkSprint, setBulkSprint] = useState('');
+    const [bulkTeam, setBulkTeam] = useState('');
+    const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState<number[] | null>(null);
+    const [bulkBusy, setBulkBusy] = useState(false);
+    const draggingRange = useRef(false);
+    const [fillColumnValues, setFillColumnValues] = useState<Partial<Record<ListColumn, string>>>({});
+    const inlinePending = useRef(new Set<number>());
+    const batchPending = useRef(false);
+    const [cellRange, setCellRange] = useState<CellRange | null>(null);
+    const [cellMenu, setCellMenu] = useState<{
+        row: TableIssueRowDto;
+        range: CellRange | null;
+        x: number;
+        y: number;
+    } | null>(null);
+    const [cellEditor, setCellEditor] = useState<
+        | ({ rows: TableIssueRowDto[]; columns: ListColumn[]; appliedValues?: ReadonlyMap<number, string[]> } & (
+              | { mode: 'grid'; values: string[][] }
+              | { mode: 'paste'; text: string }
+          ))
+        | null
+    >(null);
+    const [cellError, setCellError] = useState('');
+    const menuCell = useRef<HTMLTableCellElement>(null);
     const [loadedCount, setLoadedCount] = useState<number>(initialIssues.length);
     const [isLoadingMore, setIsLoadingMore] = useState<boolean>(initialHasMore);
 
     const [views, setViews] = useState<TableViewDto[]>(initialViews);
+    const page = usePage<SharedPageProps>();
+    const requestedList = new URLSearchParams(page.url.split('?')[1]).get('list');
+    const { preferences, save: savePreferences } = useProjectPreferences(project.id);
+    const pinnedLists = (preferences.pinnedLists ?? []).map((v) => v.id);
+    const [pinningList, setPinningList] = useState(false);
     const initialActiveView = useMemo(
-        () => initialViews.find((v) => v.is_default) ?? initialViews[0] ?? null,
-        [initialViews],
+        () =>
+            requestedList
+                ? (initialViews.find((v) => String(v.id) === requestedList) ?? null)
+                : (initialViews.find((v) => v.is_default) ?? null),
+        [initialViews, requestedList],
     );
     const [activeViewId, setActiveViewId] = useState<number | null>(initialActiveView?.id ?? null);
 
-    const [density, setDensity] = useState<'compact' | 'comfortable'>('compact');
-    const [searchQuery, setSearchQuery] = useState<string>(
-        typeof initialActiveView?.filters_config?.q === 'string' ? initialActiveView.filters_config.q : '',
-    );
+    const { density } = useDensity();
+    const currentUserId = page.props.auth?.user?.id;
+    const shared = useInitialSharedFilters(project.id);
+    const [filters, setFilters] = useState(() => {
+        const incoming = new URLSearchParams(page.url.split('?')[1]).get('summaryFilters');
+        if (incoming) {
+            try {
+                const parsed: unknown = JSON.parse(incoming);
+                if (parsed && typeof parsed === 'object') return readFilters({ ...parsed });
+            } catch {
+                /* Ignore malformed shared links. */
+            }
+        }
+        return shared && (!initialActiveView || new URLSearchParams(page.url.split('?')[1]).has('shared'))
+            ? { ...EMPTY_FILTERS, ...shared }
+            : readFilters(initialActiveView?.filters_config);
+    });
+    const { text: searchQuery, ...criteria } = filters;
+    const changeFilters = (next: BoardFilters) => {
+        if (bulkBusy) return;
+        setSelectedIds(new Set());
+        setBulkPriority('');
+        setBulkAssignee('');
+        setCellRange(null);
+        setFilters(next);
+    };
     const [groupBy, setGroupBy] = useState<string>(initialActiveView?.group_by ?? 'none');
     const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
+    const [collapsedIssues, setCollapsedIssues] = useState<Set<string>>(() => new Set());
     const [sorting, setSorting] = useState<SortingState>(() =>
         Array.isArray(initialActiveView?.sort_config)
             ? initialActiveView.sort_config.map((s) => ({ id: s.id, desc: Boolean(s.desc) }))
@@ -184,6 +329,10 @@ export function DynamicTableLens({
         [customFields],
     );
 
+    const initialLayout = useMemo(() => readColumnLayout(initialActiveView?.columns_config), [initialActiveView]);
+    const [columnSizing, setColumnSizing] = useState(initialLayout.sizing);
+    const [columnOrder, setColumnOrder] = useState(initialLayout.order);
+    const [columnPinning, setColumnPinning] = useState(initialLayout.pinning);
     const [columnVisibility, setColumnVisibility] = useState<Record<string, boolean>>(() =>
         buildVisibilityFromView(initialActiveView),
     );
@@ -218,6 +367,7 @@ export function DynamicTableLens({
         if (typeof window === 'undefined') return;
         // A fresh first page invalidates the old fetch even when counts match.
         setRows(initialIssues);
+        setSelectedIds(new Set());
         setLoadedCount(initialIssues.length);
         if (!initialHasMore || initialIssues.length >= totalCount) {
             setIsLoadingMore(false);
@@ -234,13 +384,13 @@ export function DynamicTableLens({
 
             try {
                 while (!cancelled && offset < totalCount) {
-                    const res = await fetch(
-                        `/projects/${project.id}/issues/table-data?offset=${offset}&limit=${limit}`,
-                        {
-                            headers: buildJsonHeaders(),
-                            signal: controller.signal,
-                        },
-                    );
+                    const query = new URLSearchParams(tableQuery);
+                    query.set('offset', String(offset));
+                    query.set('limit', String(limit));
+                    const res = await fetch(`/projects/${project.id}/issues/table-data?${query}`, {
+                        headers: buildJsonHeaders(),
+                        signal: controller.signal,
+                    });
                     if (!res.ok) break;
                     const data = (await res.json()) as TableDataResponse;
                     if (cancelled || !Array.isArray(data.rows) || data.rows.length === 0) break;
@@ -276,18 +426,26 @@ export function DynamicTableLens({
             cancelled = true;
             controller.abort();
         };
-    }, [project.id, initialHasMore, initialIssues, totalCount]);
+    }, [project.id, initialHasMore, initialIssues, totalCount, tableQuery]);
 
     const applyViewConfig = useCallback(
         (view: TableViewDto | null) => {
             setActiveViewId(view?.id ?? null);
+            const layout = readColumnLayout(view?.columns_config);
+            setColumnSizing(layout.sizing);
+            setColumnOrder(layout.order);
+            setColumnPinning(layout.pinning);
+            setSelectedIds(new Set());
+            setBulkPriority('');
+            setBulkAssignee('');
+            setCellRange(null);
             if (!view) {
                 setGroupBy('none');
                 setFormulaColumns([]);
                 setRollupColumns([]);
                 setConditionalRules([]);
                 setSorting([]);
-                setSearchQuery('');
+                setFilters(EMPTY_FILTERS);
                 setColumnVisibility(buildVisibilityFromView(null));
                 return;
             }
@@ -300,7 +458,7 @@ export function DynamicTableLens({
                     ? view.sort_config.map((s) => ({ id: s.id, desc: Boolean(s.desc) }))
                     : [],
             );
-            setSearchQuery(typeof view.filters_config?.q === 'string' ? view.filters_config.q : '');
+            setFilters(readFilters(view.filters_config));
             setColumnVisibility(buildVisibilityFromView(view));
         },
         [buildVisibilityFromView],
@@ -323,9 +481,15 @@ export function DynamicTableLens({
     );
 
     const filteredRows = useMemo(() => {
-        const q = searchQuery.trim().toLowerCase();
-        if (!q) return rows;
+        const q = filters.text.trim().toLowerCase();
+        const structured = countActiveFilters(filters) > 0;
+        if (!q && !structured) return rows;
+        const fields = { ...filters, text: '' };
+        const parents = filters.subtasks === 'has_subtasks' ? new Set(rows.map((row) => row.parent_id)) : null;
         return rows.filter((r) => {
+            if (structured && !matchesFilters(parents ? { ...r, subtask_count: parents.has(r.id) ? 1 : 0 } : r, fields))
+                return false;
+            if (!q) return true;
             if (r.key.toLowerCase().includes(q)) return true;
             if (r.summary.toLowerCase().includes(q)) return true;
             if (r.assignee?.name.toLowerCase().includes(q)) return true;
@@ -333,7 +497,144 @@ export function DynamicTableLens({
             if (r.labels?.some((l) => l.name.toLowerCase().includes(q))) return true;
             return false;
         });
-    }, [rows, searchQuery]);
+    }, [rows, filters]);
+
+    useEffect(() => {
+        const stopDragging = () => {
+            draggingRange.current = false;
+        };
+        window.addEventListener('mouseup', stopDragging);
+        return () => window.removeEventListener('mouseup', stopDragging);
+    }, []);
+
+    const runBulkOperation = async (
+        selected: TableIssueRowDto[],
+        payload: Record<string, unknown>,
+        onSucceeded?: (updated: Set<number>) => void,
+    ) => {
+        if (!selected.length || batchPending.current) return false;
+        if (inlinePending.current.size) {
+            toast.error(t('listCells.wait'));
+            return false;
+        }
+        batchPending.current = true;
+        setBulkBusy(true);
+        try {
+            const response = await fetch('/issues/bulk', {
+                method: 'POST',
+                headers: buildJsonHeaders(),
+                body: JSON.stringify({
+                    ...payload,
+                    issue_ids: selected.map((row) => row.id),
+                }),
+            });
+            const body = await response.json();
+            if (!response.ok || !Array.isArray(body.succeeded_ids)) {
+                toast.error(body.message ?? body.error ?? t('views.table.cellUpdateFailed'));
+                return false;
+            }
+            const updated = new Set<number>(body.succeeded_ids);
+            const failed = selected.filter((row) => !updated.has(row.id));
+            onSucceeded?.(updated);
+            setSelectedIds(new Set(failed.map((row) => row.id)));
+            const message = t('search.bulk.resultSummary', {
+                ok: updated.size,
+                total: selected.length,
+                failed: failed.length,
+            });
+            if (failed.length) toast.error(message);
+            else toast.success(message);
+            return failed.length === 0;
+        } catch {
+            toast.error(t('views.table.cellUpdateFailed'));
+            return false;
+        } finally {
+            batchPending.current = false;
+            setBulkBusy(false);
+        }
+    };
+
+    const updateSelected = async (selected: TableIssueRowDto[]) => {
+        const priority = priorities.find((p) => String(p.id) === bulkPriority);
+        const assignee = users.find((person) => String(person.id) === bulkAssignee) ?? null;
+        const changeAssignee = canAssign && (assignee !== null || bulkAssignee === 'none');
+        const sprint = sprints.find((s) => String(s.id) === bulkSprint) ?? null;
+        const changeSprint = sprint !== null || bulkSprint === 'none';
+        const team = teams.find((tm) => String(tm.id) === bulkTeam) ?? null;
+        const changeTeam = team !== null || bulkTeam === 'none';
+        const targetStatus = statuses.find((st) => String(st.id) === bulkStatus);
+
+        const hasEdit = Boolean(priority || changeAssignee || changeSprint || changeTeam);
+        if (!hasEdit && !targetStatus) return;
+
+        if (hasEdit && canEdit) {
+            const ok = await runBulkOperation(
+                selected,
+                {
+                    operation: 'edit',
+                    edit: {
+                        ...(priority ? { priority_id: priority.id } : {}),
+                        ...(changeAssignee ? { assignee_id: assignee?.id ?? null } : {}),
+                        ...(changeSprint ? { sprint_id: sprint?.id ?? null } : {}),
+                        ...(changeTeam ? { team_id: team?.id ?? null } : {}),
+                    },
+                },
+                (updated) => {
+                    setRows((prev) =>
+                        prev.map((row) =>
+                            updated.has(row.id)
+                                ? {
+                                      ...row,
+                                      ...(priority ? { priority_id: priority.id, priority } : {}),
+                                      ...(changeAssignee ? { assignee_id: assignee?.id ?? null, assignee } : {}),
+                                      ...(changeSprint
+                                          ? {
+                                                sprint_id: sprint?.id ?? null,
+                                                sprint: sprint ?? null,
+                                            }
+                                          : {}),
+                                      ...(changeTeam ? { team_id: team?.id ?? null, team } : {}),
+                                  }
+                                : row,
+                        ),
+                    );
+                },
+            );
+            if (ok) {
+                setBulkPriority('');
+                setBulkAssignee('');
+                setBulkSprint('');
+                setBulkTeam('');
+            }
+        }
+
+        if (targetStatus && canTransition) {
+            const ok = await runBulkOperation(
+                selected,
+                {
+                    operation: 'transition',
+                    transition: { to_status_id: targetStatus.id },
+                },
+                (updated) => {
+                    setRows((prev) =>
+                        prev.map((row) =>
+                            updated.has(row.id) ? { ...row, status_id: targetStatus.id, status: targetStatus } : row,
+                        ),
+                    );
+                },
+            );
+            if (ok) setBulkStatus('');
+        }
+    };
+
+    const confirmBulkDelete = async () => {
+        if (!bulkDeleteConfirm || !bulkDeleteConfirm.length) return;
+        const targetRows = rows.filter((r) => bulkDeleteConfirm.includes(r.id));
+        const ok = await runBulkOperation(targetRows, { operation: 'delete' }, (deletedIds) => {
+            setRows((prev) => prev.filter((row) => !deletedIds.has(row.id)));
+        });
+        if (ok) setBulkDeleteConfirm(null);
+    };
 
     const formulaResultsByIssue = useMemo<Map<number, Record<string, FormulaEvalResult>>>(() => {
         const map = new Map<number, Record<string, FormulaEvalResult>>();
@@ -354,6 +655,11 @@ export function DynamicTableLens({
             patch: Record<string, unknown>,
             optimisticUpdate: (row: TableIssueRowDto) => TableIssueRowDto,
         ) => {
+            if (batchPending.current || inlinePending.current.has(issue.id)) {
+                toast.error(t('listCells.wait'));
+                return;
+            }
+            inlinePending.current.add(issue.id);
             const snapshot = issue;
             setRows((prev) => prev.map((r) => (r.id === issue.id ? optimisticUpdate(r) : r)));
 
@@ -389,6 +695,8 @@ export function DynamicTableLens({
             } catch {
                 setRows((prev) => prev.map((r) => (r.id === issue.id ? snapshot : r)));
                 toast.error(t('views.table.cellUpdateFailed'));
+            } finally {
+                inlinePending.current.delete(issue.id);
             }
         },
         [t],
@@ -396,6 +704,11 @@ export function DynamicTableLens({
 
     const handleCommitCustomField = useCallback(
         async (issue: TableIssueRowDto, fieldKey: string, nextValue: unknown) => {
+            if (batchPending.current || inlinePending.current.has(issue.id)) {
+                toast.error(t('listCells.wait'));
+                return;
+            }
+            inlinePending.current.add(issue.id);
             const snapshot = issue;
             setRows((prev) =>
                 prev.map((r) =>
@@ -450,6 +763,8 @@ export function DynamicTableLens({
             } catch {
                 setRows((prev) => prev.map((r) => (r.id === issue.id ? snapshot : r)));
                 toast.error(t('views.table.cellUpdateFailed'));
+            } finally {
+                inlinePending.current.delete(issue.id);
             }
         },
         [t],
@@ -462,7 +777,19 @@ export function DynamicTableLens({
             payload: Partial<TransitionSubmitPayload>,
             isModalSubmit: boolean,
         ) => {
+            if (batchPending.current || inlinePending.current.has(issue.id)) {
+                if (isModalSubmit) setTransitionError(t('listCells.wait'));
+                else toast.error(t('listCells.wait'));
+                return;
+            }
+            inlinePending.current.add(issue.id);
             const snapshot = issue;
+            const rollbackStatus = () =>
+                setRows((prev) =>
+                    prev.map((row) =>
+                        row.id === issue.id ? { ...row, status_id: snapshot.status_id, status: snapshot.status } : row,
+                    ),
+                );
             if (!isModalSubmit) {
                 setRows((prev) =>
                     prev.map((r) =>
@@ -502,7 +829,12 @@ export function DynamicTableLens({
                                       status: transition.to_status,
                                       assignee_id:
                                           updated.assignee_id !== undefined ? updated.assignee_id : r.assignee_id,
+                                      assignee:
+                                          updated.assignee_id !== undefined && updated.assignee_id !== r.assignee_id
+                                              ? (users.find(({ id }) => id === updated.assignee_id) ?? null)
+                                              : r.assignee,
                                       priority_id: updated.priority_id ?? r.priority_id,
+                                      priority: priorities.find(({ id }) => id === updated.priority_id) ?? r.priority,
                                       story_points:
                                           updated.story_points !== undefined ? updated.story_points : r.story_points,
                                       start_date: updated.start_date !== undefined ? updated.start_date : r.start_date,
@@ -521,7 +853,7 @@ export function DynamicTableLens({
                 }
 
                 if (!isModalSubmit) {
-                    setRows((prev) => prev.map((r) => (r.id === issue.id ? snapshot : r)));
+                    rollbackStatus();
                 }
 
                 let errPayload: Record<string, unknown> = {};
@@ -560,18 +892,19 @@ export function DynamicTableLens({
                 }
             } catch {
                 if (!isModalSubmit) {
-                    setRows((prev) => prev.map((r) => (r.id === issue.id ? snapshot : r)));
+                    rollbackStatus();
                     toast.error(t('views.table.cellUpdateFailed'));
                 } else {
                     setTransitionError(t('views.table.cellUpdateFailed'));
                 }
             } finally {
+                inlinePending.current.delete(issue.id);
                 if (isModalSubmit) {
                     setTransitionSubmitting(false);
                 }
             }
         },
-        [t],
+        [priorities, t, users],
     );
 
     const handleTransitionSelect = useCallback(
@@ -626,6 +959,7 @@ export function DynamicTableLens({
                         />
                         <Link
                             href={`/browse/${row.original.key}`}
+                            data-issue-preview={row.original.id}
                             className="font-mono text-xs font-semibold text-[var(--accent-fg)] hover:underline"
                         >
                             {row.original.key}
@@ -1054,7 +1388,15 @@ export function DynamicTableLens({
         state: {
             sorting,
             columnVisibility,
+            columnSizing,
+            columnOrder,
+            columnPinning,
         },
+        defaultColumn: { minSize: 80, maxSize: 800 },
+        columnResizeMode: 'onChange',
+        onColumnSizingChange: setColumnSizing,
+        onColumnOrderChange: setColumnOrder,
+        onColumnPinningChange: setColumnPinning,
         onSortingChange: setSorting,
         onColumnVisibilityChange: setColumnVisibility,
         getCoreRowModel: getCoreRowModel(),
@@ -1072,7 +1414,7 @@ export function DynamicTableLens({
 
     const sortedIssues = useMemo(() => sortedTableRows.map((r) => r.original), [sortedTableRows]);
 
-    const flatItems = useMemo<FlatTableItem[]>(
+    const groupedItems = useMemo<FlatTableItem[]>(
         () =>
             groupTableIssues({
                 issues: sortedIssues,
@@ -1104,6 +1446,18 @@ export function DynamicTableLens({
         ],
     );
 
+    const flatItems = useMemo(
+        () => buildTableHierarchy(groupedItems, collapsedIssues),
+        [groupedItems, collapsedIssues],
+    );
+    const treeWidth = useMemo(
+        () =>
+            flatItems.reduce<number>((width, item) => {
+                if (item.kind === 'group' || (!item.depth && !item.toggleKey)) return width;
+                return Math.max(width, 64 + Math.min(item.depth, 5) * 14);
+            }, 40),
+        [flatItems],
+    );
     const rowHeight = density === 'compact' ? 34 : 42;
     const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -1125,24 +1479,200 @@ export function DynamicTableLens({
         virtualItems.length > 0 ? Math.max(0, totalSize - virtualItems[virtualItems.length - 1].end) : 0;
 
     const visibleLeafColumns = table.getVisibleLeafColumns();
-    const totalTableWidth = useMemo(
-        () => visibleLeafColumns.reduce((sum, col) => sum + (col.getSize() || 130), 0),
-        [visibleLeafColumns],
-    );
+    const totalTableWidth = visibleLeafColumns.reduce((sum, col) => sum + col.getSize(), treeWidth);
+    const allColumns = table.getAllLeafColumns();
+    const layoutColumns = [
+        ...table.getStartLeafColumns(),
+        ...table.getCenterLeafColumns(),
+        ...table.getEndLeafColumns(),
+    ];
+    const clipboardColumns = layoutColumns
+        .map(({ id }) => id)
+        .filter(isListColumn)
+        .filter((id) => columnVisibility[id] !== false);
+    const clipboardRows = useMemo(() => flatItems.filter((item) => item.kind === 'row'), [flatItems]);
+    const visibleIssues = useMemo(() => visibleListIssues(clipboardRows), [clipboardRows]);
+    const selected = visibleIssues.filter(({ id }) => selectedIds.has(id));
+    const allSelected = selected.length > 0 && selected.length === visibleIssues.length;
+    const selection = cellRange ? listCellRange(clipboardRows, clipboardColumns, cellRange) : null;
+    const selectedOccurrences = new Set(selection?.rows);
+    const cellLabels: Record<ListColumn, string> = {
+        summary: t('views.table.columnsSummary'),
+        priority_id: t('views.table.columnsPriority'),
+        assignee_id: t('views.table.columnsAssignee'),
+        sprint_id: t('views.table.columnsSprint'),
+        team_id: t('issues.team'),
+        story_points: t('views.table.columnsPoints'),
+        start_date: t('views.table.columnsStartDate'),
+        due_date: t('views.table.columnsDueDate'),
+    };
 
-    const toggleGroupCollapsed = (groupKey: string) => {
-        setCollapsedGroups((prev) => {
-            const next = new Set(prev);
-            if (next.has(groupKey)) next.delete(groupKey);
-            else next.add(groupKey);
-            return next;
+    function startCellEdit(range: CellRange, paste?: string, editSelection = true) {
+        if (!canEdit || batchPending.current) return;
+        const area = listCellRange(clipboardRows, clipboardColumns, range);
+        if (!area) return;
+        const editRows = area.rows.map(({ issue }) => issue);
+        if (editSelection && editRows.length > 100) {
+            toast.error(t('listCells.invalidRange'));
+            return;
+        }
+        if (editSelection && new Set(editRows.map(({ id }) => id)).size !== editRows.length) {
+            toast.error(t('listCells.duplicateRange'));
+            return;
+        }
+        setCellError('');
+        setCellEditor(
+            editSelection
+                ? {
+                      mode: 'grid',
+                      rows: editRows,
+                      columns: area.columns,
+                      values: editRows.map((row) => area.columns.map((column) => listCellValue(row, column))),
+                  }
+                : {
+                      mode: 'paste',
+                      rows: clipboardRows.slice(area.firstRow, area.firstRow + 100).map(({ issue }) => issue),
+                      columns: clipboardColumns.slice(area.firstColumn),
+                      text: paste ?? '',
+                  },
+        );
+    }
+
+    async function saveCellEdits() {
+        if (!cellEditor || !canEdit || batchPending.current) return;
+        if (inlinePending.current.size) {
+            setCellError(t('listCells.wait'));
+            return;
+        }
+        const data = cellEditor.mode === 'paste' ? readListCells(cellEditor.text) : cellEditor.values;
+        if (!data || data.length > 100 || data.length > cellEditor.rows.length) {
+            setCellError(t('listCells.invalidRange'));
+            return;
+        }
+        const current = new Map(rows.map((row) => [row.id, row]));
+        const changes = buildListPatches({
+            data,
+            columns: cellEditor.columns,
+            rows: cellEditor.rows.map((row) => current.get(row.id) ?? row),
+            originalRows: cellEditor.rows,
+            keepUnchanged: cellEditor.mode === 'grid',
+            appliedValues: cellEditor.appliedValues,
+            priorities,
+            users,
+            sprints,
+            teams,
+            canAssign,
         });
+        if (!Array.isArray(changes)) {
+            setCellError(
+                changes.duplicate
+                    ? t('listCells.duplicateRange')
+                    : changes.column && changes.row !== undefined
+                      ? t('listCells.invalidCell', {
+                            row: cellEditor.rows[changes.row].key,
+                            field: cellLabels[changes.column],
+                        })
+                      : t('listCells.invalidRange'),
+            );
+            return;
+        }
+        batchPending.current = true;
+        setBulkBusy(true);
+        setCellError('');
+        const results = new Map<number, ListRowPatch['display']>();
+        let firstFailure = '';
+        try {
+            for (const { row, patch, display } of changes) {
+                try {
+                    const response = await fetch(`/issues/${row.id}`, {
+                        method: 'PATCH',
+                        headers: buildJsonHeaders(),
+                        body: JSON.stringify(patch),
+                    });
+                    const body: Partial<TableIssueRowDto> = await response.json();
+                    if (!response.ok) throw new Error(extractApiError(body, t('views.table.cellUpdateFailed')));
+                    results.set(row.id, {
+                        ...display,
+                        start_date:
+                            body.start_date === undefined
+                                ? display.start_date === undefined
+                                    ? row.start_date
+                                    : display.start_date
+                                : body.start_date,
+                        due_date:
+                            body.due_date === undefined
+                                ? display.due_date === undefined
+                                    ? row.due_date
+                                    : display.due_date
+                                : body.due_date,
+                        updated_at: body.updated_at ?? row.updated_at,
+                    });
+                } catch (error) {
+                    firstFailure ||= `${row.key}: ${error instanceof Error ? error.message : t('views.table.cellUpdateFailed')}`;
+                }
+            }
+            setRows((prev) => prev.map((row) => (results.has(row.id) ? { ...row, ...results.get(row.id) } : row)));
+            const message = t('search.bulk.resultSummary', {
+                ok: results.size,
+                total: changes.length,
+                failed: changes.length - results.size,
+            });
+            if (firstFailure) {
+                const appliedValues = new Map(cellEditor.appliedValues);
+                const updatedBaselines = cellEditor.rows.map((row, index) => {
+                    const result = results.get(row.id);
+                    if (!result) return row;
+                    appliedValues.set(row.id, data[index]);
+                    return { ...row, ...result };
+                });
+                setCellEditor({ ...cellEditor, rows: updatedBaselines, appliedValues });
+                setCellError(`${message} ${firstFailure}`);
+            } else {
+                if (changes.length) toast.success(message);
+                setCellEditor(null);
+            }
+        } finally {
+            batchPending.current = false;
+            setBulkBusy(false);
+        }
+    }
+    const stickyStyle = (column: (typeof allColumns)[number]) => {
+        const pinned = column.getIsPinned();
+        if (!pinned) return {};
+        return {
+            position: 'sticky' as const,
+            zIndex: 1,
+            left: pinned === 'start' ? treeWidth + column.getStart('start') : undefined,
+            right: pinned === 'end' ? column.getAfter('end') : undefined,
+            backgroundColor: 'var(--bg-surface)',
+        };
+    };
+    const moveColumn = (id: string, neighbor: string, pinned: false | 'start' | 'end') => {
+        if (pinned) {
+            setColumnPinning((prev) => ({ ...prev, [pinned]: swapColumns(prev[pinned], id, neighbor) }));
+        } else {
+            setColumnOrder(
+                swapColumns(
+                    allColumns.map((column) => column.id),
+                    id,
+                    neighbor,
+                ),
+            );
+        }
+    };
+
+    const toggleCollapsed = (key: string) => (prev: Set<string>) => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
     };
 
     const serializeColumnsConfig = (): TableColumnConfig[] =>
-        table.getAllLeafColumns().map((col, idx) => ({
+        layoutColumns.map((col, idx) => ({
             key: col.id,
             visible: col.getIsVisible(),
+            pinned: col.getIsPinned() === 'start' ? 'left' : col.getIsPinned() === 'end' ? 'right' : null,
             width: col.getSize(),
             order: idx,
         }));
@@ -1165,7 +1695,7 @@ export function DynamicTableLens({
                     group_by: groupBy === 'none' ? null : groupBy,
                     sort_config: sorting.map((s) => ({ id: s.id, desc: s.desc })),
                     conditional_rules: conditionalRules,
-                    filters_config: { q: searchQuery },
+                    filters_config: { ...criteria, q: searchQuery },
                 }),
             });
             if (!res.ok) {
@@ -1199,7 +1729,7 @@ export function DynamicTableLens({
                     group_by: groupBy === 'none' ? null : groupBy,
                     sort_config: sorting.map((s) => ({ id: s.id, desc: s.desc })),
                     conditional_rules: conditionalRules,
-                    filters_config: { q: searchQuery },
+                    filters_config: { ...criteria, q: searchQuery },
                 }),
             });
             if (!res.ok) {
@@ -1233,6 +1763,8 @@ export function DynamicTableLens({
             return;
         }
         const remaining = views.filter((v) => v.id !== activeView.id);
+        if (pinnedLists.includes(activeView.id))
+            void savePreferences({ pinnedLists: pinnedLists.filter((id) => id !== activeView.id) });
         setViews(remaining);
         applyViewConfig(remaining[0] ?? null);
         setDeleteViewOpen(false);
@@ -1274,113 +1806,112 @@ export function DynamicTableLens({
     return (
         <div className="space-y-3" data-testid="dynamic-table-lens">
             {/* Toolbar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5">
-                <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative w-56 sm:w-64">
-                        <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
-                        <Input
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            placeholder={t('views.table.searchPlaceholder')}
-                            className="h-8 pl-8 text-xs"
-                            data-testid="table-search-input"
-                        />
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                        <Layers className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                        <Select value={groupBy} onValueChange={setGroupBy}>
-                            <SelectTrigger className="h-8 w-40 text-xs" data-testid="table-groupby-select">
-                                <SelectValue placeholder={t('views.table.groupBy')} />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {groupByOptions.map((opt) => (
-                                    <SelectItem key={opt.value} value={opt.value}>
-                                        {opt.label}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                    </div>
-
-                    {/* Density toggle */}
-                    <div className="inline-flex rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] p-0.5">
-                        <button
-                            type="button"
-                            onClick={() => setDensity('compact')}
-                            className={cn(
-                                'rounded px-2 py-1 text-[11px] font-medium transition-colors',
-                                density === 'compact'
-                                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xs'
-                                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]',
-                            )}
-                        >
-                            {t('views.table.densityCompact')}
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setDensity('comfortable')}
-                            className={cn(
-                                'rounded px-2 py-1 text-[11px] font-medium transition-colors',
-                                density === 'comfortable'
-                                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xs'
-                                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]',
-                            )}
-                        >
-                            {t('views.table.densityComfortable')}
-                        </button>
-                    </div>
-
-                    {isLoadingMore ? (
-                        <Badge variant="default" className="gap-1.5 text-[11px]">
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                            <span>
-                                {t('views.table.loadingMore', {
-                                    loaded: loadedCount.toLocaleString(),
-                                    total: totalCount.toLocaleString(),
-                                })}
-                            </span>
-                        </Badge>
-                    ) : (
-                        <Badge variant="outline" className="text-[11px] text-[var(--text-muted)]">
-                            {t('views.table.rowsCount', { count: filteredRows.length.toLocaleString() })}
-                        </Badge>
-                    )}
-                </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <fieldset disabled={bulkBusy} className="min-w-0">
+                    <BoardToolbar
+                        scope="table"
+                        projectId={project.id}
+                        currentUserId={currentUserId}
+                        issues={rows}
+                        metadata={{ issueTypes, statuses, priorities, users, teams, labels, epics }}
+                        filters={filters}
+                        onFiltersChange={changeFilters}
+                        onClearAll={() => changeFilters(EMPTY_FILTERS)}
+                        grouping={
+                            <TableGrouping
+                                key={project.id}
+                                projectId={project.id}
+                                options={groupByOptions}
+                                value={groupBy}
+                                onChange={setGroupBy}
+                            />
+                        }
+                    />
+                </fieldset>
 
                 <div className="flex flex-wrap items-center gap-1.5">
                     {/* Columns Popover */}
                     <Popover>
-                        <PopoverTrigger asChild>
-                            <Button type="button" variant="outline" size="sm" className="h-8 text-xs">
-                                <Columns className="h-3.5 w-3.5" />
-                                <span>{t('views.table.columns')}</span>
-                            </Button>
-                        </PopoverTrigger>
-                        <PopoverContent align="end" className="w-60 space-y-2 p-3">
+                        <Tooltip delayDuration={200}>
+                            <TooltipTrigger asChild>
+                                <PopoverTrigger asChild>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="icon"
+                                        className="size-8"
+                                        aria-label={t('views.table.columns')}
+                                    >
+                                        <Columns className="h-3.5 w-3.5" />
+                                    </Button>
+                                </PopoverTrigger>
+                            </TooltipTrigger>
+                            <TooltipContent>{t('views.table.columns')}</TooltipContent>
+                        </Tooltip>
+                        <PopoverContent align="end" className="w-80 space-y-2 p-3">
                             <div className="text-xs font-semibold">{t('views.table.columns')}</div>
                             <div className="max-h-64 space-y-1.5 overflow-y-auto">
-                                {table.getAllLeafColumns().map((col) => (
-                                    <label key={col.id} className="flex cursor-pointer items-center gap-2 text-xs">
-                                        <Checkbox
-                                            checked={col.getIsVisible()}
-                                            onCheckedChange={(checked) => col.toggleVisibility(Boolean(checked))}
-                                            disabled={col.id === 'key' || col.id === 'summary'}
-                                        />
-                                        <span className="truncate">
-                                            {typeof col.columnDef.header === 'string' ? col.columnDef.header : col.id}
-                                        </span>
-                                    </label>
-                                ))}
+                                {layoutColumns.map((col, index) => {
+                                    const name =
+                                        typeof col.columnDef.header === 'string' ? col.columnDef.header : col.id;
+                                    const pinned = col.getIsPinned();
+                                    const PinIcon = pinned ? PinOff : Pin;
+                                    return (
+                                        <div key={col.id} className="flex items-center gap-1 text-xs">
+                                            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                                                <Checkbox
+                                                    aria-label={name}
+                                                    checked={col.getIsVisible()}
+                                                    onCheckedChange={(checked) =>
+                                                        col.toggleVisibility(Boolean(checked))
+                                                    }
+                                                    disabled={col.id === 'key' || col.id === 'summary'}
+                                                />
+                                                <span className="truncate">{name}</span>
+                                            </label>
+                                            {([-1, 1] as const).map((direction) => {
+                                                const neighbor = layoutColumns[index + direction];
+                                                const Icon = direction === -1 ? ArrowLeft : ArrowRight;
+                                                const label =
+                                                    direction === -1
+                                                        ? t('projects.tabActions.moveLeft')
+                                                        : t('projects.tabActions.moveRight');
+                                                return (
+                                                    <Button
+                                                        key={direction}
+                                                        type="button"
+                                                        variant="ghost"
+                                                        size="icon"
+                                                        className="size-6"
+                                                        aria-label={`${label}: ${name}`}
+                                                        title={label}
+                                                        disabled={neighbor?.getIsPinned() !== pinned}
+                                                        onClick={() => moveColumn(col.id, neighbor.id, pinned)}
+                                                    >
+                                                        <Icon className="size-3.5" />
+                                                    </Button>
+                                                );
+                                            })}
+                                            <Button
+                                                type="button"
+                                                variant={pinned ? 'secondary' : 'ghost'}
+                                                size="icon"
+                                                className="size-6"
+                                                aria-label={`${pinned ? t('projectUi.unpin') : t('projectUi.pin')}: ${name}`}
+                                                aria-pressed={Boolean(pinned)}
+                                                onClick={() => col.pin(pinned ? false : 'start')}
+                                            >
+                                                <PinIcon className="size-3.5" />
+                                            </Button>
+                                        </div>
+                                    );
+                                })}
                             </div>
                         </PopoverContent>
                     </Popover>
 
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-8 text-xs"
+                    <TableAction
+                        label={t('views.table.addFormulaColumn')}
                         onClick={() => {
                             setEditingFormula(null);
                             setFormulaModalOpen(true);
@@ -1388,14 +1919,10 @@ export function DynamicTableLens({
                         data-testid="add-formula-btn"
                     >
                         <Calculator className="h-3.5 w-3.5" />
-                        <span>{t('views.table.addFormulaColumn')}</span>
-                    </Button>
+                    </TableAction>
 
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-8 text-xs"
+                    <TableAction
+                        label={t('views.table.addRollupColumn')}
                         onClick={() => {
                             setEditingRollup(null);
                             setRollupModalOpen(true);
@@ -1403,29 +1930,25 @@ export function DynamicTableLens({
                         data-testid="add-rollup-btn"
                     >
                         <Sigma className="h-3.5 w-3.5" />
-                        <span>{t('views.table.addRollupColumn')}</span>
-                    </Button>
+                    </TableAction>
 
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-8 text-xs"
+                    <TableAction
+                        label={t('views.table.conditionalFormatting')}
                         onClick={() => setFormattingModalOpen(true)}
                         data-testid="conditional-formatting-btn"
                     >
                         <Paintbrush className="h-3.5 w-3.5" />
-                        <span>{t('views.table.conditionalFormatting')}</span>
                         {conditionalRules.filter((r) => r.enabled).length > 0 && (
-                            <Badge variant="default" className="ml-0.5 h-4 px-1 text-[10px]">
+                            <Badge variant="default" className="absolute -top-1.5 -right-1 h-4 px-1 text-[10px]">
                                 {conditionalRules.filter((r) => r.enabled).length}
                             </Badge>
                         )}
-                    </Button>
+                    </TableAction>
 
                     {/* Saved Views Selector & Actions */}
                     <Select
                         value={activeViewId ? String(activeViewId) : '__default__'}
+                        disabled={bulkBusy}
                         onValueChange={(val) => {
                             if (val === '__default__') {
                                 applyViewConfig(null);
@@ -1435,7 +1958,7 @@ export function DynamicTableLens({
                             }
                         }}
                     >
-                        <SelectTrigger className="h-8 w-40 text-xs" data-testid="saved-views-select">
+                        <SelectTrigger className="h-8 w-36 text-xs" data-testid="saved-views-select">
                             <SelectValue placeholder={t('views.table.views')} />
                         </SelectTrigger>
                         <SelectContent>
@@ -1448,26 +1971,53 @@ export function DynamicTableLens({
                         </SelectContent>
                     </Select>
 
+                    {activeView && (
+                        <TableAction
+                            label={t(pinnedLists.includes(activeView.id) ? 'projectUi.remove' : 'projectUi.add')}
+                            disabled={pinningList || bulkBusy}
+                            aria-pressed={pinnedLists.includes(activeView.id)}
+                            onClick={async () => {
+                                const pinned = pinnedLists.includes(activeView.id);
+                                if (!pinned && pinnedLists.length >= 12) {
+                                    toast.error(t('projectUi.pinLimit'));
+                                    return;
+                                }
+                                setPinningList(true);
+                                await savePreferences({
+                                    pinnedLists: pinned
+                                        ? pinnedLists.filter((id) => id !== activeView.id)
+                                        : [...pinnedLists, activeView.id],
+                                });
+                                setPinningList(false);
+                            }}
+                        >
+                            {pinnedLists.includes(activeView.id) ? (
+                                <PinOff className="size-4" />
+                            ) : (
+                                <Pin className="size-4" />
+                            )}
+                        </TableAction>
+                    )}
+                    <TableAction
+                        label={t('projectUi.reset')}
+                        disabled={bulkBusy}
+                        onClick={() => applyViewConfig(activeView)}
+                    >
+                        <RotateCcw className="size-4" />
+                    </TableAction>
                     {activeView && activeView.can_edit !== false && (
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="h-8 text-xs"
+                        <TableAction
+                            label={t('views.table.saveView')}
                             disabled={savingView}
                             onClick={handleSaveExistingView}
                             data-testid="save-view-btn"
                         >
                             <Save className="h-3.5 w-3.5" />
-                            <span>{t('views.table.saveView')}</span>
-                        </Button>
+                        </TableAction>
                     )}
 
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-8 text-xs"
+                    <TableAction
+                        label={t('views.table.saveAsNewView')}
                         onClick={() => {
                             setNewViewName('');
                             setSaveViewOpen(true);
@@ -1475,46 +2025,70 @@ export function DynamicTableLens({
                         data-testid="save-new-view-btn"
                     >
                         <FolderPlus className="h-3.5 w-3.5" />
-                        <span>{t('views.table.saveAsNewView')}</span>
-                    </Button>
+                    </TableAction>
 
                     {activeView && activeView.can_edit !== false && (
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-8 px-2 text-xs text-[var(--danger-fg)]"
+                        <TableAction
+                            label={t('views.table.deleteView')}
                             onClick={() => setDeleteViewOpen(true)}
-                            title={t('views.table.deleteView')}
                             data-testid="delete-view-btn"
                         >
-                            <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+                            <Trash2 className="size-3.5 text-[var(--danger-fg)]" />
+                        </TableAction>
                     )}
                 </div>
             </div>
 
             {/* Virtualized Table */}
+            <p id={`list-cell-help-${project.id}`} className="text-xs text-[var(--text-muted)]">
+                {t('listCells.help')}
+            </p>
             <div className="overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)]">
                 <div
                     ref={scrollContainerRef}
-                    className="h-[68vh] min-h-[420px] overflow-auto [overflow-anchor:none]"
+                    className="max-h-[68vh] overflow-auto [overflow-anchor:none]"
                     data-testid="table-virtual-scroll"
                 >
                     <table
-                        className="w-full table-fixed border-collapse text-left text-xs"
-                        style={{ minWidth: totalTableWidth }}
+                        aria-describedby={`list-cell-help-${project.id}`}
+                        className="table-fixed border-collapse text-left text-xs"
+                        style={{ width: totalTableWidth }}
                     >
                         <thead className="sticky top-0 z-20 border-b border-[var(--border-default)] bg-[var(--bg-surface)] text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                             {table.getHeaderGroups().map((hg) => (
                                 <tr key={hg.id}>
+                                    <th
+                                        style={{ width: treeWidth }}
+                                        className="sticky left-0 bg-[var(--bg-surface)] pl-3 text-left"
+                                    >
+                                        <Checkbox
+                                            aria-label={t('views.table.selectMatching')}
+                                            disabled={bulkBusy || !visibleIssues.length}
+                                            checked={allSelected ? true : selected.length ? 'indeterminate' : false}
+                                            onCheckedChange={(checked) =>
+                                                setSelectedIds(
+                                                    new Set(checked ? visibleIssues.map((row) => row.id) : []),
+                                                )
+                                            }
+                                        />
+                                    </th>
                                     {hg.headers.map((header) => {
                                         const canSort = header.column.getCanSort();
+                                        const sorted = header.column.getIsSorted();
+                                        const SortIcon =
+                                            sorted === 'asc' ? ArrowUp : sorted === 'desc' ? ArrowDown : ArrowUpDown;
                                         return (
                                             <th
                                                 key={header.id}
-                                                style={{ width: header.getSize() }}
-                                                className="border-r border-[var(--border-subtle)] px-2.5 py-2 select-none last:border-r-0"
+                                                aria-sort={
+                                                    sorted === 'asc'
+                                                        ? 'ascending'
+                                                        : sorted === 'desc'
+                                                          ? 'descending'
+                                                          : undefined
+                                                }
+                                                style={{ width: header.getSize(), ...stickyStyle(header.column) }}
+                                                className="relative border-r border-[var(--border-subtle)] px-2.5 py-2 select-none last:border-r-0"
                                             >
                                                 {header.isPlaceholder ? null : canSort ? (
                                                     <button
@@ -1528,11 +2102,40 @@ export function DynamicTableLens({
                                                                 header.getContext(),
                                                             )}
                                                         </span>
-                                                        <ArrowUpDown className="h-3 w-3 shrink-0 opacity-60" />
+                                                        <SortIcon
+                                                            className={cn(
+                                                                'size-3 shrink-0',
+                                                                sorted ? 'text-[var(--accent-fg)]' : 'opacity-60',
+                                                            )}
+                                                        />
                                                     </button>
                                                 ) : (
                                                     flexRender(header.column.columnDef.header, header.getContext())
                                                 )}
+                                                <div
+                                                    role="separator"
+                                                    aria-orientation="vertical"
+                                                    tabIndex={0}
+                                                    aria-label={`${t('agile.board.columnWidthMode')}: ${typeof header.column.columnDef.header === 'string' ? header.column.columnDef.header : header.column.id}`}
+                                                    aria-valuenow={header.getSize()}
+                                                    aria-valuemin={80}
+                                                    aria-valuemax={800}
+                                                    className="absolute inset-y-0 right-0 w-1.5 cursor-col-resize touch-none hover:bg-[var(--accent-fg)] focus:bg-[var(--accent-fg)]"
+                                                    onMouseDown={header.getResizeHandler()}
+                                                    onTouchStart={header.getResizeHandler()}
+                                                    onDoubleClick={() => header.column.resetSize()}
+                                                    onKeyDown={(event) => {
+                                                        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')
+                                                            return;
+                                                        event.preventDefault();
+                                                        const width =
+                                                            header.getSize() + (event.key === 'ArrowLeft' ? -10 : 10);
+                                                        setColumnSizing((prev) => ({
+                                                            ...prev,
+                                                            [header.column.id]: Math.max(80, Math.min(800, width)),
+                                                        }));
+                                                    }}
+                                                />
                                             </th>
                                         );
                                     })}
@@ -1544,7 +2147,7 @@ export function DynamicTableLens({
                             {flatItems.length === 0 ? (
                                 <tr>
                                     <td
-                                        colSpan={visibleLeafColumns.length}
+                                        colSpan={visibleLeafColumns.length + 1}
                                         className="px-4 py-12 text-center text-sm text-[var(--text-muted)]"
                                     >
                                         {t('views.table.emptyRows')}
@@ -1555,7 +2158,7 @@ export function DynamicTableLens({
                                     {paddingTop > 0 && (
                                         <tr>
                                             <td
-                                                colSpan={visibleLeafColumns.length}
+                                                colSpan={visibleLeafColumns.length + 1}
                                                 style={{ height: paddingTop, padding: 0, border: 0 }}
                                             />
                                         </tr>
@@ -1572,10 +2175,13 @@ export function DynamicTableLens({
                                                     style={{ height: rowHeight }}
                                                     className="border-b border-[var(--border-default)] bg-[var(--bg-surface)] font-medium"
                                                 >
-                                                    <td colSpan={visibleLeafColumns.length} className="px-3">
+                                                    <td colSpan={visibleLeafColumns.length + 1} className="px-3">
                                                         <button
                                                             type="button"
-                                                            onClick={() => toggleGroupCollapsed(item.groupKey)}
+                                                            aria-expanded={!item.collapsed}
+                                                            onClick={() =>
+                                                                setCollapsedGroups(toggleCollapsed(item.groupKey))
+                                                            }
                                                             className="flex w-full items-center justify-between gap-3 text-left"
                                                         >
                                                             <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
@@ -1606,6 +2212,8 @@ export function DynamicTableLens({
 
                                         const rowModel = rowModelByIssueId.get(item.issue.id);
                                         if (!rowModel) return null;
+                                        const { toggleKey } = item;
+                                        const collapsed = toggleKey !== null && collapsedIssues.has(toggleKey);
 
                                         const styles = evaluateConditionalFormatting(
                                             item.issue,
@@ -1617,9 +2225,12 @@ export function DynamicTableLens({
                                         return (
                                             <tr
                                                 key={`${item.groupKey}-${item.issue.id}`}
+                                                aria-selected={selectedIds.has(item.issue.id)}
                                                 style={{
                                                     height: rowHeight,
-                                                    backgroundColor: styles.rowStyle?.bgColor ?? undefined,
+                                                    backgroundColor: selectedIds.has(item.issue.id)
+                                                        ? 'var(--accent-subtle)'
+                                                        : (styles.rowStyle?.bgColor ?? undefined),
                                                     color: styles.rowStyle?.textColor ?? undefined,
                                                 }}
                                                 className={cn(
@@ -1627,22 +2238,248 @@ export function DynamicTableLens({
                                                     styles.rowStyle?.className,
                                                 )}
                                             >
+                                                <td className="sticky left-0 bg-[var(--bg-canvas)] pl-3">
+                                                    <div
+                                                        className="flex items-center gap-2"
+                                                        style={{ paddingLeft: Math.min(item.depth, 5) * 14 }}
+                                                    >
+                                                        <Checkbox
+                                                            aria-label={t('ui.selectIssue', { key: item.issue.key })}
+                                                            disabled={bulkBusy}
+                                                            checked={selectedIds.has(item.issue.id)}
+                                                            onCheckedChange={(checked) =>
+                                                                setSelectedIds((prev) => {
+                                                                    const next = new Set(prev);
+                                                                    if (checked) next.add(item.issue.id);
+                                                                    else next.delete(item.issue.id);
+                                                                    return next;
+                                                                })
+                                                            }
+                                                        />
+                                                        {toggleKey && (
+                                                            <button
+                                                                type="button"
+                                                                className="grid size-6 place-items-center rounded hover:bg-[var(--bg-subtle)]"
+                                                                aria-label={`${collapsed ? t('docs.editor.expand') : t('docs.editor.collapse')} ${item.issue.key}`}
+                                                                aria-expanded={!collapsed}
+                                                                onClick={() =>
+                                                                    setCollapsedIssues(toggleCollapsed(toggleKey))
+                                                                }
+                                                            >
+                                                                {collapsed ? (
+                                                                    <ChevronRight className="size-4" />
+                                                                ) : (
+                                                                    <ChevronDown className="size-4" />
+                                                                )}
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                </td>
                                                 {rowModel.getVisibleCells().map((cell) => {
                                                     const colId = cell.column.id;
+                                                    const address: CellAddress | null = isListColumn(colId)
+                                                        ? { id: item.issue.id, groupKey: item.groupKey, column: colId }
+                                                        : null;
+                                                    const inRange =
+                                                        address &&
+                                                        selectedOccurrences.has(item) &&
+                                                        selection?.columns.includes(address.column);
                                                     const cellRule =
                                                         styles.cellStyles[colId] ??
                                                         styles.cellStyles[colId.replace(/_id$/, '')];
                                                     return (
                                                         <td
                                                             key={cell.id}
+                                                            tabIndex={address ? 0 : undefined}
+                                                            onPointerDownCapture={
+                                                                address
+                                                                    ? (event) => {
+                                                                          if (event.button !== 0 || bulkBusy) return;
+                                                                          if (event.shiftKey) {
+                                                                              event.preventDefault();
+                                                                              event.stopPropagation();
+                                                                              setCellRange({
+                                                                                  anchor: cellRange?.anchor ?? address,
+                                                                                  end: address,
+                                                                              });
+                                                                              event.currentTarget.focus();
+                                                                          } else
+                                                                              setCellRange({
+                                                                                  anchor: address,
+                                                                                  end: address,
+                                                                              });
+                                                                      }
+                                                                    : undefined
+                                                            }
+                                                            onClickCapture={
+                                                                address
+                                                                    ? (event) => {
+                                                                          if (!event.shiftKey || bulkBusy) return;
+                                                                          event.preventDefault();
+                                                                          event.stopPropagation();
+                                                                          event.currentTarget.focus();
+                                                                          setCellRange({
+                                                                              anchor: cellRange?.anchor ?? address,
+                                                                              end: address,
+                                                                          });
+                                                                      }
+                                                                    : undefined
+                                                            }
+                                                            onClick={
+                                                                address
+                                                                    ? (event) => {
+                                                                          if (bulkBusy) return;
+                                                                          if (
+                                                                              (event.target as HTMLElement).closest(
+                                                                                  'button, a, input, select, textarea, [contenteditable]',
+                                                                              )
+                                                                          )
+                                                                              return;
+                                                                          event.currentTarget.focus();
+                                                                          draggingRange.current = true;
+                                                                          setCellRange({
+                                                                              anchor: address,
+                                                                              end: address,
+                                                                          });
+                                                                      }
+                                                                    : undefined
+                                                            }
+                                                            onMouseEnter={
+                                                                address
+                                                                    ? () => {
+                                                                          if (!draggingRange.current || bulkBusy)
+                                                                              return;
+                                                                          setCellRange((prev) =>
+                                                                              prev
+                                                                                  ? { ...prev, end: address }
+                                                                                  : { anchor: address, end: address },
+                                                                          );
+                                                                      }
+                                                                    : undefined
+                                                            }
+                                                            onKeyDown={
+                                                                address
+                                                                    ? (event) => {
+                                                                          if (
+                                                                              event.target !== event.currentTarget ||
+                                                                              bulkBusy
+                                                                          )
+                                                                              return;
+                                                                          if (event.key === 'Escape')
+                                                                              setCellRange(null);
+                                                                          if (
+                                                                              event.key === ' ' ||
+                                                                              event.key === 'Enter'
+                                                                          ) {
+                                                                              event.preventDefault();
+                                                                              const range =
+                                                                                  event.shiftKey && cellRange
+                                                                                      ? { ...cellRange, end: address }
+                                                                                      : {
+                                                                                            anchor: address,
+                                                                                            end: address,
+                                                                                        };
+                                                                              setCellRange(range);
+                                                                              if (
+                                                                                  event.key === 'Enter' &&
+                                                                                  !event.shiftKey
+                                                                              )
+                                                                                  startCellEdit(range);
+                                                                          }
+                                                                      }
+                                                                    : undefined
+                                                            }
+                                                            onCopy={
+                                                                address
+                                                                    ? (event) => {
+                                                                          if (
+                                                                              (event.target as HTMLElement).closest(
+                                                                                  'input, textarea, [contenteditable]',
+                                                                              )
+                                                                          )
+                                                                              return;
+                                                                          event.preventDefault();
+                                                                          event.clipboardData.setData(
+                                                                              'text/plain',
+                                                                              inRange && selection
+                                                                                  ? copyListCells(
+                                                                                        selection.rows.map(
+                                                                                            ({ issue }) => issue,
+                                                                                        ),
+                                                                                        selection.columns,
+                                                                                    )
+                                                                                  : copyListCells(
+                                                                                        [item.issue],
+                                                                                        [address.column],
+                                                                                    ),
+                                                                          );
+                                                                      }
+                                                                    : undefined
+                                                            }
+                                                            onPaste={
+                                                                address && canEdit
+                                                                    ? (event) => {
+                                                                          if (
+                                                                              bulkBusy ||
+                                                                              (event.target as HTMLElement).closest(
+                                                                                  'input, textarea, [contenteditable]',
+                                                                              )
+                                                                          )
+                                                                              return;
+                                                                          event.preventDefault();
+                                                                          startCellEdit(
+                                                                              inRange && cellRange
+                                                                                  ? cellRange
+                                                                                  : { anchor: address, end: address },
+                                                                              event.clipboardData.getData('text/plain'),
+                                                                              false,
+                                                                          );
+                                                                      }
+                                                                    : undefined
+                                                            }
+                                                            onContextMenu={(event) => {
+                                                                if (
+                                                                    bulkBusy ||
+                                                                    (event.target as HTMLElement).closest(
+                                                                        'input, textarea, [contenteditable]',
+                                                                    )
+                                                                )
+                                                                    return;
+                                                                event.preventDefault();
+                                                                const range = address
+                                                                    ? inRange && cellRange
+                                                                        ? cellRange
+                                                                        : { anchor: address, end: address }
+                                                                    : null;
+                                                                if (range) setCellRange(range);
+                                                                menuCell.current = event.currentTarget;
+                                                                const rect =
+                                                                    event.currentTarget.getBoundingClientRect();
+                                                                setCellMenu({
+                                                                    row: item.issue,
+                                                                    range,
+                                                                    x: event.clientX || rect.left,
+                                                                    y: event.clientY || rect.bottom,
+                                                                });
+                                                            }}
                                                             style={{
                                                                 width: cell.column.getSize(),
-                                                                backgroundColor: cellRule?.bgColor ?? undefined,
+                                                                ...stickyStyle(cell.column),
+                                                                backgroundColor:
+                                                                    cellRule?.bgColor ??
+                                                                    (cell.column.getIsPinned()
+                                                                        ? selectedIds.has(item.issue.id)
+                                                                            ? 'var(--accent-subtle)'
+                                                                            : (styles.rowStyle?.bgColor ??
+                                                                              'var(--bg-canvas)')
+                                                                        : undefined),
                                                                 color: cellRule?.textColor ?? undefined,
                                                             }}
                                                             className={cn(
                                                                 'border-r border-[var(--border-subtle)] px-2 align-middle last:border-r-0',
                                                                 cellRule?.className,
+                                                                inRange &&
+                                                                    'relative outline -outline-offset-1 outline-[var(--accent-primary)]',
                                                             )}
                                                         >
                                                             {flexRender(cell.column.columnDef.cell, cell.getContext())}
@@ -1656,7 +2493,7 @@ export function DynamicTableLens({
                                     {paddingBottom > 0 && (
                                         <tr>
                                             <td
-                                                colSpan={visibleLeafColumns.length}
+                                                colSpan={visibleLeafColumns.length + 1}
                                                 style={{ height: paddingBottom, padding: 0, border: 0 }}
                                             />
                                         </tr>
@@ -1666,7 +2503,852 @@ export function DynamicTableLens({
                         </tbody>
                     </table>
                 </div>
+                {onOpenCreate && (
+                    <TableCreateRow
+                        key={project.id}
+                        projectId={project.id}
+                        issueTypes={issueTypes}
+                        disabled={bulkBusy}
+                    />
+                )}
+                <footer className="flex flex-wrap items-center gap-2 border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">
+                    {onOpenCreate && (
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 text-xs"
+                            onClick={onOpenCreate}
+                            data-testid="project-create-issue-btn"
+                        >
+                            <Plus className="size-3.5" />
+                            {t('projects.createIssue')}
+                        </Button>
+                    )}
+                    {selected.length > 0 && (
+                        <>
+                            <span aria-live="polite" className="font-medium text-[var(--accent-fg)]">
+                                {t('search.navigator.selectedCount', { count: selected.length })}
+                            </span>
+                            {(canEdit || canTransition) && (
+                                <>
+                                    {canTransition && (
+                                        <Select
+                                            value={bulkStatus || 'unchanged'}
+                                            onValueChange={(value) => setBulkStatus(value === 'unchanged' ? '' : value)}
+                                            disabled={bulkBusy}
+                                        >
+                                            <SelectTrigger
+                                                className="h-7 w-36 text-xs"
+                                                aria-label={t('search.bulk.transitionTo')}
+                                            >
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="unchanged">{t('issues.status')}</SelectItem>
+                                                {statuses.map((st) => (
+                                                    <SelectItem key={st.id} value={String(st.id)}>
+                                                        {st.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    )}
+                                    {canEdit && (
+                                        <Select
+                                            value={bulkPriority || 'unchanged'}
+                                            onValueChange={(value) =>
+                                                setBulkPriority(value === 'unchanged' ? '' : value)
+                                            }
+                                            disabled={bulkBusy}
+                                        >
+                                            <SelectTrigger
+                                                className="h-7 w-32 text-xs"
+                                                aria-label={t('search.bulk.setPriority')}
+                                            >
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="unchanged">
+                                                    {t('search.bulk.setPriority')}
+                                                </SelectItem>
+                                                {priorities.map((p) => (
+                                                    <SelectItem key={p.id} value={String(p.id)}>
+                                                        {p.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    )}
+                                    {canEdit && canAssign && (
+                                        <Select
+                                            value={bulkAssignee || 'unchanged'}
+                                            onValueChange={(value) =>
+                                                setBulkAssignee(value === 'unchanged' ? '' : value)
+                                            }
+                                            disabled={bulkBusy}
+                                        >
+                                            <SelectTrigger
+                                                className="h-7 w-32 text-xs"
+                                                aria-label={t('search.bulk.setAssignee')}
+                                            >
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="unchanged">
+                                                    {t('search.bulk.setAssignee')}
+                                                </SelectItem>
+                                                <SelectItem value="none">{t('search.bulk.unassigned')}</SelectItem>
+                                                {users.map((person) => (
+                                                    <SelectItem key={person.id} value={String(person.id)}>
+                                                        {person.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    )}
+                                    {canEdit && sprints.length > 0 && (
+                                        <Select
+                                            value={bulkSprint || 'unchanged'}
+                                            onValueChange={(value) => setBulkSprint(value === 'unchanged' ? '' : value)}
+                                            disabled={bulkBusy}
+                                        >
+                                            <SelectTrigger
+                                                className="h-7 w-32 text-xs"
+                                                aria-label={t('views.table.columnsSprint')}
+                                            >
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="unchanged">
+                                                    {t('views.table.columnsSprint')}
+                                                </SelectItem>
+                                                <SelectItem value="none">
+                                                    {t('agile.backlog.backlogSection')}
+                                                </SelectItem>
+                                                {sprints.map((sp) => (
+                                                    <SelectItem key={sp.id} value={String(sp.id)}>
+                                                        {sp.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    )}
+                                    {canEdit && teams.length > 0 && (
+                                        <Select
+                                            value={bulkTeam || 'unchanged'}
+                                            onValueChange={(value) => setBulkTeam(value === 'unchanged' ? '' : value)}
+                                            disabled={bulkBusy}
+                                        >
+                                            <SelectTrigger className="h-7 w-32 text-xs" aria-label={t('issues.team')}>
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="unchanged">{t('issues.team')}</SelectItem>
+                                                <SelectItem value="none">{t('common.none')}</SelectItem>
+                                                {teams.map((tm) => (
+                                                    <SelectItem key={tm.id} value={String(tm.id)}>
+                                                        {tm.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    )}
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        className="h-7 text-xs"
+                                        onClick={() => void updateSelected(selected)}
+                                        disabled={
+                                            bulkBusy ||
+                                            (!bulkPriority && !bulkAssignee && !bulkStatus && !bulkSprint && !bulkTeam)
+                                        }
+                                    >
+                                        {t('search.bulk.runAction')}
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-7 text-xs"
+                                        disabled={bulkBusy}
+                                        onClick={() => void runBulkOperation(selected, { operation: 'watch' })}
+                                    >
+                                        {t('search.bulk.watch')}
+                                    </Button>
+                                    {canDelete && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="ghost"
+                                            className="h-7 text-xs text-[var(--danger-fg)]"
+                                            disabled={bulkBusy}
+                                            onClick={() => setBulkDeleteConfirm(selected.map((r) => r.id))}
+                                        >
+                                            <Trash2 className="size-3.5" />
+                                            {t('common.delete')}
+                                        </Button>
+                                    )}
+                                </>
+                            )}
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 text-xs"
+                                disabled={bulkBusy}
+                                onClick={() => {
+                                    setSelectedIds(new Set());
+                                    setBulkPriority('');
+                                    setBulkAssignee('');
+                                    setBulkStatus('');
+                                    setBulkSprint('');
+                                    setBulkTeam('');
+                                }}
+                            >
+                                {t('search.navigator.clearBtn')}
+                            </Button>
+                        </>
+                    )}
+                    {selection && cellRange && canEdit && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={bulkBusy}
+                            onClick={() => startCellEdit(cellRange)}
+                        >
+                            {t('listCells.edit')}
+                        </Button>
+                    )}
+                    <span className="ml-auto flex items-center gap-1.5 tabular-nums">
+                        {isLoadingMore && <Loader2 className="size-3 animate-spin" />}
+                        {isLoadingMore
+                            ? t('views.table.loadingMore', {
+                                  loaded: loadedCount.toLocaleString(),
+                                  total: totalCount.toLocaleString(),
+                              })
+                            : filteredRows.length !== totalCount
+                              ? t('views.table.filteredCount', {
+                                    count: filteredRows.length.toLocaleString(),
+                                    total: totalCount.toLocaleString(),
+                                })
+                              : t('views.table.rowsCount', { count: filteredRows.length.toLocaleString() })}
+                    </span>
+                </footer>
             </div>
+
+            <DropdownMenu open={cellMenu !== null} onOpenChange={(open) => !open && setCellMenu(null)}>
+                <DropdownMenuTrigger asChild>
+                    <button
+                        type="button"
+                        aria-hidden="true"
+                        tabIndex={-1}
+                        className="pointer-events-none fixed size-px opacity-0"
+                        style={{ left: cellMenu?.x ?? 0, top: cellMenu?.y ?? 0 }}
+                    />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                    aria-label={t('listCells.actions')}
+                    align="start"
+                    sideOffset={0}
+                    onCloseAutoFocus={(event) => {
+                        event.preventDefault();
+                        if (!cellEditor) menuCell.current?.focus();
+                    }}
+                >
+                    {cellMenu && (
+                        <>
+                            <DropdownMenuItem asChild>
+                                <Link href={`/browse/${cellMenu.row.key}`}>{t('listCells.openIssue')}</Link>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                onSelect={() => {
+                                    const area = cellMenu.range
+                                        ? listCellRange(clipboardRows, clipboardColumns, cellMenu.range)
+                                        : null;
+                                    if (navigator.clipboard) {
+                                        void navigator.clipboard
+                                            .writeText(
+                                                area
+                                                    ? copyListCells(
+                                                          area.rows.map(({ issue }) => issue),
+                                                          area.columns,
+                                                      )
+                                                    : cellMenu.row.key,
+                                            )
+                                            .catch(() => toast.error(t('listCells.clipboardFailed')));
+                                    } else toast.error(t('listCells.clipboardFailed'));
+                                }}
+                            >
+                                {t('listCells.copy')}
+                            </DropdownMenuItem>
+                            {cellMenu.range && canEdit && (
+                                <>
+                                    <DropdownMenuItem
+                                        onSelect={() => {
+                                            if (cellMenu.range) startCellEdit(cellMenu.range);
+                                        }}
+                                    >
+                                        {t('listCells.edit')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                        onSelect={() => {
+                                            if (cellMenu.range) startCellEdit(cellMenu.range, '', false);
+                                        }}
+                                    >
+                                        {t('listCells.paste')}
+                                    </DropdownMenuItem>
+                                </>
+                            )}
+                            <DropdownMenuItem
+                                onSelect={() =>
+                                    setSelectedIds((prev) => {
+                                        const next = new Set(prev);
+                                        if (next.has(cellMenu.row.id)) next.delete(cellMenu.row.id);
+                                        else next.add(cellMenu.row.id);
+                                        return next;
+                                    })
+                                }
+                            >
+                                {t(
+                                    selectedIds.has(cellMenu.row.id)
+                                        ? 'listCells.unselectIssue'
+                                        : 'listCells.selectIssue',
+                                )}
+                            </DropdownMenuItem>
+                            {(canEdit || canAssign || canDelete) && <DropdownMenuSeparator />}
+                            {canEdit && (
+                                <DropdownMenuSub>
+                                    <DropdownMenuSubTrigger>{t('search.bulk.setPriority')}</DropdownMenuSubTrigger>
+                                    <DropdownMenuSubContent>
+                                        {priorities.map((p) => (
+                                            <DropdownMenuItem
+                                                key={p.id}
+                                                onSelect={() =>
+                                                    void runBulkOperation(
+                                                        [cellMenu.row],
+                                                        { operation: 'edit', edit: { priority_id: p.id } },
+                                                        (updated) => {
+                                                            setRows((prev) =>
+                                                                prev.map((r) =>
+                                                                    updated.has(r.id)
+                                                                        ? { ...r, priority_id: p.id, priority: p }
+                                                                        : r,
+                                                                ),
+                                                            );
+                                                        },
+                                                    )
+                                                }
+                                            >
+                                                {p.name}
+                                            </DropdownMenuItem>
+                                        ))}
+                                    </DropdownMenuSubContent>
+                                </DropdownMenuSub>
+                            )}
+                            {canEdit && canAssign && (
+                                <DropdownMenuSub>
+                                    <DropdownMenuSubTrigger>{t('search.bulk.setAssignee')}</DropdownMenuSubTrigger>
+                                    <DropdownMenuSubContent>
+                                        <DropdownMenuItem
+                                            onSelect={() =>
+                                                void runBulkOperation(
+                                                    [cellMenu.row],
+                                                    { operation: 'edit', edit: { assignee_id: null } },
+                                                    (updated) => {
+                                                        setRows((prev) =>
+                                                            prev.map((r) =>
+                                                                updated.has(r.id)
+                                                                    ? { ...r, assignee_id: null, assignee: null }
+                                                                    : r,
+                                                            ),
+                                                        );
+                                                    },
+                                                )
+                                            }
+                                        >
+                                            {t('search.bulk.unassigned')}
+                                        </DropdownMenuItem>
+                                        {users.map((u) => (
+                                            <DropdownMenuItem
+                                                key={u.id}
+                                                onSelect={() =>
+                                                    void runBulkOperation(
+                                                        [cellMenu.row],
+                                                        { operation: 'edit', edit: { assignee_id: u.id } },
+                                                        (updated) => {
+                                                            setRows((prev) =>
+                                                                prev.map((r) =>
+                                                                    updated.has(r.id)
+                                                                        ? { ...r, assignee_id: u.id, assignee: u }
+                                                                        : r,
+                                                                ),
+                                                            );
+                                                        },
+                                                    )
+                                                }
+                                            >
+                                                {u.name}
+                                            </DropdownMenuItem>
+                                        ))}
+                                    </DropdownMenuSubContent>
+                                </DropdownMenuSub>
+                            )}
+                            {canEdit && sprints.length > 0 && (
+                                <DropdownMenuSub>
+                                    <DropdownMenuSubTrigger>{t('views.table.columnsSprint')}</DropdownMenuSubTrigger>
+                                    <DropdownMenuSubContent>
+                                        <DropdownMenuItem
+                                            onSelect={() =>
+                                                void runBulkOperation(
+                                                    [cellMenu.row],
+                                                    { operation: 'edit', edit: { sprint_id: null } },
+                                                    (updated) => {
+                                                        setRows((prev) =>
+                                                            prev.map((r) =>
+                                                                updated.has(r.id)
+                                                                    ? { ...r, sprint_id: null, sprint: null }
+                                                                    : r,
+                                                            ),
+                                                        );
+                                                    },
+                                                )
+                                            }
+                                        >
+                                            {t('agile.backlog.backlogSection')}
+                                        </DropdownMenuItem>
+                                        {sprints.map((sp) => (
+                                            <DropdownMenuItem
+                                                key={sp.id}
+                                                onSelect={() =>
+                                                    void runBulkOperation(
+                                                        [cellMenu.row],
+                                                        { operation: 'edit', edit: { sprint_id: sp.id } },
+                                                        (updated) => {
+                                                            setRows((prev) =>
+                                                                prev.map((r) =>
+                                                                    updated.has(r.id)
+                                                                        ? {
+                                                                              ...r,
+                                                                              sprint_id: sp.id,
+                                                                              sprint: sp,
+                                                                          }
+                                                                        : r,
+                                                                ),
+                                                            );
+                                                        },
+                                                    )
+                                                }
+                                            >
+                                                {sp.name}
+                                            </DropdownMenuItem>
+                                        ))}
+                                    </DropdownMenuSubContent>
+                                </DropdownMenuSub>
+                            )}
+                            {canDelete && (
+                                <DropdownMenuItem
+                                    className="text-[var(--danger-fg)]"
+                                    onSelect={() => setBulkDeleteConfirm([cellMenu.row.id])}
+                                >
+                                    {t('common.delete')}
+                                </DropdownMenuItem>
+                            )}
+                        </>
+                    )}
+                </DropdownMenuContent>
+            </DropdownMenu>
+
+            <Dialog
+                open={cellEditor !== null}
+                onOpenChange={(open) => !open && !batchPending.current && setCellEditor(null)}
+            >
+                <DialogContent className="max-w-2xl" aria-describedby="list-cell-edit-help">
+                    <DialogHeader>
+                        <DialogTitle>{t('listCells.edit')}</DialogTitle>
+                    </DialogHeader>
+                    {cellEditor && (
+                        <>
+                            <p id="list-cell-edit-help" className="text-sm text-[var(--text-muted)]">
+                                {cellEditor.mode === 'paste'
+                                    ? t('listCells.editHelp', {
+                                          issue: cellEditor.rows[0].key,
+                                          columns: cellEditor.columns.map((column) => cellLabels[column]).join(', '),
+                                      })
+                                    : t('listCells.gridHelp')}
+                            </p>
+                            {cellEditor.mode === 'paste' ? (
+                                <textarea
+                                    aria-label={t('listCells.values')}
+                                    className="min-h-40 rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] p-2 font-mono text-sm"
+                                    value={cellEditor.text}
+                                    onChange={(event) => setCellEditor({ ...cellEditor, text: event.target.value })}
+                                    disabled={bulkBusy}
+                                    spellCheck={false}
+                                />
+                            ) : (
+                                <div className="max-h-[50vh] overflow-auto">
+                                    <table className="w-full text-left text-sm">
+                                        <thead>
+                                            <tr>
+                                                <th>{t('views.table.columnsKey')}</th>
+                                                {cellEditor.columns.map((column) => (
+                                                    <th key={column} scope="col" className="p-1">
+                                                        {cellLabels[column]}
+                                                    </th>
+                                                ))}
+                                            </tr>
+                                            {cellEditor.rows.length > 1 && (
+                                                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50">
+                                                    <th
+                                                        scope="row"
+                                                        className="whitespace-nowrap p-1 text-xs font-medium text-[var(--text-muted)]"
+                                                    >
+                                                        {t('listCells.applyAll')}
+                                                    </th>
+                                                    {cellEditor.columns.map((column, columnIndex) => {
+                                                        const applyValue = (nextVal: string) => {
+                                                            setFillColumnValues((prev) => ({
+                                                                ...prev,
+                                                                [column]: nextVal,
+                                                            }));
+                                                            setCellEditor((prev) =>
+                                                                prev && prev.mode === 'grid'
+                                                                    ? {
+                                                                          ...prev,
+                                                                          values: prev.values.map((rowVals) =>
+                                                                              rowVals.map((v, idx) =>
+                                                                                  idx === columnIndex ? nextVal : v,
+                                                                              ),
+                                                                          ),
+                                                                      }
+                                                                    : prev,
+                                                            );
+                                                        };
+                                                        return (
+                                                            <td key={`fill-${column}`} className="min-w-32 p-1">
+                                                                {column === 'priority_id' ? (
+                                                                    <Select
+                                                                        value={fillColumnValues[column] ?? '__keep__'}
+                                                                        onValueChange={(v) =>
+                                                                            v !== '__keep__' && applyValue(v)
+                                                                        }
+                                                                        disabled={bulkBusy}
+                                                                    >
+                                                                        <SelectTrigger className="h-7 text-xs">
+                                                                            <SelectValue
+                                                                                placeholder={t('listCells.applyAll')}
+                                                                            />
+                                                                        </SelectTrigger>
+                                                                        <SelectContent>
+                                                                            <SelectItem value="__keep__">
+                                                                                {t('listCells.applyAll')}
+                                                                            </SelectItem>
+                                                                            {priorities.map((p) => (
+                                                                                <SelectItem key={p.id} value={p.name}>
+                                                                                    {p.name}
+                                                                                </SelectItem>
+                                                                            ))}
+                                                                        </SelectContent>
+                                                                    </Select>
+                                                                ) : column === 'assignee_id' ? (
+                                                                    <Select
+                                                                        value={fillColumnValues[column] ?? '__keep__'}
+                                                                        onValueChange={(v) =>
+                                                                            v !== '__keep__' &&
+                                                                            applyValue(v === '__empty__' ? '' : v)
+                                                                        }
+                                                                        disabled={bulkBusy || !canAssign}
+                                                                    >
+                                                                        <SelectTrigger className="h-7 text-xs">
+                                                                            <SelectValue
+                                                                                placeholder={t('listCells.applyAll')}
+                                                                            />
+                                                                        </SelectTrigger>
+                                                                        <SelectContent>
+                                                                            <SelectItem value="__keep__">
+                                                                                {t('listCells.applyAll')}
+                                                                            </SelectItem>
+                                                                            <SelectItem value="__empty__">
+                                                                                {t('globalCreate.unassigned')}
+                                                                            </SelectItem>
+                                                                            {users.map((u) => (
+                                                                                <SelectItem
+                                                                                    key={u.id}
+                                                                                    value={u.email || u.name}
+                                                                                >
+                                                                                    {u.name}
+                                                                                </SelectItem>
+                                                                            ))}
+                                                                        </SelectContent>
+                                                                    </Select>
+                                                                ) : column === 'sprint_id' ? (
+                                                                    <Select
+                                                                        value={fillColumnValues[column] ?? '__keep__'}
+                                                                        onValueChange={(v) =>
+                                                                            v !== '__keep__' &&
+                                                                            applyValue(v === '__empty__' ? '' : v)
+                                                                        }
+                                                                        disabled={bulkBusy}
+                                                                    >
+                                                                        <SelectTrigger className="h-7 text-xs">
+                                                                            <SelectValue
+                                                                                placeholder={t('listCells.applyAll')}
+                                                                            />
+                                                                        </SelectTrigger>
+                                                                        <SelectContent>
+                                                                            <SelectItem value="__keep__">
+                                                                                {t('listCells.applyAll')}
+                                                                            </SelectItem>
+                                                                            <SelectItem value="__empty__">
+                                                                                {t('agile.backlog.backlogSection')}
+                                                                            </SelectItem>
+                                                                            {sprints.map((sp) => (
+                                                                                <SelectItem key={sp.id} value={sp.name}>
+                                                                                    {sp.name}
+                                                                                </SelectItem>
+                                                                            ))}
+                                                                        </SelectContent>
+                                                                    </Select>
+                                                                ) : column === 'team_id' ? (
+                                                                    <Select
+                                                                        value={fillColumnValues[column] ?? '__keep__'}
+                                                                        onValueChange={(v) =>
+                                                                            v !== '__keep__' &&
+                                                                            applyValue(v === '__empty__' ? '' : v)
+                                                                        }
+                                                                        disabled={bulkBusy}
+                                                                    >
+                                                                        <SelectTrigger className="h-7 text-xs">
+                                                                            <SelectValue
+                                                                                placeholder={t('listCells.applyAll')}
+                                                                            />
+                                                                        </SelectTrigger>
+                                                                        <SelectContent>
+                                                                            <SelectItem value="__keep__">
+                                                                                {t('listCells.applyAll')}
+                                                                            </SelectItem>
+                                                                            <SelectItem value="__empty__">
+                                                                                {t('common.none')}
+                                                                            </SelectItem>
+                                                                            {teams.map((tm) => (
+                                                                                <SelectItem key={tm.id} value={tm.name}>
+                                                                                    {tm.name}
+                                                                                </SelectItem>
+                                                                            ))}
+                                                                        </SelectContent>
+                                                                    </Select>
+                                                                ) : (
+                                                                    <Input
+                                                                        type={
+                                                                            column === 'start_date' ||
+                                                                            column === 'due_date'
+                                                                                ? 'date'
+                                                                                : 'text'
+                                                                        }
+                                                                        className="h-7 text-xs"
+                                                                        placeholder={t('listCells.applyAll')}
+                                                                        value={fillColumnValues[column] ?? ''}
+                                                                        disabled={bulkBusy}
+                                                                        onChange={(e) => applyValue(e.target.value)}
+                                                                    />
+                                                                )}
+                                                            </td>
+                                                        );
+                                                    })}
+                                                </tr>
+                                            )}
+                                        </thead>
+                                        <tbody>
+                                            {cellEditor.rows.map((row, rowIndex) => (
+                                                <tr key={row.id}>
+                                                    <th scope="row" className="whitespace-nowrap p-1 font-normal">
+                                                        {row.key}
+                                                    </th>
+                                                    {cellEditor.columns.map((column, columnIndex) => {
+                                                        const cellVal = cellEditor.values[rowIndex][columnIndex];
+                                                        const setCellVal = (nextVal: string) =>
+                                                            setCellEditor({
+                                                                ...cellEditor,
+                                                                values: cellEditor.values.map((values, index) =>
+                                                                    index === rowIndex
+                                                                        ? values.map((value, cellIndex) =>
+                                                                              cellIndex === columnIndex
+                                                                                  ? nextVal
+                                                                                  : value,
+                                                                          )
+                                                                        : values,
+                                                                ),
+                                                            });
+                                                        return (
+                                                            <td key={column} className="min-w-32 p-1">
+                                                                {column === 'priority_id' ? (
+                                                                    <Select
+                                                                        value={cellVal}
+                                                                        onValueChange={setCellVal}
+                                                                        disabled={bulkBusy}
+                                                                    >
+                                                                        <SelectTrigger
+                                                                            className="h-8 text-xs"
+                                                                            aria-label={`${row.key} ${cellLabels[column]}`}
+                                                                        >
+                                                                            <SelectValue />
+                                                                        </SelectTrigger>
+                                                                        <SelectContent>
+                                                                            {priorities.map((p) => (
+                                                                                <SelectItem key={p.id} value={p.name}>
+                                                                                    {p.name}
+                                                                                </SelectItem>
+                                                                            ))}
+                                                                        </SelectContent>
+                                                                    </Select>
+                                                                ) : column === 'assignee_id' ? (
+                                                                    <Select
+                                                                        value={cellVal || '__empty__'}
+                                                                        onValueChange={(v) =>
+                                                                            setCellVal(v === '__empty__' ? '' : v)
+                                                                        }
+                                                                        disabled={bulkBusy || !canAssign}
+                                                                    >
+                                                                        <SelectTrigger
+                                                                            className="h-8 text-xs"
+                                                                            aria-label={`${row.key} ${cellLabels[column]}`}
+                                                                        >
+                                                                            <SelectValue />
+                                                                        </SelectTrigger>
+                                                                        <SelectContent>
+                                                                            <SelectItem value="__empty__">
+                                                                                {t('globalCreate.unassigned')}
+                                                                            </SelectItem>
+                                                                            {users.map((u) => (
+                                                                                <SelectItem
+                                                                                    key={u.id}
+                                                                                    value={u.email || u.name}
+                                                                                >
+                                                                                    {u.name}
+                                                                                </SelectItem>
+                                                                            ))}
+                                                                        </SelectContent>
+                                                                    </Select>
+                                                                ) : column === 'sprint_id' ? (
+                                                                    <Select
+                                                                        value={cellVal || '__empty__'}
+                                                                        onValueChange={(v) =>
+                                                                            setCellVal(v === '__empty__' ? '' : v)
+                                                                        }
+                                                                        disabled={bulkBusy}
+                                                                    >
+                                                                        <SelectTrigger
+                                                                            className="h-8 text-xs"
+                                                                            aria-label={`${row.key} ${cellLabels[column]}`}
+                                                                        >
+                                                                            <SelectValue />
+                                                                        </SelectTrigger>
+                                                                        <SelectContent>
+                                                                            <SelectItem value="__empty__">
+                                                                                {t('agile.backlog.backlogSection')}
+                                                                            </SelectItem>
+                                                                            {sprints.map((sp) => (
+                                                                                <SelectItem key={sp.id} value={sp.name}>
+                                                                                    {sp.name}
+                                                                                </SelectItem>
+                                                                            ))}
+                                                                        </SelectContent>
+                                                                    </Select>
+                                                                ) : column === 'team_id' ? (
+                                                                    <Select
+                                                                        value={cellVal || '__empty__'}
+                                                                        onValueChange={(v) =>
+                                                                            setCellVal(v === '__empty__' ? '' : v)
+                                                                        }
+                                                                        disabled={bulkBusy}
+                                                                    >
+                                                                        <SelectTrigger
+                                                                            className="h-8 text-xs"
+                                                                            aria-label={`${row.key} ${cellLabels[column]}`}
+                                                                        >
+                                                                            <SelectValue />
+                                                                        </SelectTrigger>
+                                                                        <SelectContent>
+                                                                            <SelectItem value="__empty__">
+                                                                                {t('common.none')}
+                                                                            </SelectItem>
+                                                                            {teams.map((tm) => (
+                                                                                <SelectItem key={tm.id} value={tm.name}>
+                                                                                    {tm.name}
+                                                                                </SelectItem>
+                                                                            ))}
+                                                                        </SelectContent>
+                                                                    </Select>
+                                                                ) : (
+                                                                    <Input
+                                                                        type={
+                                                                            column === 'start_date' ||
+                                                                            column === 'due_date'
+                                                                                ? 'date'
+                                                                                : 'text'
+                                                                        }
+                                                                        aria-label={`${row.key} ${cellLabels[column]}`}
+                                                                        value={cellVal}
+                                                                        disabled={bulkBusy}
+                                                                        onChange={(event) =>
+                                                                            setCellVal(event.target.value)
+                                                                        }
+                                                                    />
+                                                                )}
+                                                            </td>
+                                                        );
+                                                    })}
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
+                            {cellError && (
+                                <p role="alert" className="text-sm text-[var(--danger-fg)]">
+                                    {cellError}
+                                </p>
+                            )}
+                            <div className="flex justify-end gap-2">
+                                <Button variant="ghost" disabled={bulkBusy} onClick={() => setCellEditor(null)}>
+                                    {t('common.cancel')}
+                                </Button>
+                                <Button disabled={bulkBusy} onClick={saveCellEdits}>
+                                    {bulkBusy ? t('common.saving') : t('common.save')}
+                                </Button>
+                            </div>
+                        </>
+                    )}
+                </DialogContent>
+            </Dialog>
+
+            <AlertDialog
+                open={bulkDeleteConfirm !== null}
+                onOpenChange={(open) => !open && !bulkBusy && setBulkDeleteConfirm(null)}
+            >
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>{t('search.bulk.deleteTitle')}</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            {t('search.bulk.deleteConfirm', { count: bulkDeleteConfirm?.length ?? 0 })}
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel disabled={bulkBusy}>{t('common.cancel')}</AlertDialogCancel>
+                        <AlertDialogAction
+                            disabled={bulkBusy}
+                            onClick={(e) => {
+                                e.preventDefault();
+                                void confirmBulkDelete();
+                            }}
+                        >
+                            {t('common.delete')}
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
 
             {/* Formula Modal */}
             <TableFormulaModal

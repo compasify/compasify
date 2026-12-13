@@ -10,8 +10,9 @@ use crate::actions::projects::create::ensure_project_default_board;
 use crate::actions::sprints::complete::sprint_completion_counts;
 use crate::models::{
     BoardColumn, BoardQuickFilter, BoardType, Component, CustomField, Issue, IssueDevLink, IssueLink, IssueLinkType,
-    IssueStatusHistory, IssueType, Label, OrganizationMember, Priority, Project, ProjectPolicy, Resolution, Sprint,
-    SprintState, Status, StatusCategory, SwimlaneBy, Team, User, UserSummary, Version,
+    IssueStatusHistory, IssueType, Label, Organization, OrganizationMember, OrganizationPolicy, Priority, Project,
+    ProjectPolicy, Resolution, Sprint, SprintState, Status, StatusCategory, SwimlaneBy, Team, User, UserSummary,
+    Version,
 };
 use crate::services::board_filters::{BoardFilterContext, eval_jql_matching_ids, matches_filter_spec};
 use crate::services::issue_security::IssueSecurityService;
@@ -80,6 +81,8 @@ pub struct BoardShowQuery {
     pub qf: Option<String>,
     pub q: Option<String>,
     pub jql: Option<String>,
+    pub pinned: Option<String>,
+    pub board_query: Option<String>,
 }
 
 pub async fn build_board_issue_dtos(
@@ -167,9 +170,20 @@ pub async fn build_board_issue_dtos(
 pub async fn show(
     Authenticated(user): Authenticated<User>,
     project: Project,
-    Query(query): Query<BoardShowQuery>,
+    Query(mut query): Query<BoardShowQuery>,
 ) -> laravel::Result<Page> {
     user.authorize(ProjectPolicy::browse, &project).await?;
+    if query.board_query.is_none() && query.qf.is_none() && query.q.is_none() && query.jql.is_none()
+        && let Some(id) = query.pinned.as_deref()
+    {
+        let preferences = super::project_preferences::load(&user, &project).await?;
+        if preferences["pinnedViews"].as_array().is_some_and(|pins| pins.iter().any(|pin| pin["id"] == id && pin["kind"] == "board")) {
+            let snapshot = &preferences["viewSettings"][id]["boardFilters"];
+            query.q = snapshot["search"].as_str().map(str::to_owned);
+            query.jql = snapshot["jql"].as_str().map(str::to_owned);
+            query.qf = snapshot["quickFilterIds"].as_array().map(|ids| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(","));
+        }
+    }
     ensure_organization_metadata_defaults(project.organization_id).await?;
 
     let board = ensure_project_default_board(&project).await?;
@@ -179,6 +193,7 @@ pub async fn show(
         .order_by(BoardColumn::id.asc())
         .get()
         .await?;
+    let columns_fingerprint = super::board_settings::columns_fingerprint(board.id, &columns);
     let quick_filters = BoardQuickFilter::query()
         .filter(BoardQuickFilter::board_id.eq(board.id))
         .order_by(BoardQuickFilter::position.asc())
@@ -193,7 +208,7 @@ pub async fn show(
     };
 
     let active_sprint_counts = if let Some(ref sp) = active_sprint {
-        Some(sprint_completion_counts(sp).await?)
+        Some(sprint_completion_counts(sp, &project, &user).await?)
     } else {
         None
     };
@@ -266,6 +281,10 @@ pub async fn show(
         .collect();
 
     let raw_ids: Vec<u64> = raw_board_issues.iter().map(|i| i.id).collect();
+    let mut status_totals = HashMap::<u64, usize>::new();
+    for issue in &raw_board_issues {
+        *status_totals.entry(issue.status_id).or_default() += 1;
+    }
     let filter_ctx = BoardFilterContext::load_for_issues(user.id, &raw_ids).await?;
 
     let active_qf_ids: HashSet<u64> = query
@@ -274,6 +293,7 @@ pub async fn show(
         .unwrap_or("")
         .split(',')
         .filter_map(|s| s.trim().parse::<u64>().ok())
+        .filter(|id| quick_filters.iter().any(|qf| qf.id == *id))
         .collect();
     let active_qfs: Vec<&BoardQuickFilter> = quick_filters
         .iter()
@@ -435,14 +455,27 @@ pub async fn show(
         .await?;
 
     let epics_list: Vec<EpicSummaryMini> = epics_map.into_values().collect();
+    let can_create = user.can(ProjectPolicy::create_issues, &project).await?;
+    let can_administer = user.can(ProjectPolicy::administer, &project).await?;
+    let can_manage_schemes = can_administer
+        && user
+            .can(
+                OrganizationPolicy::manage_schemes,
+                &Organization::find_or_fail(project.organization_id).await?,
+            )
+            .await?;
+    let creation_types: Vec<_> = issue_types
+        .iter()
+        .filter(|t| can_create && project.allows_issue_type(t.id) && !t.is_subtask && t.hierarchy_level < 2)
+        .collect();
     let permissions = json!({
-        "canCreate": user.can(ProjectPolicy::create_issues, &project).await?,
+        "canCreate": can_create,
         "canEdit": user.can(ProjectPolicy::edit_issues, &project).await?,
         "canTransition": user.can(ProjectPolicy::transition_issues, &project).await?,
         "canAssign": user.can(ProjectPolicy::assign_issues, &project).await?,
         "canDelete": user.can(ProjectPolicy::delete_issues, &project).await?,
         "canManageSprints": user.can(ProjectPolicy::manage_sprints, &project).await?,
-        "canAdminister": user.can(ProjectPolicy::administer, &project).await?,
+        "canAdminister": can_administer,
     });
 
     Ok(inertia::render(
@@ -451,10 +484,12 @@ pub async fn show(
             "project" => project,
             "board" => board,
             "columns" => columns,
+            "columnsFingerprint" => columns_fingerprint,
             "quickFilters" => quick_filters,
             "activeSprint" => active_sprint,
             "futureSprints" => future_sprints,
             "issues" => board_issues,
+            "statusTotals" => status_totals,
             "querySwimlanes" => query_swimlanes,
             "activeQuickFilterIds" => active_qf_ids.into_iter().collect::<Vec<u64>>(),
             "searchQuery" => query.q.unwrap_or_default(),
@@ -463,6 +498,8 @@ pub async fn show(
             "activeSprintCounts" => active_sprint_counts,
             "statusTimeStats" => status_time_stats,
             "permissions" => permissions,
+            "canManageSchemes" => can_manage_schemes,
+            "creationTypes" => creation_types,
             "metadata" => json!({
                 "issueTypes": issue_types,
                 "statuses": statuses,

@@ -1,6 +1,7 @@
 import { Head, router } from '@inertiajs/react';
 import { ArrowDown, ArrowUp, Plus, Save, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { quickFilterJqlMode, readWipLimits, toggleColumnStatus } from '@/components/boards/boardView';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -24,15 +25,21 @@ import type { Project } from '@/types/org';
 export default function BoardSettingsPage({
     project,
     board,
+    metadataFingerprint,
     columns: initialColumns,
+    columnsFingerprint,
     quickFilters: initialFilters,
+    quickFiltersFingerprint,
     statuses,
     canAdminister,
 }: {
     project: Project;
     board: BoardDto;
+    metadataFingerprint: string;
     columns: BoardColumnDto[];
+    columnsFingerprint: string;
     quickFilters: BoardQuickFilterDto[];
+    quickFiltersFingerprint: string;
     statuses: StatusDto[];
     canAdminister: boolean;
 }) {
@@ -53,7 +60,16 @@ export default function BoardSettingsPage({
         })),
     );
     const [quickFilters, setQuickFilters] = useState<
-        { id?: number; name: string; preset: string; priority: string; text: string; jql: string }[]
+        {
+            id?: number;
+            name: string;
+            preset: string;
+            priority: string;
+            text: string;
+            jql: string;
+            clearCustomJql?: boolean;
+            originalSpec?: BoardQuickFilterDto['filter_spec'];
+        }[]
     >(
         initialFilters.map((qf) => {
             const spec = qf.filter_spec ?? {};
@@ -64,10 +80,13 @@ export default function BoardSettingsPage({
                 priority: typeof spec.priority === 'string' ? spec.priority : '',
                 text: typeof spec.text === 'string' ? spec.text : '',
                 jql: qf.jql ?? '',
+                originalSpec: spec,
             };
         }),
     );
     const [saving, setSaving] = useState(false);
+    const [conflict, setConflict] = useState(false);
+    const [expectedSnapshot] = useState({ metadataFingerprint, columnsFingerprint, quickFiltersFingerprint });
 
     const moveColumn = (idx: number, dir: -1 | 1) => {
         const nextIdx = idx + dir;
@@ -78,18 +97,10 @@ export default function BoardSettingsPage({
         setColumns(copy);
     };
 
-    const toggleColumnStatus = (colIdx: number, statusId: number) => {
-        setColumns((prev) =>
-            prev.map((col, idx) => {
-                if (idx !== colIdx) return col;
-                const has = col.status_ids.includes(statusId);
-                return {
-                    ...col,
-                    status_ids: has ? col.status_ids.filter((id) => id !== statusId) : [...col.status_ids, statusId],
-                };
-            }),
-        );
-    };
+    const limits = columns.map((column) => readWipLimits(column.min_wip, column.max_wip));
+    const mappedStatuses = columns.flatMap((column) => column.status_ids);
+    const duplicateStatuses = new Set(mappedStatuses).size !== mappedStatuses.length;
+    const invalidColumns = duplicateStatuses || limits.includes(null);
 
     const addColumn = () => {
         setColumns((prev) => [...prev, { name: t('ui.newColumnDefault'), min_wip: '', max_wip: '', status_ids: [] }]);
@@ -111,6 +122,7 @@ export default function BoardSettingsPage({
 
     const handleSave = (e: React.FormEvent) => {
         e.preventDefault();
+        if (invalidColumns || saving || conflict) return;
         setSaving(true);
         router.patch(
             `/projects/${project.id}/board/settings`,
@@ -119,33 +131,63 @@ export default function BoardSettingsPage({
                 swimlane_by: swimlaneBy,
                 swimlane_queries: swimlaneQueries as never,
                 card_layout: cardLayout as never,
+                expected_metadata: expectedSnapshot.metadataFingerprint,
+                expected_columns: expectedSnapshot.columnsFingerprint,
+                expected_quick_filters: expectedSnapshot.quickFiltersFingerprint,
                 columns: columns.map((c, idx) => ({
                     id: c.id ?? null,
                     name: c.name,
                     position: idx,
-                    min_wip: c.min_wip.trim() ? Number(c.min_wip) : null,
-                    max_wip: c.max_wip.trim() ? Number(c.max_wip) : null,
+                    ...limits[idx],
                     status_ids: c.status_ids,
                 })) as never,
                 quick_filters: quickFilters.map((qf, idx) => {
-                    const filter_spec: Record<string, unknown> = {};
-                    if (qf.preset && qf.preset !== 'custom') {
-                        filter_spec.preset = qf.preset;
-                    } else {
-                        if (qf.priority.trim()) filter_spec.priority = qf.priority.trim();
-                        if (qf.text.trim()) filter_spec.text = qf.text.trim();
+                    const original = qf.originalSpec;
+                    const filter_spec = { ...original };
+                    const originalPreset = typeof original?.preset === 'string' ? original.preset : 'custom';
+                    if (qf.preset !== originalPreset) {
+                        delete filter_spec.preset;
+                        if (qf.preset !== 'custom') {
+                            filter_spec.preset = qf.preset;
+                            delete filter_spec.priority;
+                            delete filter_spec.text;
+                        }
                     }
+                    if (qf.preset === 'custom') {
+                        if (qf.priority !== (typeof original?.priority === 'string' ? original.priority : '')) {
+                            delete filter_spec.priority;
+                            if (qf.priority.trim()) filter_spec.priority = qf.priority.trim();
+                        }
+                        if (qf.text !== (typeof original?.text === 'string' ? original.text : '')) {
+                            delete filter_spec.text;
+                            if (qf.text.trim()) filter_spec.text = qf.text.trim();
+                        }
+                    }
+                    const jqlMode = quickFilterJqlMode(qf);
+                    const clearJql = jqlMode === 'clear-default' || (jqlMode === 'confirm-custom' && qf.clearCustomJql);
+                    const customJql = qf.jql.trim();
+                    const jqlField = clearJql
+                        ? { jql: null }
+                        : qf.preset === 'custom'
+                          ? { jql: customJql || null }
+                          : {};
                     return {
                         id: qf.id ?? null,
                         name: qf.name,
                         filter_spec,
-                        jql: qf.jql.trim() || null,
+                        ...jqlField,
                         position: idx,
                     };
                 }) as never,
             },
             {
                 preserveScroll: true,
+                preserveState: 'errors',
+                onHttpException: (response) => {
+                    if (response.status !== 409) return;
+                    setConflict(true);
+                    return false;
+                },
                 onFinish: () => setSaving(false),
             },
         );
@@ -161,6 +203,7 @@ export default function BoardSettingsPage({
         { key: 'show_due_date', label: t('agile.boardSettings.showDueDate') },
         { key: 'show_flagged', label: t('agile.boardSettings.showFlagged') },
         { key: 'show_development', label: t('agile.boardSettings.showDevelopment') },
+        { key: 'show_versions', label: t('issues.fixVersions') },
     ];
 
     return (
@@ -179,7 +222,7 @@ export default function BoardSettingsPage({
                     {canAdminister && (
                         <Button
                             type="submit"
-                            disabled={saving}
+                            disabled={saving || invalidColumns || conflict}
                             data-testid="save-board-settings-btn"
                             className="gap-1.5"
                         >
@@ -188,6 +231,11 @@ export default function BoardSettingsPage({
                         </Button>
                     )}
                 </div>
+                {conflict && (
+                    <p role="alert" className="text-sm text-[var(--danger-fg)]">
+                        {t('agile.boardSettings.concurrentChange')}
+                    </p>
+                )}
 
                 {/* General & Swimlanes */}
                 <Card>
@@ -273,6 +321,17 @@ export default function BoardSettingsPage({
                                             placeholder={t('ui.prioritySlugPlaceholder')}
                                             className="h-8 text-xs"
                                         />
+                                        <Input
+                                            disabled={!canAdminister}
+                                            value={sq.jql ?? ''}
+                                            onChange={(e) =>
+                                                setSwimlaneQueries((prev) =>
+                                                    prev.map((q, i) => (i === idx ? { ...q, jql: e.target.value } : q)),
+                                                )
+                                            }
+                                            placeholder="JQL (e.g. priority = High)"
+                                            className="h-8 font-mono text-xs"
+                                        />
                                         {canAdminister && (
                                             <Button
                                                 type="button"
@@ -296,7 +355,7 @@ export default function BoardSettingsPage({
                 </Card>
 
                 {/* Columns & Multi-status mapping & WIP */}
-                <Card>
+                <Card id="board-columns">
                     <CardHeader className="flex flex-row items-center justify-between">
                         <CardTitle className="text-base">{t('agile.boardSettings.columnsTitle')}</CardTitle>
                         {canAdminister && (
@@ -404,7 +463,10 @@ export default function BoardSettingsPage({
                                                 key={st.id}
                                                 type="button"
                                                 disabled={!canAdminister}
-                                                onClick={() => toggleColumnStatus(idx, st.id)}
+                                                aria-pressed={checked}
+                                                onClick={() =>
+                                                    setColumns((current) => toggleColumnStatus(current, idx, st.id))
+                                                }
                                                 className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs cursor-pointer ${
                                                     checked
                                                         ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
@@ -419,13 +481,23 @@ export default function BoardSettingsPage({
                                         );
                                     })}
                                 </div>
+                                {!limits[idx] && (
+                                    <p role="alert" className="text-xs text-[var(--danger-fg)]">
+                                        {t('agile.board.limitInvalid')}
+                                    </p>
+                                )}
                             </div>
                         ))}
+                        {duplicateStatuses && (
+                            <p role="alert" className="text-xs text-[var(--danger-fg)]">
+                                {t('agile.board.duplicateStatusMapping')}
+                            </p>
+                        )}
                     </CardContent>
                 </Card>
 
                 {/* Quick Filters */}
-                <Card>
+                <Card id="board-quick-filters">
                     <CardHeader className="flex flex-row items-center justify-between">
                         <CardTitle className="text-base">{t('agile.boardSettings.quickFiltersTitle')}</CardTitle>
                         {canAdminister && (
@@ -501,7 +573,37 @@ export default function BoardSettingsPage({
                                             placeholder={t('common.search')}
                                             className="w-36 h-8 text-xs"
                                         />
+                                        <Input
+                                            disabled={!canAdminister}
+                                            value={qf.jql}
+                                            onChange={(e) =>
+                                                setQuickFilters((prev) =>
+                                                    prev.map((item, i) =>
+                                                        i === idx ? { ...item, jql: e.target.value } : item,
+                                                    ),
+                                                )
+                                            }
+                                            placeholder="JQL (e.g. assignee = currentUser())"
+                                            className="min-w-48 flex-1 h-8 font-mono text-xs"
+                                        />
                                     </>
+                                )}
+                                {canAdminister && quickFilterJqlMode(qf) === 'confirm-custom' && (
+                                    <label className="flex items-center gap-2 text-xs">
+                                        <Checkbox
+                                            checked={qf.clearCustomJql ?? false}
+                                            onCheckedChange={(checked) =>
+                                                setQuickFilters((prev) =>
+                                                    prev.map((item, i) =>
+                                                        i === idx
+                                                            ? { ...item, clearCustomJql: checked === true }
+                                                            : item,
+                                                    ),
+                                                )
+                                            }
+                                        />
+                                        {t('agile.boardSettings.replaceCustomJql')}
+                                    </label>
                                 )}
                                 {canAdminister && (
                                     <Button

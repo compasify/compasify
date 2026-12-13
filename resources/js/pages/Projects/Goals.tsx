@@ -1,5 +1,6 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { Plus, Search, Target } from 'lucide-react';
+import { Plus } from 'lucide-react';
+import { ProjectSearch, useProjectSearch } from '@/components/shell/ProjectSearch';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { GoalDetailDrawer } from '@/components/goals/GoalDetailDrawer';
@@ -36,9 +37,8 @@ export default function ProjectGoals({
     const { t } = useTranslation();
     const currentUserId = usePage<SharedPageProps>().props.auth?.user?.id ?? members[0]?.id ?? 0;
 
-    const [searchQuery, setSearchQuery] = useState('');
+    const search = useProjectSearch();
     const [timeframeFilter, setTimeframeFilter] = useState('__all__');
-    const [statusFilter, setStatusFilter] = useState('__all__');
     const [selectedGoalId, setSelectedGoalId] = useState<number | null>(null);
 
     const [createOpen, setCreateOpen] = useState(false);
@@ -53,19 +53,12 @@ export default function ProjectGoals({
     const [dueDate, setDueDate] = useState('');
     const [autoCalculate, setAutoCalculate] = useState(true);
 
-    const filteredGoals = useMemo(() => {
-        const q = searchQuery.trim().toLowerCase();
-        return goals.filter((g) => {
-            if (timeframeFilter !== '__all__' && g.timeframe !== timeframeFilter) return false;
-            if (statusFilter !== '__all__' && g.status !== statusFilter) return false;
-            if (q) {
-                const inTitle = g.title.toLowerCase().includes(q);
-                const inDesc = (g.description ?? '').toLowerCase().includes(q);
-                if (!inTitle && !inDesc) return false;
-            }
-            return true;
-        });
-    }, [goals, searchQuery, timeframeFilter, statusFilter]);
+    const filteredGoals = goals.filter(
+        (g) =>
+            (timeframeFilter === '__all__' || g.timeframe === timeframeFilter) &&
+            search.includes(g.status) &&
+            search.matches(g.title, g.description),
+    );
 
     const selectedGoal = useMemo(() => goals.find((g) => g.id === selectedGoalId) ?? null, [goals, selectedGoalId]);
 
@@ -142,13 +135,34 @@ export default function ProjectGoals({
             <Head title={`${project.key} · ${t('views.goals.projectTitle')}`} />
 
             <div className="space-y-5" data-testid="project-goals-page">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <h2 className="flex items-center gap-2 text-xl font-bold tracking-tight text-[var(--text-primary)]">
-                            <Target className="h-5 w-5 text-[var(--accent-fg)]" />
-                            <span>{t('views.goals.projectTitle')}</span>
-                        </h2>
-                        <p className="mt-0.5 text-sm text-[var(--text-muted)]">{t('views.goals.subtitle')}</p>
+                <div className="flex flex-wrap items-center justify-end empty:hidden gap-3">
+                    <div className="mr-auto flex flex-wrap items-center gap-1.5">
+                        <ProjectSearch
+                            {...search.controls}
+                            testId="project-goals-search"
+                            options={{
+                                on_track: t('views.goals.statusOnTrack'),
+                                at_risk: t('views.goals.statusAtRisk'),
+                                behind: t('views.goals.statusBehind'),
+                                completed: t('views.goals.statusCompleted'),
+                                paused: t('views.goals.statusPaused'),
+                            }}
+                            onClear={() => setTimeframeFilter('__all__')}
+                            extraActive={timeframeFilter !== '__all__'}
+                        />
+                        <Select value={timeframeFilter} onValueChange={setTimeframeFilter}>
+                            <SelectTrigger className="h-8 w-40 text-xs">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="__all__">{t('views.goals.allTimeframes')}</SelectItem>
+                                {timeframes.map((tf) => (
+                                    <SelectItem key={tf} value={tf}>
+                                        {tf}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
                     </div>
                     <div className="flex items-center gap-2">
                         <Button asChild size="sm" variant="outline">
@@ -167,48 +181,6 @@ export default function ProjectGoals({
                             </Button>
                         )}
                     </div>
-                </div>
-
-                {/* Filters */}
-                <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-3">
-                    <div className="relative min-w-[200px] flex-1">
-                        <Search className="pointer-events-none absolute top-2.5 left-2.5 h-4 w-4 text-[var(--text-muted)]" />
-                        <Input
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            placeholder={t('common.search')}
-                            className="h-9 pl-8 text-sm"
-                            data-testid="project-goals-search"
-                        />
-                    </div>
-
-                    <Select value={timeframeFilter} onValueChange={setTimeframeFilter}>
-                        <SelectTrigger className="h-9 w-40 text-xs">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="__all__">{t('views.goals.allTimeframes')}</SelectItem>
-                            {timeframes.map((tf) => (
-                                <SelectItem key={tf} value={tf}>
-                                    {tf}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-
-                    <Select value={statusFilter} onValueChange={setStatusFilter}>
-                        <SelectTrigger className="h-9 w-40 text-xs">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="__all__">{t('views.goals.allStatuses')}</SelectItem>
-                            <SelectItem value="on_track">{t('views.goals.statusOnTrack')}</SelectItem>
-                            <SelectItem value="at_risk">{t('views.goals.statusAtRisk')}</SelectItem>
-                            <SelectItem value="behind">{t('views.goals.statusBehind')}</SelectItem>
-                            <SelectItem value="completed">{t('views.goals.statusCompleted')}</SelectItem>
-                            <SelectItem value="paused">{t('views.goals.statusPaused')}</SelectItem>
-                        </SelectContent>
-                    </Select>
                 </div>
 
                 <GoalTree

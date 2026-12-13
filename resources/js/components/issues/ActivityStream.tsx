@@ -25,17 +25,23 @@ export function ActivityStream({
     activities,
     worklogs,
     canComment,
+    onUpdated,
 }: {
     issueId: number;
     comments: CommentDto[];
     activities: ActivityDto[];
-    worklogs: WorklogDto[];
+    worklogs?: WorklogDto[];
     canComment: boolean;
+    onUpdated?: () => void;
 }) {
     const { t } = useTranslation();
 
     const deleteWorklog = (worklogId: number) => {
-        router.delete(`/issues/${issueId}/worklogs/${worklogId}`, { preserveScroll: true });
+        router.delete(`/issues/${issueId}/worklogs/${worklogId}`, {
+            preserveState: true,
+            preserveScroll: true,
+            onSuccess: onUpdated,
+        });
     };
 
     const renderHistoryList = () =>
@@ -79,7 +85,7 @@ export function ActivityStream({
         );
 
     const renderWorklogs = () =>
-        worklogs.length === 0 ? (
+        !worklogs?.length ? (
             <p className="py-4 text-xs text-[var(--text-muted)]">{t('issues.noWorklogs')}</p>
         ) : (
             <div className="space-y-2.5">
@@ -137,16 +143,23 @@ export function ActivityStream({
                             {t('issues.tabHistory')} ({activities.length})
                         </span>
                     </TabsTrigger>
-                    <TabsTrigger value="worklog" className="gap-1 text-xs">
-                        <Clock className="h-3 w-3" />
-                        <span>
-                            {t('issues.tabWorklog')} ({worklogs.length})
-                        </span>
-                    </TabsTrigger>
+                    {worklogs && (
+                        <TabsTrigger value="worklog" className="gap-1 text-xs">
+                            <Clock className="h-3 w-3" />
+                            <span>
+                                {t('issues.tabWorklog')} ({worklogs.length})
+                            </span>
+                        </TabsTrigger>
+                    )}
                 </TabsList>
 
                 <TabsContent value="all" className="space-y-5 pt-3">
-                    <CommentSection issueId={issueId} comments={comments} canComment={canComment} />
+                    <CommentSection
+                        issueId={issueId}
+                        comments={comments}
+                        canComment={canComment}
+                        onUpdated={onUpdated}
+                    />
                     <div className="border-t border-[var(--border-subtle)] pt-4 space-y-3">
                         <h4 className="text-xs font-semibold text-[var(--text-secondary)]">{t('issues.tabHistory')}</h4>
                         {renderHistoryList()}
@@ -154,16 +167,23 @@ export function ActivityStream({
                 </TabsContent>
 
                 <TabsContent value="comments" className="pt-3">
-                    <CommentSection issueId={issueId} comments={comments} canComment={canComment} />
+                    <CommentSection
+                        issueId={issueId}
+                        comments={comments}
+                        canComment={canComment}
+                        onUpdated={onUpdated}
+                    />
                 </TabsContent>
 
                 <TabsContent value="history" className="pt-3">
                     {renderHistoryList()}
                 </TabsContent>
 
-                <TabsContent value="worklog" className="pt-3">
-                    {renderWorklogs()}
-                </TabsContent>
+                {worklogs && (
+                    <TabsContent value="worklog" className="pt-3">
+                        {renderWorklogs()}
+                    </TabsContent>
+                )}
             </Tabs>
         </div>
     );

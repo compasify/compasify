@@ -2,6 +2,7 @@ import { Link, router } from '@inertiajs/react';
 import { ArrowLeft, Check, ChevronDown, Globe, Lock, Users } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ProjectBoardPreview } from '@/components/projects/create/ProjectBoardPreview';
+import { standaloneProjectFields } from '@/components/projects/create/projectFields';
 import { TemplateCatalog } from '@/components/projects/create/TemplateCatalog';
 import { TemplateIllustration } from '@/components/projects/create/TemplateIllustration';
 import { useBlueprintText } from '@/components/projects/create/useBlueprintText';
@@ -119,6 +120,7 @@ export function ProjectTemplateGallery({
     submitUrl = '/projects',
     users = [],
     schemes = [],
+    canManageSchemes = false,
     categories = [],
     notificationSchemes = [],
     canDeleteCustomTemplate = false,
@@ -131,6 +133,7 @@ export function ProjectTemplateGallery({
     submitUrl?: string;
     users?: UserSummary[];
     schemes?: PermissionSchemeDto[];
+    canManageSchemes?: boolean;
     categories?: ProjectCategory[];
     notificationSchemes?: NotificationSchemeDto[];
     canDeleteCustomTemplate?: boolean;
@@ -167,7 +170,7 @@ export function ProjectTemplateGallery({
 
     const step = selected ? 2 : 1;
     const effectiveTemplate: ProjectTemplate = selected ? boardModel : 'kanban';
-    const showAdvancedSection = mode === 'standalone' && users.length > 0 && schemes.length > 0;
+    const showAdvancedSection = mode === 'standalone' && users.length > 0;
     const fieldError = (field: string) => clientErrors[field] ?? errors[field];
 
     useEffect(() => {
@@ -236,10 +239,7 @@ export function ProjectTemplateGallery({
         };
 
         if (mode === 'standalone') {
-            payload.lead_id = leadId ? Number(leadId) : null;
-            payload.permission_scheme_id = permissionSchemeId ? Number(permissionSchemeId) : null;
-            payload.category_id = categoryId !== 'none' ? Number(categoryId) : null;
-            payload.notification_scheme_id = notificationSchemeId !== 'none' ? Number(notificationSchemeId) : null;
+            Object.assign(payload, standaloneProjectFields(leadId, categoryId, canManageSchemes, permissionSchemeId, notificationSchemeId));
         }
 
         setSubmitting(true);
@@ -557,7 +557,7 @@ export function ProjectTemplateGallery({
                                             </Select>
                                             <FieldError message={errors.lead_id} />
                                         </div>
-                                        <div className="space-y-1.5">
+                                        {canManageSchemes && <div className="space-y-1.5">
                                             <Label>{t('projects.permissionSchemeLabel')}</Label>
                                             <Select value={permissionSchemeId} onValueChange={setPermissionSchemeId}>
                                                 <SelectTrigger className={SELECT_TRIGGER}>
@@ -572,8 +572,8 @@ export function ProjectTemplateGallery({
                                                 </SelectContent>
                                             </Select>
                                             <FieldError message={errors.permission_scheme_id} />
-                                        </div>
-                                        <div className="space-y-1.5">
+                                        </div>}
+                                        {canManageSchemes && <div className="space-y-1.5">
                                             <Label>{t('projects.notificationSchemeLabel')}</Label>
                                             <Select
                                                 value={notificationSchemeId}
@@ -591,7 +591,8 @@ export function ProjectTemplateGallery({
                                                     ))}
                                                 </SelectContent>
                                             </Select>
-                                        </div>
+                                            <FieldError message={errors.notification_scheme_id} />
+                                        </div>}
                                         <div className="space-y-1.5">
                                             <Label>{t('projects.categoryLabel')}</Label>
                                             <Select value={categoryId} onValueChange={setCategoryId}>

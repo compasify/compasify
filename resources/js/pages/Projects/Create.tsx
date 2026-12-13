@@ -14,6 +14,7 @@ import type {
 export default function ProjectsCreate({
     organization,
     schemes,
+    canManageSchemes,
     categories = [],
     notificationSchemes = [],
     users,
@@ -21,6 +22,7 @@ export default function ProjectsCreate({
 }: {
     organization: Organization;
     schemes: PermissionSchemeDto[];
+    canManageSchemes: boolean;
     categories?: ProjectCategory[];
     notificationSchemes?: NotificationSchemeDto[];
     users: UserSummary[];
@@ -55,6 +57,7 @@ export default function ProjectsCreate({
                     submitUrl="/projects"
                     users={users}
                     schemes={schemes}
+                    canManageSchemes={canManageSchemes}
                     categories={categories}
                     notificationSchemes={notificationSchemes}
                     canDeleteCustomTemplate={canDeleteCustomTemplate}

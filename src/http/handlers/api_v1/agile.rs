@@ -1,11 +1,11 @@
 use laravel::http::Created;
-use laravel::model::create;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::validation::Valid;
 use serde_json::json;
 
-use crate::models::{Board, BoardColumn, BoardQuickFilter, Project, ProjectPolicy, Sprint, SprintState, User};
+use crate::actions::sprints::create::create_sprint;
+use crate::models::{Board, BoardColumn, BoardQuickFilter, Project, ProjectPolicy, Sprint, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -38,19 +38,14 @@ pub async fn sprints_store(
     Valid(form): Valid<ApiStoreSprintInput>,
 ) -> laravel::Result<Created<Sprint>> {
     user.authorize(ProjectPolicy::manage_sprints, &project).await?;
-    let count = Sprint::query()
-        .filter(Sprint::project_id.eq(project.id))
-        .count()
-        .await?;
-    let sprint = create!(Sprint {
-        project_id: project.id,
-        name: form.name.trim(),
-        goal: form.goal.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-        state: SprintState::Future,
-        position: count as i32 + 1,
-        start_date: form.start_date,
-        end_date: form.end_date,
-    })
+    let sprint = create_sprint(
+        project.id,
+        &user,
+        Some(&form.name),
+        form.goal.as_deref(),
+        form.start_date,
+        form.end_date,
+    )
     .await?;
     Ok(Created(sprint))
 }

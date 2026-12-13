@@ -5,7 +5,7 @@ use app::models::{
     Status, User,
 };
 use hmac::{Hmac, KeyInit, Mac};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::json;
 use sha2::Sha256;
@@ -246,6 +246,36 @@ async fn github_and_gitlab_webhooks_dev_links_smart_transitions_and_dev_panel(ap
         }
     }))
     .unwrap();
+    use app::models::WorkflowTransition;
+    let done = Status::first_where(Status::organization_id.eq(org.id) & Status::name.eq("Done"))
+        .await?
+        .unwrap();
+    let project = Project::find_or_fail(issue.project_id).await?;
+    let workflow = app::services::workflow_engine::WorkflowEngine::resolve_workflow(&project, issue.issue_type_id)
+        .await?
+        .unwrap();
+    let mut edge = WorkflowTransition::first_where(
+        WorkflowTransition::workflow_id.eq(workflow.id) & WorkflowTransition::to_status_id.eq(done.id),
+    )
+    .await?
+    .unwrap();
+    update!(edge {
+        validators: json!([{"type":"required_comment"}])
+    })
+    .await?;
+    let blocked: serde_json::Value = app
+        .post(format!("/webhooks/github/{}", gh.id))
+        .header("X-GitHub-Event", "pull_request")
+        .header("X-Hub-Signature-256", sign_github("gh-secret-123", &pr_merged_payload))
+        .header("Content-Type", "application/json")
+        .body(pr_merged_payload.clone())
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(blocked["smart_transitions"], 0);
+    assert_eq!(blocked["failed_transitions"], 1);
+    assert_eq!(Issue::find_or_fail(issue.id).await?.status_id, after_open.status_id);
+    update!(edge { validators: json!([]) }).await?;
     app.post(format!("/webhooks/github/{}", gh.id))
         .header("X-GitHub-Event", "pull_request")
         .header("X-Hub-Signature-256", sign_github("gh-secret-123", &pr_merged_payload))
@@ -254,9 +284,6 @@ async fn github_and_gitlab_webhooks_dev_links_smart_transitions_and_dev_panel(ap
         .await
         .assert_ok();
 
-    let done = Status::first_where(Status::organization_id.eq(org.id) & Status::name.eq("Done"))
-        .await?
-        .unwrap();
     let after_merge = Issue::find_or_fail(issue.id).await?;
     assert_eq!(
         after_merge.status_id, done.id,

@@ -32,6 +32,7 @@ export interface CalendarGrid {
 export interface WeekSpanSegment<T> {
     item: T;
     weekIndex: number;
+    sourceDate: string;
     startCol: number;
     spanCols: number;
     startsBeforeWeek: boolean;
@@ -235,6 +236,7 @@ export function layoutWeekSegments<T>(
             raw.push({
                 item,
                 weekIndex,
+                sourceDate: weekDays[clipped.startCol].date,
                 ...clipped,
             });
         }
@@ -257,6 +259,18 @@ export function layoutWeekSegments<T>(
 
         return placed;
     });
+}
+
+export function resizeIssueDates(
+    issue: Pick<CalendarIssueDto, 'start_date' | 'due_date'>,
+    edge: 'start' | 'end',
+    target: string,
+): DroppedIssueDates {
+    const start = issue.start_date ?? issue.due_date ?? target;
+    const due = issue.due_date ?? start;
+    return edge === 'start'
+        ? { start_date: target > due ? due : target, due_date: due }
+        : { start_date: start, due_date: target < start ? start : target };
 }
 
 export function computeDroppedIssueDates(
@@ -291,32 +305,6 @@ export function computeDroppedIssueDates(
     }
 
     return { start_date: targetDate, due_date: targetDate };
-}
-
-export function getProjectFiltersStorageKey(projectId: number): string {
-    return `compasify:project-filters:${projectId}`;
-}
-
-export function readStoredProjectFilters(projectId: number): Partial<BoardFilters> {
-    if (typeof window === 'undefined') return {};
-    try {
-        const raw = window.localStorage.getItem(getProjectFiltersStorageKey(projectId));
-        if (!raw) return {};
-        const parsed = JSON.parse(raw) as unknown;
-        if (!parsed || typeof parsed !== 'object') return {};
-        return parsed as Partial<BoardFilters>;
-    } catch {
-        return {};
-    }
-}
-
-export function writeStoredProjectFilters(projectId: number, filters: BoardFilters): void {
-    if (typeof window === 'undefined') return;
-    try {
-        window.localStorage.setItem(getProjectFiltersStorageKey(projectId), JSON.stringify(filters));
-    } catch {
-        // Ignore storage quota or private-mode failures.
-    }
 }
 
 function encodeIdOrNoneList(values: (number | 'none')[]): string {

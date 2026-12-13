@@ -113,6 +113,19 @@ async fn create_project_from_template_inner(params: CreateProjectFromTemplatePar
 
     let effective_base_template = params.template_override.unwrap_or(blueprint.base_template);
     let blueprint = project_blueprints::with_board_model(blueprint, effective_base_template);
+    if blueprint.key != "blank" {
+        let nodes = &blueprint.workflow.statuses;
+        let slugs: std::collections::HashSet<_> = nodes.iter().map(|s| &s.slug).collect();
+        if nodes.iter().filter(|s| s.is_initial).count() != 1 || slugs.len() != nodes.len() {
+            invalid!(blueprint_key => "This template needs distinct statuses and exactly one initial status. Repair its source workflow and save a new template.");
+        }
+        // An unresolved source must never be converted into a global transition.
+        if blueprint.workflow.transitions.iter().any(|edge| {
+            !slugs.contains(&edge.to_slug) || edge.from_slug.as_ref().is_some_and(|slug| !slugs.contains(slug))
+        }) {
+            invalid!(blueprint_key => "A template transition references a missing workflow status. Repair the source workflow and save a new template.");
+        }
+    }
 
     let effective_board_type = match effective_base_template {
         ProjectTemplate::Scrum => BoardType::Scrum,
@@ -169,15 +182,14 @@ async fn create_project_from_template_inner(params: CreateProjectFromTemplatePar
             })
             .await?;
 
-            let has_initial = blueprint.workflow.statuses.iter().any(|s| s.is_initial);
-            for (idx, bs) in blueprint.workflow.statuses.iter().enumerate() {
+            for bs in &blueprint.workflow.statuses {
                 if let Some(st) = status_by_slug.get(&bs.slug) {
                     create!(WorkflowStatus {
                         workflow_id: wf.id,
                         status_id: st.id,
                         pos_x: bs.pos_x,
                         pos_y: bs.pos_y,
-                        is_initial: if has_initial { bs.is_initial } else { idx == 0 },
+                        is_initial: bs.is_initial,
                     })
                     .await?;
                 }
@@ -221,7 +233,13 @@ async fn create_project_from_template_inner(params: CreateProjectFromTemplatePar
                 } else {
                     bt.validators.clone()
                 };
-                let field_screen_id = bt.field_screen_id.filter(|sid| valid_screen_ids.contains(sid));
+                if let Err(message) = crate::services::workflow_engine::HandoffContract::parse(&validators) {
+                    invalid!(blueprint_key => message);
+                }
+                let field_screen_id = bt.field_screen_id;
+                if field_screen_id.is_some_and(|sid| !valid_screen_ids.contains(&sid)) {
+                    invalid!(blueprint_key => "A template transition screen is unavailable. Repair the source workflow and save a new template.");
+                }
                 create!(WorkflowTransition {
                     workflow_id: wf.id,
                     from_status_id: from_status.map(|s| s.id),
@@ -262,6 +280,7 @@ async fn create_project_from_template_inner(params: CreateProjectFromTemplatePar
             .map(|s| s.id)
         };
 
+        crate::services::workflow_engine::WorkflowEngine::validate_assignment(org.id, workflow_scheme_id).await?;
         let mut project = create!(Project {
             organization_id: org.id,
             key: &key,
@@ -755,8 +774,7 @@ async fn seed_blueprint_sample_data(
         .iter()
         .find(|s| s.is_initial)
         .and_then(|s| status_by_slug.get(&s.slug))
-        .or_else(|| status_by_slug.values().next())
-        .or_abort(500)?;
+        .or_abort(422)?;
 
     let now = laravel::now();
     let mut created_sprints: Vec<Sprint> = Vec::with_capacity(blueprint.sample_data.sprints.len());

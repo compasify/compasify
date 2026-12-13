@@ -16,10 +16,12 @@ export function AttachmentLightbox({
     issueId,
     attachments,
     canEdit,
+    onUpdated,
 }: {
     issueId: number;
     attachments: AttachmentDto[];
     canEdit: boolean;
+    onUpdated?: () => void;
 }) {
     const { t } = useTranslation();
     const inputRef = useRef<HTMLInputElement>(null);
@@ -33,7 +35,9 @@ export function AttachmentLightbox({
             { file },
             {
                 forceFormData: true,
+                preserveState: true,
                 preserveScroll: true,
+                onSuccess: onUpdated,
                 onFinish: () => setUploading(false),
             },
         );
@@ -46,7 +50,7 @@ export function AttachmentLightbox({
     };
 
     const deleteAttachment = (id: number) => {
-        router.delete(`/attachments/${id}`, { preserveScroll: true });
+        router.delete(`/attachments/${id}`, { preserveState: true, preserveScroll: true, onSuccess: onUpdated });
     };
 
     return (

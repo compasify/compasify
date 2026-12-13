@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
+import { ProjectSearch, useProjectSearch } from '@/components/shell/ProjectSearch';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import { effectiveRate, workload, type CapacityData, type Group, type Period, type Unit } from '@/lib/views/capacity';
 import { calculate } from '@/lib/views/planningEngine';
@@ -25,6 +26,8 @@ export default function Capacity({ project, capacity }: { project: Project; capa
     const [resource, setResource] = useState('');
     const [date, setDate] = useState(capacity.today);
     const load = useMemo(() => workload(capacity, group, period, unit), [capacity, group, period, unit]);
+    const search = useProjectSearch();
+    const visible = load?.rows.filter((row) => search.matches(row.name)) ?? [];
     const selected = load?.rows.find((row) => row.id === resource) ?? load?.rows[0];
     const rate = effectiveRate(capacity.rates, selected?.id ?? '', date);
     const rows = outline((load?.tasks ?? []).map((task) => ({ ...task, parent: null })));
@@ -67,7 +70,6 @@ export default function Capacity({ project, capacity }: { project: Project; capa
         <ProjectLayout project={project} wide tabs activeTab="capacity">
             <Head title={t('projects.views.capacity')} />
             <section className="space-y-4 p-4 text-sm">
-                <h1 className="text-lg font-semibold">{t('projects.views.capacity')}</h1>
                 <fieldset
                     disabled={busy}
                     className="flex flex-wrap items-center gap-2"
@@ -127,7 +129,10 @@ export default function Capacity({ project, capacity }: { project: Project; capa
                     <p role="alert">{t('planning.invalidRange')}</p>
                 ) : (
                     <>
-                        <p>{t('planning.missing', { n: load.missing })}</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                            {load.rows.length > 0 && <ProjectSearch {...search.controls} empty={!visible.length} />}
+                            <p>{t('planning.missing', { n: load.missing })}</p>
+                        </div>
                         <div className="max-h-[48vh] overflow-auto rounded border border-[var(--border-default)]">
                             <table className="w-full text-right text-xs whitespace-nowrap tabular-nums">
                                 <thead className="sticky top-0 z-10 bg-[var(--bg-subtle)]">
@@ -147,7 +152,7 @@ export default function Capacity({ project, capacity }: { project: Project; capa
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {load.rows.map((row) => (
+                                    {visible.map((row) => (
                                         <tr className="border-t border-[var(--border-default)]" key={row.id}>
                                             <th className="sticky left-0 bg-[var(--bg-canvas)] p-3 text-left">
                                                 {row.name}

@@ -4,6 +4,7 @@ export interface TaskDates {
 }
 export interface PlanningTask extends TaskDates {
     id: number;
+    rank: string;
     key: string;
     project: number;
     summary: string;
@@ -64,10 +65,20 @@ export interface Explanation {
 export const day = (date: string) => Date.parse(date.slice(0, 10) + 'T00:00:00Z') / 86400000;
 export const iso = (value: number) => new Date(value * 86400000).toISOString().slice(0, 10);
 export const weekday = (value: number) => (((value + 3) % 7) + 7) % 7 < 5;
-export function workdays(first: number, last: number) {
+export function workdays(first: number, last: number, daysOff?: Iterable<string>) {
     const length = Math.max(0, last - first + 1);
     let count = Math.floor(length / 7) * 5;
     for (let i = 0; i < length % 7; i++) if (weekday(first + i)) count++;
+    if (daysOff) {
+        const seen = new Set<number>();
+        for (const off of daysOff) {
+            const d = day(off);
+            if (d >= first && d <= last && weekday(d) && !seen.has(d)) {
+                seen.add(d);
+                count = Math.max(0, count - 1);
+            }
+        }
+    }
     return count;
 }
 
@@ -93,6 +104,11 @@ export function outline(tasks: PlanningTask[]): OutlineTask[] {
 }
 
 export type DateAction = 'start' | 'end' | 'move';
+
+export function draggedDateRange(start: number, end: number, distance: number): TaskDates | null {
+    if (start === end || distance < 6) return null;
+    return { start: iso(Math.min(start, end)), end: iso(Math.max(start, end)) };
+}
 
 export function moveDates(t: TaskDates, delta: number, handle: DateAction, today: string) {
     const first = day(t.start ?? t.end ?? today);
@@ -171,6 +187,7 @@ export function projectDocument(
     data: PlanningData & { name?: string },
     rows: OutlineTask[],
     allocate?: (t: PlanningTask, days: number) => Allocation | null,
+    daysOff?: string[],
 ) {
     const { engine, today, links } = data;
     const uid = new Map(rows.map((t, i) => [t.id, i + 1]));
@@ -187,7 +204,7 @@ export function projectDocument(
     const tasks = rows.map((t, i) => {
         const date = t.start ?? t.end;
         if (date && (!anchor || date < anchor)) anchor = date;
-        const days = Math.max(1, workdays(day(date ?? today), day(t.end ?? date ?? today)));
+        const days = Math.max(1, workdays(day(date ?? today), day(t.end ?? date ?? today), daysOff));
         const allocation = allocate?.(t, days);
         if (allocation) {
             const { resource, units, maximum } = allocation;

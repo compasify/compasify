@@ -162,15 +162,30 @@ async fn durable_workflow_database_store_conditions_actions_and_audit_log(app: A
         .await?
         .unwrap();
 
-    let issue = make_issue(
-        &project,
-        &owner,
-        task_type.id,
-        Some(high_priority.id),
-        Some(member.id),
-        None,
-        "Production Outage on API",
-    )
+    let closed_sprint = create!(Sprint {
+        project_id: project.id,
+        name: "Previously completed sprint",
+        state: SprintState::Closed,
+        position: 1,
+    })
+    .await?;
+    let issue = db::transaction(async |_| {
+        let mut issue = make_issue(
+            &project,
+            &owner,
+            task_type.id,
+            Some(high_priority.id),
+            Some(member.id),
+            None,
+            "Production Outage on API",
+        )
+        .await?;
+        update!(issue {
+            sprint_id: Some(closed_sprint.id)
+        })
+        .await?;
+        Ok(issue)
+    })
     .await?;
 
     // Verify durable workflow run persisted in database `workflow_runs` and `automation_rule_runs`
@@ -209,6 +224,8 @@ async fn durable_workflow_database_store_conditions_actions_and_audit_log(app: A
     let subtasks = Issue::query().filter(Issue::parent_id.eq(issue.id)).get().await?;
     assert_eq!(subtasks.len(), 1);
     assert_eq!(subtasks[0].summary, format!("Investigate {}", issue.key));
+    assert_eq!(subtasks[0].sprint_id, None);
+    assert_eq!(subtasks[0].priority_id, high_priority.id);
 
     http.assert_sent(|req| {
         req.url() == "https://hooks.example.test/services/123"

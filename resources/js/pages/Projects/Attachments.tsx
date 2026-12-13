@@ -95,24 +95,17 @@ export default function ProjectAttachments({
         <ProjectLayout project={project} activeTab="attachments" tabs>
             <Head title={`${project.key} · ${t('projects.attachmentsPage.title')}`} />
             <div className="space-y-5" data-testid="project-attachments-page">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <h1 className="text-2xl font-bold tracking-tight" data-testid="attachments-title">
-                            {t('projects.attachmentsPage.title')}
-                        </h1>
-                        <p className="text-sm text-[var(--text-muted)]">
-                            {t('projects.attachmentsPage.subtitle', { name: project.name })}
-                        </p>
-                    </div>
-
-                    <form onSubmit={submitSearch} className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                    <form onSubmit={submitSearch} className="flex max-w-full items-center gap-1.5">
                         <div className="relative">
                             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
                             <Input
                                 value={q}
                                 onChange={(e) => setQ(e.target.value)}
                                 placeholder={t('projects.attachmentsPage.searchPlaceholder')}
-                                className="h-8 w-64 pl-8 text-xs"
+                                type="search"
+                                aria-label={t('projects.attachmentsPage.searchPlaceholder')}
+                                className="h-8 w-48 max-w-full pl-7 text-[13px]"
                                 data-testid="attachments-search-input"
                             />
                         </div>
@@ -120,9 +113,6 @@ export default function ProjectAttachments({
                             {t('common.search')}
                         </Button>
                     </form>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
                     {filters.map((f) => (
                         <Button
                             key={f.key}
@@ -131,14 +121,16 @@ export default function ProjectAttachments({
                             variant={fileType === f.key ? 'default' : 'outline'}
                             onClick={() => navigateFilter(f.key, q)}
                             data-testid={`attachments-filter-${f.key}`}
-                            className="h-7 text-xs"
+                            className="h-8 text-xs"
                         >
                             {f.label}
                         </Button>
                     ))}
                 </div>
 
-                {attachments.length === 0 ? (
+                {attachments.length === 0 && (searchQuery || fileType !== 'all') ? (
+                    <p role="status">{t('common.noResults')}</p>
+                ) : attachments.length === 0 ? (
                     <EmptyState
                         variant="generic"
                         title={t('projects.attachmentsPage.emptyTitle')}

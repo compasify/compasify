@@ -8,9 +8,11 @@ use laravel::prelude::*;
 use laravel::validation::{Sometimes, ValidRequest, invalid};
 use serde_json::{Value, json};
 
-use crate::actions::issues::create::{CreateIssueParams, create_issue};
+use crate::actions::issues::create::{
+    CreateIssueParams, create_checklist_subtask, lock_issue_write_project, lock_visible_subtask_parent,
+};
 use crate::models::{
-    Issue, IssueChecklistItem, IssuePolicy, IssueType, OrganizationMember, Project, ProjectPolicy, User, UserSummary,
+    Issue, IssueChecklistItem, IssuePolicy, IssueType, OrganizationMember, ProjectPolicy, User, UserSummary,
 };
 use crate::services::issue_security::IssueSecurityService;
 
@@ -353,23 +355,8 @@ pub async fn convert_to_subtask(
     issue: Issue,
     request: Request,
 ) -> laravel::Result<Response> {
-    let mut checklist_item: IssueChecklistItem = request.model("checklist_item").await?;
-    if checklist_item.issue_id != issue.id {
-        return Err(laravel::abort(404));
-    }
-    user.authorize(IssuePolicy::update, &issue).await?;
-    let project = Project::find_or_fail(issue.project_id).await?;
-    user.authorize(ProjectPolicy::create_issues, &project).await?;
-
-    if checklist_item.converted_issue_id.is_some() {
-        invalid!(checklist_item => "This checklist item has already been converted to a sub-task.");
-    }
-
-    let parent_type = IssueType::find_or_fail(issue.issue_type_id).await?;
-    if parent_type.is_subtask || parent_type.hierarchy_level == 0 {
-        invalid!(checklist_item => "Cannot create a sub-task under another sub-task.");
-    }
-
+    laravel::abort_unless(user.can(IssuePolicy::view, &issue).await?, 404)?;
+    let checklist_item: IssueChecklistItem = request.model("checklist_item").await?;
     let requested_type_id = if request.content().is_some_and(|b| !b.is_empty()) {
         request
             .parse::<ConvertChecklistItemInput>()
@@ -379,57 +366,76 @@ pub async fn convert_to_subtask(
         None
     };
 
-    let org_types = IssueType::query()
-        .filter(IssueType::organization_id.eq(project.organization_id))
-        .order_by(IssueType::id.asc())
-        .get()
+    let (checklist_item, subtask) = Box::pin(db::transaction(async |_| {
+        let project = lock_issue_write_project(issue.project_id).await?;
+        let parent = lock_visible_subtask_parent(&project, &user, issue.id).await?;
+        laravel::abort_unless(parent.organization_id == issue.organization_id, 404)?;
+        user.authorize(IssuePolicy::update, &parent).await?;
+        user.authorize(ProjectPolicy::create_issues, &project).await?;
+
+        let item_id = checklist_item.id as i64;
+        let parent_id = parent.id as i64;
+        let mut checklist_item = db::query!(
+            "SELECT * FROM issue_checklist_items WHERE id = {item_id} AND issue_id = {parent_id} FOR UPDATE"
+        )
+        .select_one_as::<IssueChecklistItem>()
+        .await?
+        .or_abort(404)?;
+        if checklist_item.converted_issue_id.is_some() {
+            invalid!(checklist_item => "This checklist item has already been converted to a sub-task.");
+        }
+        let parent_type = IssueType::find_or_fail(parent.issue_type_id).await?;
+        if parent_type.is_subtask || parent_type.hierarchy_level == 0 {
+            invalid!(checklist_item => "Cannot create a sub-task under another sub-task.");
+        }
+        let subtask_type = IssueType::query()
+            .filter(IssueType::organization_id.eq(project.organization_id))
+            .order_by(IssueType::id.asc())
+            .get()
+            .await?
+            .into_iter()
+            .find(|issue_type| {
+                requested_type_id.is_none_or(|id| issue_type.id == id)
+                    && (issue_type.is_subtask || issue_type.hierarchy_level == 0)
+                    && project.allows_issue_type(issue_type.id)
+            });
+        let Some(subtask_type) = subtask_type else {
+            invalid!(issue_type_id => "No sub-task issue type is available in this project.");
+        };
+
+        let params = CreateIssueParams {
+            project,
+            reporter: user.clone(),
+            issue_type_id: subtask_type.id,
+            status_id: None,
+            priority_id: None,
+            summary: checklist_item.title.clone(),
+            description_json: None,
+            assignee_id: checklist_item.assignee_id,
+            team_id: None,
+            parent_id: Some(parent.id),
+            epic_id: None,
+            story_points: None,
+            original_estimate_minutes: None,
+            start_date: None,
+            due_date: None,
+            labels: Vec::new(),
+            component_ids: Vec::new(),
+            fix_version_ids: Vec::new(),
+            affects_version_ids: Vec::new(),
+            automation_depth: 0,
+        };
+        let subtask = create_checklist_subtask(params, checklist_item.assignee_id.is_some()).await?;
+
+        update!(checklist_item {
+            converted_issue_id: Some(subtask.id),
+        })
         .await?;
-
-    let subtask_type = if let Some(tid) = requested_type_id {
-        org_types
-            .into_iter()
-            .find(|t| t.id == tid && (t.is_subtask || t.hierarchy_level == 0) && project.allows_issue_type(t.id))
-    } else {
-        org_types
-            .into_iter()
-            .find(|t| (t.is_subtask || t.hierarchy_level == 0) && project.allows_issue_type(t.id))
-    };
-
-    let Some(subtask_type) = subtask_type else {
-        invalid!(issue_type_id => "No sub-task issue type is available in this project.");
-    };
-
-    let actor = user.clone();
-    let subtask = create_issue(CreateIssueParams {
-        project,
-        reporter: user,
-        issue_type_id: subtask_type.id,
-        status_id: None,
-        priority_id: Some(issue.priority_id),
-        summary: checklist_item.title.clone(),
-        description_json: None,
-        assignee_id: checklist_item.assignee_id,
-        team_id: issue.team_id,
-        parent_id: Some(issue.id),
-        epic_id: issue.epic_id,
-        story_points: None,
-        original_estimate_minutes: None,
-        start_date: None,
-        due_date: None,
-        labels: Vec::new(),
-        component_ids: Vec::new(),
-        fix_version_ids: Vec::new(),
-        affects_version_ids: Vec::new(),
-        automation_depth: 0,
-    })
+        Ok((checklist_item, subtask))
+    }))
     .await?;
 
-    update!(checklist_item {
-        converted_issue_id: Some(subtask.id),
-    })
-    .await?;
-
-    let item_dto = serialize_items(&actor, issue.organization_id, vec![checklist_item])
+    let item_dto = serialize_items(&user, issue.organization_id, vec![checklist_item])
         .await?
         .into_iter()
         .next()

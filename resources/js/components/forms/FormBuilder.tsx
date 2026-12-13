@@ -2,6 +2,7 @@ import { router } from '@inertiajs/react';
 import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { FormRenderer } from '@/components/forms/FormRenderer';
 import { IssueTypeIcon, PriorityIcon } from '@/components/icons/JiraIcons';
 import { CustomFieldInput } from '@/components/issues/CustomFieldRenderer';
 import { Badge } from '@/components/ui/badge';
@@ -14,10 +15,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
-import type { UserSummary } from '@/types/auth';
 import type { ComponentDto, IssueTypeDto, LabelDto, PriorityDto, VersionDto } from '@/types/issue';
+import type { Project } from '@/types/org';
 import type { CustomFieldDto } from '@/types/search';
-import type { FormFieldConfig, ProjectFormDto } from '@/types/views';
+import type { FormFieldConfig, FormPerson, ProjectFormDto } from '@/types/views';
+import { formDate, isApplicableFormField, isPeopleField } from './formFields';
 
 interface StandardFieldOption {
     key: string;
@@ -96,10 +98,31 @@ function reindexFields(items: FormFieldConfig[]): FormFieldConfig[] {
     return items.map((item, idx) => ({ ...item, order: idx }));
 }
 
+const presets = {
+    feature: ['story', 'labels', 'due_date'],
+    bug: ['bug', 'component_ids', 'fix_version_ids'],
+    incident: ['incident', 'start_date', 'component_ids'],
+    review: ['task', 'due_date', 'labels'],
+    change: ['task', 'start_date', 'due_date', 'component_ids'],
+} as const;
+const conditionSourceKeys = [
+    'summary',
+    'description',
+    'priority_id',
+    'start_date',
+    'due_date',
+    'story_points',
+    'labels',
+    'reporter_name',
+    'reporter_email',
+];
+export type FormPreset = keyof typeof presets | 'blank';
+
 export function FormBuilder({
+    preset = 'blank',
     open,
     onOpenChange,
-    projectId,
+    project,
     form,
     issueTypes,
     priorities,
@@ -112,11 +135,12 @@ export function FormBuilder({
 }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
-    projectId: number;
+    project: Pick<Project, 'id' | 'name' | 'key' | 'avatar_color'>;
     form: ProjectFormDto | null;
+    preset?: FormPreset;
     issueTypes: IssueTypeDto[];
     priorities: PriorityDto[];
-    users: UserSummary[];
+    users: FormPerson[];
     labels: LabelDto[];
     components: ComponentDto[];
     versions: VersionDto[];
@@ -141,6 +165,7 @@ export function FormBuilder({
     const [routeToInbox, setRouteToInbox] = useState(false);
     const [isActive, setIsActive] = useState(true);
     const [fields, setFields] = useState<FormFieldConfig[]>([]);
+    const [preview, setPreview] = useState<'internal' | 'public' | null>(null);
     const [dragIdx, setDragIdx] = useState<number | null>(null);
     const [submitting, setSubmitting] = useState(false);
     const [errors, setErrors] = useState<Record<string, string>>({});
@@ -148,6 +173,8 @@ export function FormBuilder({
     useEffect(() => {
         if (!open) return;
         setErrors({});
+        setPreview(null);
+        setDragIdx(null);
         if (form) {
             setTitle(form.title);
             setDescription(form.description ?? '');
@@ -161,9 +188,15 @@ export function FormBuilder({
             setIsActive(form.is_active);
             setFields(reindexFields([...(form.fields_config ?? [])].sort((a, b) => a.order - b.order)));
         } else {
-            setTitle('');
-            setDescription('');
-            setIssueTypeId(validIssueTypes[0] ? String(validIssueTypes[0].id) : '');
+            const [slug, ...extras] = preset === 'blank' ? ['task'] : presets[preset];
+            const issueType =
+                validIssueTypes.find((it) => it.slug === slug) ??
+                validIssueTypes.find((it) => it.slug === 'task') ??
+                validIssueTypes[0];
+            setTitle(preset === 'blank' ? '' : t(`projectUi.${preset}`));
+            const hint = preset === 'blank' ? '' : t(`projectUi.${preset}Hint`);
+            setDescription(hint);
+            setIssueTypeId(String(issueType?.id ?? ''));
             setDefaultReporterId('__none__');
             setConfirmationMessage('');
             setAllowAttachments(true);
@@ -171,25 +204,43 @@ export function FormBuilder({
             setPublicEnabled(false);
             setRouteToInbox(false);
             setIsActive(true);
-            setFields(makeStarterFields(t));
+            const starter = makeStarterFields(t);
+            if (hint) {
+                starter[1].required = true;
+                starter[1].help_text = hint;
+            }
+            for (const key of extras) {
+                const opt = standardOptions.find((o) => o.key === key);
+                if (!opt) continue;
+                starter.push({
+                    ...starter[2],
+                    id: `std_${key}`,
+                    field_key: opt.key,
+                    label: opt.label,
+                    order: starter.length,
+                });
+            }
+            setFields(starter);
         }
-    }, [open, form, validIssueTypes, t]);
+    }, [open, form, validIssueTypes, t, preset, standardOptions]);
 
     const usedKeys = useMemo(() => new Set(fields.map((f) => f.field_key)), [fields]);
 
     const availableStandardOptions = useMemo(
-        () => standardOptions.filter((opt) => !usedKeys.has(opt.key)),
-        [standardOptions, usedKeys],
+        () => standardOptions.filter((opt) => !usedKeys.has(opt.key) && (internalEnabled || !opt.internalOnly)),
+        [internalEnabled, standardOptions, usedKeys],
     );
 
-    const availableCustomFields = useMemo(
-        () => customFields.filter((cf) => !usedKeys.has(`cf_${cf.id}`)),
-        [customFields, usedKeys],
+    const applicableCustomFields = customFields.filter((field) =>
+        isApplicableFormField(field, project.id, Number(issueTypeId)),
+    );
+    const availableCustomFields = applicableCustomFields.filter(
+        (field) => !usedKeys.has(`cf_${field.id}`) && (internalEnabled || !isPeopleField(field.field_type)),
     );
 
     const addStandardField = (key: string) => {
         if (!key || usedKeys.has(key)) return;
-        const opt = standardOptions.find((o) => o.key === key);
+        const opt = availableStandardOptions.find((o) => o.key === key);
         if (!opt) return;
         setFields((prev) =>
             reindexFields([
@@ -213,7 +264,7 @@ export function FormBuilder({
     const addCustomField = (cfIdStr: string) => {
         const cfId = Number(cfIdStr);
         if (!cfId || usedKeys.has(`cf_${cfId}`)) return;
-        const cf = customFields.find((c) => c.id === cfId);
+        const cf = availableCustomFields.find((c) => c.id === cfId);
         if (!cf) return;
         setFields((prev) =>
             reindexFields([
@@ -239,7 +290,16 @@ export function FormBuilder({
     };
 
     const removeField = (index: number) => {
-        setFields((prev) => reindexFields(prev.filter((_, i) => i !== index)));
+        setFields((prev) => {
+            const removed = prev[index];
+            return reindexFields(
+                prev
+                    .filter((_, i) => i !== index)
+                    .map((item) =>
+                        item.show_when?.field_key === removed.field_key ? { ...item, show_when: null } : item,
+                    ),
+            );
+        });
     };
 
     const moveField = (index: number, delta: -1 | 1) => {
@@ -307,9 +367,9 @@ export function FormBuilder({
 
         const requestPayload = payload as unknown as Record<string, never>;
         if (form) {
-            router.patch(`/projects/${projectId}/forms/${form.id}`, requestPayload, options);
+            router.patch(`/projects/${project.id}/forms/${form.id}`, requestPayload, options);
         } else {
-            router.post(`/projects/${projectId}/forms`, requestPayload, options);
+            router.post(`/projects/${project.id}/forms`, requestPayload, options);
         }
     };
 
@@ -389,7 +449,7 @@ export function FormBuilder({
                 return (
                     <Input
                         type="date"
-                        value={typeof field.default_value === 'string' ? field.default_value.slice(0, 10) : ''}
+                        value={formDate(field.default_value)}
                         onChange={(e) => updateField(index, { default_value: e.target.value || null })}
                         className="h-8 text-xs"
                     />
@@ -554,6 +614,8 @@ export function FormBuilder({
         }
     };
 
+    const previewIssueType = validIssueTypes.find((item) => item.id === Number(issueTypeId));
+
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto" data-testid="form-builder-dialog">
@@ -562,311 +624,630 @@ export function FormBuilder({
                     <DialogDescription>{t('views.forms.subtitle')}</DialogDescription>
                 </DialogHeader>
 
-                <form onSubmit={handleSubmit} className="space-y-5">
-                    <div className="grid gap-4 sm:grid-cols-2">
-                        <div className="space-y-1.5 sm:col-span-2">
-                            <Label htmlFor="form-builder-title">{t('views.forms.formTitle')}</Label>
-                            <Input
-                                id="form-builder-title"
-                                value={title}
-                                onChange={(e) => setTitle(e.target.value)}
-                                required
-                                data-testid="form-builder-title-input"
-                            />
-                            {errors.title && <p className="text-xs text-[var(--danger-fg)]">{errors.title}</p>}
+                {preview && previewIssueType ? (
+                    <div className="space-y-4">
+                        <div className="flex flex-wrap gap-2">
+                            <Button type="button" variant="outline" onClick={() => setPreview(null)}>
+                                {t('common.edit')}
+                            </Button>
+                            {(['internal', 'public'] as const).map((channel) => (
+                                <Button
+                                    key={channel}
+                                    type="button"
+                                    variant={channel === preview ? 'default' : 'outline'}
+                                    onClick={() => setPreview(channel)}
+                                >
+                                    {t(
+                                        channel === 'internal'
+                                            ? 'views.forms.channelInternal'
+                                            : 'views.forms.channelPublic',
+                                    )}
+                                </Button>
+                            ))}
                         </div>
-
-                        <div className="space-y-1.5">
-                            <Label>{t('views.forms.issueType')}</Label>
-                            <Select value={issueTypeId} onValueChange={setIssueTypeId}>
-                                <SelectTrigger data-testid="form-builder-issue-type">
-                                    <SelectValue placeholder={t('common.selectPlaceholder')} />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {validIssueTypes.map((it) => (
-                                        <SelectItem key={it.id} value={String(it.id)}>
-                                            <span className="inline-flex items-center gap-2">
-                                                <IssueTypeIcon
-                                                    slug={it.slug}
-                                                    icon={it.icon}
-                                                    color={it.color}
-                                                    size={14}
-                                                />
-                                                <span>{it.name}</span>
-                                            </span>
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                            {errors.issue_type_id && (
-                                <p className="text-xs text-[var(--danger-fg)]">{errors.issue_type_id}</p>
-                            )}
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <Label>{t('views.forms.defaultReporter')}</Label>
-                            <Select value={defaultReporterId} onValueChange={setDefaultReporterId}>
-                                <SelectTrigger data-testid="form-builder-default-reporter">
-                                    <SelectValue placeholder={t('ui.selectUser')} />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="__none__">{t('common.none')}</SelectItem>
-                                    {users.map((u) => (
-                                        <SelectItem key={u.id} value={String(u.id)}>
-                                            {u.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
-
-                        <div className="space-y-1.5 sm:col-span-2">
-                            <Label htmlFor="form-builder-desc">{t('views.forms.description')}</Label>
-                            <Textarea
-                                id="form-builder-desc"
-                                rows={2}
-                                value={description}
-                                onChange={(e) => setDescription(e.target.value)}
-                                data-testid="form-builder-description-input"
-                            />
-                        </div>
-
-                        <div className="space-y-1.5 sm:col-span-2">
-                            <Label htmlFor="form-builder-confirm">{t('views.forms.confirmationMessage')}</Label>
-                            <Input
-                                id="form-builder-confirm"
-                                value={confirmationMessage}
-                                onChange={(e) => setConfirmationMessage(e.target.value)}
-                                data-testid="form-builder-confirmation-input"
-                            />
-                        </div>
+                        <FormRenderer
+                            key={preview}
+                            formTitle={title}
+                            formDescription={description}
+                            allowAttachments={allowAttachments}
+                            confirmationMessage={confirmationMessage}
+                            fieldsConfig={fields}
+                            projectInfo={project}
+                            issueType={previewIssueType}
+                            channel={preview}
+                            submitUrl=""
+                            metadata={{
+                                priorities,
+                                users,
+                                labels,
+                                components,
+                                versions,
+                                customFields: applicableCustomFields,
+                            }}
+                            previewMode
+                        />
                     </div>
+                ) : (
+                    <form onSubmit={handleSubmit} className="space-y-5">
+                        <div className="grid gap-4 sm:grid-cols-2">
+                            <div className="space-y-1.5 sm:col-span-2">
+                                <Label htmlFor="form-builder-title">{t('views.forms.formTitle')}</Label>
+                                <Input
+                                    id="form-builder-title"
+                                    value={title}
+                                    onChange={(e) => setTitle(e.target.value)}
+                                    required
+                                    data-testid="form-builder-title-input"
+                                />
+                                {errors.title && <p className="text-xs text-[var(--danger-fg)]">{errors.title}</p>}
+                            </div>
 
-                    <div className="grid gap-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 sm:grid-cols-2">
-                        <label className="flex items-center justify-between gap-2 text-xs">
-                            <span>{t('views.forms.isActive')}</span>
-                            <Switch
-                                checked={isActive}
-                                onCheckedChange={setIsActive}
-                                data-testid="form-builder-active-switch"
-                            />
-                        </label>
-                        <label className="flex items-center justify-between gap-2 text-xs">
-                            <span>{t('views.forms.allowAttachments')}</span>
-                            <Switch
-                                checked={allowAttachments}
-                                onCheckedChange={setAllowAttachments}
-                                data-testid="form-builder-attachments-switch"
-                            />
-                        </label>
-                        <label className="flex items-center justify-between gap-2 text-xs">
-                            <span>{t('views.forms.internalEnabled')}</span>
-                            <Switch
-                                checked={internalEnabled}
-                                onCheckedChange={setInternalEnabled}
-                                data-testid="form-builder-internal-switch"
-                            />
-                        </label>
-                        <label className="flex items-center justify-between gap-2 text-xs">
-                            <span>{t('views.forms.publicEnabled')}</span>
-                            <Switch
-                                checked={publicEnabled}
-                                onCheckedChange={setPublicEnabled}
-                                data-testid="form-builder-public-switch"
-                            />
-                        </label>
-                        <label className="flex items-center justify-between gap-2 text-xs sm:col-span-2">
-                            <span>{t('views.forms.routeToInbox')}</span>
-                            <Switch
-                                checked={routeToInbox}
-                                onCheckedChange={setRouteToInbox}
-                                data-testid="form-builder-inbox-switch"
-                            />
-                        </label>
-                    </div>
-
-                    <div className="space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <h3 className="text-sm font-semibold">{t('views.forms.fieldsBuilder')}</h3>
-                            <div className="flex flex-wrap items-center gap-2">
-                                <Select value="" onValueChange={addStandardField}>
-                                    <SelectTrigger
-                                        className="h-8 w-[190px] text-xs"
-                                        data-testid="form-builder-add-standard"
-                                    >
-                                        <span className="inline-flex items-center gap-1.5">
-                                            <Plus className="h-3.5 w-3.5" />
-                                            <span>{t('views.forms.addStandardField')}</span>
-                                        </span>
+                            <div className="space-y-1.5">
+                                <Label>{t('views.forms.issueType')}</Label>
+                                <Select value={issueTypeId} onValueChange={setIssueTypeId}>
+                                    <SelectTrigger data-testid="form-builder-issue-type">
+                                        <SelectValue placeholder={t('common.selectPlaceholder')} />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        {availableStandardOptions.length === 0 ? (
-                                            <SelectItem value="__empty__" disabled>
-                                                {t('common.noResults')}
+                                        {validIssueTypes.map((it) => (
+                                            <SelectItem key={it.id} value={String(it.id)}>
+                                                <span className="inline-flex items-center gap-2">
+                                                    <IssueTypeIcon
+                                                        slug={it.slug}
+                                                        icon={it.icon}
+                                                        color={it.color}
+                                                        size={14}
+                                                    />
+                                                    <span>{it.name}</span>
+                                                </span>
                                             </SelectItem>
-                                        ) : (
-                                            availableStandardOptions.map((opt) => (
-                                                <SelectItem key={opt.key} value={opt.key}>
-                                                    {opt.label}
-                                                    {opt.internalOnly ? ` (${t('views.forms.channelInternal')})` : ''}
-                                                </SelectItem>
-                                            ))
-                                        )}
+                                        ))}
                                     </SelectContent>
                                 </Select>
+                                {errors.issue_type_id && (
+                                    <p className="text-xs text-[var(--danger-fg)]">{errors.issue_type_id}</p>
+                                )}
+                            </div>
 
-                                <Select value="" onValueChange={addCustomField}>
-                                    <SelectTrigger
-                                        className="h-8 w-[190px] text-xs"
-                                        data-testid="form-builder-add-custom"
-                                    >
-                                        <span className="inline-flex items-center gap-1.5">
-                                            <Plus className="h-3.5 w-3.5" />
-                                            <span>{t('views.forms.addCustomField')}</span>
-                                        </span>
+                            <div className="space-y-1.5">
+                                <Label>{t('views.forms.defaultReporter')}</Label>
+                                <Select value={defaultReporterId} onValueChange={setDefaultReporterId}>
+                                    <SelectTrigger data-testid="form-builder-default-reporter">
+                                        <SelectValue placeholder={t('ui.selectUser')} />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        {availableCustomFields.length === 0 ? (
-                                            <SelectItem value="__empty__" disabled>
-                                                {t('common.noResults')}
+                                        <SelectItem value="__none__">{t('common.none')}</SelectItem>
+                                        {users.map((u) => (
+                                            <SelectItem key={u.id} value={String(u.id)}>
+                                                {u.name}
                                             </SelectItem>
-                                        ) : (
-                                            availableCustomFields.map((cf) => (
-                                                <SelectItem key={cf.id} value={String(cf.id)}>
-                                                    {cf.name}
-                                                </SelectItem>
-                                            ))
-                                        )}
+                                        ))}
                                     </SelectContent>
                                 </Select>
                             </div>
+
+                            <div className="space-y-1.5 sm:col-span-2">
+                                <Label htmlFor="form-builder-desc">{t('views.forms.description')}</Label>
+                                <Textarea
+                                    id="form-builder-desc"
+                                    rows={2}
+                                    value={description}
+                                    onChange={(e) => setDescription(e.target.value)}
+                                    data-testid="form-builder-description-input"
+                                />
+                            </div>
+
+                            <div className="space-y-1.5 sm:col-span-2">
+                                <Label htmlFor="form-builder-confirm">{t('views.forms.confirmationMessage')}</Label>
+                                <Input
+                                    id="form-builder-confirm"
+                                    value={confirmationMessage}
+                                    onChange={(e) => setConfirmationMessage(e.target.value)}
+                                    data-testid="form-builder-confirmation-input"
+                                />
+                            </div>
                         </div>
 
-                        {errors.fields_config && (
-                            <p className="text-xs text-[var(--danger-fg)]">{errors.fields_config}</p>
-                        )}
+                        <div className="grid gap-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 sm:grid-cols-2">
+                            <label className="flex items-center justify-between gap-2 text-xs">
+                                <span>{t('views.forms.isActive')}</span>
+                                <Switch
+                                    checked={isActive}
+                                    onCheckedChange={setIsActive}
+                                    data-testid="form-builder-active-switch"
+                                />
+                            </label>
+                            <label className="flex items-center justify-between gap-2 text-xs">
+                                <span>{t('views.forms.allowAttachments')}</span>
+                                <Switch
+                                    checked={allowAttachments}
+                                    onCheckedChange={setAllowAttachments}
+                                    data-testid="form-builder-attachments-switch"
+                                />
+                            </label>
+                            <label className="flex items-center justify-between gap-2 text-xs">
+                                <span>{t('views.forms.internalEnabled')}</span>
+                                <Switch
+                                    checked={internalEnabled}
+                                    onCheckedChange={setInternalEnabled}
+                                    data-testid="form-builder-internal-switch"
+                                />
+                            </label>
+                            <label className="flex items-center justify-between gap-2 text-xs">
+                                <span>{t('views.forms.publicEnabled')}</span>
+                                <Switch
+                                    checked={publicEnabled}
+                                    onCheckedChange={setPublicEnabled}
+                                    data-testid="form-builder-public-switch"
+                                />
+                            </label>
+                            <label className="flex items-center justify-between gap-2 text-xs sm:col-span-2">
+                                <span>{t('views.forms.routeToInbox')}</span>
+                                <Switch
+                                    checked={routeToInbox}
+                                    onCheckedChange={setRouteToInbox}
+                                    data-testid="form-builder-inbox-switch"
+                                />
+                            </label>
+                        </div>
 
-                        <div className="space-y-2.5">
-                            {fields.map((field, idx) => (
-                                <div
-                                    key={field.id || field.field_key}
-                                    draggable
-                                    onDragStart={() => setDragIdx(idx)}
-                                    onDragOver={(e) => e.preventDefault()}
-                                    onDrop={() => handleDrop(idx)}
-                                    className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 space-y-2.5"
-                                    data-testid={`form-builder-field-${field.field_key}`}
-                                >
-                                    <div className="flex items-center justify-between gap-2">
-                                        <div className="flex items-center gap-2">
-                                            <GripVertical className="h-4 w-4 text-[var(--text-muted)] cursor-grab" />
-                                            <Badge variant="outline" className="font-mono text-[10px]">
-                                                {field.field_key}
-                                            </Badge>
-                                            <Badge
-                                                variant={field.source === 'custom' ? 'primary' : 'outline'}
-                                                className="text-[10px]"
-                                            >
-                                                {field.source === 'custom' ? t('common.custom') : t('common.system')}
-                                            </Badge>
-                                        </div>
+                        <div className="space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <h3 className="text-sm font-semibold">{t('views.forms.fieldsBuilder')}</h3>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <Select value="" onValueChange={addStandardField}>
+                                        <SelectTrigger
+                                            className="h-8 w-[190px] text-xs"
+                                            data-testid="form-builder-add-standard"
+                                        >
+                                            <span className="inline-flex items-center gap-1.5">
+                                                <Plus className="h-3.5 w-3.5" />
+                                                <span>{t('views.forms.addStandardField')}</span>
+                                            </span>
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {availableStandardOptions.length === 0 ? (
+                                                <SelectItem value="__empty__" disabled>
+                                                    {t('common.noResults')}
+                                                </SelectItem>
+                                            ) : (
+                                                availableStandardOptions.map((opt) => (
+                                                    <SelectItem key={opt.key} value={opt.key}>
+                                                        {opt.label}
+                                                        {opt.internalOnly
+                                                            ? ` (${t('views.forms.channelInternal')})`
+                                                            : ''}
+                                                    </SelectItem>
+                                                ))
+                                            )}
+                                        </SelectContent>
+                                    </Select>
 
-                                        <div className="flex items-center gap-1">
-                                            <Button
-                                                type="button"
-                                                size="icon"
-                                                variant="ghost"
-                                                className="h-7 w-7"
-                                                disabled={idx === 0}
-                                                onClick={() => moveField(idx, -1)}
-                                                aria-label={t('ui.moveUp')}
-                                            >
-                                                <ArrowUp className="h-3.5 w-3.5" />
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="icon"
-                                                variant="ghost"
-                                                className="h-7 w-7"
-                                                disabled={idx === fields.length - 1}
-                                                onClick={() => moveField(idx, 1)}
-                                                aria-label={t('ui.moveDown')}
-                                            >
-                                                <ArrowDown className="h-3.5 w-3.5" />
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="icon"
-                                                variant="ghost"
-                                                className="h-7 w-7 text-[var(--danger-fg)]"
-                                                onClick={() => removeField(idx)}
-                                                aria-label={t('common.remove')}
-                                            >
-                                                <Trash2 className="h-3.5 w-3.5" />
-                                            </Button>
-                                        </div>
-                                    </div>
-
-                                    <div className="grid gap-2.5 sm:grid-cols-2">
-                                        <div className="space-y-1">
-                                            <Label className="text-xs">{t('views.forms.fieldLabel')}</Label>
-                                            <Input
-                                                value={field.label}
-                                                onChange={(e) => updateField(idx, { label: e.target.value })}
-                                                required
-                                                className="h-8 text-xs"
-                                            />
-                                        </div>
-                                        <div className="space-y-1">
-                                            <Label className="text-xs">{t('views.forms.helpText')}</Label>
-                                            <Input
-                                                value={field.help_text ?? ''}
-                                                onChange={(e) =>
-                                                    updateField(idx, { help_text: e.target.value || null })
-                                                }
-                                                className="h-8 text-xs"
-                                            />
-                                        </div>
-                                        <div className="space-y-1 sm:col-span-2">
-                                            <Label className="text-xs">{t('views.forms.defaultValue')}</Label>
-                                            {renderDefaultValueInput(field, idx)}
-                                        </div>
-                                    </div>
-
-                                    <div className="flex flex-wrap items-center gap-4 pt-1">
-                                        <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
-                                            <Checkbox
-                                                checked={field.required}
-                                                onCheckedChange={(checked) =>
-                                                    updateField(idx, { required: Boolean(checked) })
-                                                }
-                                            />
-                                            <span>{t('views.forms.required')}</span>
-                                        </label>
-                                        <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
-                                            <Checkbox
-                                                checked={field.hidden}
-                                                onCheckedChange={(checked) =>
-                                                    updateField(idx, { hidden: Boolean(checked) })
-                                                }
-                                            />
-                                            <span>{t('views.forms.hidden')}</span>
-                                        </label>
-                                    </div>
+                                    <Select value="" onValueChange={addCustomField}>
+                                        <SelectTrigger
+                                            className="h-8 w-[190px] text-xs"
+                                            data-testid="form-builder-add-custom"
+                                        >
+                                            <span className="inline-flex items-center gap-1.5">
+                                                <Plus className="h-3.5 w-3.5" />
+                                                <span>{t('views.forms.addCustomField')}</span>
+                                            </span>
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {availableCustomFields.length === 0 ? (
+                                                <SelectItem value="__empty__" disabled>
+                                                    {t('common.noResults')}
+                                                </SelectItem>
+                                            ) : (
+                                                availableCustomFields.map((cf) => (
+                                                    <SelectItem key={cf.id} value={String(cf.id)}>
+                                                        {cf.name}
+                                                        {isPeopleField(cf.field_type)
+                                                            ? ` (${t('views.forms.channelInternal')})`
+                                                            : ''}
+                                                    </SelectItem>
+                                                ))
+                                            )}
+                                        </SelectContent>
+                                    </Select>
                                 </div>
-                            ))}
-                        </div>
-                    </div>
+                            </div>
 
-                    <div className="flex justify-end gap-2 border-t border-[var(--border-default)] pt-4">
-                        <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-                            {t('common.cancel')}
-                        </Button>
-                        <Button type="submit" disabled={submitting} data-testid="form-builder-submit">
-                            {submitting ? t('common.saving') : form ? t('common.save') : t('common.create')}
-                        </Button>
-                    </div>
-                </form>
+                            {errors.fields_config && (
+                                <p className="text-xs text-[var(--danger-fg)]">{errors.fields_config}</p>
+                            )}
+
+                            {(availableStandardOptions.length > 0 || availableCustomFields.length > 0) && (
+                                <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-dashed border-[var(--border-default)] bg-[var(--bg-subtle)]/40 p-2">
+                                    <span className="text-[11px] font-medium text-[var(--text-muted)] mr-1">
+                                        {t('views.forms.dragPaletteHint')}:
+                                    </span>
+                                    {availableStandardOptions.map((opt) => (
+                                        <button
+                                            key={`palette-std-${opt.key}`}
+                                            type="button"
+                                            draggable
+                                            onDragStart={(e) => {
+                                                e.dataTransfer.setData('text/x-compasify-field', `std:${opt.key}`);
+                                                e.dataTransfer.effectAllowed = 'copy';
+                                            }}
+                                            onClick={() => addStandardField(opt.key)}
+                                            className="inline-flex items-center gap-1 rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-fg)] cursor-grab"
+                                        >
+                                            <Plus className="h-3 w-3" />
+                                            <span>{opt.label}</span>
+                                        </button>
+                                    ))}
+                                    {availableCustomFields.map((cf) => (
+                                        <button
+                                            key={`palette-cf-${cf.id}`}
+                                            type="button"
+                                            draggable
+                                            onDragStart={(e) => {
+                                                e.dataTransfer.setData('text/x-compasify-field', `cf:${cf.id}`);
+                                                e.dataTransfer.effectAllowed = 'copy';
+                                            }}
+                                            onClick={() => addCustomField(String(cf.id))}
+                                            className="inline-flex items-center gap-1 rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-fg)] cursor-grab"
+                                        >
+                                            <Plus className="h-3 w-3" />
+                                            <span>{cf.name}</span>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+
+                            <div
+                                className="space-y-2.5"
+                                onDragOver={(e) => {
+                                    if (e.dataTransfer.types.includes('text/x-compasify-field')) {
+                                        e.preventDefault();
+                                        e.dataTransfer.dropEffect = 'copy';
+                                    }
+                                }}
+                                onDrop={(e) => {
+                                    const token = e.dataTransfer.getData('text/x-compasify-field');
+                                    if (!token) return;
+                                    e.preventDefault();
+                                    if (token.startsWith('std:')) addStandardField(token.slice(4));
+                                    else if (token.startsWith('cf:')) addCustomField(token.slice(3));
+                                }}
+                            >
+                                {fields.map((field, idx) => {
+                                    const condition = field.show_when;
+                                    const custom = customFields.find(
+                                        (item) =>
+                                            item.id === field.custom_field_id || `cf_${item.id}` === field.field_key,
+                                    );
+                                    const internalOnly =
+                                        field.field_key === 'assignee_id' ||
+                                        (custom && isPeopleField(custom.field_type));
+                                    const usedAsCondition = fields.some(
+                                        (item) => item.show_when?.field_key === field.field_key,
+                                    );
+                                    const candidates = fields.filter((item) => {
+                                        if (item === field || item.hidden || item.show_when) return false;
+                                        if (item.source === 'custom') {
+                                            const cf = customFields.find(
+                                                (c) => c.id === item.custom_field_id || `cf_${c.id}` === item.field_key,
+                                            );
+                                            return !cf || !isPeopleField(cf.field_type);
+                                        }
+                                        return conditionSourceKeys.includes(item.field_key);
+                                    });
+                                    const conditionSourceCustom = condition
+                                        ? customFields.find((c) => `cf_${c.id}` === condition.field_key)
+                                        : undefined;
+                                    return (
+                                        <div
+                                            key={field.id || field.field_key}
+                                            onDragOver={(e) => {
+                                                if (dragIdx !== null) e.preventDefault();
+                                            }}
+                                            onDrop={() => handleDrop(idx)}
+                                            className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 space-y-2.5"
+                                            data-testid={`form-builder-field-${field.field_key}`}
+                                        >
+                                            <div className="flex items-center justify-between gap-2">
+                                                <div className="flex items-center gap-2">
+                                                    <span
+                                                        draggable
+                                                        onDragStart={(event) => {
+                                                            event.dataTransfer.setData('text/plain', field.field_key);
+                                                            event.dataTransfer.effectAllowed = 'move';
+                                                            setDragIdx(idx);
+                                                        }}
+                                                        onDragEnd={() => setDragIdx(null)}
+                                                    >
+                                                        <GripVertical className="h-4 w-4 text-[var(--text-muted)] cursor-grab" />
+                                                    </span>
+                                                    <Badge variant="outline" className="font-mono text-[10px]">
+                                                        {field.field_key}
+                                                    </Badge>
+                                                    {internalOnly && (
+                                                        <Badge variant="outline" className="text-[10px]">
+                                                            {t('views.forms.channelInternal')}
+                                                        </Badge>
+                                                    )}
+                                                    <Badge
+                                                        variant={field.source === 'custom' ? 'primary' : 'outline'}
+                                                        className="text-[10px]"
+                                                    >
+                                                        {field.source === 'custom'
+                                                            ? t('common.custom')
+                                                            : t('common.system')}
+                                                    </Badge>
+                                                </div>
+
+                                                <div className="flex items-center gap-1">
+                                                    <Button
+                                                        type="button"
+                                                        size="icon"
+                                                        variant="ghost"
+                                                        className="h-7 w-7"
+                                                        disabled={idx === 0}
+                                                        onClick={() => moveField(idx, -1)}
+                                                        aria-label={t('ui.moveUp')}
+                                                    >
+                                                        <ArrowUp className="h-3.5 w-3.5" />
+                                                    </Button>
+                                                    <Button
+                                                        type="button"
+                                                        size="icon"
+                                                        variant="ghost"
+                                                        className="h-7 w-7"
+                                                        disabled={idx === fields.length - 1}
+                                                        onClick={() => moveField(idx, 1)}
+                                                        aria-label={t('ui.moveDown')}
+                                                    >
+                                                        <ArrowDown className="h-3.5 w-3.5" />
+                                                    </Button>
+                                                    <Button
+                                                        type="button"
+                                                        size="icon"
+                                                        variant="ghost"
+                                                        className="h-7 w-7 text-[var(--danger-fg)]"
+                                                        disabled={field.field_key === 'summary'}
+                                                        onClick={() => removeField(idx)}
+                                                        aria-label={t('common.remove')}
+                                                    >
+                                                        <Trash2 className="h-3.5 w-3.5" />
+                                                    </Button>
+                                                </div>
+                                            </div>
+
+                                            <div className="grid gap-2.5 sm:grid-cols-2">
+                                                <div className="space-y-1">
+                                                    <Label className="text-xs">{t('views.forms.fieldLabel')}</Label>
+                                                    <Input
+                                                        value={field.label}
+                                                        onChange={(e) => updateField(idx, { label: e.target.value })}
+                                                        required
+                                                        className="h-8 text-xs"
+                                                    />
+                                                </div>
+                                                <div className="space-y-1">
+                                                    <Label className="text-xs">{t('views.forms.helpText')}</Label>
+                                                    <Input
+                                                        value={field.help_text ?? ''}
+                                                        onChange={(e) =>
+                                                            updateField(idx, { help_text: e.target.value || null })
+                                                        }
+                                                        className="h-8 text-xs"
+                                                    />
+                                                </div>
+                                                <div className="space-y-1 sm:col-span-2">
+                                                    <Label className="text-xs">{t('views.forms.defaultValue')}</Label>
+                                                    {renderDefaultValueInput(field, idx)}
+                                                </div>
+                                                {!field.hidden &&
+                                                    !usedAsCondition &&
+                                                    field.field_key !== 'summary' &&
+                                                    candidates.length > 0 && (
+                                                        <>
+                                                            <label className="space-y-1 text-xs">
+                                                                <span>{t('views.forms.showWhen')}</span>
+                                                                <select
+                                                                    className="block h-8 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2"
+                                                                    value={condition?.field_key ?? ''}
+                                                                    onChange={(event) => {
+                                                                        const field_key = event.target.value;
+                                                                        updateField(idx, {
+                                                                            show_when: field_key
+                                                                                ? { field_key, equals: '' }
+                                                                                : null,
+                                                                        });
+                                                                    }}
+                                                                >
+                                                                    <option value="">
+                                                                        {t('views.forms.alwaysVisible')}
+                                                                    </option>
+                                                                    {candidates.map((candidate) => (
+                                                                        <option
+                                                                            key={candidate.field_key}
+                                                                            value={candidate.field_key}
+                                                                        >
+                                                                            {candidate.label}
+                                                                        </option>
+                                                                    ))}
+                                                                </select>
+                                                            </label>
+                                                            {condition && (
+                                                                <label className="space-y-1 text-xs">
+                                                                    <span>{t('views.forms.conditionEquals')}</span>
+                                                                    {condition.field_key === 'priority_id' ? (
+                                                                        <Select
+                                                                            value={condition.equals || '__none__'}
+                                                                            onValueChange={(val) =>
+                                                                                updateField(idx, {
+                                                                                    show_when: {
+                                                                                        ...condition,
+                                                                                        equals:
+                                                                                            val === '__none__'
+                                                                                                ? ''
+                                                                                                : val,
+                                                                                    },
+                                                                                })
+                                                                            }
+                                                                        >
+                                                                            <SelectTrigger className="h-8 text-xs">
+                                                                                <SelectValue />
+                                                                            </SelectTrigger>
+                                                                            <SelectContent>
+                                                                                <SelectItem value="__none__">
+                                                                                    {t('ui.selectPriority')}
+                                                                                </SelectItem>
+                                                                                {priorities.map((item) => (
+                                                                                    <SelectItem
+                                                                                        key={item.id}
+                                                                                        value={String(item.id)}
+                                                                                    >
+                                                                                        {item.name}
+                                                                                    </SelectItem>
+                                                                                ))}
+                                                                            </SelectContent>
+                                                                        </Select>
+                                                                    ) : conditionSourceCustom?.field_type ===
+                                                                      'checkbox' ? (
+                                                                        <Select
+                                                                            value={condition.equals || '__none__'}
+                                                                            onValueChange={(val) =>
+                                                                                updateField(idx, {
+                                                                                    show_when: {
+                                                                                        ...condition,
+                                                                                        equals:
+                                                                                            val === '__none__'
+                                                                                                ? ''
+                                                                                                : val,
+                                                                                    },
+                                                                                })
+                                                                            }
+                                                                        >
+                                                                            <SelectTrigger className="h-8 text-xs">
+                                                                                <SelectValue />
+                                                                            </SelectTrigger>
+                                                                            <SelectContent>
+                                                                                <SelectItem value="__none__">
+                                                                                    {t('common.select')}
+                                                                                </SelectItem>
+                                                                                <SelectItem value="true">
+                                                                                    true
+                                                                                </SelectItem>
+                                                                                <SelectItem value="false">
+                                                                                    false
+                                                                                </SelectItem>
+                                                                            </SelectContent>
+                                                                        </Select>
+                                                                    ) : conditionSourceCustom &&
+                                                                      conditionSourceCustom.options.length > 0 ? (
+                                                                        <Select
+                                                                            value={condition.equals || '__none__'}
+                                                                            onValueChange={(val) =>
+                                                                                updateField(idx, {
+                                                                                    show_when: {
+                                                                                        ...condition,
+                                                                                        equals:
+                                                                                            val === '__none__'
+                                                                                                ? ''
+                                                                                                : val,
+                                                                                    },
+                                                                                })
+                                                                            }
+                                                                        >
+                                                                            <SelectTrigger className="h-8 text-xs">
+                                                                                <SelectValue />
+                                                                            </SelectTrigger>
+                                                                            <SelectContent>
+                                                                                <SelectItem value="__none__">
+                                                                                    {t('common.select')}
+                                                                                </SelectItem>
+                                                                                {conditionSourceCustom.options.map(
+                                                                                    (opt) => (
+                                                                                        <SelectItem
+                                                                                            key={opt}
+                                                                                            value={opt}
+                                                                                        >
+                                                                                            {opt}
+                                                                                        </SelectItem>
+                                                                                    ),
+                                                                                )}
+                                                                            </SelectContent>
+                                                                        </Select>
+                                                                    ) : (
+                                                                        <Input
+                                                                            required
+                                                                            maxLength={500}
+                                                                            className="h-8 text-xs"
+                                                                            value={condition.equals}
+                                                                            type={
+                                                                                condition.field_key.endsWith('_date') ||
+                                                                                conditionSourceCustom?.field_type ===
+                                                                                    'date'
+                                                                                    ? 'date'
+                                                                                    : 'text'
+                                                                            }
+                                                                            onChange={(event) =>
+                                                                                updateField(idx, {
+                                                                                    show_when: {
+                                                                                        ...condition,
+                                                                                        equals: event.target.value,
+                                                                                    },
+                                                                                })
+                                                                            }
+                                                                        />
+                                                                    )}
+                                                                </label>
+                                                            )}
+                                                        </>
+                                                    )}
+                                            </div>
+
+                                            <div className="flex flex-wrap items-center gap-4 pt-1">
+                                                <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
+                                                    <Checkbox
+                                                        checked={field.field_key === 'summary' || field.required}
+                                                        disabled={field.field_key === 'summary'}
+                                                        onCheckedChange={(checked) =>
+                                                            updateField(idx, { required: Boolean(checked) })
+                                                        }
+                                                    />
+                                                    <span>{t('views.forms.required')}</span>
+                                                </label>
+                                                <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
+                                                    <Checkbox
+                                                        checked={field.hidden}
+                                                        disabled={usedAsCondition || Boolean(condition)}
+                                                        onCheckedChange={(checked) =>
+                                                            updateField(idx, { hidden: Boolean(checked) })
+                                                        }
+                                                    />
+                                                    <span>{t('views.forms.hidden')}</span>
+                                                </label>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
+
+                        <div className="flex justify-end gap-2 border-t border-[var(--border-default)] pt-4">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                disabled={!previewIssueType}
+                                onClick={() => setPreview(internalEnabled || !publicEnabled ? 'internal' : 'public')}
+                            >
+                                {t('projects.attachmentsPage.preview')}
+                            </Button>
+                            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit" disabled={submitting} data-testid="form-builder-submit">
+                                {submitting ? t('common.saving') : form ? t('common.save') : t('common.create')}
+                            </Button>
+                        </div>
+                    </form>
+                )}
             </DialogContent>
         </Dialog>
     );

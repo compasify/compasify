@@ -1,3 +1,5 @@
+mod agent_account;
+mod agent_delivery;
 mod api_idempotency_key;
 mod automation;
 mod board;
@@ -27,6 +29,7 @@ mod planning;
 mod plugin;
 mod project;
 mod project_form;
+mod project_memory;
 mod project_parity;
 mod project_template;
 mod security_scheme;
@@ -35,8 +38,11 @@ mod system_setting;
 mod table_view;
 mod team;
 mod user;
+mod work_lease;
 mod workflow;
 
+pub use agent_account::AgentAccount;
+pub use agent_delivery::{AgentDelivery, AgentSubscription};
 pub use api_idempotency_key::ApiIdempotencyKey;
 pub use automation::{
     AutomationRule, AutomationRuleFactory, AutomationRulePolicy, AutomationRuleRun, AutomationRunStatus,
@@ -64,7 +70,7 @@ pub use enterprise::{AuditLog, Webhook, WebhookDelivery, WebhookPolicy};
 pub use enterprise_integrations::*;
 pub use filter::{
     FilterFavorite, FilterShareScope, FilterSubscription, SavedFilter, SavedFilterFactory, SavedFilterPolicy,
-    SubscriptionFrequency, SubscriptionRecipientType,
+    SavedFilterShareEntry, SubscriptionFrequency, SubscriptionRecipientType,
 };
 pub use goal::{
     Goal, GoalEntityType, GoalFactory, GoalLevel, GoalLink, GoalLinkFactory, GoalPolicy, GoalStatus, KeyResult,
@@ -115,6 +121,7 @@ pub use project_form::{
     FormChannel, FormSubmission, FormSubmissionFactory, FormSubmissionRoute, ProjectForm, ProjectFormFactory,
     ProjectFormPolicy,
 };
+pub use project_memory::{MemoryRevision, ProjectMemory};
 pub use project_parity::{
     ProjectFavorite, ProjectFeedback, ProjectShortcut, ProjectShortcutPolicy, ProjectTeam, ProjectTeamPolicy,
 };
@@ -130,6 +137,7 @@ pub use system_setting::SystemSetting;
 pub use table_view::{TableView, TableViewFactory, TableViewPolicy};
 pub use team::{Team, TeamFactory, TeamMember, TeamMemberFactory, TeamPolicy, TeamRole};
 pub use user::{User, UserFactory, UserSession, UserSummary};
+pub use work_lease::WorkLease;
 pub use workflow::{
     Workflow, WorkflowFactory, WorkflowScheme, WorkflowSchemeEntry, WorkflowSchemeFactory, WorkflowStatus,
     WorkflowTransition, WorkflowTransitionFactory,

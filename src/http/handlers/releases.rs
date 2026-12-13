@@ -10,9 +10,10 @@ use laravel::validation::{Sometimes, ValidRequest, invalid};
 use serde::Serialize;
 use serde_json::json;
 
+use super::components::ProjectPerson;
 use crate::models::{
-    ConfluenceInstance, ConfluenceSpaceMapping, Issue, IssueType, Project, ProjectPolicy, StatusCategory, User,
-    UserSummary, Version, VersionStatus,
+    ConfluenceInstance, ConfluenceSpaceMapping, Issue, IssueType, OrganizationMember, Project, ProjectPolicy,
+    StatusCategory, User, Version, VersionStatus,
 };
 use crate::services::enterprise_integrations::{
     ConfluenceService, confluence_instance_to_dto, confluence_space_mapping_to_dto,
@@ -29,6 +30,8 @@ pub struct VersionSummaryDto {
     pub start_date: Option<Date>,
     pub release_date: Option<Date>,
     pub released_at: Option<laravel::time::Timestamp>,
+    pub lead_id: Option<u64>,
+    lead: Option<ProjectPerson>,
     pub total_count: usize,
     pub to_do_count: usize,
     pub in_progress_count: usize,
@@ -49,7 +52,7 @@ pub struct ReleaseIssueItem {
     pub status_name: String,
     pub status_category: StatusCategory,
     pub priority_name: String,
-    pub assignee: Option<UserSummary>,
+    assignee: Option<ProjectPerson>,
 }
 
 #[derive(db::FromRow)]
@@ -67,6 +70,7 @@ pub struct StoreReleaseInput {
     pub description: Option<String>,
     pub start_date: Option<Date>,
     pub release_date: Option<Date>,
+    pub lead_id: Option<u64>,
 }
 
 #[laravel::input]
@@ -76,9 +80,12 @@ pub struct UpdateReleaseInput {
     pub name: Sometimes<String>,
     #[validate(max_length(1000))]
     pub description: Sometimes<Option<String>>,
+    #[validate(max_length(20000))]
+    pub release_notes: Sometimes<Option<String>>,
     pub status: Sometimes<VersionStatus>,
     pub start_date: Sometimes<Option<Date>>,
     pub release_date: Sometimes<Option<Date>>,
+    pub lead_id: Sometimes<Option<u64>>,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Page> {
@@ -87,6 +94,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
 
     let versions = Version::query()
         .filter(Version::project_id.eq(project.id))
+        .with(Version::lead)
         .order_by(Version::id.desc())
         .get()
         .await?;
@@ -115,7 +123,12 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
         HashMap::new()
     } else {
         let raw_issues = Issue::query()
-            .filter(Issue::project_id.eq(project.id) & Issue::id.is_in(issue_ids) & Issue::archived_at.is_null())
+            .filter(
+                Issue::project_id.eq(project.id)
+                    & Issue::id.is_in(issue_ids)
+                    & Issue::archived_at.is_null()
+                    & Issue::deleted_at.is_null(),
+            )
             .with(Issue::status)
             .get()
             .await?;
@@ -154,6 +167,8 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
                 start_date: v.start_date,
                 release_date: v.release_date,
                 released_at: v.released_at,
+                lead_id: v.lead_id,
+                lead: v.lead.as_ref().map(ProjectPerson::from),
                 total_count: total,
                 to_do_count: todo,
                 in_progress_count: in_prog,
@@ -162,12 +177,26 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
         })
         .collect();
 
+    let users: Vec<ProjectPerson> = if can_administer {
+        OrganizationMember::query()
+            .filter(OrganizationMember::organization_id.eq(project.organization_id))
+            .with(OrganizationMember::user)
+            .get()
+            .await?
+            .into_iter()
+            .map(|member| ProjectPerson::from(&*member.user))
+            .collect()
+    } else {
+        Vec::new()
+    };
+
     Ok(inertia::render(
         "Projects/Releases",
         props! {
             "project" => project,
             "versions" => dtos,
             "canAdminister" => can_administer,
+            "users" => users,
         },
     ))
 }
@@ -182,6 +211,10 @@ pub async fn show(
     }
     user.authorize(ProjectPolicy::browse, &project).await?;
     let can_administer = user.can(ProjectPolicy::administer, &project).await?;
+    let lead = match version.lead_id {
+        Some(id) => User::find(id).await?.as_ref().map(ProjectPerson::from),
+        None => None,
+    };
 
     let vid = version.id as i64;
     let rows = db::query!("SELECT issue_id, version_id FROM issue_fix_versions WHERE version_id = {vid}")
@@ -193,7 +226,12 @@ pub async fn show(
         Vec::new()
     } else {
         let raw_issues = Issue::query()
-            .filter(Issue::project_id.eq(project.id) & Issue::id.is_in(issue_ids) & Issue::archived_at.is_null())
+            .filter(
+                Issue::project_id.eq(project.id)
+                    & Issue::id.is_in(issue_ids)
+                    & Issue::archived_at.is_null()
+                    & Issue::deleted_at.is_null(),
+            )
             .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
             .order_by(Issue::issue_number.asc())
             .get()
@@ -219,7 +257,7 @@ pub async fn show(
             status_name: iss.status.name.clone(),
             status_category: iss.status.category,
             priority_name: iss.priority.name.clone(),
-            assignee: iss.assignee.as_ref().map(User::to_summary),
+            assignee: iss.assignee.as_ref().map(ProjectPerson::from),
         };
         groups_map
             .entry(iss.issue_type_id)
@@ -246,7 +284,7 @@ pub async fn show(
             status_name: iss.status.name.clone(),
             status_category: iss.status.category,
             priority_name: iss.priority.name.clone(),
-            assignee: iss.assignee.as_ref().map(User::to_summary),
+            assignee: iss.assignee.as_ref().map(ProjectPerson::from),
         })
         .collect();
 
@@ -277,11 +315,20 @@ pub async fn show(
         })
         .collect();
 
+    let org_members = OrganizationMember::query()
+        .filter(OrganizationMember::organization_id.eq(project.organization_id))
+        .with(OrganizationMember::user)
+        .get()
+        .await?;
+    let members: Vec<ProjectPerson> = org_members.into_iter().map(|m| ProjectPerson::from(&*m.user)).collect();
+
     Ok(inertia::render(
         "Projects/ReleaseShow",
         props! {
             "project" => project,
             "version" => version,
+            "lead" => lead,
+            "members" => members,
             "progress" => json!({
                 "total": flat_issues.len(),
                 "to_do": to_do_count,
@@ -314,6 +361,7 @@ pub async fn store(
         invalid!(name => "A release version with this name already exists in this project.");
     }
 
+    validate_release_lead(&project, form.lead_id).await?;
     let version = create!(Version {
         project_id: project.id,
         name: &name,
@@ -321,6 +369,7 @@ pub async fn store(
         status: VersionStatus::Unreleased,
         start_date: form.start_date,
         release_date: form.release_date,
+        lead_id: form.lead_id,
     })
     .await?;
 
@@ -344,41 +393,55 @@ pub async fn update(
     user.authorize(ProjectPolicy::administer, &project).await?;
     let (form, request) = input.into_parts();
 
-    if let Sometimes::Present(ref name) = form.name {
-        let trimmed = name.trim();
-        if trimmed != version.name {
-            let exists = Version::query()
-                .filter(Version::project_id.eq(project.id) & Version::name.eq(trimmed) & Version::id.ne(version.id))
-                .exists()
-                .await?;
-            if exists {
-                invalid!(name => "A release version with this name already exists.");
+    db::transaction(async |_| {
+        if let Sometimes::Present(ref name) = form.name {
+            let trimmed = name.trim();
+            if trimmed != version.name {
+                let exists = Version::query()
+                    .filter(Version::project_id.eq(project.id) & Version::name.eq(trimmed) & Version::id.ne(version.id))
+                    .exists()
+                    .await?;
+                if exists {
+                    invalid!(name => "A release version with this name already exists.");
+                }
+                update!(version { name: trimmed }).await?;
             }
-            update!(version { name: trimmed }).await?;
         }
-    }
-    if let Sometimes::Present(ref desc) = form.description {
-        update!(version {
-            description: desc.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-        })
-        .await?;
-    }
-    if let Sometimes::Present(status) = form.status {
-        let released_at = if status == VersionStatus::Released {
-            version.released_at.or_else(|| Some(laravel::now().into()))
-        } else if status == VersionStatus::Unreleased {
-            None
-        } else {
-            version.released_at
-        };
-        update!(version { status, released_at }).await?;
-    }
-    if let Sometimes::Present(sd) = form.start_date {
-        update!(version { start_date: sd }).await?;
-    }
-    if let Sometimes::Present(rd) = form.release_date {
-        update!(version { release_date: rd }).await?;
-    }
+        if let Sometimes::Present(ref desc) = form.description {
+            update!(version {
+                description: desc.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            })
+            .await?;
+        }
+        if let Sometimes::Present(ref notes) = form.release_notes {
+            update!(version {
+                release_notes: notes.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            })
+            .await?;
+        }
+        if let Sometimes::Present(status) = form.status {
+            let released_at = if status == VersionStatus::Released {
+                version.released_at.or_else(|| Some(laravel::now().into()))
+            } else if status == VersionStatus::Unreleased {
+                None
+            } else {
+                version.released_at
+            };
+            update!(version { status, released_at }).await?;
+        }
+        if let Sometimes::Present(sd) = form.start_date {
+            update!(version { start_date: sd }).await?;
+        }
+        if let Sometimes::Present(rd) = form.release_date {
+            update!(version { release_date: rd }).await?;
+        }
+        if let Sometimes::Present(lead_id) = form.lead_id {
+            validate_release_lead(&project, lead_id).await?;
+            update!(version { lead_id }).await?;
+        }
+        Ok(())
+    })
+    .await?;
 
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Json(version).into_response());
@@ -400,6 +463,20 @@ pub async fn destroy(
     version.delete().await?;
     inertia::flash("toast", "Version deleted.")?;
     Ok(Redirect::to(format!("/projects/{}/releases", project.id)))
+}
+
+async fn validate_release_lead(project: &Project, lead_id: Option<u64>) -> laravel::Result<()> {
+    if let Some(id) = lead_id
+        && !OrganizationMember::query()
+            .filter(
+                OrganizationMember::organization_id.eq(project.organization_id) & OrganizationMember::user_id.eq(id),
+            )
+            .exists()
+            .await?
+    {
+        invalid!(lead_id => "Release lead must be a member of this organization.");
+    }
+    Ok(())
 }
 
 #[laravel::input]
@@ -490,7 +567,12 @@ pub async fn publish_confluence_release_notes(
         Vec::new()
     } else {
         let raw_issues = Issue::query()
-            .filter(Issue::project_id.eq(project.id) & Issue::id.is_in(issue_ids) & Issue::archived_at.is_null())
+            .filter(
+                Issue::project_id.eq(project.id)
+                    & Issue::id.is_in(issue_ids)
+                    & Issue::archived_at.is_null()
+                    & Issue::deleted_at.is_null(),
+            )
             .with(Issue::issue_type)
             .with(Issue::status)
             .with(Issue::priority)

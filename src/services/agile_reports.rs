@@ -850,13 +850,8 @@ impl AgileReportService {
         project: &Project,
         days: i64,
     ) -> laravel::Result<CreatedVsResolvedReport> {
-        let days = days.clamp(7, 180);
-        let today = utc_today();
-        let start_date = today.minus((days - 1).days());
-        let dates = date_range(start_date, today);
-
         let raw_issues = Issue::query()
-            .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null())
+            .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
             .get()
             .await?;
         let issues = if let Some(user) = viewer {
@@ -864,13 +859,21 @@ impl AgileReportService {
         } else {
             raw_issues
         };
+        Ok(Self::created_vs_resolved_from_issues(&issues, days))
+    }
+
+    pub fn created_vs_resolved_from_issues(issues: &[Issue], days: i64) -> CreatedVsResolvedReport {
+        let days = days.clamp(7, 180);
+        let today = utc_today();
+        let start_date = today.minus((days - 1).days());
+        let dates = date_range(start_date, today);
 
         let mut created_before = 0_isize;
         let mut resolved_before = 0_isize;
         let mut created_by_day: HashMap<Date, usize> = HashMap::new();
         let mut resolved_by_day: HashMap<Date, usize> = HashMap::new();
 
-        for issue in &issues {
+        for issue in issues {
             let cd = ts_to_utc_date(issue.created_at);
             if cd < start_date {
                 created_before += 1;
@@ -910,12 +913,12 @@ impl AgileReportService {
             });
         }
 
-        Ok(CreatedVsResolvedReport {
+        CreatedVsResolvedReport {
             days,
             total_created,
             total_resolved,
             series,
-        })
+        }
     }
 }
 

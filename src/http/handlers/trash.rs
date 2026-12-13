@@ -8,6 +8,8 @@ use laravel::prelude::*;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::json;
 
+use crate::actions::issues::create::validate_restored_subtask;
+use crate::actions::sprints::restore_issue::{lock_issue_for_restore, return_incomplete_issue_to_backlog};
 use crate::models::{
     Attachment, Issue, Page, PageAccess, PageAsset, PagePolicy, Project, ProjectPage, ProjectPermission, ProjectPolicy,
     User, UserSummary,
@@ -86,10 +88,7 @@ pub async fn index(
         }
     }
 
-    let all_project_issues = Issue::query()
-        .filter(Issue::project_id.eq(project.id))
-        .get()
-        .await?;
+    let all_project_issues = Issue::query().filter(Issue::project_id.eq(project.id)).get().await?;
     let visible_project_issues =
         IssueSecurityService::filter_visible_issues(&user, project.organization_id, all_project_issues).await?;
     let issue_map: HashMap<u64, Issue> = visible_project_issues.into_iter().map(|i| (i.id, i)).collect();
@@ -262,20 +261,29 @@ pub async fn restore(
 
     match kind {
         "issue" => {
-            let mut issue = Issue::find(form.id).await?.or_abort(404)?;
-            if issue.project_id != project.id || !issue.is_deleted() {
-                return Err(laravel::abort(404));
-            }
-            if !IssueSecurityService::can_view(&user, &issue).await? {
-                return Err(laravel::abort(404));
-            }
-            laravel::abort_unless(can_restore_issue(&user, &project, &issue).await?, 403)?;
+            let (issue, changed_fields) = db::transaction(async |_| {
+                let mut issue = lock_issue_for_restore(project.id, form.id).await?;
+                if !issue.is_deleted() || !IssueSecurityService::can_view(&user, &issue).await? {
+                    return Err(laravel::abort(404));
+                }
+                let current_project = Project::find_or_fail(project.id).await?;
+                user.authorize(ProjectPolicy::browse, &current_project).await?;
+                laravel::abort_unless(can_restore_issue(&user, &current_project, &issue).await?, 403)?;
+                validate_restored_subtask(&issue, &current_project, &user).await?;
 
-            update!(issue {
-                deleted_at: None,
-                deleted_by: None,
+                let mut changed_fields = vec!["deleted_at".into()];
+                if issue.archived_at.is_none() && return_incomplete_issue_to_backlog(&mut issue, user.id).await? {
+                    changed_fields.push("sprint_id".into());
+                }
+                update!(issue {
+                    deleted_at: None,
+                    deleted_by: None,
+                })
+                .await?;
+                Ok((issue, changed_fields))
             })
             .await?;
+            super::issue_archives::broadcast_issue_change(&issue, user.id, changed_fields).await;
             crate::actions::goals::rollup::recalculate_for_issue(&issue).await?;
         }
         "doc" => {

@@ -43,10 +43,7 @@ fn replay_response(record: &ApiIdempotencyKey, key: &str) -> Response {
         .and_then(|code| u16::try_from(code).ok())
         .and_then(|code| StatusCode::from_u16(code).ok())
         .unwrap_or(StatusCode::OK);
-    let content_type = record
-        .response_content_type
-        .as_deref()
-        .unwrap_or("application/json");
+    let content_type = record.response_content_type.as_deref().unwrap_or("application/json");
     let body = record.response_body.clone().unwrap_or_default();
 
     Response::new(body)
@@ -88,23 +85,20 @@ pub async fn enforce_idempotency(
         .split_once('?')
         .map(|(_, q)| q.to_owned())
         .unwrap_or_default();
-    let raw_body = request
-        .content()
-        .map(|s| s.as_ref().to_vec())
-        .unwrap_or_else(|| {
-            request
-                .header(header::CONTENT_LENGTH)
-                .unwrap_or_default()
-                .as_bytes()
-                .to_vec()
-        });
+    let raw_body = request.content().map(|s| s.as_ref().to_vec()).unwrap_or_else(|| {
+        request
+            .header(header::CONTENT_LENGTH)
+            .unwrap_or_default()
+            .as_bytes()
+            .to_vec()
+    });
     let request_hash = compute_request_hash(&method, &path, &query, &raw_body);
 
-    let actor_scope = if let Some(user) = auth.user().await? {
-        format!("user:{}", user.id)
-    } else if let Some(token) = request.bearer_token() {
+    let actor_scope = if let Some(token) = request.bearer_token() {
         let digest = hex::encode(Sha256::digest(token.as_bytes()));
-        format!("token:{}", &digest[..24])
+        format!("token:{}", &digest[..32])
+    } else if let Some(user) = auth.user().await? {
+        format!("user:{}", user.id)
     } else {
         format!("ip:{}", request.ip())
     };

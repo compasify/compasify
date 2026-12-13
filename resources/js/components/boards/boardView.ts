@@ -1,5 +1,117 @@
-import { useCallback, useEffect, useState } from 'react';
-import type { BoardIssueDto, BoardSwimlaneBy, ExtendedBoardCardLayout } from '@/types/board';
+import { useRef, useState } from 'react';
+import { useProjectViewPreferences } from '@/hooks/useProjectPreferences';
+import type {
+    AvailableTransitionDto,
+    BoardIssueDto,
+    BoardPermissions,
+    BoardSwimlaneBy,
+    ExtendedBoardCardLayout,
+} from '@/types/board';
+import type { VersionSelection } from './VersionFilter';
+
+export function canQuickCreateInBucket(
+    permissions: Pick<BoardPermissions, 'canCreate' | 'canManageSprints'>,
+    sprintId: number | null,
+) {
+    return permissions.canCreate && (sprintId === null || permissions.canManageSprints);
+}
+
+export function typesForCreationLane<T extends { id: number }>(types: T[], laneTypeId?: number): T[] {
+    return laneTypeId === undefined ? types : types.filter((type) => type.id === laneTypeId);
+}
+
+export function resolveBoardTransition(
+    issue: Pick<BoardIssueDto, 'status_id' | 'available_transitions'>,
+    statusId: number,
+) {
+    let specific: AvailableTransitionDto | undefined;
+    let global: AvailableTransitionDto | undefined;
+    for (const transition of issue.available_transitions) {
+        if (transition.to_status_id !== statusId) continue;
+        if (transition.from_status_id === issue.status_id && (!specific || transition.id < specific.id))
+            specific = transition;
+        if (transition.from_status_id === null && (!global || transition.id < global.id)) global = transition;
+    }
+    return specific ?? global;
+}
+
+const defaultPresetJql = new Map([
+    ['only_my_issues', 'assignee = currentUser()'],
+    ['recently_updated', 'updated >= -24h'],
+    ['blocked', 'issueLinkType = "is blocked by"'],
+]);
+
+export function quickFilterJqlMode(draft: {
+    originalSpec?: Record<string, unknown>;
+    preset: string;
+    priority: string;
+    text: string;
+    jql: string;
+}) {
+    const original = draft.originalSpec;
+    const originalPreset = typeof original?.preset === 'string' ? original.preset : 'custom';
+    const originalPriority = typeof original?.priority === 'string' ? original.priority : '';
+    const originalText = typeof original?.text === 'string' ? original.text : '';
+    const ruleChanged =
+        draft.preset !== originalPreset ||
+        (draft.preset === 'custom' &&
+            (draft.priority.trim() !== originalPriority.trim() || draft.text.trim() !== originalText.trim()));
+    const jql = draft.jql.trim();
+    if (!ruleChanged || !jql) return 'unchanged';
+    return jql === defaultPresetJql.get(originalPreset) ? 'clear-default' : 'confirm-custom';
+}
+
+export function readWipLimits(minimum: string, maximum: string) {
+    const parse = (value: string) => (value.trim() ? Number(value) : null);
+    const min_wip = parse(minimum);
+    const max_wip = parse(maximum);
+    const invalid = (value: number | null) =>
+        value !== null && (!Number.isInteger(value) || value < 0 || value > 2_147_483_647);
+    if (invalid(min_wip) || invalid(max_wip) || (min_wip !== null && max_wip !== null && min_wip > max_wip))
+        return null;
+    return { min_wip, max_wip };
+}
+
+export function toggleColumnStatus<T extends { status_ids: number[] }>(
+    columns: T[],
+    columnIndex: number,
+    statusId: number,
+) {
+    const add = !columns[columnIndex].status_ids.includes(statusId);
+    return columns.map((column, index) => {
+        if (index === columnIndex && add) return { ...column, status_ids: [...column.status_ids, statusId] };
+        if ((add || index === columnIndex) && column.status_ids.includes(statusId)) {
+            return { ...column, status_ids: column.status_ids.filter((id) => id !== statusId) };
+        }
+        return column;
+    });
+}
+
+export function boardCreateVersions(version: VersionSelection, explicit?: number[]) {
+    if (typeof version !== 'number') return explicit;
+    return [...new Set([...(explicit ?? []), version])];
+}
+
+export function boardVersionSelection(
+    viewVersion: VersionSelection | undefined,
+    legacyVersion: VersionSelection | undefined,
+    pinned: boolean,
+    versions: { id: number }[],
+): VersionSelection {
+    const version = viewVersion ?? (pinned ? undefined : legacyVersion) ?? 'all';
+    return typeof version === 'number' && !versions.some(({ id }) => id === version) ? 'all' : version;
+}
+
+export function previewBoardRank(issues: BoardIssueDto[], moved: BoardIssueDto, nextIssueId: number | null) {
+    const preview = issues.filter((issue) => issue.id !== moved.id);
+    const index = preview.findIndex((issue) => issue.id === nextIssueId);
+    preview.splice(index < 0 ? preview.length : index, 0, moved);
+    return { base: issues, issues: preview };
+}
+
+export function issuesWithRankPreview(issues: BoardIssueDto[], preview: ReturnType<typeof previewBoardRank> | null) {
+    return preview?.base === issues ? preview.issues : issues;
+}
 
 export type BoardGroupBy = BoardSwimlaneBy;
 
@@ -15,6 +127,7 @@ export const CARD_FIELDS: CardField[] = [
     'show_assignee',
     'show_flagged',
     'show_development',
+    'show_versions',
 ];
 
 export type ColumnWidthMode = 'fixed' | 'flexible';
@@ -31,6 +144,7 @@ export interface BoardFilters {
     priorityIds: number[];
     labelIds: number[];
     epicIds: (number | 'none')[];
+    parentIds: (number | 'none')[];
     statusIds: number[];
     teamIds: (number | 'none')[];
     flagged: FlaggedFilter;
@@ -46,6 +160,7 @@ export const EMPTY_FILTERS: BoardFilters = {
     priorityIds: [],
     labelIds: [],
     epicIds: [],
+    parentIds: [],
     statusIds: [],
     teamIds: [],
     flagged: 'any',
@@ -61,6 +176,7 @@ export function countActiveFilters(f: BoardFilters): number {
         f.priorityIds.length +
         f.labelIds.length +
         f.epicIds.length +
+        f.parentIds.length +
         f.statusIds.length +
         f.teamIds.length +
         (f.flagged !== 'any' ? 1 : 0) +
@@ -74,7 +190,25 @@ export function hasAnyFilter(f: BoardFilters): boolean {
     return f.text.trim() !== '' || countActiveFilters(f) > 0;
 }
 
-export function matchesFilters(issue: BoardIssueDto, f: BoardFilters): boolean {
+type FilterableIssue = Pick<
+    BoardIssueDto,
+    | 'key'
+    | 'summary'
+    | 'assignee_id'
+    | 'issue_type_id'
+    | 'priority_id'
+    | 'labels'
+    | 'epic_id'
+    | 'status_id'
+    | 'team_id'
+    | 'is_flagged'
+    | 'parent_id'
+    | 'status'
+    | 'due_date'
+> &
+    Partial<Pick<BoardIssueDto, 'is_blocked' | 'subtask_count'>>;
+
+export function matchesFilters(issue: FilterableIssue, f: BoardFilters): boolean {
     const text = f.text.trim().toLowerCase();
     if (text && !issue.key.toLowerCase().includes(text) && !issue.summary.toLowerCase().includes(text)) {
         return false;
@@ -84,13 +218,14 @@ export function matchesFilters(issue: BoardIssueDto, f: BoardFilters): boolean {
     if (f.priorityIds.length > 0 && !f.priorityIds.includes(issue.priority_id)) return false;
     if (f.labelIds.length > 0 && !issue.labels.some((l) => f.labelIds.includes(l.id))) return false;
     if (f.epicIds.length > 0 && !f.epicIds.includes(issue.epic_id ?? 'none')) return false;
+    if (f.parentIds.length > 0 && !f.parentIds.includes(issue.parent_id ?? 'none')) return false;
     if (f.statusIds.length > 0 && !f.statusIds.includes(issue.status_id)) return false;
     if (f.teamIds.length > 0 && !f.teamIds.includes(issue.team_id ?? 'none')) return false;
     if (f.flagged === 'flagged' && !issue.is_flagged) return false;
     if (f.flagged === 'unflagged' && issue.is_flagged) return false;
     if (f.blocked === 'blocked' && !issue.is_blocked) return false;
     if (f.blocked === 'unblocked' && issue.is_blocked) return false;
-    if (f.subtasks === 'has_subtasks' && issue.subtask_count <= 0) return false;
+    if (f.subtasks === 'has_subtasks' && !issue.subtask_count) return false;
     if (f.subtasks === 'is_subtask' && issue.parent_id === null) return false;
     if (f.due !== 'any') {
         const isDone = issue.status.category === 'done';
@@ -111,7 +246,7 @@ export function toggleValue<T>(list: T[], value: T): T[] {
     return list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
 }
 
-interface StoredView {
+export interface BoardViewSettings {
     groupBy?: BoardGroupBy;
     cardLayout?: ExtendedBoardCardLayout;
     // Keyed by column name: saving board settings recreates columns with new ids.
@@ -119,29 +254,34 @@ interface StoredView {
     hideDoneDays?: number | null;
     columnMode?: ColumnWidthMode;
     scrollMode?: BoardScrollMode;
-}
-
-function readStored(key: string): StoredView {
-    if (typeof window === 'undefined') return {};
-    try {
-        return JSON.parse(window.localStorage.getItem(key) ?? '{}') as StoredView;
-    } catch {
-        return {};
-    }
+    compactCards?: boolean;
 }
 
 export function useBoardViewPrefs(
-    boardId: number,
+    projectId: number,
     boardGroupBy: BoardSwimlaneBy,
     boardLayout: ExtendedBoardCardLayout,
 ) {
-    const storageKey = `compasify:board-view:${boardId}`;
-    const [stored, setStored] = useState<StoredView>(() => readStored(storageKey));
+    const { scope, settings, save } = useProjectViewPreferences(projectId, 'board');
+    const identity = `${projectId}:${scope}`;
+    const [draft, setDraft] = useState<{ identity: string; settings: BoardViewSettings }>();
+    const pending = useRef(draft);
+    const stored = draft?.identity === identity ? draft.settings : settings;
 
-    useEffect(() => {
-        if (typeof window === 'undefined') return;
-        window.localStorage.setItem(storageKey, JSON.stringify(stored));
-    }, [storageKey, stored]);
+    async function change(patch: BoardViewSettings) {
+        const reset = Object.keys(patch).length === 0;
+        const previous = pending.current?.identity === identity ? pending.current.settings : stored;
+        const settings = reset ? {} : { ...previous, ...patch };
+        if (patch.cardLayout) settings.cardLayout = { ...previous.cardLayout, ...patch.cardLayout };
+        const next = { identity, settings };
+        pending.current = next;
+        setDraft(next);
+        await save(patch);
+        if (pending.current === next) {
+            pending.current = undefined;
+            setDraft(undefined);
+        }
+    }
 
     const groupBy: BoardGroupBy =
         stored.groupBy === 'query' && boardGroupBy !== 'query' ? boardGroupBy : (stored.groupBy ?? boardGroupBy);
@@ -150,43 +290,24 @@ export function useBoardViewPrefs(
     const hideDoneDays: number | null = stored.hideDoneDays ?? null;
     const columnMode: ColumnWidthMode = stored.columnMode ?? 'fixed';
     const scrollMode: BoardScrollMode = stored.scrollMode ?? 'board';
-
-    const setGroupBy = useCallback((next: BoardGroupBy) => setStored((s) => ({ ...s, groupBy: next })), []);
-
-    const setCardField = useCallback(
-        (field: CardField, visible: boolean) =>
-            setStored((s) => ({ ...s, cardLayout: { ...s.cardLayout, [field]: visible } })),
-        [],
-    );
-
-    const toggleColumn = useCallback(
-        (columnName: string) =>
-            setStored((s) => ({ ...s, collapsedColumns: toggleValue(s.collapsedColumns ?? [], columnName) })),
-        [],
-    );
-
-    const setHideDoneDays = useCallback((days: number | null) => setStored((s) => ({ ...s, hideDoneDays: days })), []);
-
-    const setColumnMode = useCallback((mode: ColumnWidthMode) => setStored((s) => ({ ...s, columnMode: mode })), []);
-
-    const setScrollMode = useCallback((mode: BoardScrollMode) => setStored((s) => ({ ...s, scrollMode: mode })), []);
-
-    const reset = useCallback(() => setStored({}), []);
+    const compactCards: boolean = stored.compactCards ?? false;
 
     return {
         groupBy,
-        setGroupBy,
+        setGroupBy: (groupBy: BoardGroupBy) => void change({ groupBy }),
         cardLayout,
-        setCardField,
+        setCardField: (field: CardField, enabled: boolean) => void change({ cardLayout: { [field]: enabled } }),
         collapsedColumns,
-        toggleColumn,
+        toggleColumn: (name: string) => void change({ collapsedColumns: toggleValue(collapsedColumns, name) }),
         hideDoneDays,
-        setHideDoneDays,
+        setHideDoneDays: (hideDoneDays: number | null) => void change({ hideDoneDays }),
         columnMode,
-        setColumnMode,
+        setColumnMode: (columnMode: ColumnWidthMode) => void change({ columnMode }),
         scrollMode,
-        setScrollMode,
-        reset,
+        setScrollMode: (scrollMode: BoardScrollMode) => void change({ scrollMode }),
+        compactCards,
+        setCompactCards: (compactCards: boolean) => void change({ compactCards }),
+        reset: () => void change({}),
     };
 }
 

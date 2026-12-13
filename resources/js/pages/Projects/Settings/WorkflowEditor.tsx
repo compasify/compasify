@@ -13,6 +13,7 @@ import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { TransitionFieldConfig, WorkflowDto, WorkflowStatusDto, WorkflowTransitionDto } from '@/types/board';
+import { editableRules, initialTransition, removeInvalidRule, requiresField, toggleRequiredField } from './workflowValidators';
 import type { ResolutionDto, StatusCategory, StatusDto } from '@/types/issue';
 import type { FieldScreenDto } from '@/types/search';
 import type { GroupDto, Project, ProjectRole } from '@/types/org';
@@ -50,8 +51,11 @@ export default function WorkflowEditorPage({
     const [wfName, setWfName] = useState(activeWf?.name ?? '');
     const [nodes, setNodes] = useState<WorkflowStatusDto[]>(activeWf?.statuses ?? []);
     const [transitions, setTransitions] = useState<WorkflowTransitionDto[]>(activeWf?.transitions ?? []);
-    const [selectedTransIdx, setSelectedTransIdx] = useState<number | null>(null);
+    const [selectedTransIdx, setSelectedTransIdx] = useState(() => initialTransition(transitions));
     const [saving, setSaving] = useState(false);
+    const [saveError, setSaveError] = useState('');
+    const [dialogError, setDialogError] = useState('');
+    const invalidTransitions = transitions.filter((tr) => tr.validator_errors?.length);
 
     // Modals for creating workflow, creating status, adding transition
     const [createWfOpen, setCreateWfOpen] = useState(false);
@@ -68,12 +72,16 @@ export default function WorkflowEditorPage({
     const canvasRef = useRef<HTMLDivElement | null>(null);
     const draggingRef = useRef<{ statusId: number; offsetX: number; offsetY: number } | null>(null);
 
+    // A failed Inertia visit can replace props before onError. Keep the draft
+    // until a successful save or an explicit switch to another workflow.
+    const loadedWorkflow = useRef(activeWf?.id);
     useEffect(() => {
-        if (activeWf) {
+        if (activeWf && loadedWorkflow.current !== activeWf.id) {
+            loadedWorkflow.current = activeWf.id;
             setWfName(activeWf.name);
             setNodes(activeWf.statuses);
             setTransitions(activeWf.transitions);
-            setSelectedTransIdx(activeWf.transitions.length > 0 ? 0 : null);
+            setSelectedTransIdx(initialTransition(activeWf.transitions));
         }
     }, [activeWf]);
 
@@ -132,6 +140,7 @@ export default function WorkflowEditorPage({
     };
 
     const selectedTransition = selectedTransIdx !== null ? (transitions[selectedTransIdx] ?? null) : null;
+    const selectedRules = selectedTransition ? editableRules(selectedTransition) : [];
 
     const updateSelectedTransition = (updater: (tr: WorkflowTransitionDto) => WorkflowTransitionDto) => {
         if (selectedTransIdx === null) return;
@@ -160,23 +169,19 @@ export default function WorkflowEditorPage({
 
     const toggleValidatorRequiredField = (field: string) => {
         updateSelectedTransition((tr) => {
-            const reqEntry = tr.validators.find((v) => v.type === 'required_fields');
-            const currentFields = Array.isArray(reqEntry?.fields) ? (reqEntry.fields as string[]) : [];
-            const nextFields = currentFields.includes(field)
-                ? currentFields.filter((f) => f !== field)
-                : [...currentFields, field];
-            const others = tr.validators.filter((v) => v.type !== 'required_fields');
-            const next = nextFields.length > 0 ? [...others, { type: 'required_fields', fields: nextFields }] : others;
-            return { ...tr, validators: next };
+            if (tr.validator_errors?.length) return tr;
+            return { ...tr, validators: toggleRequiredField(editableRules(tr), field) };
         });
     };
 
     const toggleRequiredComment = () => {
         updateSelectedTransition((tr) => {
-            const exists = tr.validators.some((v) => v.type === 'required_comment');
+            if (tr.validator_errors?.length) return tr;
+            const rules = editableRules(tr);
+            const exists = rules.some((v) => v.type === 'required_comment' || v.type === 'require_comment');
             const next = exists
-                ? tr.validators.filter((v) => v.type !== 'required_comment')
-                : [...tr.validators, { type: 'required_comment' }];
+                ? rules.filter((v) => v.type !== 'required_comment' && v.type !== 'require_comment')
+                : [...rules, { type: 'required_comment' }];
             return { ...tr, validators: next };
         });
     };
@@ -191,8 +196,9 @@ export default function WorkflowEditorPage({
         });
     };
 
+    const initialCount = nodes.filter((node) => node.is_initial).length;
     const saveWorkflow = () => {
-        if (!activeWf) return;
+        if (!activeWf || initialCount !== 1 || invalidTransitions.length || !canManage) return;
         setSaving(true);
         router.patch(
             `/organizations/workflows/${activeWf.id}`,
@@ -218,6 +224,16 @@ export default function WorkflowEditorPage({
             },
             {
                 preserveScroll: true,
+                onError: (errors) => setSaveError(Object.values(errors).join(' ')),
+                onSuccess: (page) => {
+                    setSaveError('');
+                    const saved = (page.props.workflows as WorkflowDto[]).find((w) => w.id === activeWf.id);
+                    if (saved && loadedWorkflow.current === saved.id) {
+                        setTransitions(saved.transitions);
+                        setNodes(saved.statuses);
+                        setWfName(saved.name);
+                    }
+                },
                 onFinish: () => setSaving(false),
             },
         );
@@ -230,6 +246,7 @@ export default function WorkflowEditorPage({
             '/organizations/workflows',
             { name: newWfName.trim() },
             {
+                onError: (errors) => setDialogError(Object.values(errors).join(' ')),
                 onSuccess: () => {
                     setNewWfName('');
                     setCreateWfOpen(false);
@@ -245,6 +262,7 @@ export default function WorkflowEditorPage({
             '/organizations/statuses',
             { name: newStatusName.trim(), category: newStatusCat },
             {
+                onError: (errors) => setDialogError(Object.values(errors).join(' ')),
                 onSuccess: () => {
                     setNewStatusName('');
                     setCreateStatusOpen(false);
@@ -278,7 +296,7 @@ export default function WorkflowEditorPage({
                     </Link>
                     {canManage && (
                         <>
-                            <Button type="button" size="sm" variant="outline" onClick={() => setCreateStatusOpen(true)}>
+                            <Button type="button" size="sm" variant="outline" onClick={() => { setDialogError(''); setCreateStatusOpen(true); }}>
                                 <Plus className="h-3.5 w-3.5 mr-1" />
                                 {t('agile.workflows.createStatus')}
                             </Button>
@@ -286,7 +304,7 @@ export default function WorkflowEditorPage({
                                 type="button"
                                 size="sm"
                                 variant="outline"
-                                onClick={() => setCreateWfOpen(true)}
+                                onClick={() => { setDialogError(''); setCreateWfOpen(true); }}
                                 data-testid="create-workflow-btn"
                             >
                                 <Plus className="h-3.5 w-3.5 mr-1" />
@@ -295,7 +313,7 @@ export default function WorkflowEditorPage({
                             <Button
                                 type="button"
                                 size="sm"
-                                disabled={saving || !activeWf}
+                                disabled={saving || !activeWf || initialCount !== 1 || invalidTransitions.length > 0}
                                 onClick={saveWorkflow}
                                 data-testid="save-workflow-btn"
                                 className="gap-1.5"
@@ -308,9 +326,20 @@ export default function WorkflowEditorPage({
                 </div>
             </div>
 
+            {activeWf && initialCount !== 1 && (
+                <p role="alert" className="text-sm text-amber-600">
+                    {t('ui.workflowInitialRequired')}
+                </p>
+            )}
+            {saveError && <p role="alert" className="text-sm text-rose-500">{saveError}</p>}
+            {invalidTransitions.length > 0 && (
+                <p role="alert" className="text-sm text-amber-600">
+                    {t('ui.workflowValidatorWarning')} {invalidTransitions.map((tr) => tr.name).join(', ')}
+                </p>
+            )}
             {/* Workflow selector */}
             <div className="flex flex-wrap items-center gap-3">
-                <Select value={String(activeWf?.id ?? '')} onValueChange={(v) => setActiveWfId(Number(v))}>
+                <Select value={String(activeWf?.id ?? '')} onValueChange={(v) => { setSaveError(''); setActiveWfId(Number(v)); }}>
                     <SelectTrigger className="w-64 h-9 text-sm" data-testid="workflow-select">
                         <SelectValue />
                     </SelectTrigger>
@@ -474,7 +503,7 @@ export default function WorkflowEditorPage({
                                     </div>
                                     <div className="mt-1 flex items-center justify-between text-[10px]">
                                         <span>{node.status.category}</span>
-                                        {node.is_initial ? (
+                                        {node.is_initial && (initialCount === 1 || !canManage) ? (
                                             <Badge variant="outline" className="text-[9px] px-1 py-0">
                                                 {t('ui.initialBadge')}
                                             </Badge>
@@ -524,7 +553,7 @@ export default function WorkflowEditorPage({
                                         }`}
                                     >
                                         <div className="min-w-0">
-                                            <p className="font-semibold truncate">{tr.name}</p>
+                                            <p className="font-semibold truncate">{tr.validator_errors?.length ? '⚠ ' : ''}{tr.name}</p>
                                             <p className="text-[10px] text-[var(--text-muted)]">
                                                 {fromName} → {toName}
                                             </p>
@@ -655,11 +684,26 @@ export default function WorkflowEditorPage({
                                             </Select>
                                         </div>
                                     )}
+                                    {selectedTransition.validator_errors?.map(({ index, message }) => (
+                                        <div key={index ?? 'all'} className="space-y-2 rounded border border-amber-500 p-2">
+                                            <p>{message}</p>
+                                            {canManage && <>
+                                                <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(
+                                                    index === null || !Array.isArray(selectedTransition.validators)
+                                                        ? selectedTransition.validators : selectedTransition.validators[index], null, 2,
+                                                )}</pre>
+                                                <Button type="button" size="sm" variant="outline" onClick={() => updateSelectedTransition((tr) => removeInvalidRule(tr, index))}>
+                                                    {t('ui.removeInvalidValidator')}
+                                                </Button>
+                                            </>}
+                                        </div>
+                                    ))}
+                                    {!selectedTransition.validator_errors?.length && <>
                                     <label className="flex items-center gap-2">
                                         <Checkbox
                                             disabled={!canManage}
-                                            checked={selectedTransition.validators.some(
-                                                (v) => v.type === 'required_comment',
+                                            checked={selectedRules.some(
+                                                (v) => v.type === 'required_comment' || v.type === 'require_comment',
                                             )}
                                             onCheckedChange={toggleRequiredComment}
                                         />
@@ -670,12 +714,7 @@ export default function WorkflowEditorPage({
                                             const onScreen = selectedTransition.transition_fields.some(
                                                 (f) => f.field === field,
                                             );
-                                            const reqEntry = selectedTransition.validators.find(
-                                                (v) => v.type === 'required_fields',
-                                            );
-                                            const isReq =
-                                                Array.isArray(reqEntry?.fields) &&
-                                                (reqEntry.fields as string[]).includes(field);
+                                            const isReq = requiresField(selectedRules, field);
                                             return (
                                                 <div
                                                     key={field}
@@ -706,6 +745,7 @@ export default function WorkflowEditorPage({
                                             );
                                         })}
                                     </div>
+                                    </>}
                                 </div>
 
                                 {/* Post-functions */}
@@ -749,6 +789,7 @@ export default function WorkflowEditorPage({
                 <DialogContent className="max-w-sm">
                     <DialogHeader>
                         <DialogTitle>{t('agile.workflows.createWorkflow')}</DialogTitle>
+                        {dialogError && <p role="alert">{dialogError}</p>}
                     </DialogHeader>
                     <form onSubmit={createWorkflow} className="space-y-3">
                         <Input
@@ -771,6 +812,7 @@ export default function WorkflowEditorPage({
                 <DialogContent className="max-w-sm">
                     <DialogHeader>
                         <DialogTitle>{t('agile.workflows.createStatus')}</DialogTitle>
+                        {dialogError && <p role="alert">{dialogError}</p>}
                     </DialogHeader>
                     <form onSubmit={createStatus} className="space-y-3">
                         <div className="space-y-1">

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{
-    CustomField, CustomFieldContext, CustomFieldType, Issue, IssueCustomFieldValue, IssueSecurityLevel,
+    Board, BoardQuickFilter, CustomField, CustomFieldContext, CustomFieldType, Issue, IssueCustomFieldValue, IssueSecurityLevel,
     IssueSecurityLevelMember, IssueSecurityScheme, IssueType, OrgRole, Organization, OrganizationMember, Priority,
     Project, ProjectRole, ProjectRoleAssignment, SecurityMemberType, Sprint, SprintState, Status, StatusCategory,
     SubjectType, TableView, Team, User, Workflow, WorkflowTransition,
@@ -29,6 +29,106 @@ struct TableLensFixture {
     done_status: Status,
     high_priority: Priority,
     low_priority: Priority,
+}
+
+#[laravel::test]
+async fn release_and_component_links_keep_project_list_scoped(app: Application) -> laravel::Result<()> {
+    let f = setup_fixture(&app).await?;
+    let project_url = format!("/projects/{}", f.project.id);
+    let release = app
+        .post(format!("{project_url}/releases"))
+        .acting_as(&f.owner)
+        .json(json!({ "name": "1.0", "lead_id": f.owner.id }))
+        .await
+        .assert_created()
+        .json();
+    let component = app
+        .post(format!("{project_url}/components"))
+        .acting_as(&f.owner)
+        .json(json!({ "name": "Mobile", "lead_id": f.dev.id, "default_assignee_type": "component_lead" }))
+        .await
+        .assert_created()
+        .json();
+    let release_id = release["id"].as_u64().unwrap();
+    let component_id = component["id"].as_u64().unwrap();
+
+    let releases = app
+        .get(format!("{project_url}/releases"))
+        .acting_as(&f.viewer)
+        .await
+        .assert_inertia();
+    assert_eq!(
+        releases.page().props["versions"][0]["lead"],
+        json!({ "id": f.owner.id, "name": f.owner.name })
+    );
+    assert_eq!(releases.page().props["users"], json!([]));
+    let components = app
+        .get(format!("{project_url}/components"))
+        .acting_as(&f.viewer)
+        .await
+        .assert_inertia();
+    assert_eq!(
+        components.page().props["components"][0]["lead"],
+        json!({ "id": f.dev.id, "name": f.dev.name })
+    );
+    assert_eq!(components.page().props["users"], json!([]));
+    for tab in ["components", "releases"] {
+        let admin = app
+            .get(format!("{project_url}/{tab}"))
+            .acting_as(&f.owner)
+            .await
+            .assert_inertia();
+        let admin = admin.page();
+        let users = admin.props["users"].as_array().unwrap();
+        assert!(users.contains(&json!({ "id": f.dev.id, "name": f.dev.name })));
+        assert!(users.iter().all(|user| user.as_object().unwrap().len() == 2));
+    }
+    app.patch(format!("{project_url}/releases/{release_id}"))
+        .acting_as(&f.owner)
+        .json(json!({ "name": "Rollback", "lead_id": f.stranger.id }))
+        .await
+        .assert_unprocessable();
+    let release_page = app
+        .get(format!("{project_url}/releases/{release_id}"))
+        .acting_as(&f.owner)
+        .await
+        .assert_inertia();
+    assert_eq!(release_page.page().props["version"]["name"], "1.0");
+
+    app.post(format!("{project_url}/issues"))
+        .acting_as(&f.owner)
+        .json(json!({ "summary": "Linked work", "issue_type_id": f.task_type.id,
+            "component_ids": [component_id], "fix_version_ids": [release_id] }))
+        .await
+        .assert_created();
+    app.post(format!("{project_url}/issues"))
+        .acting_as(&f.owner)
+        .json(json!({ "summary": "Unlinked work", "issue_type_id": f.task_type.id }))
+        .await
+        .assert_created();
+
+    for filter in [
+        format!("component_id={component_id}"),
+        format!("fix_version_id={release_id}"),
+    ] {
+        let page = app
+            .get(format!("{project_url}/issues?{filter}"))
+            .acting_as(&f.viewer)
+            .await
+            .assert_inertia();
+        assert_eq!(page.page().props["totalCount"], 1);
+        assert_eq!(page.page().props["issues"][0]["summary"], "Linked work");
+        let data = app
+            .get(format!("{project_url}/issues/table-data?{filter}&limit=1&offset=1"))
+            .acting_as(&f.viewer)
+            .header("Accept", "application/json")
+            .await
+            .assert_ok()
+            .json();
+        assert_eq!(data["total"], 1);
+        assert_eq!(data["rows"], json!([]));
+    }
+    Ok(())
 }
 
 async fn add_org_member(org_id: u64, user_id: u64, role: OrgRole) -> laravel::Result<()> {
@@ -267,7 +367,10 @@ async fn table_data_handles_10k_plus_issues_with_security_and_pagination(app: Ap
 
     // 2. Progressive /full table-data endpoint returns remaining rows & filters security accurately
     let chunk_owner = app
-        .get(format!("/projects/{}/issues/table-data?offset=2000&limit=15000", f.project.id))
+        .get(format!(
+            "/projects/{}/issues/table-data?offset=2000&limit=15000",
+            f.project.id
+        ))
         .acting_as(&f.owner)
         .header("Accept", "application/json")
         .await
@@ -280,7 +383,10 @@ async fn table_data_handles_10k_plus_issues_with_security_and_pagination(app: Ap
 
     // Full fetch for dev returns 10,025 rows and ZERO confidential issues
     let full_dev = app
-        .get(format!("/projects/{}/issues/table-data?offset=0&limit=15000", f.project.id))
+        .get(format!(
+            "/projects/{}/issues/table-data?offset=0&limit=15000",
+            f.project.id
+        ))
         .acting_as(&f.dev)
         .header("Accept", "application/json")
         .await
@@ -302,7 +408,10 @@ async fn table_data_handles_10k_plus_issues_with_security_and_pagination(app: Ap
 
     // Search query `q` filters on server accurately
     let filtered = app
-        .get(format!("/projects/{}/issues/table-data?q=Latency%20Spike", f.project.id))
+        .get(format!(
+            "/projects/{}/issues/table-data?q=Latency%20Spike",
+            f.project.id
+        ))
         .acting_as(&f.dev)
         .header("Accept", "application/json")
         .await
@@ -313,19 +422,30 @@ async fn table_data_handles_10k_plus_issues_with_security_and_pagination(app: Ap
 
     // Ensure unique IDs across chunks (no off-by-one overlap/gap)
     let p1 = app
-        .get(format!("/projects/{}/issues/table-data?offset=0&limit=5000", f.project.id))
+        .get(format!(
+            "/projects/{}/issues/table-data?offset=0&limit=5000",
+            f.project.id
+        ))
         .acting_as(&f.dev)
         .await
         .assert_ok()
         .json();
     let p2 = app
-        .get(format!("/projects/{}/issues/table-data?offset=5000&limit=6000", f.project.id))
+        .get(format!(
+            "/projects/{}/issues/table-data?offset=5000&limit=6000",
+            f.project.id
+        ))
         .acting_as(&f.dev)
         .await
         .assert_ok()
         .json();
     let mut ids = HashSet::new();
-    for r in p1["rows"].as_array().unwrap().iter().chain(p2["rows"].as_array().unwrap()) {
+    for r in p1["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(p2["rows"].as_array().unwrap())
+    {
         ids.insert(r["id"].as_u64().unwrap());
     }
     assert_eq!(ids.len(), 10_025);
@@ -345,6 +465,231 @@ async fn table_data_handles_10k_plus_issues_with_security_and_pagination(app: Ap
         .await
         .assert_forbidden();
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn project_issue_preview_respects_project_and_edit_permissions(app: Application) -> laravel::Result<()> {
+    let f = setup_fixture(&app).await?;
+    let issue = app
+        .post(format!("/projects/{}/issues", f.project.id))
+        .acting_as(&f.owner)
+        .json(json!({"issue_type_id": f.task_type.id, "summary": "Preview permissions"}))
+        .await
+        .assert_created()
+        .json();
+    let id = issue["id"].as_u64().unwrap();
+    let url = format!("/projects/{}/issues/{id}/preview", f.project.id);
+    let preview = app.get(&url).acting_as(&f.viewer).await.assert_ok().json();
+    assert_eq!(preview["issue"]["id"], id);
+    assert_eq!(preview["permissions"]["canEdit"], false);
+    let activity_url = format!("/issues/{id}/activity");
+    let activity = app.get(&activity_url).acting_as(&f.viewer).await.assert_ok().json();
+    assert!(activity["activities"].is_array());
+    assert_eq!(activity["canAttach"], false);
+    app.get(&activity_url).acting_as(&f.stranger).await.assert_not_found();
+    app.get(format!("/projects/{}/issues/{id}/preview", f.other_project.id))
+        .acting_as(&f.owner)
+        .await
+        .assert_not_found();
+    app.get(&url).acting_as(&f.stranger).await.assert_not_found();
+    Ok(())
+}
+
+#[laravel::test]
+async fn project_preferences_are_private_and_merge_by_field(app: Application) -> laravel::Result<()> {
+    let f = setup_fixture(&app).await?;
+    let url = format!("/projects/{}/preferences", f.project.id);
+    for patch in [
+        json!({"filters":{"assigneeIds":["none"]}}),
+        json!({"issueMode":"modal"}),
+    ] {
+        app.patch(&url)
+            .acting_as(&f.viewer)
+            .json(json!({"settings":patch}))
+            .await
+            .assert_ok();
+    }
+    app.patch(&url)
+        .acting_as(&f.viewer)
+        .json(json!({"settings":{"filters":{"statusIds":[-1]}}}))
+        .await
+        .assert_unprocessable();
+    let saved = app.get(&url).acting_as(&f.viewer).await.assert_ok().json();
+    assert_eq!(saved, json!({"filters":{"assigneeIds":["none"]},"issueMode":"modal","_revision":2}));
+    assert_eq!(app.get(&url).acting_as(&f.dev).await.assert_ok().json(), json!({"_revision":0}));
+    app.patch(&url)
+        .acting_as(&f.stranger)
+        .json(json!({"settings":{"weekends":true}}))
+        .await
+        .assert_not_found();
+    Ok(())
+}
+
+#[laravel::test]
+async fn personal_pinned_views_keep_separate_settings(app: Application) -> laravel::Result<()> {
+    let f = setup_fixture(&app).await?;
+    let url = format!("/projects/{}/preferences", f.project.id);
+    let first = "01000000000000000000000000000000";
+    let second = "02000000000000000000000000000000";
+    let pins = json!([
+        {"id": first, "kind": "calendar", "name": "Sprint dates"},
+        {"id": second, "kind": "calendar", "name": "Release dates"},
+    ]);
+    for (revision, settings) in [
+        json!({"summaryWidgets":["weekly"]}),
+        json!({"pinnedViews":pins, "viewSettings":{(first):{"weekends":true}}}),
+        json!({"viewSettings":{(first):{"showKey":false}}}),
+        json!({"viewSettings":{(second):{"calendarMode":"week"}}}),
+    ].into_iter().enumerate() {
+        app.patch(&url).acting_as(&f.viewer).json(json!({"settings":settings,"expected_revision":revision})).await.assert_ok();
+    }
+    let saved = app.get(&url).acting_as(&f.viewer).await.assert_ok().json();
+    assert_eq!(saved["pinnedViews"], pins);
+    assert_eq!(saved["viewSettings"][first], json!({"weekends":true,"showKey":false}));
+    assert_eq!(saved["viewSettings"][second], json!({"calendarMode":"week"}));
+    assert_eq!(saved["summaryWidgets"], json!(["weekly"]));
+    assert_eq!(app.get(&url).acting_as(&f.dev).await.assert_ok().json(), json!({"_revision":0}));
+
+    app.patch(&url).acting_as(&f.viewer).json(json!({"expected_revision":saved["_revision"],"settings":{"pinnedViews":[pins[1]]}})).await.assert_ok();
+    app.patch(&url).acting_as(&f.viewer).json(json!({"settings":{"viewSettings":{(first):{"weekends":false}}}})).await.assert_unprocessable();
+    let after = app.get(&url).acting_as(&f.viewer).await.assert_ok().json();
+    assert!(after["viewSettings"].get(first).is_none());
+    assert_eq!(after["viewSettings"][second], saved["viewSettings"][second]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn stale_pin_replacement_cannot_drop_another_clients_pin_or_config(app: Application) -> laravel::Result<()> {
+    let f = setup_fixture(&app).await?;
+    let url = format!("/projects/{}/preferences", f.project.id);
+    let a = app.get(&url).acting_as(&f.viewer).await.assert_ok().json();
+    let b = app.get(&url).acting_as(&f.viewer).await.assert_ok().json();
+    assert_eq!(a["_revision"], b["_revision"]);
+    let first = "01000000000000000000000000000000";
+    let second = "02000000000000000000000000000000";
+    let pin_a = json!({"id":first,"kind":"calendar","name":"From A"});
+    let pin_b = json!({"id":second,"kind":"calendar","name":"From B"});
+    let config_b = json!({"weekends":false});
+    app.patch(&url).acting_as(&f.viewer).json(json!({"settings":{"pinnedViews":[]}}))
+        .await.assert_unprocessable();
+    app.patch(&url).acting_as(&f.viewer).json(json!({"expected_revision":a["_revision"],"settings":{
+        "pinnedViews":[pin_a],"viewSettings":{(first):{"weekends":true}}
+    }})).await.assert_ok();
+    app.patch(&url).acting_as(&f.viewer).json(json!({"expected_revision":b["_revision"],"settings":{
+        "pinnedViews":[pin_b],"viewSettings":{(second):config_b}
+    }})).await.assert_status(409);
+    let latest = app.get(&url).acting_as(&f.viewer).await.assert_ok().json();
+    assert_eq!(latest["_revision"], 1);
+    assert_eq!(latest["pinnedViews"], json!([pin_a]));
+    assert_eq!(latest["viewSettings"], json!({(first):{"weekends":true}}));
+    let saved = app.patch(&url).acting_as(&f.viewer).json(json!({"expected_revision":latest["_revision"],"settings":{
+        "pinnedViews":[pin_a,pin_b],"viewSettings":{(second):config_b}
+    }})).await.assert_ok().json();
+    assert_eq!(saved["_revision"], 2);
+    assert_eq!(saved["pinnedViews"], json!([pin_a,pin_b]));
+    assert_eq!(saved["viewSettings"], json!({(first):{"weekends":true},(second):config_b}));
+
+    app.patch(&url).acting_as(&f.viewer).json(json!({"settings":{"viewSettings":{(second):{"showKey":false}}}}))
+        .await.assert_ok();
+    app.patch(&url).acting_as(&f.viewer).json(json!({"expected_revision":saved["_revision"],"settings":{"pinnedViews":[pin_a]}}))
+        .await.assert_status(409);
+    let current = app.get(&url).acting_as(&f.viewer).await.assert_ok().json();
+    assert_eq!(current["pinnedViews"], json!([pin_a,pin_b]));
+    assert_eq!(current["viewSettings"][second], json!({"weekends":false,"showKey":false}));
+    Ok(())
+}
+
+#[laravel::test]
+async fn pinned_board_restores_personal_query_and_honors_explicit_clear(app: Application) -> laravel::Result<()> {
+    let f = setup_fixture(&app).await?;
+    let base = format!("/projects/{}", f.project.id);
+    let url = format!("{base}/preferences");
+    let pin = "01000000000000000000000000000000";
+    let board = Board::first_where(Board::project_id.eq(f.project.id)).await?.unwrap();
+    let quick = create!(BoardQuickFilter {
+        board_id: board.id, name: "Mine", filter_spec: json!({}), position: 99,
+    }).await?;
+    let jql = "summary ~ \"release\"";
+    let filters = json!({
+        "text":"release", "assigneeIds":[], "epicIds":[], "statusIds":[], "typeIds":[],
+        "labelIds":[], "priorityIds":[], "teamIds":["none"], "parentIds":[123],
+        "flagged":"flagged", "blocked":"unblocked", "subtasks":"has_subtasks", "due":"due_soon"
+    });
+    let snapshot = json!({"filters":filters,"quickFilterIds":[quick.id],"jql":jql,"search":"legacy"});
+    let updated = app.patch(&url).acting_as(&f.viewer).json(json!({"expected_revision":0,"settings":{
+        "pinnedViews":[{"id":pin,"kind":"board","name":"Release"}],
+        "viewSettings":{(pin):{"boardFilters":snapshot}}
+    }})).await.assert_ok().json();
+    assert_eq!(updated["viewSettings"][pin]["boardFilters"], snapshot);
+    assert_eq!(updated["_revision"], 1);
+    let next = app.patch(&url).acting_as(&f.viewer).json(json!({"settings":{"issueMode":"modal"}})).await.assert_ok().json();
+    assert_eq!(next["_revision"], 2);
+    let restored = app.get(format!("{base}/board?pinned={pin}")).acting_as(&f.viewer).await.assert_inertia();
+    assert_eq!(restored.page().props["activeQuickFilterIds"], json!([quick.id]));
+    assert_eq!(restored.page().props["jqlQuery"], jql);
+    assert_eq!(restored.page().props["searchQuery"], "legacy");
+    for (user, query) in [(&f.viewer, "&board_query=1"), (&f.dev, "")] {
+        let page = app.get(format!("{base}/board?pinned={pin}{query}")).acting_as(user).await.assert_inertia();
+        assert_eq!(page.page().props["activeQuickFilterIds"], json!([]));
+        assert_eq!(page.page().props["jqlQuery"], "");
+        assert_eq!(page.page().props["searchQuery"], "");
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn project_shared_filter_follows_project_browse_access(app: Application) -> laravel::Result<()> {
+    let f = setup_fixture(&app).await?;
+    let admin = User::factory().create().await?;
+    add_org_member(f.org.id, admin.id, OrgRole::Admin).await?;
+    let saved = app.post("/filters").acting_as(&f.owner).header("Accept", "application/json")
+        .json(json!({"name":"Private project audience", "jql":"ORDER BY updated DESC",
+            "share_scope":"project", "share_target_id":f.project.id}))
+        .await.assert_created().json();
+    let url = format!("/filters/{}", saved["id"]);
+    let favorite = format!("{url}/favorite");
+    app.post(&favorite).acting_as(&f.outsider_in_org).header("Accept", "application/json").await.assert_not_found();
+    app.patch(&url).acting_as(&f.outsider_in_org).header("Accept", "application/json")
+        .json(json!({"name":"Denied"})).await.assert_not_found();
+    app.post(&favorite).acting_as(&f.viewer).header("Accept", "application/json").await.assert_ok();
+    // ProjectPolicy explicitly grants project browse to organization administrators.
+    app.post(&favorite).acting_as(&admin).header("Accept", "application/json").await.assert_ok();
+    app.patch(&url).acting_as(&f.owner).header("Accept", "application/json")
+        .json(json!({"name":"Owner managed"})).await.assert_ok();
+    Ok(())
+}
+
+#[laravel::test]
+async fn project_widget_layouts_preserve_order_and_reject_invalid_widgets(app: Application) -> laravel::Result<()> {
+    let f = setup_fixture(&app).await?;
+    let url = format!("/projects/{}/preferences", f.project.id);
+    for settings in [
+        json!({"summaryWidgets":["weekly","activity","metrics"]}),
+        json!({"reportWidgets":[]}),
+    ] {
+        app.patch(&url)
+            .acting_as(&f.viewer)
+            .json(json!({"settings":settings}))
+            .await
+            .assert_ok();
+    }
+    for settings in [
+        json!({"summaryWidgets":["weekly","weekly"]}),
+        json!({"reportWidgets":["status"]}),
+    ] {
+        app.patch(&url)
+            .acting_as(&f.viewer)
+            .json(json!({"settings":settings}))
+            .await
+            .assert_unprocessable();
+    }
+    let saved = app.get(&url).acting_as(&f.viewer).await.assert_ok().json();
+    assert_eq!(
+        saved,
+        json!({"summaryWidgets":["weekly","activity","metrics"],"reportWidgets":[],"_revision":2})
+    );
+    assert_eq!(app.get(&url).acting_as(&f.dev).await.assert_ok().json(), json!({"_revision":0}));
     Ok(())
 }
 
@@ -443,6 +788,22 @@ async fn table_views_crud_validation_and_policy_work(app: Application) -> larave
     assert!(viewer_views.iter().any(|v| v["id"] == shared_view_id));
     assert!(!viewer_views.iter().any(|v| v["id"] == priv_id));
 
+    let preferences = format!("/projects/{}/preferences", f.project.id);
+    for invalid in [json!([priv_id]), json!([shared_view_id, shared_view_id])] {
+        app.patch(&preferences)
+            .acting_as(&f.viewer)
+            .json(json!({"expected_revision":0,"settings":{"pinnedLists":invalid}}))
+            .await
+            .assert_unprocessable();
+    }
+    app.patch(&preferences)
+        .acting_as(&f.viewer)
+        .json(json!({"expected_revision":0,"settings":{"pinnedLists":[shared_view_id]}}))
+        .await
+        .assert_ok();
+    let saved = app.get(&preferences).acting_as(&f.viewer).await.assert_ok().json();
+    assert_eq!(saved["pinnedLists"][0]["name"], create_res["name"]);
+
     // Viewer cannot update dev's shared view (403) or private view (404)
     app.patch(format!("/projects/{}/table-views/{}", f.project.id, shared_view_id))
         .acting_as(&f.viewer)
@@ -456,11 +817,14 @@ async fn table_views_crud_validation_and_policy_work(app: Application) -> larave
         .assert_not_found();
 
     // Cross-project mismatch returns 404
-    app.patch(format!("/projects/{}/table-views/{}", f.other_project.id, shared_view_id))
-        .acting_as(&f.owner)
-        .json(json!({ "name": "Cross Project" }))
-        .await
-        .assert_not_found();
+    app.patch(format!(
+        "/projects/{}/table-views/{}",
+        f.other_project.id, shared_view_id
+    ))
+    .acting_as(&f.owner)
+    .json(json!({ "name": "Cross Project" }))
+    .await
+    .assert_not_found();
 
     // Cross-org stranger gets 404
     app.get(format!("/projects/{}/table-views", f.project.id))
@@ -680,7 +1044,10 @@ async fn inline_cell_editing_persists_standard_custom_fields_and_transitions(app
         .await?;
     let to_done = transitions
         .iter()
-        .find(|t| t.to_status_id == f.done_status.id && (t.from_status_id.is_none() || t.from_status_id == Some(saved.status_id)))
+        .find(|t| {
+            t.to_status_id == f.done_status.id
+                && (t.from_status_id.is_none() || t.from_status_id == Some(saved.status_id))
+        })
         .expect("done transition exists");
 
     app.post(format!("/issues/{issue_id}/transitions"))
@@ -709,6 +1076,178 @@ async fn inline_cell_editing_persists_standard_custom_fields_and_transitions(app
     assert_eq!(task_row["sprint"]["id"], sprint.id);
     assert_eq!(task_row["custom_fields"][&cf_key], json!(88.5));
     assert_eq!(task_row["labels"].as_array().unwrap().len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn p0_p1_filter_shares_view_settings_preview_and_release_notes(app: Application) -> laravel::Result<()> {
+    let f = setup_fixture(&app).await?;
+
+    // 1. Saved filter multi-share with view/edit permissions + /filters/list
+    let created = app
+        .post("/filters")
+        .acting_as(&f.owner)
+        .header("Accept", "application/json")
+        .json(json!({
+            "name": "Sprint Triage",
+            "jql": format!("project = {}", f.project.key),
+            "share_scope": "private",
+            "shares": [
+                { "share_type": "user", "target_id": f.dev.id, "permission": "edit" },
+                { "share_type": "user", "target_id": f.viewer.id, "permission": "view" }
+            ]
+        }))
+        .await
+        .assert_created()
+        .json();
+    let filter_id = created["id"].as_u64().unwrap();
+
+    // Viewer can list & favorite, but cannot edit or delete
+    let viewer_list = app
+        .get("/filters/list")
+        .acting_as(&f.viewer)
+        .header("Accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    let viewer_filter = viewer_list["filters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == filter_id)
+        .expect("viewer sees shared filter");
+    assert_eq!(viewer_filter["can_edit"], false);
+
+    app.patch(format!("/filters/{filter_id}"))
+        .acting_as(&f.viewer)
+        .header("Accept", "application/json")
+        .json(json!({ "name": "Viewer Hack" }))
+        .await
+        .assert_forbidden();
+
+    // Dev (edit share) can edit name/JQL, but cannot change sharing or delete
+    app.patch(format!("/filters/{filter_id}"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "name": "Sprint Triage Edited" }))
+        .await
+        .assert_ok();
+    app.patch(format!("/filters/{filter_id}"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "share_scope": "organization" }))
+        .await
+        .assert_forbidden();
+    app.delete(format!("/filters/{filter_id}"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .await
+        .assert_forbidden();
+
+    // Stranger cannot see the filter (404)
+    app.patch(format!("/filters/{filter_id}"))
+        .acting_as(&f.stranger)
+        .header("Accept", "application/json")
+        .json(json!({ "name": "Stranger" }))
+        .await
+        .assert_not_found();
+
+    // 2. Project preferences: timelineColor, timelineWeekends, compactCards
+    let prefs_url = format!("/projects/{}/preferences", f.project.id);
+    app.patch(&prefs_url)
+        .acting_as(&f.dev)
+        .json(json!({
+            "settings": {
+                "viewSettings": {
+                    "board": { "compactCards": true },
+                    "timeline": { "timelineColor": "status", "timelineWeekends": false }
+                }
+            }
+        }))
+        .await
+        .assert_unprocessable(); // only 1 viewSettings entry allowed per PATCH
+
+    app.patch(&prefs_url)
+        .acting_as(&f.dev)
+        .json(json!({
+            "settings": {
+                "viewSettings": {
+                    "board": { "compactCards": true }
+                }
+            }
+        }))
+        .await
+        .assert_ok();
+    app.patch(&prefs_url)
+        .acting_as(&f.dev)
+        .json(json!({
+            "settings": {
+                "viewSettings": {
+                    "timeline": { "timelineColor": "status", "timelineWeekends": false }
+                }
+            }
+        }))
+        .await
+        .assert_ok();
+    let prefs = app.get(&prefs_url).acting_as(&f.dev).await.assert_ok().json();
+    assert_eq!(prefs["viewSettings"]["board"]["compactCards"], true);
+    assert_eq!(prefs["viewSettings"]["timeline"]["timelineColor"], "status");
+    assert_eq!(prefs["viewSettings"]["timeline"]["timelineWeekends"], false);
+
+    // 3. Issue preview returns labels & linkedDocs; /issues/{id}/activity returns worklogs
+    let issue_id = app
+        .post(format!("/projects/{}/issues", f.project.id))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({
+            "issue_type_id": f.task_type.id,
+            "summary": "Preview parity issue"
+        }))
+        .await
+        .assert_created()
+        .json()["id"]
+        .as_u64()
+        .unwrap();
+
+    let preview = app
+        .get(format!("/projects/{}/issues/{issue_id}/preview", f.project.id))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert!(preview["linkedDocs"].is_array());
+    assert!(preview["metadata"]["labels"].is_array());
+
+    let activity = app
+        .get(format!("/issues/{issue_id}/activity"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert!(activity["worklogs"].is_array());
+
+    // 4. Release notes save & persist
+    let release = app
+        .post(format!("/projects/{}/releases", f.project.id))
+        .acting_as(&f.owner)
+        .header("Accept", "application/json")
+        .json(json!({ "name": "v2.0" }))
+        .await
+        .assert_created()
+        .json();
+    let version_id = release["id"].as_u64().unwrap();
+    let updated_release = app
+        .patch(format!("/projects/{}/releases/{version_id}", f.project.id))
+        .acting_as(&f.owner)
+        .header("Accept", "application/json")
+        .json(json!({ "release_notes": "## Highlights\n- Shipped v2.0" }))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(updated_release["release_notes"], "## Highlights\n- Shipped v2.0");
 
     Ok(())
 }

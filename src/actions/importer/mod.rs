@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use crate::actions::organizations::bootstrap::ensure_organization_metadata_defaults;
 use crate::actions::projects::create::{CreateProjectParams, create_project};
 use crate::models::{
-    DefaultAssignee, ImportJob, IssueType, OrgRole, Organization, OrganizationMember, Priority, Project,
-    ProjectTemplate, Status, StatusCategory, User,
+    DefaultAssignee, ImportJob, Issue, IssueType, OrgRole, Organization, OrganizationMember, Priority, Project,
+    ProjectTemplate, Status, User,
 };
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -273,36 +273,47 @@ pub async fn resolve_or_create_issue_type(org_id: u64, raw_name: &str) -> larave
     .await
 }
 
-pub async fn resolve_or_create_status(org_id: u64, raw_name: &str) -> laravel::Result<Status> {
-    ensure_organization_metadata_defaults(org_id).await?;
-    let name = raw_name.trim();
-    let all = Status::query().filter(Status::organization_id.eq(org_id)).get().await?;
-    if let Some(found) = all
-        .iter()
-        .find(|s| s.name.eq_ignore_ascii_case(name) || s.slug.eq_ignore_ascii_case(name))
-    {
-        return Ok(found.clone());
+async fn import_issue(
+    mut params: crate::actions::issues::create::CreateIssueParams,
+    starter: &User,
+    old_key: &str,
+    status_name: Option<&str>,
+    errors: &mut Vec<String>,
+) -> laravel::Result<Option<Issue>> {
+    let name = status_name.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(name) = name {
+        let statuses = Status::query()
+            .filter(Status::organization_id.eq(params.project.organization_id))
+            .get()
+            .await?;
+        let mut matches = statuses
+            .iter()
+            .filter(|s| s.name.eq_ignore_ascii_case(name) || s.slug.eq_ignore_ascii_case(name));
+        if let Some(found) = matches.next()
+            && matches.next().is_none()
+        {
+            params.status_id = Some(found.id);
+        }
     }
-    if name.is_empty() {
-        return all.into_iter().next().or_abort(500);
+    let requested = params.status_id;
+    match crate::actions::issues::create::create_imported_issue(params, starter).await {
+        Ok(issue) => {
+            if let Some(name) = name
+                && Some(issue.status_id) != requested
+            {
+                let actual = Status::find_or_fail(issue.status_id).await?;
+                errors.push(format!("Warning: {old_key} imported as {} in initial status '{}'. Jira status '{name}' was not uniquely matched or permitted by the workflow. Review and transition manually.",issue.key,actual.name));
+            }
+            Ok(Some(issue))
+        }
+        Err(err) if matches!(err.status().as_u16(), 403 | 404 | 422) => {
+            errors.push(format!(
+                "Issue '{old_key}' not imported: check project access, fields and workflow initial status ({err})."
+            ));
+            Ok(None)
+        }
+        Err(err) => Err(err),
     }
-    let lower = name.to_ascii_lowercase();
-    let category = if lower.contains("done") || lower.contains("closed") || lower.contains("resolved") {
-        StatusCategory::Done
-    } else if lower.contains("progress") || lower.contains("review") || lower.contains("testing") {
-        StatusCategory::InProgress
-    } else {
-        StatusCategory::ToDo
-    };
-    let slug = slugify(name);
-    create!(Status {
-        organization_id: org_id,
-        name,
-        slug: &slug,
-        category,
-        is_system: false,
-    })
-    .await
 }
 
 pub async fn resolve_or_create_priority(org_id: u64, raw_name: &str) -> laravel::Result<Priority> {

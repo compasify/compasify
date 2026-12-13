@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use laravel::http::Response;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
-use laravel::time::{Timestamp, civil::Date};
+use laravel::time::{Timestamp, ToSpan, civil::Date};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -74,6 +74,20 @@ struct SummaryActivityDto {
     created_at: Timestamp,
 }
 
+#[derive(Serialize)]
+struct WeeklyIssueDates {
+    id: u64,
+    created: Option<Date>,
+    resolved: Option<Date>,
+    updated: Option<Date>,
+    due_soon: bool,
+}
+
+#[laravel::query]
+pub struct ProjectSummaryQuery {
+    pub activity_issue_ids: Option<String>,
+}
+
 #[laravel::query]
 pub struct ProjectAttachmentsQuery {
     pub q: Option<String>,
@@ -90,13 +104,30 @@ pub struct ProjectDevelopmentQuery {
 pub async fn summary(
     Authenticated(user): Authenticated<User>,
     project: Project,
+    Query(query): Query<ProjectSummaryQuery>,
     request: Request,
 ) -> laravel::Result<Response> {
     user.authorize(ProjectPolicy::browse, &project).await?;
+    let wants_json = request.wants_json() && request.header("x-inertia").is_none();
+    let live_issues = Issue::project_id.eq(project.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null();
+    if let Some(raw_ids) = query.activity_issue_ids.filter(|_| wants_json) {
+        let ids = raw_ids
+            .split(',')
+            .take(201)
+            .map(str::parse::<u64>)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| laravel::abort(400))?;
+        if ids.len() > 200 || ids.iter().any(|id| !(1..=9_007_199_254_740_991).contains(id)) {
+            return Err(laravel::abort(400));
+        }
+        let candidates = Issue::query().filter(live_issues & Issue::id.is_in(&ids)).get().await?;
+        let visible = IssueSecurityService::filter_visible_issues(&user, project.organization_id, candidates).await?;
+        return Ok(Json(json!({ "recentActivities": summary_activities(&visible).await? })).into_response());
+    }
     ensure_organization_metadata_defaults(project.organization_id).await?;
 
     let raw_issues = Issue::query()
-        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
+        .filter(live_issues)
         .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee))
         .order_by(Issue::updated_at.desc())
         .get()
@@ -107,6 +138,33 @@ pub async fn summary(
     let now: Timestamp = laravel::now().into();
     let today = now.in_tz("UTC").map(|z| z.date()).unwrap_or(Date::ZERO);
     let seven_days_ago_sec = now.as_second() - 7 * 86_400;
+    let week_start = today.minus(6.days());
+    let due_through = today.plus(7.days());
+    let week_dates: Vec<_> = (0_i64..7).map(|offset| week_start.plus(offset.days())).collect();
+    let recent_date = |timestamp: Timestamp| {
+        timestamp
+            .in_tz("UTC")
+            .ok()
+            .map(|z| z.date())
+            .filter(|date| *date >= week_start && *date <= today)
+    };
+    let weekly_issues: Vec<_> = visible_issues
+        .iter()
+        .filter_map(|issue| {
+            let created = recent_date(issue.created_at);
+            let resolved = issue.resolved_at.and_then(recent_date);
+            let updated = recent_date(issue.updated_at);
+            let due_soon = issue.status.category != StatusCategory::Done
+                && issue.due_date.is_some_and(|date| date >= today && date <= due_through);
+            (created.is_some() || resolved.is_some() || updated.is_some() || due_soon).then_some(WeeklyIssueDates {
+                id: issue.id,
+                created,
+                resolved,
+                updated,
+                due_soon,
+            })
+        })
+        .collect();
 
     let total = visible_issues.len();
     let mut completed = 0_usize;
@@ -117,13 +175,8 @@ pub async fn summary(
     let mut priority_map: HashMap<u64, PriorityBreakdownDto> = HashMap::new();
     let mut type_map: HashMap<u64, TypeBreakdownDto> = HashMap::new();
     let mut workload_map: HashMap<Option<u64>, WorkloadRowDto> = HashMap::new();
-    let mut issue_lookup: HashMap<u64, (String, String)> = HashMap::with_capacity(visible_issues.len());
-    let mut visible_ids: Vec<u64> = Vec::with_capacity(visible_issues.len());
 
     for iss in &visible_issues {
-        visible_ids.push(iss.id);
-        issue_lookup.insert(iss.id, (iss.key.clone(), iss.summary.clone()));
-
         let is_done = iss.status.category == StatusCategory::Done;
         if is_done {
             completed += 1;
@@ -207,35 +260,7 @@ pub async fn summary(
         })
     });
 
-    let recent_activities: Vec<SummaryActivityDto> = if visible_ids.is_empty() {
-        Vec::new()
-    } else {
-        IssueActivity::query()
-            .filter(IssueActivity::issue_id.is_in(&visible_ids))
-            .with(IssueActivity::actor)
-            .order_by(IssueActivity::created_at.desc())
-            .order_by(IssueActivity::id.desc())
-            .limit(20)
-            .get()
-            .await?
-            .into_iter()
-            .filter_map(|act| {
-                let (issue_key, issue_summary) = issue_lookup.get(&act.issue_id)?.clone();
-                Some(SummaryActivityDto {
-                    id: act.id,
-                    issue_id: act.issue_id,
-                    issue_key,
-                    issue_summary,
-                    actor: act.actor.as_ref().map(User::to_summary),
-                    action: act.action,
-                    field_name: act.field_name,
-                    old_display: act.old_display,
-                    new_display: act.new_display,
-                    created_at: act.created_at,
-                })
-            })
-            .collect()
-    };
+    let recent_activities = summary_activities(&visible_issues).await?;
 
     let team_links = ProjectTeam::query()
         .filter(ProjectTeam::project_id.eq(project.id) & ProjectTeam::organization_id.eq(project.organization_id))
@@ -265,7 +290,7 @@ pub async fn summary(
         .collect();
     contributing_teams.sort_by(|a, b| a.name.cmp(&b.name));
 
-    if request.wants_json() && request.header("x-inertia").is_none() {
+    if wants_json {
         return Ok(Json(json!({
             "project": project,
             "stats": stats,
@@ -275,6 +300,8 @@ pub async fn summary(
             "workload": workload,
             "recentActivities": recent_activities,
             "contributingTeams": contributing_teams,
+            "weekDates": week_dates,
+            "weeklyIssues": weekly_issues,
         }))
         .into_response());
     }
@@ -290,9 +317,44 @@ pub async fn summary(
             "workload" => workload,
             "recentActivities" => recent_activities,
             "contributingTeams" => contributing_teams,
+            "weekDates" => week_dates,
+            "weeklyIssues" => weekly_issues,
         },
     )
     .into_response())
+}
+
+async fn summary_activities(issues: &[Issue]) -> laravel::Result<Vec<SummaryActivityDto>> {
+    if issues.is_empty() {
+        return Ok(Vec::new());
+    }
+    let issue_lookup: HashMap<_, _> = issues.iter().map(|issue| (issue.id, issue)).collect();
+    let ids: Vec<_> = issue_lookup.keys().copied().collect();
+    Ok(IssueActivity::query()
+        .filter(IssueActivity::issue_id.is_in(&ids))
+        .with(IssueActivity::actor)
+        .order_by(IssueActivity::created_at.desc())
+        .order_by(IssueActivity::id.desc())
+        .limit(20)
+        .get()
+        .await?
+        .into_iter()
+        .filter_map(|act| {
+            let issue = issue_lookup.get(&act.issue_id)?;
+            Some(SummaryActivityDto {
+                id: act.id,
+                issue_id: act.issue_id,
+                issue_key: issue.key.clone(),
+                issue_summary: issue.summary.clone(),
+                actor: act.actor.as_ref().map(User::to_summary),
+                action: act.action,
+                field_name: act.field_name,
+                old_display: act.old_display,
+                new_display: act.new_display,
+                created_at: act.created_at,
+            })
+        })
+        .collect())
 }
 
 fn classify_mime(mime_type: &str) -> &'static str {

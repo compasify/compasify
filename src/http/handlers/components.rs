@@ -8,7 +8,23 @@ use laravel::prelude::*;
 use laravel::validation::{Sometimes, ValidRequest, invalid};
 use serde::Serialize;
 
-use crate::models::{Component, OrganizationMember, Project, ProjectPolicy, User, UserSummary};
+use crate::models::{Component, OrganizationMember, Project, ProjectPolicy, User};
+use crate::services::issue_security::IssueSecurityService;
+
+#[derive(Serialize)]
+pub(super) struct ProjectPerson {
+    id: u64,
+    name: String,
+}
+
+impl From<&User> for ProjectPerson {
+    fn from(user: &User) -> Self {
+        Self {
+            id: user.id,
+            name: user.name.clone(),
+        }
+    }
+}
 
 #[derive(Serialize)]
 pub struct ComponentDto {
@@ -17,7 +33,7 @@ pub struct ComponentDto {
     pub name: String,
     pub description: Option<String>,
     pub lead_id: Option<u64>,
-    pub lead: Option<UserSummary>,
+    lead: Option<ProjectPerson>,
     pub default_assignee_type: String,
     pub issue_count: i64,
 }
@@ -67,15 +83,28 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
         .await?;
 
     let pid = project.id as i64;
-    let counts_rows = db::query!(
+    let mut next_parameter = 2;
+    let (security_filter, security_bindings) = IssueSecurityService::sql_filter_for_user(
+        user.id,
+        project.organization_id,
+        std::slice::from_ref(&project),
+        &mut next_parameter,
+    )
+    .await?;
+    let counts_sql = format!(
         "SELECT ic.component_id, COUNT(*)::bigint AS cnt
          FROM issue_components ic
          INNER JOIN components c ON c.id = ic.component_id
-         WHERE c.project_id = {pid}
+         INNER JOIN issues i ON i.id = ic.issue_id AND i.project_id = c.project_id
+         WHERE c.project_id = $1 AND i.archived_at IS NULL AND i.deleted_at IS NULL AND {security_filter}
          GROUP BY ic.component_id"
-    )
-    .select_as::<ComponentCountRow>()
-    .await?;
+    );
+    let connection = db::default_connection()?;
+    let mut counts_query = connection.query(db::AssertSqlSafe(counts_sql)).bind(pid);
+    for value in security_bindings {
+        counts_query = counts_query.bind(value);
+    }
+    let counts_rows = counts_query.select_as::<ComponentCountRow>().await?;
     let counts_map: HashMap<u64, i64> = counts_rows
         .into_iter()
         .map(|r| (r.component_id as u64, r.cnt))
@@ -85,7 +114,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
         .into_iter()
         .map(|c| {
             let issue_count = counts_map.get(&c.id).copied().unwrap_or(0);
-            let lead = c.lead.as_ref().map(User::to_summary);
+            let lead = c.lead.as_ref().map(ProjectPerson::from);
             ComponentDto {
                 id: c.id,
                 project_id: c.project_id,
@@ -99,12 +128,18 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
         })
         .collect();
 
-    let org_members = OrganizationMember::query()
-        .filter(OrganizationMember::organization_id.eq(project.organization_id))
-        .with(OrganizationMember::user)
-        .get()
-        .await?;
-    let users: Vec<UserSummary> = org_members.into_iter().map(|m| m.user.to_summary()).collect();
+    let users: Vec<ProjectPerson> = if can_administer {
+        OrganizationMember::query()
+            .filter(OrganizationMember::organization_id.eq(project.organization_id))
+            .with(OrganizationMember::user)
+            .get()
+            .await?
+            .into_iter()
+            .map(|member| ProjectPerson::from(&*member.user))
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     Ok(inertia::render(
         "Projects/Components",
@@ -177,49 +212,55 @@ pub async fn update(
     user.authorize(ProjectPolicy::administer, &project).await?;
     let (form, request) = input.into_parts();
 
-    if let Sometimes::Present(ref name) = form.name {
-        let trimmed = name.trim();
-        if trimmed != component.name {
-            let exists = Component::query()
-                .filter(
-                    Component::project_id.eq(project.id) & Component::name.eq(trimmed) & Component::id.ne(component.id),
-                )
-                .exists()
-                .await?;
-            if exists {
-                invalid!(name => "A component with this name already exists.");
-            }
-            update!(component { name: trimmed }).await?;
-        }
-    }
-    if let Sometimes::Present(ref desc) = form.description {
-        update!(component {
-            description: desc.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-        })
-        .await?;
-    }
-    if let Sometimes::Present(lead_id) = form.lead_id {
-        if let Some(lid) = lead_id {
-            let valid_member = OrganizationMember::query()
-                .filter(
-                    OrganizationMember::organization_id.eq(project.organization_id)
-                        & OrganizationMember::user_id.eq(lid),
-                )
-                .exists()
-                .await?;
-            if !valid_member {
-                invalid!(lead_id => "Component lead must be a member of this organization.");
+    db::transaction(async |_| {
+        if let Sometimes::Present(ref name) = form.name {
+            let trimmed = name.trim();
+            if trimmed != component.name {
+                let exists = Component::query()
+                    .filter(
+                        Component::project_id.eq(project.id)
+                            & Component::name.eq(trimmed)
+                            & Component::id.ne(component.id),
+                    )
+                    .exists()
+                    .await?;
+                if exists {
+                    invalid!(name => "A component with this name already exists.");
+                }
+                update!(component { name: trimmed }).await?;
             }
         }
-        update!(component { lead_id }).await?;
-    }
-    if let Sometimes::Present(ref dat) = form.default_assignee_type {
-        let normalized = normalize_assignee_type(dat)?;
-        update!(component {
-            default_assignee_type: normalized,
-        })
-        .await?;
-    }
+        if let Sometimes::Present(ref desc) = form.description {
+            update!(component {
+                description: desc.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            })
+            .await?;
+        }
+        if let Sometimes::Present(lead_id) = form.lead_id {
+            if let Some(lid) = lead_id {
+                let valid_member = OrganizationMember::query()
+                    .filter(
+                        OrganizationMember::organization_id.eq(project.organization_id)
+                            & OrganizationMember::user_id.eq(lid),
+                    )
+                    .exists()
+                    .await?;
+                if !valid_member {
+                    invalid!(lead_id => "Component lead must be a member of this organization.");
+                }
+            }
+            update!(component { lead_id }).await?;
+        }
+        if let Sometimes::Present(ref dat) = form.default_assignee_type {
+            let normalized = normalize_assignee_type(dat)?;
+            update!(component {
+                default_assignee_type: normalized,
+            })
+            .await?;
+        }
+        Ok(())
+    })
+    .await?;
 
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Json(component).into_response());
@@ -247,6 +288,7 @@ fn normalize_assignee_type(raw: &str) -> laravel::Result<&'static str> {
     match raw {
         "project_default" => Ok("project_default"),
         "component_lead" => Ok("component_lead"),
+        "project_lead" => Ok("project_lead"),
         "unassigned" => Ok("unassigned"),
         _ => invalid!(default_assignee_type => "Invalid default assignee type."),
     }

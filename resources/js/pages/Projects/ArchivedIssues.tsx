@@ -82,21 +82,16 @@ export default function ProjectArchivedIssues({
             <Head title={`${project.key} · ${t('projects.archivedPage.title')}`} />
             <div className="space-y-5" data-testid="project-archived-page">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <h1 className="text-2xl font-bold tracking-tight" data-testid="archived-issues-title">
-                            {t('projects.archivedPage.title')}
-                        </h1>
-                        <p className="text-sm text-[var(--text-muted)]">{t('projects.archivedPage.subtitle')}</p>
-                    </div>
-
-                    <form onSubmit={submitSearch} className="flex items-center gap-2">
+                    <form onSubmit={submitSearch} className="flex max-w-full items-center gap-1.5">
                         <div className="relative">
                             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
                             <Input
                                 value={q}
                                 onChange={(e) => setQ(e.target.value)}
                                 placeholder={t('projects.archivedPage.searchPlaceholder')}
-                                className="h-8 w-64 pl-8 text-xs"
+                                type="search"
+                                aria-label={t('projects.archivedPage.searchPlaceholder')}
+                                className="h-8 w-48 max-w-full pl-7 text-[13px]"
                                 data-testid="archived-search-input"
                             />
                         </div>
@@ -106,7 +101,9 @@ export default function ProjectArchivedIssues({
                     </form>
                 </div>
 
-                {issues.length === 0 ? (
+                {issues.length === 0 && searchQuery ? (
+                    <p role="status">{t('common.noResults')}</p>
+                ) : issues.length === 0 ? (
                     <EmptyState
                         variant="issues"
                         title={t('projects.archivedPage.emptyTitle')}

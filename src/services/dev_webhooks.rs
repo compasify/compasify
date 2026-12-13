@@ -100,6 +100,7 @@ pub fn extract_issue_keys(text: &str) -> Vec<String> {
 pub struct WebhookProcessSummary {
     pub links_upserted: usize,
     pub smart_transitions: usize,
+    pub failed_transitions: usize,
     pub matched_issue_keys: Vec<String>,
 }
 
@@ -660,9 +661,14 @@ async fn apply_parsed_events(
 
             if integration.smart_transitions_enabled
                 && let Some(target) = ev.smart_target
-                && try_smart_transition(integration.organization_id, &issue, target, ev.author_email.as_deref()).await?
             {
-                summary.smart_transitions += 1;
+                match try_smart_transition(integration.organization_id, &issue, target, ev.author_email.as_deref())
+                    .await?
+                {
+                    SmartOutcome::Applied => summary.smart_transitions += 1,
+                    SmartOutcome::Failed => summary.failed_transitions += 1,
+                    SmartOutcome::Skipped => (),
+                }
             }
         }
     }
@@ -704,12 +710,18 @@ async fn resolve_issue_by_key(org_id: u64, key: &str) -> laravel::Result<Option<
     Ok(None)
 }
 
+enum SmartOutcome {
+    Applied,
+    Failed,
+    Skipped,
+}
+
 async fn try_smart_transition(
     org_id: u64,
     issue: &Issue,
     target: SmartTransitionTarget,
     author_email: Option<&str>,
-) -> laravel::Result<bool> {
+) -> laravel::Result<SmartOutcome> {
     let statuses = Status::query()
         .filter(Status::organization_id.eq(org_id))
         .order_by(Status::id)
@@ -739,18 +751,18 @@ async fn try_smart_transition(
     };
 
     let Some(target_status) = target_status else {
-        return Ok(false);
+        return Ok(SmartOutcome::Skipped);
     };
     if target_status.id == issue.status_id {
-        return Ok(false);
+        return Ok(SmartOutcome::Skipped);
     }
 
     let actor = resolve_smart_transition_actor(org_id, issue, author_email).await?;
     let Some(actor) = actor else {
-        return Ok(false);
+        return Ok(SmartOutcome::Skipped);
     };
 
-    let res = WorkflowEngine::execute_transition(
+    let res = WorkflowEngine::execute_internal_transition(
         issue.clone(),
         &actor,
         TransitionInput {
@@ -761,7 +773,11 @@ async fn try_smart_transition(
     )
     .await;
 
-    Ok(res.is_ok())
+    Ok(if res.is_ok() {
+        SmartOutcome::Applied
+    } else {
+        SmartOutcome::Failed
+    })
 }
 
 async fn resolve_smart_transition_actor(

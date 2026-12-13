@@ -162,6 +162,8 @@ export interface ProjectIssuesTablePageProps extends SharedPageProps {
     canEdit: boolean;
     canAssign: boolean;
     canTransition: boolean;
+    canDelete?: boolean;
+    activeFilterLabel?: string | null;
     issueTypes: IssueTypeDto[];
     statuses: StatusDto[];
     priorities: PriorityDto[];
@@ -398,6 +400,7 @@ export type FormSubmissionRoute = 'backlog' | 'inbox';
 export type FormFieldSource = 'standard' | 'custom';
 
 export interface FormFieldConfig {
+    show_when?: { field_key: string; equals: string } | null;
     id: string;
     source: FormFieldSource;
     field_key: string;
@@ -451,13 +454,15 @@ export interface FormSubmissionDto {
     created_at: string;
 }
 
+export type FormPerson = Pick<UserSummary, 'id' | 'name'>;
+
 export interface ProjectFormsPageProps extends SharedPageProps {
     project: Project;
     forms: ProjectFormDto[];
     submissions: FormSubmissionDto[];
     issueTypes: IssueTypeDto[];
     priorities: PriorityDto[];
-    users: UserSummary[];
+    users: FormPerson[];
     labels: LabelDto[];
     components: ComponentDto[];
     versions: VersionDto[];
@@ -467,11 +472,11 @@ export interface ProjectFormsPageProps extends SharedPageProps {
 }
 
 export interface PublicFormSafeMetadata {
-    priorities?: PriorityDto[];
-    labels?: LabelDto[];
-    components?: ComponentDto[];
-    versions?: VersionDto[];
-    customFields?: CustomFieldDto[];
+    priorities?: Pick<PriorityDto, 'id' | 'name' | 'slug' | 'color'>[];
+    labels?: Pick<LabelDto, 'id' | 'name'>[];
+    components?: Pick<ComponentDto, 'id' | 'name'>[];
+    versions?: Pick<VersionDto, 'id' | 'name'>[];
+    customFields?: Pick<CustomFieldDto, 'id' | 'name' | 'field_type' | 'description' | 'options'>[];
 }
 
 export interface PublicFormPageProps extends SharedPageProps {
@@ -501,13 +506,6 @@ export interface InternalFormSubmitPageProps extends SharedPageProps {
     project: Project;
     form: ProjectFormDto;
     issueType: IssueTypeDto;
-    metadata: {
-        priorities: PriorityDto[];
-        users: UserSummary[];
-        labels: LabelDto[];
-        components: ComponentDto[];
-        versions: VersionDto[];
-        customFields: CustomFieldDto[];
-    };
+    metadata: PublicFormSafeMetadata & { users: FormPerson[] };
     submitUrl: string;
 }

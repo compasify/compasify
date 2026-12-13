@@ -26,6 +26,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
         IssueSecurityService::filter_visible_issues(&user, project.organization_id, raw_issues).await?;
     let total_issues = visible_issues.len() as u64;
     let resolved_issues = visible_issues.iter().filter(|i| i.resolved_at.is_some()).count() as u64;
+    let weekly = AgileReportService::created_vs_resolved_from_issues(&visible_issues, 7);
     let active_sprint =
         Sprint::first_where(Sprint::project_id.eq(project.id) & Sprint::state.eq(SprintState::Active)).await?;
     let closed_sprints_count = Sprint::query()
@@ -37,6 +38,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
         "Projects/Reports/Index",
         props! {
             "project" => project,
+            "weekly" => weekly.series,
             "summary" => json!({
                 "totalIssues": total_issues,
                 "resolvedIssues": resolved_issues,

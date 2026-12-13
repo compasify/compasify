@@ -2,12 +2,13 @@ use laravel::broadcast;
 use laravel::db;
 use laravel::http::Created;
 use laravel::inertia;
-use laravel::model::{create, update};
+use laravel::model::update;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::validation::{Sometimes, ValidRequest, invalid};
 use serde_json::json;
 
+use crate::actions::sprints::create::{create_sprint, validate_sprint_dates};
 use crate::events::SprintUpdated;
 use crate::models::{
     ConfluenceInstance, ConfluenceSpaceMapping, Issue, Project, ProjectPolicy, Sprint, SprintPolicy, SprintState, User,
@@ -58,30 +59,14 @@ pub async fn store(
     user.authorize(ProjectPolicy::manage_sprints, &project).await?;
     let (form, request) = input.into_parts();
 
-    let count = Sprint::query()
-        .filter(Sprint::project_id.eq(project.id))
-        .count()
-        .await?;
-    let next_num = count + 1;
-
-    let name = form
-        .name
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("{} Sprint {}", project.key, next_num));
-    let goal = form.goal.as_deref().map(str::trim).filter(|s| !s.is_empty());
-
-    let sprint = create!(Sprint {
-        project_id: project.id,
-        name: &name,
-        goal,
-        state: SprintState::Future,
-        position: next_num as i32,
-        start_date: form.start_date,
-        end_date: form.end_date,
-    })
+    let sprint = create_sprint(
+        project.id,
+        &user,
+        form.name.as_deref(),
+        form.goal.as_deref(),
+        form.start_date,
+        form.end_date,
+    )
     .await?;
 
     let _ = broadcast::event(SprintUpdated {
@@ -104,30 +89,42 @@ pub async fn store(
 
 pub async fn update(
     Authenticated(user): Authenticated<User>,
-    mut sprint: Sprint,
+    sprint: Sprint,
     input: ValidRequest<UpdateSprintInput>,
 ) -> laravel::Result<Response> {
     user.authorize(SprintPolicy::manage, &sprint).await?;
     let (form, request) = input.into_parts();
 
-    if let Sometimes::Present(ref name) = form.name {
-        update!(sprint { name: name.trim() }).await?;
-    }
-    if let Sometimes::Present(ref goal) = form.goal {
-        update!(sprint {
-            goal: goal.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-        })
-        .await?;
-    }
-    if let Sometimes::Present(sd) = form.start_date {
-        update!(sprint { start_date: sd }).await?;
-    }
-    if let Sometimes::Present(ed) = form.end_date {
-        update!(sprint { end_date: ed }).await?;
-    }
-    if let Sometimes::Present(pos) = form.position {
-        update!(sprint { position: pos }).await?;
-    }
+    let sprint = db::transaction(async |_| {
+        crate::actions::sprints::lock_project(sprint.project_id).await?;
+        let mut sprint = Sprint::find_or_fail(sprint.id).await?;
+        user.authorize(SprintPolicy::manage, &sprint).await?;
+        if form.start_date.present().is_some() || form.end_date.present().is_some() {
+            let start = form.start_date.present().copied().unwrap_or(sprint.start_date);
+            let end = form.end_date.present().copied().unwrap_or(sprint.end_date);
+            validate_sprint_dates(start, end)?;
+        }
+        if let Sometimes::Present(ref name) = form.name {
+            update!(sprint { name: name.trim() }).await?;
+        }
+        if let Sometimes::Present(ref goal) = form.goal {
+            update!(sprint {
+                goal: goal.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            })
+            .await?;
+        }
+        if let Sometimes::Present(sd) = form.start_date {
+            update!(sprint { start_date: sd }).await?;
+        }
+        if let Sometimes::Present(ed) = form.end_date {
+            update!(sprint { end_date: ed }).await?;
+        }
+        if let Sometimes::Present(pos) = form.position {
+            update!(sprint { position: pos }).await?;
+        }
+        Ok(sprint)
+    })
+    .await?;
 
     let _ = broadcast::event(SprintUpdated {
         project_id: sprint.project_id,
@@ -159,14 +156,22 @@ pub async fn destroy(
 ) -> laravel::Result<Response> {
     user.authorize(SprintPolicy::manage, &sprint).await?;
 
-    if sprint.state == SprintState::Active {
-        invalid!(sprint => "Active sprints cannot be deleted. Complete the sprint first.");
-    }
-
     let sid = sprint.id as i64;
     let project_id = sprint.project_id;
     let sprint_id = sprint.id;
     db::transaction(async |_| {
+        crate::actions::sprints::lock_project(project_id).await?;
+        let sprint = Sprint::find_or_fail(sprint_id).await?;
+        user.authorize(SprintPolicy::manage, &sprint).await?;
+        if sprint.state == SprintState::Active {
+            invalid!(sprint => "Active sprints cannot be deleted. Complete the sprint first.");
+        }
+        let _: Vec<i64> = db::table("issues")
+            .filter(db::col("sprint_id").eq(sid))
+            .order_by(db::col("id").asc())
+            .lock_for_update()
+            .pluck("id")
+            .await?;
         db::query!("UPDATE issues SET sprint_id = NULL WHERE sprint_id = {sid}")
             .update()
             .await?;

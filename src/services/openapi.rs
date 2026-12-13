@@ -8,10 +8,27 @@ fn insert_paths(paths: &mut Map<String, Value>, section: Value) {
     }
 }
 
+fn agent_event_paths() -> Value {
+    json!({
+        "/agent-events/subscriptions": {
+            "get":{"summary":"List own subscriptions (verified agent with work:events and read:issues)","responses":{"200":{"description":"Subscribed event kinds"}}},
+            "post":{"summary":"Set own subscription", "description":"Disabling immediately deletes the entire backlog for this event kind, including active claims and acknowledged deliveries. Re-enabling starts empty. No backfill: imports, direct database edits and writes bypassing the issue activity hooks may not emit events.",
+                "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["event_kind","enabled"],"properties":{"event_kind":{"type":"string","enum":["issue.assigned","issue.transitioned"]},"enabled":{"type":"boolean"}}}}}},
+                "responses":{"200":{"description":"Subscription state"}}}
+        },
+        "/agent-events/ready":{"get":{"summary":"Pull up to 25 currently visible assigned events without claiming", "responses":{"200":{"description":"data: delivery_id, event_kind, issue_key and attempts"}}}},
+        "/agent-events/claim":{"post":{"summary":"Claim one delivery for 120 seconds using the observed attempts count",
+            "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["delivery_id","attempts"],"properties":{"delivery_id":{"type":"integer"},"attempts":{"type":"integer","minimum":0}}}}}},
+            "responses":{"200":{"description":"Receipt and expiry; does not acquire an issue lease"},"404":{"description":"Unavailable delivery"},"409":{"description":"Already claimed, settled or stale attempt"}}}},
+        "/agent-events/settle":{"post":{"summary":"Acknowledge or defer a claimed delivery by 30 seconds", "description":"Repeat ack with the same receipt while accessible. Acknowledged deliveries are eligible for scheduled deletion after 168 hours; missing deliveries return 404.",
+            "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["delivery_id","receipt","outcome"],"properties":{"delivery_id":{"type":"integer"},"receipt":{"type":"string","writeOnly":true},"outcome":{"type":"string","enum":["ack","retry"]}}}}}},
+            "responses":{"200":{"description":"Settled"},"404":{"description":"Unavailable delivery"},"409":{"description":"Stale receipt"}}}}
+    })
+}
+
 fn core_and_issue_paths() -> Value {
     let idem = json!({ "$ref": "#/components/parameters/IdempotencyKey" });
     let corr = json!({ "$ref": "#/components/parameters/CorrelationId" });
-    let actor = json!({ "$ref": "#/components/parameters/ActorType" });
 
     json!({
         "/me": {
@@ -30,7 +47,7 @@ fn core_and_issue_paths() -> Value {
             "post": {
                 "summary": "Create a new project",
                 "tags": ["Projects"],
-                "parameters": [idem.clone(), corr.clone(), actor.clone()],
+                "parameters": [idem.clone(), corr.clone()],
                 "requestBody": {
                     "required": true,
                     "content": {
@@ -71,9 +88,22 @@ fn core_and_issue_paths() -> Value {
                 "responses": { "200": { "description": "Project archived" } }
             }
         },
+        "/issues/work-queue": {
+            "get": {
+                "summary": "Pull visible unresolved issues assigned to the authenticated agent (read:issues)",
+                "tags": ["Issues"],
+                "parameters": [
+                    {"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":100000000}},
+                    {"name":"after_id","in":"query","description":"Start at 0 for ascending issue ID scans. Use next_after_id until null; omit page. Not an event stream or snapshot.","schema":{"type":"integer","minimum":0}},
+                    {"name":"per_page","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":25}}
+                ],
+                "responses": {"200":{"description":"Live paginated assignments, oldest update first by default; after_id returns data and next_after_id in ID order. Does not claim a lease."},"403":{"description":"Requires an agent with read:issues"},"409":{"description":"Assignments changed during the scan. Retry the same cursor."}}
+            }
+        },
         "/issues/search": {
             "get": {
                 "summary": "Search issues with JQL",
+                "description": "Agent searches reject description, text and all custom fields (422); use summary for visible text. Agent user operands accept positive IDs, currentUser() and EMPTY only. Project restrictions apply before counting and pagination.",
                 "tags": ["Issues"],
                 "parameters": [
                     { "name": "jql", "in": "query", "schema": { "type": "string" } },
@@ -87,7 +117,7 @@ fn core_and_issue_paths() -> Value {
             "post": {
                 "summary": "Create a new issue",
                 "tags": ["Issues"],
-                "parameters": [idem.clone(), corr, actor],
+                "parameters": [idem.clone(), corr],
                 "requestBody": {
                     "required": true,
                     "content": {
@@ -134,15 +164,17 @@ fn core_and_issue_paths() -> Value {
         "/issues/{key}/transitions": {
             "get": {
                 "summary": "List available workflow transitions and required screen/field metadata",
+                "description":"When present, handoff.version=1 and handoff.outputs specify the required evidence names. This metadata grants no attachment access or transition authority.",
                 "tags": ["Issues"],
                 "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
                 "responses": { "200": { "description": "Available transitions metadata" } }
             },
             "post": {
                 "summary": "Transition issue status",
+                "description":"For a handoff, supply fields.handoff mapping each required output name to a distinct, non-deleted attachment ID on this issue. The server records references, not file contents. Agent credentials cannot execute transitions.",
                 "tags": ["Issues"],
                 "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }, idem.clone()],
-                "responses": { "200": { "description": "Issue transitioned" } }
+                "responses": { "200": { "description": "Issue transitioned" }, "422":{"description":"Invalid transition or missing or invalid evidence"} }
             }
         },
         "/issues/{key}/comments": {
@@ -237,6 +269,21 @@ fn issue_extras_paths() -> Value {
                 ],
                 "responses": { "200": { "description": "Link deleted" } }
             }
+        },
+        "/issues/{key}/lease": {
+            "parameters": [{"name":"key", "in":"path", "required":true, "schema":{"type":"string"}}],
+            "description":"Advisory coordination only. An active lease blocks competing lease claims, not Issue edits, transitions, comments, or other writes. The lease ID is checked only for renewal and release, not as a write fence.",
+            "post": {"summary":"Request an advisory lease for lease_ttl seconds (1–3600)", "responses":{"200":{"description":"Lease ID and expiry for this credential. An idempotent replay returns the original expiry, not a new grant."},"409":{"description":"Already claimed"}}},
+            "patch": {"summary":"Renew lease_id with lease_ttl seconds or release with zero using the original credential", "responses":{"200":{"description":"Updated lease"},"409":{"description":"Stale or foreign lease"}}}
+        },
+        "/projects/{project}/memories": {
+            "parameters": [{"name":"project", "in":"path", "required":true, "schema":{"type":"integer"}}],
+            "get":{"summary":"List approved, unexpired project memories", "parameters":[{"name":"q","in":"query","schema":{"type":"string","maxLength":200}},{"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":100000000,"default":1}}], "responses":{"200":{"description":"Up to 100 matching entries ordered by last update then ID, newest first"}}},
+            "post":{"summary":"Propose a project memory for review", "responses":{"201":{"description":"Pending proposal"}}}
+        },
+        "/projects/{project}/context": {
+            "parameters": [{"name":"project", "in":"path", "required":true, "schema":{"type":"integer"}}],
+            "get":{"summary":"Read visible Docs tree and pinned project memories", "responses":{"200":{"description":"Up to 100 approved active pins with memories_total and memories_truncated. Page through /memories to find additional pins."}}}
         },
         "/issues/{key}/watchers": {
             "get": {
@@ -735,6 +782,7 @@ pub fn build_openapi_spec(server_url: &str) -> Value {
     let base = server_url.trim_end_matches('/');
     let mut paths = Map::new();
     insert_paths(&mut paths, core_and_issue_paths());
+    insert_paths(&mut paths, agent_event_paths());
     insert_paths(&mut paths, issue_extras_paths());
     insert_paths(&mut paths, docs_paths());
     insert_paths(&mut paths, goals_forms_calendar_paths());
@@ -758,7 +806,8 @@ pub fn build_openapi_spec(server_url: &str) -> Value {
                 "bearerAuth": {
                     "type": "http",
                     "scheme": "bearer",
-                    "bearerFormat": "Personal API Token or OAuth 2.0 Access Token"
+                    "bearerFormat": "Personal API Token, sponsored Agent Token or OAuth 2.0 Access Token",
+                    "description": "Sponsored agent tokens are bound to a single project and a separate actor. Only identity, project, issue, document and memory reads and advisory leases and memory proposals are supported. Ordinary issue mutations are denied for agent tokens."
                 }
             },
             "parameters": {
@@ -775,13 +824,6 @@ pub fn build_openapi_spec(server_url: &str) -> Value {
                     "required": false,
                     "description": "Optional correlation identifier propagated across audit logs, automation runs, and event provenance.",
                     "schema": { "type": "string", "maxLength": 128 }
-                },
-                "ActorType": {
-                    "name": "X-Actor-Type",
-                    "in": "header",
-                    "required": false,
-                    "description": "Actor provenance category used for audit logs and automation anti-loop protection.",
-                    "schema": { "type": "string", "enum": ["human", "agent", "automation", "sync"] }
                 }
             },
             "headers": {

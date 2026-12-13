@@ -10,8 +10,10 @@ use laravel::validation::{Sometimes, ValidRequest, invalid};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::actions::issues::create::{CreateIssueParams, create_issue_with_options};
-use crate::actions::issues::update::{UpdateIssueParams, update_description_optimistic, update_issue};
+use crate::actions::issues::create::{CreateIssueParams, create_user_issue_with_options};
+use crate::actions::issues::update::{
+    UpdateIssueParams, authorize_issue_edit, update_description_optimistic, update_issue_as_user,
+};
 use crate::actions::issues::worklog::parse_jira_duration;
 use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defaults, ensure_user_has_organization};
 use crate::http::handlers::{issue_checklists, issue_templates, table_views};
@@ -23,7 +25,7 @@ use crate::models::{
     ProjectPermission, ProjectPolicy, Resolution, Sprint, SprintState, Status, Team, User, UserSummary, Version,
     Worklog,
 };
-use crate::services::custom_fields::{CustomFieldService, parse_string_options};
+use crate::services::custom_fields::{CustomFieldService, ResolvedCustomFieldDto, parse_string_options};
 use crate::services::enterprise_integrations::{confluence_instance_to_dto, gitlab_repo_mapping_to_dto};
 use crate::services::issue_security::IssueSecurityService;
 use crate::services::permissions::PermissionService;
@@ -140,6 +142,17 @@ pub struct AttachmentDto {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueActivityPanel {
+    comments: Vec<CommentDto>,
+    activities: Vec<ActivityDto>,
+    attachments: Vec<AttachmentDto>,
+    worklogs: Vec<WorklogDto>,
+    can_comment: bool,
+    can_attach: bool,
+}
+
+#[derive(Serialize)]
 pub struct IssueLinkDto {
     pub id: u64,
     pub direction: &'static str,
@@ -225,12 +238,16 @@ pub struct UpdateIssueInput {
     pub expected_description_version: Option<i32>,
 }
 
-pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Page> {
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    Query(query): Query<TableDataQuery>,
+) -> laravel::Result<Page> {
     user.authorize(ProjectPolicy::browse, &project).await?;
     ensure_organization_metadata_defaults(project.organization_id).await?;
 
     const INITIAL_LIMIT: u64 = 2_000;
-    let (issue_dtos, total_count) = query_project_table_rows(&user, &project, None, INITIAL_LIMIT, 0).await?;
+    let (issue_dtos, total_count) = query_project_table_rows(&user, &project, &query, INITIAL_LIMIT, 0).await?;
     let has_more = (issue_dtos.len() as u64) < total_count;
     let used_type_ids: Vec<u64> = issue_dtos
         .iter()
@@ -338,6 +355,23 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
             .collect()
     };
 
+    let can_delete = PermissionService::can_project(&user, &project, ProjectPermission::DeleteIssues).await?;
+    let active_filter_label: Option<String> = if let Some(cid) = query.component_id {
+        Component::query()
+            .filter(Component::id.eq(cid) & Component::project_id.eq(project.id))
+            .first()
+            .await?
+            .map(|c| c.name)
+    } else if let Some(vid) = query.fix_version_id {
+        Version::query()
+            .filter(Version::id.eq(vid) & Version::project_id.eq(project.id))
+            .first()
+            .await?
+            .map(|v| v.name)
+    } else {
+        None
+    };
+
     Ok(inertia::render(
         "Projects/Issues",
         props! {
@@ -349,6 +383,8 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
             "canEdit" => can_edit,
             "canAssign" => can_assign,
             "canTransition" => can_transition,
+            "canDelete" => can_delete,
+            "activeFilterLabel" => active_filter_label,
             "issueTypes" => issue_types,
             "statuses" => statuses,
             "priorities" => priorities,
@@ -483,6 +519,31 @@ pub async fn create_meta(Authenticated(mut user): Authenticated<User>) -> larave
         "securityLevels": security_levels,
         "issueTemplates": templates,
     })))
+}
+
+#[laravel::query]
+pub struct CreateFieldsQuery {
+    pub issue_type_id: u64,
+}
+
+pub async fn create_fields(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    Query(query): Query<CreateFieldsQuery>,
+) -> laravel::Result<Json<Vec<ResolvedCustomFieldDto>>> {
+    user.authorize(ProjectPolicy::browse, &project).await?;
+    if !PermissionService::can_project(&user, &project, ProjectPermission::CreateIssues).await? {
+        return Err(laravel::abort(403));
+    }
+    if !project.allows_issue_type(query.issue_type_id)
+        || !IssueType::query()
+            .filter(IssueType::organization_id.eq(project.organization_id) & IssueType::id.eq(query.issue_type_id))
+            .exists()
+            .await?
+    {
+        return Err(laravel::abort(404));
+    }
+    Ok(Json(CustomFieldService::issue_fields(&project, query.issue_type_id, "create").await?))
 }
 
 pub async fn show_by_key(
@@ -627,6 +688,16 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
         .map(to_summary_dto)
         .collect();
 
+    render_issue_relations(user, issue, subtasks, epic_children, parent_dto, epic_dto).await
+}
+
+pub async fn activity(Authenticated(user): Authenticated<User>, issue: Issue) -> laravel::Result<Json<IssueActivityPanel>> {
+    user.authorize(IssuePolicy::view, &issue).await?;
+    let project = Project::find(issue.project_id).await?.or_abort(404)?;
+    Ok(Json(load_issue_activity(&user, &issue, &project).await?))
+}
+
+async fn load_issue_activity(user: &User, issue: &Issue, project: &Project) -> laravel::Result<IssueActivityPanel> {
     let raw_comments = Comment::query()
         .filter(Comment::issue_id.eq(issue.id))
         .with((Comment::author, Comment::reactions))
@@ -652,10 +723,10 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
             .collect()
     };
 
-    let can_edit_all_comments = user.can(ProjectPolicy::edit_all_comments, &issue.project).await?;
-    let can_edit_own_comments = user.can(ProjectPolicy::edit_own_comments, &issue.project).await?;
-    let can_delete_all_comments = user.can(ProjectPolicy::delete_all_comments, &issue.project).await?;
-    let can_delete_own_comments = user.can(ProjectPolicy::delete_own_comments, &issue.project).await?;
+    let can_edit_all_comments = user.can(ProjectPolicy::edit_all_comments, project).await?;
+    let can_edit_own_comments = user.can(ProjectPolicy::edit_own_comments, project).await?;
+    let can_delete_all_comments = user.can(ProjectPolicy::delete_all_comments, project).await?;
+    let can_delete_own_comments = user.can(ProjectPolicy::delete_own_comments, project).await?;
 
     let comments: Vec<CommentDto> = raw_comments
         .into_iter()
@@ -738,6 +809,57 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
         })
         .collect();
 
+    let can_administer = user.can(ProjectPolicy::administer, project).await?;
+    let can_work = user.can(IssuePolicy::work, issue).await?;
+    let raw_worklogs = Worklog::query()
+        .filter(Worklog::issue_id.eq(issue.id))
+        .with(Worklog::author)
+        .order_by(Worklog::started_at.desc())
+        .get()
+        .await?;
+    let worklogs: Vec<WorklogDto> = raw_worklogs
+        .into_iter()
+        .map(|w| {
+            let can_del = can_administer || (w.author_id == user.id && can_work);
+            WorklogDto {
+                id: w.id,
+                author: w.author.to_summary(),
+                time_spent_minutes: w.time_spent_minutes,
+                started_at: w.started_at,
+                description: w.description,
+                created_at: w.created_at,
+                can_delete: can_del,
+            }
+        })
+        .collect();
+
+    Ok(IssueActivityPanel {
+        comments,
+        activities,
+        attachments,
+        worklogs,
+        can_comment: user.can(IssuePolicy::comment, issue).await?,
+        can_attach: user.can(IssuePolicy::update, issue).await?,
+    })
+}
+
+async fn render_issue_relations(
+    user: &User,
+    issue: Issue,
+    subtasks: Vec<IssueSummaryDto>,
+    epic_children: Vec<IssueSummaryDto>,
+    parent_dto: Option<IssueSummaryDto>,
+    epic_dto: Option<Value>,
+) -> laravel::Result<Page> {
+    let IssueActivityPanel {
+        comments,
+        activities,
+        attachments,
+        worklogs,
+        can_comment,
+        ..
+    } = load_issue_activity(user, &issue, &issue.project).await?;
+
     let outgoing_links = IssueLink::query()
         .filter(IssueLink::source_issue_id.eq(issue.id))
         .get()
@@ -807,29 +929,7 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
         }
     }
 
-    let can_administer = user.can(ProjectPolicy::administer, &issue.project).await?;
     let can_work = user.can(IssuePolicy::work, &issue).await?;
-    let raw_worklogs = Worklog::query()
-        .filter(Worklog::issue_id.eq(issue.id))
-        .with(Worklog::author)
-        .order_by(Worklog::started_at.desc())
-        .get()
-        .await?;
-    let worklogs: Vec<WorklogDto> = raw_worklogs
-        .into_iter()
-        .map(|w| {
-            let can_del = can_administer || (w.author_id == user.id && can_work);
-            WorklogDto {
-                id: w.id,
-                author: w.author.to_summary(),
-                time_spent_minutes: w.time_spent_minutes,
-                started_at: w.started_at,
-                description: w.description,
-                created_at: w.created_at,
-                can_delete: can_del,
-            }
-        })
-        .collect();
 
     let watcher_ids = IssueWatcher::watcher_ids(issue.id).await?;
     let watchers: Vec<UserSummary> = if watcher_ids.is_empty() {
@@ -947,14 +1047,13 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
         "canAssign": user.can(IssuePolicy::assign, &issue).await?,
         "canTransition": user.can(IssuePolicy::transition, &issue).await?,
         "canDelete": user.can(IssuePolicy::delete, &issue).await?,
-        "canComment": user.can(IssuePolicy::comment, &issue).await?,
+        "canComment": can_comment,
         "canWork": can_work,
         "canLink": user.can(IssuePolicy::link, &issue).await?,
         "canManageWatchers": user.can(IssuePolicy::manage_watchers, &issue).await?,
     });
 
-    let custom_fields_applicable =
-        CustomFieldService::applicable_fields(org_id, issue.project_id, issue.issue_type_id).await?;
+    let custom_fields_applicable = CustomFieldService::issue_fields(&issue.project, issue.issue_type_id, "edit").await?;
     let all_org_custom_fields = CustomField::query()
         .filter(CustomField::organization_id.eq(org_id))
         .order_by(CustomField::id)
@@ -1160,7 +1259,7 @@ pub async fn store(
         .original_estimate_minutes
         .or_else(|| form.original_estimate.as_deref().and_then(parse_jira_duration));
 
-    let issue = create_issue_with_options(
+    let issue = create_user_issue_with_options(
         CreateIssueParams {
             project,
             reporter: user,
@@ -1221,29 +1320,61 @@ pub async fn update(
 ) -> laravel::Result<Response> {
     let (form, request) = input.into_parts();
     // Keep the full update future out of both the route and the date transaction's stack frames.
-    if form.start_date.is_missing() && form.due_date.is_missing() {
+    let updates_description = form.description_json.is_some() && form.expected_description_version.is_some();
+    if !updates_description
+        && form.start_date.is_missing()
+        && form.due_date.is_missing()
+        && form.issue_type_id.is_missing()
+    {
         return Box::pin(apply_update(user, issue, form, request)).await;
     }
 
     // Hold the same row lock as update_issue through validation and its nested write.
     Box::pin(db::transaction(async |_| {
+        if !form.issue_type_id.is_missing()
+            || !form.sprint_id.is_missing()
+            || !form.parent_id.is_missing()
+            || !form.epic_id.is_missing()
+            || !form.security_level_id.is_missing()
+            || (!form.status_id.is_missing()
+                && form
+                    .custom_fields
+                    .present()
+                    .is_some_and(|fields| fields.contains_key("parent_id") || fields.contains_key("epic_id")))
+        {
+            crate::actions::issues::create::lock_issue_write_project(issue.project_id).await?;
+        }
         let id = issue.id as i64;
         db::query!("SELECT id FROM issues WHERE id = {id} FOR UPDATE")
             .scalar::<i64>()
             .await?
             .or_abort(404)?;
         let current = Issue::find_or_fail(issue.id).await?;
+        laravel::abort_unless(current.organization_id == issue.organization_id, 404)?;
+        if current.project_id != issue.project_id
+            || (!form.issue_type_id.is_missing()
+                && (current.issue_type_id, current.status_id) != (issue.issue_type_id, issue.status_id))
+        {
+            authorize_issue_edit(
+                &user,
+                &current,
+                !form.assignee_id.is_missing() || !form.team_id.is_missing(),
+            )
+            .await?;
+            return Err(laravel::abort(409));
+        }
         Box::pin(apply_update(user, current, form, request)).await
     }))
     .await
 }
 
 async fn apply_update(user: User, issue: Issue, form: UpdateIssueInput, request: Request) -> laravel::Result<Response> {
-    user.authorize(IssuePolicy::update, &issue).await?;
-
-    if form.assignee_id.present().is_some() || form.team_id.present().is_some() {
-        user.authorize(IssuePolicy::assign, &issue).await?;
-    }
+    authorize_issue_edit(
+        &user,
+        &issue,
+        !form.assignee_id.is_missing() || !form.team_id.is_missing(),
+    )
+    .await?;
     if form.status_id.present().is_some_and(|&sid| sid != issue.status_id) {
         user.authorize(IssuePolicy::transition, &issue).await?;
     }
@@ -1272,7 +1403,14 @@ async fn apply_update(user: User, issue: Issue, form: UpdateIssueInput, request:
     let mut current_issue = issue;
 
     if let (Some(desc_json), Some(expected_ver)) = (form.description_json, form.expected_description_version) {
-        match Box::pin(update_description_optimistic(current_issue, &user, Some(desc_json), expected_ver)).await? {
+        match Box::pin(update_description_optimistic(
+            current_issue,
+            &user,
+            Some(desc_json),
+            expected_ver,
+        ))
+        .await?
+        {
             Ok(updated) => current_issue = updated,
             Err(conflict) => {
                 return Ok((StatusCode::CONFLICT, Json(conflict)).into_response());
@@ -1280,7 +1418,7 @@ async fn apply_update(user: User, issue: Issue, form: UpdateIssueInput, request:
         }
     }
 
-    let updated = Box::pin(update_issue(
+    let updated = Box::pin(update_issue_as_user(
         current_issue,
         &user,
         UpdateIssueParams {
@@ -1306,7 +1444,6 @@ async fn apply_update(user: User, issue: Issue, form: UpdateIssueInput, request:
             security_level_id: form.security_level_id,
             custom_fields: form.custom_fields,
         },
-        0,
     ))
     .await?;
 
@@ -1382,6 +1519,8 @@ pub async fn destroy(
 #[laravel::query]
 pub struct TableDataQuery {
     pub q: Option<String>,
+    pub component_id: Option<u64>,
+    pub fix_version_id: Option<u64>,
     pub limit: Option<u64>,
     pub offset: Option<u64>,
 }
@@ -1395,7 +1534,7 @@ pub async fn table_data(
 
     let limit = query.limit.unwrap_or(15_000).clamp(1, 50_000);
     let offset = query.offset.unwrap_or(0);
-    let (rows, total) = query_project_table_rows(&user, &project, query.q.as_deref(), limit, offset).await?;
+    let (rows, total) = query_project_table_rows(&user, &project, &query, limit, offset).await?;
     let has_more = offset.saturating_add(rows.len() as u64) < total;
 
     Ok(Json(json!({
@@ -1444,7 +1583,7 @@ struct TableIssueLabelRow {
 async fn query_project_table_rows(
     user: &User,
     project: &Project,
-    q: Option<&str>,
+    filters: &TableDataQuery,
     limit: u64,
     offset: u64,
 ) -> laravel::Result<(Vec<TableIssueRowDto>, u64)> {
@@ -1465,7 +1604,17 @@ async fn query_project_table_rows(
     let mut where_sql = format!(
         "i.project_id = $1 AND i.organization_id = $2 AND i.archived_at IS NULL AND i.deleted_at IS NULL AND {sec_sql}"
     );
-    let search_pattern = q.map(str::trim).filter(|s| !s.is_empty()).map(|trimmed| {
+    if let Some(component_id) = filters.component_id {
+        where_sql.push_str(&format!(" AND EXISTS (SELECT 1 FROM issue_components ic JOIN components c ON c.id = ic.component_id WHERE ic.issue_id = i.id AND c.project_id = i.project_id AND c.id = ${next_idx})"));
+        prefix_binds.push(DbValue::UnsignedInteger(Some(component_id)));
+        next_idx += 1;
+    }
+    if let Some(version_id) = filters.fix_version_id {
+        where_sql.push_str(&format!(" AND EXISTS (SELECT 1 FROM issue_fix_versions iv JOIN versions v ON v.id = iv.version_id WHERE iv.issue_id = i.id AND v.project_id = i.project_id AND v.id = ${next_idx})"));
+        prefix_binds.push(DbValue::UnsignedInteger(Some(version_id)));
+        next_idx += 1;
+    }
+    let search_pattern = filters.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|trimmed| {
         let escaped = trimmed.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
         let q_idx = next_idx;
         next_idx += 1;

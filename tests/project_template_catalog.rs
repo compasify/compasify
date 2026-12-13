@@ -460,11 +460,27 @@ async fn moving_an_issue_requires_a_type_the_target_project_offers(app: Applicat
     assert!(blocked.is_err(), "a Story cannot move into a project without Story");
 
     let lead = type_id(&org, "lead").await?;
+    // A valid type alone cannot carry a Scrum status into the Sales pipeline.
+    let incompatible =
+        app::actions::issues::move_issue::move_issue(story.clone(), sales.clone(), Some(lead), &owner).await;
+    assert_eq!(incompatible.unwrap_err().status().as_u16(), 422);
+    assert_eq!(Issue::find_or_fail(story.id).await?.project_id, scrum.id);
+    app.patch(format!("/projects/{}/settings", sales.id))
+        .acting_as(&owner)
+        .json(json!({"workflow_scheme_id":scrum.workflow_scheme_id}))
+        .await
+        .assert_redirect();
+    let sales = Project::find_or_fail(sales.id).await?;
+    assert_eq!(sales.workflow_scheme_id, scrum.workflow_scheme_id);
+    assert!(
+        app::actions::issues::move_issue::move_issue(story.clone(), sales.clone(), None, &owner)
+            .await
+            .is_err()
+    );
     let moved = app::actions::issues::move_issue::move_issue(story, sales.clone(), Some(lead), &owner).await?;
     assert_eq!(moved.project_id, sales.id);
     assert_eq!(moved.issue_type_id, lead);
 
-    let _ = app;
     Ok(())
 }
 

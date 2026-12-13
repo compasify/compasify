@@ -7,8 +7,8 @@ mod idempotency;
 use laravel::http::{Next, middleware};
 use laravel::prelude::*;
 
-pub use api_provenance::attach_api_provenance;
-pub use api_rate_limit::enforce_api_rate_limit;
+pub use api_provenance::{attach_api_provenance, attach_authenticated_provenance, attach_correlation};
+pub use api_rate_limit::{enforce_api_rate_limit, limit_bearer_denials};
 pub use handle_inertia_requests::HandleInertiaRequests;
 pub use idempotency::enforce_idempotency;
 

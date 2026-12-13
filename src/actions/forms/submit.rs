@@ -9,10 +9,12 @@ use laravel::time::civil::Date;
 use laravel::validation::{InvalidInput, invalid};
 use serde_json::{Map, Value, json};
 
-use crate::actions::forms::{FormFieldConfig, parse_fields_config};
-use crate::actions::issues::create::{CreateIssueParams, create_issue_with_options};
+use crate::actions::forms::{FormFieldConfig, intake_fields, missing_required_intake_field, parse_form_date};
+use crate::actions::issues::create::{
+    CreateIssueParams, create_public_intake_issue, create_user_issue_with_assignment_source,
+};
 use crate::models::{
-    ActivityAction, Attachment, CustomField, FormChannel, FormSubmission, FormSubmissionRoute, Issue, IssueActivity,
+    ActivityAction, Attachment, FormChannel, FormSubmission, FormSubmissionRoute, Issue, IssueActivity,
     OrganizationMember, Project, ProjectForm, User,
 };
 use crate::services::custom_fields::CustomFieldService;
@@ -116,6 +118,11 @@ pub async fn execute_form_submission(
     auth_user: Option<&User>,
     request: &Request,
 ) -> laravel::Result<FormSubmitOutcome> {
+    let applicable = CustomFieldService::issue_fields(project, project_form.issue_type_id, "create").await?;
+    let fields = intake_fields(&project_form.fields_config, &applicable, channel);
+    if missing_required_intake_field(&fields, &applicable, channel).is_some() {
+        return Err(laravel::abort(404));
+    }
     let mut input = request.validate::<SubmitFormInput>().await?;
     let raw_body: Map<String, Value> = request.parse::<Map<String, Value>>().unwrap_or_default();
 
@@ -129,11 +136,12 @@ pub async fn execute_form_submission(
     }
 
     let supplied_map = collect_supplied_values(&input, &raw_body);
-    let fields = parse_fields_config(&project_form.fields_config);
+    let custom_field_key_map = applicable
+        .into_iter()
+        .map(|field| (field.id, field.field_key))
+        .collect();
 
-    let custom_field_key_map = load_custom_field_keys(project.organization_id, &fields).await?;
-
-    let (resolved_standard, whitelisted_custom_fields, sanitized_payload) =
+    let (resolved_standard, whitelisted_custom_fields, sanitized_payload, assignment_is_explicit) =
         resolve_whitelisted_fields(channel, &fields, &supplied_map, &custom_field_key_map)?;
 
     let summary = resolved_standard
@@ -171,15 +179,6 @@ pub async fn execute_form_submission(
     let component_ids = parse_u64_list(resolved_standard.get("component_ids"), "component_ids")?;
     let fix_version_ids = parse_u64_list(resolved_standard.get("fix_version_ids"), "fix_version_ids")?;
 
-    // Validate custom fields BEFORE creating the Issue so rejected submissions leave no orphaned records.
-    CustomFieldService::prepare_create_values(
-        project.organization_id,
-        project,
-        project_form.issue_type_id,
-        &whitelisted_custom_fields,
-    )
-    .await?;
-
     let reporter = match channel {
         FormChannel::Internal => match auth_user {
             Some(u) => u.clone(),
@@ -201,34 +200,33 @@ pub async fn execute_form_submission(
 
     let mut stored_paths = Vec::with_capacity(files.len());
     let result = db::transaction(async |_| {
-        let issue = create_issue_with_options(
-            CreateIssueParams {
-                project: project.clone(),
-                reporter: reporter.clone(),
-                issue_type_id: project_form.issue_type_id,
-                status_id: None,
-                priority_id,
-                summary,
-                description_json,
-                assignee_id,
-                team_id: None,
-                parent_id: None,
-                epic_id: None,
-                story_points,
-                original_estimate_minutes: None,
-                start_date,
-                due_date,
-                labels,
-                component_ids,
-                fix_version_ids,
-                affects_version_ids: Vec::new(),
-                automation_depth: 0,
-            },
-            None,
-            whitelisted_custom_fields,
-            None,
-        )
-        .await?;
+        let params = CreateIssueParams {
+            project: project.clone(),
+            reporter: reporter.clone(),
+            issue_type_id: project_form.issue_type_id,
+            status_id: None,
+            priority_id,
+            summary,
+            description_json,
+            assignee_id,
+            team_id: None,
+            parent_id: None,
+            epic_id: None,
+            story_points,
+            original_estimate_minutes: None,
+            start_date,
+            due_date,
+            labels,
+            component_ids,
+            fix_version_ids,
+            affects_version_ids: Vec::new(),
+            automation_depth: 0,
+        };
+        let issue = if channel == FormChannel::Public {
+            create_public_intake_issue(params, whitelisted_custom_fields).await?
+        } else {
+            create_user_issue_with_assignment_source(params, whitelisted_custom_fields, assignment_is_explicit).await?
+        };
 
         persist_attachments(&issue, &reporter, &files, &mut stored_paths).await?;
 
@@ -342,38 +340,17 @@ fn normalize_multipart_value(key: &str, val: &Value) -> Value {
     val.clone()
 }
 
-async fn load_custom_field_keys(
-    organization_id: u64,
-    fields: &[FormFieldConfig],
-) -> laravel::Result<HashMap<u64, String>> {
-    let cf_ids: Vec<u64> = fields
-        .iter()
-        .filter(|f| f.source == "custom")
-        .filter_map(|f| {
-            f.custom_field_id
-                .or_else(|| CustomFieldService::parse_custom_field_id_from_key(&f.field_key))
-        })
-        .collect();
-    if cf_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let cfs = CustomField::query()
-        .filter(CustomField::organization_id.eq(organization_id) & CustomField::id.is_in(cf_ids))
-        .get()
-        .await?;
-    Ok(cfs.into_iter().map(|cf| (cf.id, cf.field_key)).collect())
-}
-
 fn resolve_whitelisted_fields(
     channel: FormChannel,
     fields: &[FormFieldConfig],
     supplied_map: &Map<String, Value>,
     custom_field_keys: &HashMap<u64, String>,
-) -> laravel::Result<(Map<String, Value>, Map<String, Value>, Map<String, Value>)> {
+) -> laravel::Result<(Map<String, Value>, Map<String, Value>, Map<String, Value>, bool)> {
     let mut standard_values = Map::new();
     let mut custom_values = Map::new();
     let mut payload = Map::new();
     let mut errors = InvalidInput::new();
+    let mut assignment_is_explicit = false;
 
     for field in fields {
         let is_public_assignee =
@@ -384,17 +361,62 @@ fn resolve_whitelisted_fields(
             continue;
         }
 
+        if let Some(condition) = &field.show_when {
+            let matches = fields
+                .iter()
+                .find(|source| source.field_key == condition.field_key)
+                .filter(|source| !source.hidden && source.show_when.is_none() && source.field_key != "assignee_id")
+                .and_then(|source| {
+                    find_supplied_for_field(source, supplied_map, custom_field_keys)
+                        .filter(|value| !is_empty_value(value))
+                        .or(source.default_value.as_ref())
+                })
+                .is_some_and(|value| {
+                    if condition.field_key == "priority_id" {
+                        let actual = parse_optional_u64(Some(value), "priority_id").ok().flatten();
+                        return actual.is_some() && actual == condition.equals.trim().parse::<u64>().ok();
+                    }
+                    if matches!(condition.field_key.as_str(), "start_date" | "due_date") {
+                        let actual = value.as_str().and_then(parse_form_date);
+                        return actual.is_some() && actual == parse_form_date(&condition.equals);
+                    }
+                    match value {
+                        Value::String(text) => text.trim() == condition.equals.trim(),
+                        Value::Number(number) => number.to_string() == condition.equals.trim(),
+                        Value::Bool(flag) => flag.to_string() == condition.equals.trim().to_ascii_lowercase(),
+                        Value::Array(items) => items.iter().any(|item| match item {
+                            Value::String(text) => text.trim() == condition.equals.trim(),
+                            Value::Number(number) => number.to_string() == condition.equals.trim(),
+                            _ => false,
+                        }),
+                        _ => false,
+                    }
+                });
+            if !matches {
+                continue;
+            }
+        }
+
         let effective = if field.hidden {
             field.default_value.clone().filter(|v| !is_empty_value(v))
         } else {
             let supplied = find_supplied_for_field(field, supplied_map, custom_field_keys);
             match supplied {
-                Some(v) if !is_empty_value(v) => Some(v.clone()),
+                Some(Value::Null) if field.source == "custom" => Some(Value::Null),
+                Some(v) if !is_empty_value(v) => {
+                    if field.source == "standard" && field.field_key == "assignee_id" {
+                        // The form renderer submits its prefilled default along with user edits.
+                        let selected = parse_optional_u64(Some(v), "assignee_id")?;
+                        let default = parse_optional_u64(field.default_value.as_ref(), "assignee_id");
+                        assignment_is_explicit = !default.is_ok_and(|default| default == selected);
+                    }
+                    Some(v.clone())
+                }
                 _ => field.default_value.clone().filter(|v| !is_empty_value(v)),
             }
         };
 
-        if field.required && !field.hidden && effective.is_none() {
+        if field.required && !field.hidden && effective.as_ref().is_none_or(Value::is_null) {
             errors.add(field.field_key.clone(), format!("{} is required.", field.label));
             continue;
         }
@@ -418,7 +440,7 @@ fn resolve_whitelisted_fields(
         return Err(errors.into());
     }
 
-    Ok((standard_values, custom_values, payload))
+    Ok((standard_values, custom_values, payload, assignment_is_explicit))
 }
 
 fn find_supplied_for_field<'a>(
@@ -453,7 +475,7 @@ fn find_supplied_for_field<'a>(
     }
 }
 
-fn is_empty_value(val: &Value) -> bool {
+pub(super) fn is_empty_value(val: &Value) -> bool {
     match val {
         Value::Null => true,
         Value::String(s) => s.trim().is_empty(),
@@ -530,8 +552,7 @@ fn parse_optional_date(val: Option<&Value>, field: &str) -> laravel::Result<Opti
     let Some(s) = v.as_str().map(str::trim) else {
         return Err(field_invalid(field, format!("Invalid date format for {field}.")));
     };
-    let date_part = s.get(..10).unwrap_or(s);
-    let Ok(date) = date_part.parse::<Date>() else {
+    let Some(date) = parse_form_date(s) else {
         return Err(field_invalid(field, format!("Expected YYYY-MM-DD date for {field}.")));
     };
     Ok(Some(date))

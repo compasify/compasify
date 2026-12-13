@@ -13,6 +13,10 @@ use crate::services::jql_executor::JqlExecutor;
 fn schedule(schedule: &mut Schedule) {
     schedule.command("inspire").hourly();
     schedule
+        .call(prune_agent_deliveries)
+        .name("prune-agent-deliveries")
+        .every_minute();
+    schedule
         .call(process_filter_subscriptions)
         .name("process-filter-subscriptions")
         .every_five_minutes();
@@ -28,6 +32,11 @@ fn schedule(schedule: &mut Schedule) {
         .call(process_mail_ingest_polls)
         .name("process-mail-ingest-polls")
         .every_minute();
+}
+
+async fn prune_agent_deliveries() -> laravel::Result<()> {
+    crate::models::AgentDelivery::prune_batch().await?;
+    Ok(())
 }
 
 pub async fn process_filter_subscriptions() -> laravel::Result<()> {

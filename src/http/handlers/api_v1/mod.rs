@@ -1,3 +1,4 @@
+pub mod agent_events;
 pub mod agile;
 pub mod docs;
 pub mod forms;
@@ -5,4 +6,5 @@ pub mod goals;
 pub mod issues;
 pub mod planning;
 pub mod projects;
+pub mod work_leases;
 pub mod workspace;

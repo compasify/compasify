@@ -5,10 +5,9 @@ use laravel::inertia::{self, props};
 use laravel::prelude::*;
 use serde_json::{Map, json};
 
-use crate::actions::forms::{FormFieldConfig, parse_fields_config};
-use crate::http::handlers::project_forms::FormCustomFieldDto;
-use crate::models::{Component, CustomField, FormChannel, IssueType, Label, Priority, Project, ProjectForm, Version};
-use crate::services::custom_fields::{CustomFieldService, parse_string_options};
+use crate::actions::forms::{intake_fields, missing_required_intake_field};
+use crate::models::{Component, FormChannel, IssueType, Label, Priority, Project, ProjectForm, Version};
+use crate::services::custom_fields::CustomFieldService;
 
 pub async fn show(Params(token): Params<String>, request: Request) -> laravel::Result<Response> {
     let Some(form) = ProjectForm::first_where(ProjectForm::public_token.eq(&token)).await? else {
@@ -37,10 +36,12 @@ pub async fn show(Params(token): Params<String>, request: Request) -> laravel::R
         return Err(laravel::abort(404));
     };
 
-    let visible_fields: Vec<FormFieldConfig> = parse_fields_config(&form.fields_config)
-        .into_iter()
-        .filter(|f| !f.hidden && !(f.source == "standard" && f.field_key == "assignee_id"))
-        .collect();
+    let applicable = CustomFieldService::issue_fields(&project, issue_type.id, "create").await?;
+    let fields = intake_fields(&form.fields_config, &applicable, FormChannel::Public);
+    if missing_required_intake_field(&fields, &applicable, FormChannel::Public).is_some() {
+        return Err(laravel::abort(404));
+    }
+    let visible_fields: Vec<_> = fields.into_iter().filter(|f| !f.hidden).collect();
 
     let visible_standard_keys: HashSet<&str> = visible_fields
         .iter()
@@ -51,10 +52,7 @@ pub async fn show(Params(token): Params<String>, request: Request) -> laravel::R
     let visible_cf_ids: Vec<u64> = visible_fields
         .iter()
         .filter(|f| f.source == "custom")
-        .filter_map(|f| {
-            f.custom_field_id
-                .or_else(|| CustomFieldService::parse_custom_field_id_from_key(&f.field_key))
-        })
+        .filter_map(|f| f.custom_id())
         .collect();
 
     let mut metadata_map = Map::new();
@@ -65,7 +63,15 @@ pub async fn show(Params(token): Params<String>, request: Request) -> laravel::R
             .order_by(Priority::rank)
             .get()
             .await?;
-        metadata_map.insert("priorities".to_owned(), json!(priorities));
+        let options: Vec<_> = priorities
+            .into_iter()
+            .map(|p| {
+                json!({
+                    "id": p.id, "name": p.name, "slug": p.slug, "color": p.color,
+                })
+            })
+            .collect();
+        metadata_map.insert("priorities".to_owned(), json!(options));
     }
 
     if visible_standard_keys.contains("labels") {
@@ -74,7 +80,11 @@ pub async fn show(Params(token): Params<String>, request: Request) -> laravel::R
             .order_by(Label::name)
             .get()
             .await?;
-        metadata_map.insert("labels".to_owned(), json!(labels));
+        let options: Vec<_> = labels
+            .into_iter()
+            .map(|label| json!({ "id": label.id, "name": label.name }))
+            .collect();
+        metadata_map.insert("labels".to_owned(), json!(options));
     }
 
     if visible_standard_keys.contains("component_ids") {
@@ -83,7 +93,11 @@ pub async fn show(Params(token): Params<String>, request: Request) -> laravel::R
             .order_by(Component::name)
             .get()
             .await?;
-        metadata_map.insert("components".to_owned(), json!(components));
+        let options: Vec<_> = components
+            .into_iter()
+            .map(|component| json!({ "id": component.id, "name": component.name }))
+            .collect();
+        metadata_map.insert("components".to_owned(), json!(options));
     }
 
     if visible_standard_keys.contains("fix_version_ids") {
@@ -92,26 +106,27 @@ pub async fn show(Params(token): Params<String>, request: Request) -> laravel::R
             .order_by(Version::id.desc())
             .get()
             .await?;
-        metadata_map.insert("versions".to_owned(), json!(versions));
+        let options: Vec<_> = versions
+            .into_iter()
+            .map(|version| {
+                json!({
+                    "id": version.id,
+                    "name": version.name,
+                })
+            })
+            .collect();
+        metadata_map.insert("versions".to_owned(), json!(options));
     }
 
     if !visible_cf_ids.is_empty() {
-        let custom_fields: Vec<FormCustomFieldDto> = CustomField::query()
-            .filter(CustomField::organization_id.eq(form.organization_id) & CustomField::id.is_in(visible_cf_ids))
-            .with(CustomField::contexts)
-            .order_by(CustomField::id)
-            .get()
-            .await?
+        let custom_fields: Vec<_> = applicable
             .into_iter()
-            .map(|cf| FormCustomFieldDto {
-                id: cf.id,
-                organization_id: cf.organization_id,
-                name: cf.name,
-                field_key: cf.field_key,
-                field_type: cf.field_type,
-                description: cf.description,
-                options: parse_string_options(&cf.options),
-                contexts: cf.contexts.to_vec(),
+            .filter(|field| visible_cf_ids.contains(&field.id))
+            .map(|field| {
+                json!({
+                    "id": field.id, "name": field.name, "field_type": field.field_type,
+                    "description": field.description, "options": field.options,
+                })
             })
             .collect();
         metadata_map.insert("customFields".to_owned(), json!(custom_fields));

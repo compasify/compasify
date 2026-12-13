@@ -33,6 +33,7 @@ const FIELD_LABELS: Record<CardField, TranslationKey> = {
     show_due_date: 'agile.board.fieldDueDate',
     show_flagged: 'agile.board.fieldFlagged',
     show_development: 'agile.board.fieldDevelopment',
+    show_versions: 'issues.fixVersions',
 };
 
 function formatDuration(seconds: number): string {
@@ -70,6 +71,8 @@ export function BoardSidePanel({
     onColumnModeChange,
     scrollMode,
     onScrollModeChange,
+    compactCards,
+    onCompactCardsChange,
     onResetView,
     onSelectIssue,
 }: {
@@ -87,6 +90,8 @@ export function BoardSidePanel({
     onColumnModeChange: (mode: ColumnWidthMode) => void;
     scrollMode: BoardScrollMode;
     onScrollModeChange: (mode: BoardScrollMode) => void;
+    compactCards?: boolean;
+    onCompactCardsChange?: (compact: boolean) => void;
     onResetView: () => void;
     onSelectIssue: (issue: BoardIssueDto) => void;
 }) {
@@ -134,6 +139,8 @@ export function BoardSidePanel({
                     onColumnModeChange={onColumnModeChange}
                     scrollMode={scrollMode}
                     onScrollModeChange={onScrollModeChange}
+                    compactCards={compactCards}
+                    onCompactCardsChange={onCompactCardsChange}
                     onReset={onResetView}
                 />
             )}
@@ -427,6 +434,8 @@ function ViewSettingsContent({
     onColumnModeChange,
     scrollMode,
     onScrollModeChange,
+    compactCards,
+    onCompactCardsChange,
     onReset,
 }: {
     cardLayout: ExtendedBoardCardLayout;
@@ -437,10 +446,13 @@ function ViewSettingsContent({
     onColumnModeChange: (mode: ColumnWidthMode) => void;
     scrollMode: BoardScrollMode;
     onScrollModeChange: (mode: BoardScrollMode) => void;
+    compactCards?: boolean;
+    onCompactCardsChange?: (compact: boolean) => void;
     onReset: () => void;
 }) {
     const { t } = useTranslation();
     const { isCompact, setDensity } = useDensity();
+    const compactEnabled = onCompactCardsChange ? Boolean(compactCards) : isCompact;
 
     return (
         <div className="min-h-0 flex-1 space-y-6 overflow-y-auto pr-1 pb-6">
@@ -469,8 +481,12 @@ function ViewSettingsContent({
                 <label className="flex cursor-pointer items-center justify-between rounded-md px-2 py-2 text-sm text-[var(--text-primary)] hover:bg-[var(--bg-hover)]">
                     {t('agile.board.compactCards')}
                     <Switch
-                        checked={isCompact}
-                        onCheckedChange={(checked) => setDensity(checked ? 'compact' : 'comfortable')}
+                        checked={compactEnabled}
+                        onCheckedChange={(checked) =>
+                            onCompactCardsChange
+                                ? onCompactCardsChange(checked)
+                                : setDensity(checked ? 'compact' : 'comfortable')
+                        }
                     />
                 </label>
 

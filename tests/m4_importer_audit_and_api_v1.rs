@@ -28,6 +28,98 @@ fn verify_hmac(secret: &str, body: &[u8], header_sig: &str) -> bool {
 }
 
 #[laravel::test(app = app::testing::create)]
+async fn jira_imports_keep_rows_and_report_workflow_fallbacks(app: Application) -> laravel::Result<()> {
+    use app::models::{Status, StatusCategory, Workflow, WorkflowTransition};
+    use laravel::model::update;
+    let owner = User::factory().create().await?;
+    let org = create_organization_with_defaults(&owner, "Import checks", Some("import-checks")).await?;
+    app.post("/projects")
+        .acting_as(&owner)
+        .json(json!({"key":"IMP","name":"Import","template":"scrum"}))
+        .await
+        .assert_redirect();
+    let wf = Workflow::first_where(Workflow::organization_id.eq(org.id) & Workflow::is_default.eq(true))
+        .await?
+        .unwrap();
+    let done = Status::first_where(Status::organization_id.eq(org.id) & Status::slug.eq("done"))
+        .await?
+        .unwrap();
+    let todo = Status::first_where(Status::organization_id.eq(org.id) & Status::slug.eq("to-do"))
+        .await?
+        .unwrap();
+    let progress = Status::first_where(Status::organization_id.eq(org.id) & Status::slug.eq("in-progress"))
+        .await?
+        .unwrap();
+    for mut edge in WorkflowTransition::query()
+        .filter(WorkflowTransition::workflow_id.eq(wf.id) & WorkflowTransition::to_status_id.eq(done.id))
+        .get()
+        .await?
+    {
+        update!(edge {
+            validators: json!([{"type":"handoff","version":1,"outputs":["spec"]}])
+        })
+        .await?;
+    }
+    create!(Status {
+        organization_id: org.id,
+        name: "Outside",
+        slug: "outside",
+        category: StatusCategory::Done,
+        is_system: false
+    })
+    .await?;
+    let json_payload = json!({"projects":[{"key":"IMP","issues":[
+        {"key":"OLD-1","summary":"Custom","status":{"name":"Legacy QA"}},
+        {"key":"OLD-2","summary":"Gated","status":"Done"},
+        {"key":"OLD-3","summary":"Allowed","status":"In Progress"},
+        {"key":"OLD-4","summary":"Other workflow","status":"Outside"}
+    ]}]})
+    .to_string();
+    let csv = "Issue key,Project key,Summary,Status\nOLD-1,IMP,Custom,Legacy QA\nOLD-2,IMP,Gated,Done\nOLD-3,IMP,Allowed,In Progress\nOLD-4,IMP,Other workflow,Outside\n";
+    for (source, payload) in [("jira_json", json_payload.as_str()), ("jira_csv", csv)] {
+        app.post("/admin/importer")
+            .acting_as(&owner)
+            .json(json!({"source_type":source,"payload":payload}))
+            .await
+            .assert_created();
+        let job = ImportJob::query()
+            .filter(ImportJob::organization_id.eq(org.id))
+            .order_by(ImportJob::id.desc())
+            .first()
+            .await?
+            .unwrap();
+        assert_eq!(job.status, ImportJobStatus::Completed);
+        assert_eq!(job.summary["issues_imported"], 4);
+        let warnings = job.error_log.as_array().unwrap();
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
+        for (key, status, original) in [
+            ("OLD-1", todo.id, "Legacy QA"),
+            ("OLD-2", todo.id, "Done"),
+            ("OLD-3", progress.id, ""),
+            ("OLD-4", todo.id, "Outside"),
+        ] {
+            let new_key = job.summary["key_map"][key].as_str().unwrap();
+            let row = Issue::first_where(Issue::organization_id.eq(org.id) & Issue::key.eq(new_key))
+                .await?
+                .unwrap();
+            assert_eq!(row.status_id, status);
+            if !original.is_empty() {
+                assert!(warnings.iter().filter_map(|v| v.as_str()).any(|s| s.contains(key)
+                    && s.contains(new_key)
+                    && s.contains(original)
+                    && s.contains("initial status")));
+            }
+        }
+    }
+    assert!(
+        Status::first_where(Status::organization_id.eq(org.id) & Status::name.eq("Legacy QA"))
+            .await?
+            .is_none()
+    );
+    Ok(())
+}
+
+#[laravel::test(app = app::testing::create)]
 async fn jira_json_and_csv_importer_creates_projects_users_issues_comments_links_attachments(
     app: Application,
 ) -> laravel::Result<()> {
@@ -504,6 +596,13 @@ async fn openapi_spec_docs_and_rest_api_v1_end_to_end(app: Application) -> larav
     assert_eq!(worklogs_list.as_array().unwrap().len(), 1);
 
     // Sprints, Boards, Filters, Dashboards, Webhooks via API v1
+    app.post(format!("/api/v1/projects/{project_id}/sprints"))
+        .header("Authorization", &owner_auth)
+        .json(json!({
+            "name": "Reversed dates", "start_date": "2026-12-12T00:00:00Z", "end_date": "2026-12-10T00:00:00Z",
+        }))
+        .await
+        .assert_unprocessable();
     app.post(format!("/api/v1/projects/{project_id}/sprints"))
         .header("Authorization", &owner_auth)
         .json(json!({ "name": "API Sprint 1", "goal": "Ship v1" }))

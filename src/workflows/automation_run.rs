@@ -14,7 +14,7 @@ use laravel::workflow::{self, Run, workflow};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::actions::issues::create::{CreateIssueParams, create_issue_with_options};
+use crate::actions::issues::create::{CreateIssueParams, create_automation_subtask};
 use crate::actions::issues::update::{UpdateIssueParams, update_issue};
 use crate::events::IssueCommented;
 use crate::mail::IssueNotificationMail;
@@ -859,7 +859,7 @@ async fn execute_transition_issue(
     }
 
     let key = issue.key.clone();
-    let updated = WorkflowEngine::execute_transition(
+    let updated = WorkflowEngine::execute_internal_transition(
         issue,
         actor,
         TransitionInput {
@@ -1064,33 +1064,28 @@ async fn execute_create_subtasks(
             .unwrap_or(subtask_type.id);
         let assignee_id = spec.get("assignee_id").and_then(Value::as_u64);
 
-        let created = create_issue_with_options(
-            CreateIssueParams {
-                project: project.clone(),
-                reporter: actor.clone(),
-                issue_type_id: type_id,
-                status_id: None,
-                priority_id: Some(parent.priority_id),
-                summary,
-                description_json: None,
-                assignee_id,
-                team_id: parent.team_id,
-                parent_id: Some(parent.id),
-                epic_id: parent.epic_id,
-                story_points: None,
-                original_estimate_minutes: None,
-                start_date: None,
-                due_date: None,
-                labels: Vec::new(),
-                component_ids: Vec::new(),
-                fix_version_ids: Vec::new(),
-                affects_version_ids: Vec::new(),
-                automation_depth: next_depth,
-            },
-            parent.sprint_id,
-            serde_json::Map::new(),
-            parent.security_level_id,
-        )
+        let created = create_automation_subtask(CreateIssueParams {
+            project: project.clone(),
+            reporter: actor.clone(),
+            issue_type_id: type_id,
+            status_id: None,
+            priority_id: None,
+            summary,
+            description_json: None,
+            assignee_id,
+            team_id: None,
+            parent_id: Some(parent.id),
+            epic_id: None,
+            story_points: None,
+            original_estimate_minutes: None,
+            start_date: None,
+            due_date: None,
+            labels: Vec::new(),
+            component_ids: Vec::new(),
+            fix_version_ids: Vec::new(),
+            affects_version_ids: Vec::new(),
+            automation_depth: next_depth,
+        })
         .await?;
         created_keys.push(created.key);
     }

@@ -5,11 +5,11 @@ use app::console::dispatch_due_filter_subscriptions;
 use app::mail::FilterSubscriptionMail;
 use app::models::{
     Board, BoardQuickFilter, CustomField, CustomFieldType, Dashboard, DashboardGadget, FilterFavorite,
-    FilterShareScope, FilterSubscription, GadgetType, GranteeType, Group, Issue, IssueCustomFieldValue,
+    FilterShareScope, FilterSubscription, GadgetType, GranteeType, Group, GroupMember, Issue, IssueCustomFieldValue,
     IssueKeyRedirect, IssueSecurityLevel, IssueSecurityLevelMember, IssueSecurityScheme, IssueType, OrgRole,
     OrganizationMember, PermissionScheme, PermissionSchemeGrant, Priority, Project, ProjectPermission, ProjectRole,
     ProjectRoleAssignment, SavedFilter, SecurityMemberType, Sprint, SprintState, Status, StatusCategory, SubjectType,
-    Team, User, Workflow, WorkflowTransition,
+    Team, TeamMember, TeamRole, User, Workflow, WorkflowTransition,
 };
 use laravel::broadcast;
 use laravel::mail;
@@ -27,6 +27,70 @@ fn app_with_reverb() -> Application {
             ("REVERB_APP_SECRET", "test-secret"),
         ])
         .create()
+}
+
+#[laravel::test(app = app::testing::create)]
+async fn personally_shared_filter_can_be_used_but_not_edited_and_access_can_be_revoked(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let recipient = User::factory().create().await?;
+    let other = User::factory().create().await?;
+    let outsider = User::factory().create().await?;
+    let org = create_organization_with_defaults(&owner, "Personal Filters", Some("personal-filters")).await?;
+    for user in [&recipient, &other] {
+        create!(OrganizationMember { organization_id: org.id, user_id: user.id, role: OrgRole::Member, joined_at: laravel::now() }).await?;
+    }
+    let response = app.post("/filters").acting_as(&owner).header("Accept", "application/json")
+        .json(json!({"name":"For one person","jql":"ORDER BY updated DESC","share_scope":"user","share_target_id":recipient.id}))
+        .await.assert_created().json();
+    let id = response["id"].as_u64().unwrap();
+    let edit_url = format!("/filters/{id}");
+    let favorite_url = format!("{edit_url}/favorite");
+    app.post(&favorite_url).acting_as(&recipient).header("Accept", "application/json").await.assert_ok();
+    app.post(&favorite_url).acting_as(&other).header("Accept", "application/json").await.assert_not_found();
+    app.patch(&edit_url).acting_as(&recipient).header("Accept", "application/json").json(json!({"name":"No"})).await.assert_forbidden();
+    app.patch(&edit_url).acting_as(&owner).header("Accept", "application/json")
+        .json(json!({"name":"Should be rolled back","share_target_id":outsider.id})).await.assert_unprocessable();
+    let filter = SavedFilter::find_or_fail(id).await?;
+    assert_eq!(filter.name, "For one person");
+    assert_eq!(filter.share_target_id, Some(recipient.id));
+
+    app.patch(&edit_url).acting_as(&owner).header("Accept", "application/json")
+        .json(json!({"share_scope":"private"})).await.assert_ok();
+    app.post(&favorite_url).acting_as(&recipient).header("Accept", "application/json").await.assert_not_found();
+    Ok(())
+}
+
+#[laravel::test(app = app::testing::create)]
+async fn admin_must_be_in_filter_audience_and_filter_owner_can_manage_it(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let admin = User::factory().create().await?;
+    let org = create_organization_with_defaults(&owner, "Filter Audiences", Some("filter-audiences")).await?;
+    create!(OrganizationMember {
+        organization_id: org.id, user_id: admin.id, role: OrgRole::Admin, joined_at: laravel::now(),
+    }).await?;
+    let group = create!(Group { organization_id: org.id, name: "Audience Group", slug: "audience-group", description: None }).await?;
+    let team = create!(Team { organization_id: org.id, name: "Audience Team", handle: "audience-team" }).await?;
+    for (scope, target_id) in [("group", group.id), ("team", team.id)] {
+        let saved = app.post("/filters").acting_as(&owner).header("Accept", "application/json")
+            .json(json!({"name":"Audience", "jql":"ORDER BY updated DESC", "share_scope":scope, "share_target_id":target_id}))
+            .await.assert_created().json();
+        let url = format!("/filters/{}", saved["id"]);
+        let favorite = format!("{url}/favorite");
+        app.post(&favorite).acting_as(&admin).header("Accept", "application/json").await.assert_not_found();
+        app.patch(&url).acting_as(&admin).header("Accept", "application/json")
+            .json(json!({"name":"Denied"})).await.assert_not_found();
+        app.patch(&url).acting_as(&owner).header("Accept", "application/json")
+            .json(json!({"name":"Owner managed"})).await.assert_ok();
+        if scope == "group" {
+            create!(GroupMember { group_id: group.id, user_id: admin.id, created_at: laravel::now() }).await?;
+        } else {
+            create!(TeamMember { team_id: team.id, user_id: admin.id, role: TeamRole::Lead, created_at: laravel::now() }).await?;
+        }
+        app.post(&favorite).acting_as(&admin).header("Accept", "application/json").await.assert_ok();
+        app.patch(&url).acting_as(&admin).header("Accept", "application/json")
+            .json(json!({"name":"Admin in audience"})).await.assert_ok();
+    }
+    Ok(())
 }
 
 #[laravel::test(app = app::testing::create)]
@@ -279,6 +343,7 @@ async fn custom_fields_13_types_dual_storage_screens_and_issue_security(app: App
                     "project_ids": [project.id],
                     "issue_type_ids": [issue_type.id],
                     "is_required": is_req,
+                    "default_value": if ft == "paragraph" { json!("Default paragraph") } else { json!(null) },
                 }],
             }))
             .await;
@@ -300,6 +365,19 @@ async fn custom_fields_13_types_dual_storage_screens_and_issue_security(app: App
         }))
         .await;
     missing_req.assert_status(422);
+
+    let default_key = format!("cf_{}", cf_ids["paragraph"]);
+    let required_key = format!("cf_{}", cf_ids["short_text"]);
+    for (fields, expected) in [
+        (json!({(&required_key):"Required"}), Some(json!("Default paragraph"))),
+        (json!({(&required_key):"Required", (&default_key):null}), None),
+    ] {
+        let created = app.post(format!("/projects/{}/issues", project.id)).acting_as(&owner).header("Accept", "application/json")
+            .json(json!({"issue_type_id":issue_type.id, "priority_id":priority.id, "summary":"Default versus clear", "custom_fields":fields}))
+            .await.assert_created().json();
+        let issue = Issue::find_or_fail(created["id"].as_u64().unwrap()).await?;
+        assert_eq!(issue.custom_fields.get(&default_key).cloned(), expected);
+    }
 
     // Issue Security Scheme: Confidential level only for owner
     let sec_res = app
@@ -1073,7 +1151,7 @@ async fn repair_iter1_security_cron_bulk_and_org_isolation(app: Application) -> 
     assert!(next_run > laravel::now().timestamp());
     assert_eq!(next_run.as_second().rem_euclid(86_400), 10 * 3600 + 15 * 60);
 
-    // 3. BulkEdit ManageSprints + SprintState::Closed + BulkMove security_level_id reset + SprintBurndown isolation
+    // 3. BulkEdit ManageSprints + SprintState::Closed + BulkMove security + SprintBurndown isolation
     let devs_role =
         ProjectRole::first_where(ProjectRole::organization_id.eq(org1.id) & ProjectRole::name.eq("Developers"))
             .await?
@@ -1272,22 +1350,26 @@ async fn repair_iter1_security_cron_bulk_and_org_isolation(app: Application) -> 
         Some(18.0)
     );
 
-    // BulkMove secret_issue from proj1 (with sec_scheme) to proj1b (no sec_scheme) resets security_level_id to None
+    // The destination has no scheme. Move the public issue only, without disclosing the restricted one.
     let move_sec = app
         .post("/issues/bulk")
         .acting_as(&owner1)
         .header("Accept", "application/json")
         .json(json!({
             "operation": "move",
-            "issue_ids": [secret_issue.id],
+            "issue_ids": [secret_issue.id, public_issue.id],
             "move": { "target_project_id": proj1b.id },
         }))
         .await;
     move_sec.assert_ok();
-    assert_eq!(move_sec.json()["succeeded_ids"].as_array().unwrap().len(), 1);
-    let moved_secret = Issue::find(secret_issue.id).await?.unwrap();
-    assert_eq!(moved_secret.project_id, proj1b.id);
-    assert_eq!(moved_secret.security_level_id, None);
+    let result = move_sec.json();
+    assert_eq!(result["succeeded_ids"], json!([public_issue.id]));
+    assert_eq!(result["failed"][0]["issue_id"], secret_issue.id);
+    assert_eq!(Issue::find_or_fail(public_issue.id).await?.project_id, proj1b.id);
+    let retained = Issue::find_or_fail(secret_issue.id).await?;
+    assert_eq!(retained.project_id, proj1.id);
+    assert_eq!(retained.key, secret_issue.key);
+    assert_eq!(retained.security_level_id, Some(sec_level.id));
 
     Ok(())
 }

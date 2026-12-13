@@ -78,6 +78,8 @@ export interface VersionDto {
     start_date?: string | null;
     release_date?: string | null;
     released_at?: string | null;
+    lead_id?: number | null;
+    release_notes?: string | null;
 }
 
 export interface IssueSummaryDto {

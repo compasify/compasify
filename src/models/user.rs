@@ -86,6 +86,10 @@ pub struct UserSummary {
 }
 
 impl User {
+    pub fn is_agent(&self) -> bool {
+        self.auth_source == "agent"
+    }
+
     pub fn has_two_factor_enabled(&self) -> bool {
         self.two_factor_secret.is_some() && self.two_factor_confirmed_at.is_some()
     }
@@ -145,7 +149,7 @@ impl From<&User> for Address {
 
 impl ReceivesMail for User {
     fn mail_address(&self) -> Option<Address> {
-        Some(Address::from(self))
+        (!self.is_agent()).then(|| Address::from(self))
     }
 }
 

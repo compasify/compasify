@@ -4233,6 +4233,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pm-cli"
+version = "0.1.0"
+dependencies = [
+ "pm-mcp",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "pm-format"
 version = "0.1.0"
 dependencies = [
@@ -4250,6 +4259,16 @@ dependencies = [
  "serde",
  "thiserror",
  "uppsala",
+]
+
+[[package]]
+name = "pm-mcp"
+version = "0.1.0"
+dependencies = [
+ "integration-sdk",
+ "reqwest",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

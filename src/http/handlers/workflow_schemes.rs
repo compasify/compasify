@@ -189,6 +189,7 @@ pub async fn store(
             .await?;
         }
 
+        crate::services::workflow_engine::WorkflowEngine::validate_assignment(org.id, Some(scheme.id)).await?;
         Ok(scheme)
     })
     .await?;
@@ -265,6 +266,10 @@ pub async fn update(
 
         if let Some(ref entries) = form.entries {
             let sid = workflow_scheme.id as i64;
+            db::query!("SELECT id FROM workflow_schemes WHERE id = {sid} FOR UPDATE")
+                .scalar::<i64>()
+                .await?
+                .or_abort(404)?;
             db::query!("DELETE FROM workflow_scheme_entries WHERE workflow_scheme_id = {sid}")
                 .delete()
                 .await?;
@@ -280,6 +285,8 @@ pub async fn update(
                 })
                 .await?;
             }
+            crate::services::workflow_engine::WorkflowEngine::validate_assignment(org.id, Some(workflow_scheme.id))
+                .await?;
         }
 
         Ok(())
@@ -317,18 +324,29 @@ pub async fn destroy(
     }
     user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
 
-    if workflow_scheme.is_default {
-        invalid!(workflow_scheme => "The default workflow scheme cannot be deleted.");
-    }
-    let in_use = Project::query()
-        .filter(Project::workflow_scheme_id.eq(workflow_scheme.id))
-        .exists()
-        .await?;
-    if in_use {
-        invalid!(workflow_scheme => "Cannot delete a workflow scheme assigned to projects.");
-    }
-
-    workflow_scheme.delete().await?;
+    let sid = workflow_scheme.id as i64;
+    db::transaction(async |_| {
+        // Assignments hold FOR SHARE through commit. Check usage only after
+        // acquiring the conflicting lock so a completed assignment is visible.
+        let scheme = db::query!("SELECT * FROM workflow_schemes WHERE id = {sid} FOR UPDATE")
+            .select_one_as::<WorkflowScheme>()
+            .await?
+            .or_abort(404)?;
+        laravel::abort_unless(scheme.organization_id == org.id, 404)?;
+        if scheme.is_default {
+            invalid!(workflow_scheme => "The default workflow scheme cannot be deleted.");
+        }
+        if db::query!("SELECT EXISTS(SELECT 1 FROM projects WHERE workflow_scheme_id = {sid})")
+            .scalar::<bool>()
+            .await?
+            .unwrap_or(true)
+        {
+            invalid!(workflow_scheme => "Cannot delete a workflow scheme assigned to projects.");
+        }
+        scheme.delete().await?;
+        Ok(())
+    })
+    .await?;
     inertia::flash("toast", "Workflow scheme deleted.")?;
     Ok(Redirect::back())
 }

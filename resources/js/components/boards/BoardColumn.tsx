@@ -43,6 +43,7 @@ const iconButton =
 
 export function BoardColumnHeader({
     column,
+    columnsFingerprint,
     count,
     collapsed,
     index,
@@ -55,6 +56,7 @@ export function BoardColumnHeader({
     onRename,
 }: {
     column: BoardColumnDto;
+    columnsFingerprint: string;
     count: number;
     collapsed: boolean;
     index: number;
@@ -64,26 +66,28 @@ export function BoardColumnHeader({
     detached: boolean;
     onToggleCollapse: () => void;
     onMenuAction: (action: ColumnMenuAction) => void;
-    onRename: (name: string) => void;
+    onRename: (name: string, snapshot: string) => void;
 }) {
     const { t } = useTranslation();
     const [menuOpen, setMenuOpen] = useState(false);
     const [renaming, setRenaming] = useState(false);
     const [draftName, setDraftName] = useState(column.name);
     const renameRef = useRef<HTMLInputElement>(null);
+    const renameSnapshot = useRef(columnsFingerprint);
 
     useEffect(() => {
         if (renaming) renameRef.current?.focus();
     }, [renaming]);
 
     const startRename = () => {
+        renameSnapshot.current = columnsFingerprint;
         setDraftName(column.name);
         setRenaming(true);
     };
     const commitRename = () => {
         const next = draftName.trim();
         setRenaming(false);
-        if (next && next !== column.name) onRename(next);
+        if (next && next !== column.name) onRename(next, renameSnapshot.current);
     };
     const { exceedsMax, belowMin } = wipState(column, count);
     const wipMessage = exceedsMax
@@ -253,7 +257,7 @@ export function BoardColumnHeader({
 export interface ColumnCreateConfig {
     issueTypes: IssueTypeDto[];
     defaultTypeId: number | null;
-    onCreate: (column: BoardColumnDto, summary: string, issueTypeId: number) => Promise<boolean>;
+    onCreate: (column: BoardColumnDto, summary: string, issueTypeId: number, onCreated: () => void) => Promise<void>;
 }
 
 export function BoardColumn({
@@ -269,6 +273,7 @@ export function BoardColumn({
     detached,
     onSelectIssue,
     cardActions,
+    selection,
     create,
 }: {
     column: BoardColumnDto;
@@ -283,6 +288,7 @@ export function BoardColumn({
     detached: boolean;
     onSelectIssue: (issue: BoardIssueDto) => void;
     cardActions?: IssueCardActions;
+    selection?: { ids: Set<number>; toggle: (id: number, checked: boolean) => void };
     create?: ColumnCreateConfig;
 }) {
     const { setNodeRef, isOver } = useDroppable({
@@ -336,6 +342,10 @@ export function BoardColumn({
                                 disabled={!canDrag}
                                 onSelect={onSelectIssue}
                                 actions={cardActions}
+                                checked={selection?.ids.has(issue.id)}
+                                onCheckedChange={
+                                    selection ? (checked) => selection.toggle(issue.id, checked) : undefined
+                                }
                             />
                         ))}
                     {!collapsed && create && column.status_ids.length > 0 && (
@@ -378,9 +388,10 @@ function ColumnQuickCreate({
         const text = summary.trim();
         if (!text || !selectedType || submitting) return;
         setSubmitting(true);
-        const ok = await config.onCreate(column, text, selectedType.id);
+        await config.onCreate(column, text, selectedType.id, () =>
+            setSummary((current) => (current.trim() === text ? '' : current)),
+        );
         setSubmitting(false);
-        if (ok) setSummary('');
     };
 
     if (!open) {

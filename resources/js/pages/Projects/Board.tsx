@@ -1,14 +1,19 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useEchoPresence } from '@laravel/echo-react';
 import { CalendarClock, ChartLine, Ellipsis, Settings2, SlidersHorizontal, Users, Workflow } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { BoardSidePanel, type BoardPanel } from '@/components/boards/BoardSidePanel';
 import { BoardToolbar } from '@/components/boards/BoardToolbar';
+import { useInitialSharedFilters } from '@/hooks/useSharedFilters';
+import { boardQueryNeedsRefresh, sharedFilters, updateBoardFilterEdits } from '@/lib/views/sharedFilters';
 import {
     type BoardFilters,
     type BoardGroupBy,
     EMPTY_FILTERS,
+    boardCreateVersions,
+    boardVersionSelection,
+    canQuickCreateInBucket,
     daysUntil,
     formatShortDate,
     hasAnyFilter,
@@ -16,10 +21,11 @@ import {
     matchesFilters,
     useBoardViewPrefs,
 } from '@/components/boards/boardView';
-import { IssueSlideOver } from '@/components/boards/IssueSlideOver';
 import { KanbanBoard } from '@/components/boards/KanbanBoard';
 import { StandupBar, type StandupSpeakerId } from '@/components/boards/StandupBar';
+import { matchesVersion, VersionFilter, type VersionSelection } from '@/components/boards/VersionFilter';
 import { EmptyState } from '@/components/empty/EmptyState';
+import { IssuePreview, useIssueSelection } from '@/components/issues/ProjectIssuePreview';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -34,6 +40,8 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { useTranslation } from '@/i18n';
+import { useProjectViewPreferences } from '@/hooks/useProjectPreferences';
+import { openIssueCreate } from '@/layouts/AppShell';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { SharedPageProps } from '@/types/auth';
 import type {
@@ -78,10 +86,17 @@ function useIsLargeScreen(): boolean {
 const iconToggle =
     'flex h-7 w-7 items-center justify-center rounded-md border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] cursor-pointer';
 
-export default function ProjectBoard({
+export default function ProjectBoard(props: Parameters<typeof BoardView>[0]) {
+    const { url } = usePage();
+    const requestedPin = new URLSearchParams(url.split('?')[1]?.split('#')[0]).get('pinned');
+    return <BoardView key={`${props.project.id}:${requestedPin ?? 'board'}`} {...props} />;
+}
+
+function BoardView({
     project,
     board,
     columns,
+    columnsFingerprint,
     quickFilters,
     activeSprint,
     futureSprints,
@@ -93,12 +108,16 @@ export default function ProjectBoard({
     jqlError = null,
     activeSprintCounts = null,
     statusTimeStats = [],
+    statusTotals,
+    canManageSchemes = false,
+    creationTypes = [],
     permissions,
     metadata,
 }: {
     project: Project;
     board: BoardDto;
     columns: BoardColumnDto[];
+    columnsFingerprint: string;
     quickFilters: BoardQuickFilterDto[];
     activeSprint: SprintDto | null;
     futureSprints: SprintDto[];
@@ -110,18 +129,66 @@ export default function ProjectBoard({
     jqlError?: string | null;
     activeSprintCounts?: SprintCompletionCountsDto | null;
     statusTimeStats?: StatusTimeStatDto[];
+    statusTotals?: Record<number, number>;
+    canManageSchemes?: boolean;
+    creationTypes?: BoardMetadata['issueTypes'];
     permissions: BoardPermissions;
     metadata: BoardMetadata;
 }) {
     const { t, locale } = useTranslation();
     const currentUserId = usePage<SharedPageProps>().props.auth?.user?.id ?? null;
-    const view = useBoardViewPrefs(board.id, board.swimlane_by, board.card_layout);
-    const [filters, setFilters] = useState<BoardFilters>({ ...EMPTY_FILTERS, text: searchQuery });
+    const { url } = usePage();
+    const view = useBoardViewPrefs(project.id, board.swimlane_by, board.card_layout);
+    const shared = useInitialSharedFilters(project.id);
+    const { pin, settings, preferences, save } = useProjectViewPreferences(project.id, 'board');
+    const [filterEdits, setFilterEdits] = useState<Partial<BoardFilters>>({});
+    const filters: BoardFilters = {
+        ...EMPTY_FILTERS,
+        ...settings.boardFilters?.filters,
+        ...shared,
+        text: settings.boardFilters?.filters.text ?? searchQuery,
+        ...filterEdits,
+    };
+    const pinnedQuery = settings.boardFilters;
+    const refreshAttempt = useRef('');
+    useEffect(() => {
+        if (!pin || !pinnedQuery) return;
+        const saved = {
+            ...pinnedQuery,
+            quickFilterIds: pinnedQuery.quickFilterIds.filter((id) => quickFilters.some((filter) => filter.id === id)),
+        };
+        if (
+            !boardQueryNeedsRefresh(new URLSearchParams(url.split('?')[1]?.split('#')[0]), saved, {
+                quickFilterIds: activeQuickFilterIds,
+                jql: jqlQuery,
+                search: searchQuery,
+            })
+        ) {
+            refreshAttempt.current = '';
+            return;
+        }
+        const attempt = JSON.stringify([url, saved.quickFilterIds, saved.jql, saved.search]);
+        if (attempt === refreshAttempt.current) return;
+        refreshAttempt.current = attempt;
+        router.reload();
+    }, [pin, pinnedQuery, quickFilters, activeQuickFilterIds, jqlQuery, searchQuery, url]);
+    const [versionChange, setVersionChange] = useState<{ version: VersionSelection; write: Promise<boolean> }>();
+    const version = boardVersionSelection(
+        versionChange?.version ?? settings.boardVersion,
+        preferences.boardVersion,
+        Boolean(pin),
+        metadata.versions,
+    );
+    const changeVersion = (version: VersionSelection) => {
+        const write = save({ boardVersion: version });
+        setVersionChange({ version, write });
+        void write.then(() => setVersionChange((current) => (current?.write === write ? undefined : current)));
+    };
     const [panel, setPanel] = useState<BoardPanel | null>(null);
     const [standupActive, setStandupActive] = useState(false);
     const [standupSpeaker, setStandupSpeaker] = useState<StandupSpeakerId>('all');
     const isLargeScreen = useIsLargeScreen();
-    const [selectedIssueId, setSelectedIssueId] = useState<number | null>(null);
+    const { mode: issueMode, selectedIssue, setSelectedIssue, selectIssue } = useIssueSelection(project.id);
     const [completeOpen, setCompleteOpen] = useState(false);
     const [targetSprintId, setTargetSprintId] = useState<string>(
         futureSprints[0]?.id ? String(futureSprints[0].id) : 'backlog',
@@ -130,19 +197,15 @@ export default function ProjectBoard({
 
     const [quickCreateOpen, setQuickCreateOpen] = useState(false);
     const [quickSummary, setQuickSummary] = useState('');
-    const creatableTypes = useMemo(
-        () => metadata.issueTypes.filter((it) => !it.is_subtask && it.hierarchy_level < 2),
-        [metadata.issueTypes],
-    );
-    const [quickTypeId, setQuickTypeId] = useState(() =>
-        String(
-            (
-                creatableTypes.find((it) => it.slug === 'task') ??
-                creatableTypes.find((it) => it.slug === 'story') ??
-                creatableTypes[0]
-            )?.id ?? '',
-        ),
-    );
+    const [quickSubmitting, setQuickSubmitting] = useState(false);
+    const creatableTypes = creationTypes;
+    const [selectedQuickTypeId, setQuickTypeId] = useState('');
+    const quickType =
+        creatableTypes.find((type) => String(type.id) === selectedQuickTypeId) ??
+        creatableTypes.find((type) => type.slug === 'task') ??
+        creatableTypes.find((type) => type.slug === 'story') ??
+        creatableTypes[0];
+    const quickTypeId = quickType ? String(quickType.id) : '';
 
     const { channel } = useEchoPresence(`projects.${project.id}.board`);
     const [viewers, setViewers] = useState<PresenceMember[]>([]);
@@ -158,13 +221,14 @@ export default function ProjectBoard({
             );
     }, [channel]);
 
-    const selectedIssue = useMemo(
-        () => issues.find((i) => i.id === selectedIssueId) ?? null,
-        [issues, selectedIssueId],
-    );
-
     const applyServerFilters = (nextQfIds: number[], nextJql: string = jqlQuery) => {
-        const params: Record<string, string> = {};
+        const params: Record<string, string> = Object.fromEntries(
+            new URLSearchParams(url.split('?')[1]?.split('#')[0]),
+        );
+        delete params.q;
+        delete params.qf;
+        delete params.jql;
+        if (pin) params.board_query = '1';
         if (nextQfIds.length > 0) params.qf = nextQfIds.join(',');
         if (nextJql.trim() !== '') params.jql = nextJql.trim();
         router.get(`/projects/${project.id}/board`, params, {
@@ -175,9 +239,9 @@ export default function ProjectBoard({
     };
 
     const changeFilters = (next: BoardFilters) => {
-        setFilters(next);
+        setFilterEdits((current) => updateBoardFilterEdits(current, filters, next));
         // Older links carry a server-side ?q=; drop it once the user edits the live search.
-        if (searchQuery && next.text !== searchQuery) applyServerFilters(activeQuickFilterIds);
+        if (searchQuery && next.text !== filters.text) applyServerFilters(activeQuickFilterIds);
     };
 
     const toggleQuickFilter = (qfId: number) => {
@@ -186,7 +250,8 @@ export default function ProjectBoard({
     };
 
     const clearAll = () => {
-        setFilters(EMPTY_FILTERS);
+        setFilterEdits(EMPTY_FILTERS);
+        changeVersion('all');
         if (activeQuickFilterIds.length > 0 || searchQuery || jqlQuery.trim() !== '') {
             applyServerFilters([], '');
         }
@@ -208,39 +273,58 @@ export default function ProjectBoard({
         );
     };
 
-    const createIssue = (payload: Record<string, unknown>) =>
-        new Promise<boolean>((resolve) => {
-            let succeeded = false;
-            router.post(
-                `/projects/${project.id}/issues`,
-                { ...payload, sprint_id: activeSprint?.id ?? null, redirect_back: true },
-                {
-                    preserveScroll: true,
-                    preserveState: true,
-                    onSuccess: () => {
-                        succeeded = true;
-                    },
-                    onError: (errors) => {
-                        toast.error(Object.values(errors)[0] ?? t('agile.board.updateFailed'));
-                    },
-                    onNetworkError: () => {
-                        toast.error(t('agile.board.requestFailed'));
-                        return false;
-                    },
-                    // Also fires for cancelled, network and non-validation server failures.
-                    onFinish: () => resolve(succeeded),
+    const sprintId = activeSprint?.id ?? null;
+    const canCreateHere =
+        creatableTypes.length > 0 &&
+        (board.board_type === 'kanban' || sprintId !== null) &&
+        canQuickCreateInBucket(permissions, sprintId);
+    const canCreateOnlyInBacklog = permissions.canCreate && sprintId !== null && !permissions.canManageSprints;
+    const createIssue = (payload: Record<string, unknown> & { fix_version_ids?: number[] }, onCreated: () => void) =>
+        new Promise<void>((resolve) => {
+            if (!canCreateHere || !creatableTypes.some((type) => type.id === payload.issue_type_id)) {
+                resolve();
+                return;
+            }
+            const draft = {
+                ...payload,
+                fix_version_ids: boardCreateVersions(version, payload.fix_version_ids),
+                sprint_id: sprintId,
+                redirect_back: true,
+            };
+            router.post(`/projects/${project.id}/issues`, draft, {
+                preserveScroll: true,
+                preserveState: true,
+                onSuccess: onCreated,
+                onError: (errors) => {
+                    if (errors.custom_fields) {
+                        setQuickCreateOpen(false);
+                        openIssueCreate({
+                            ...draft,
+                            projectId: project.id,
+                            onCreated,
+                        });
+                        return;
+                    }
+                    toast.error(Object.values(errors)[0] ?? t('agile.board.updateFailed'));
                 },
-            );
+                onNetworkError: () => {
+                    toast.error(t('agile.board.requestFailed'));
+                    return false;
+                },
+                // Also fires for cancelled, network and non-validation server failures.
+                onFinish: () => resolve(),
+            });
         });
 
     const submitQuickCreate = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!quickSummary.trim() || !quickTypeId) return;
-        const ok = await createIssue({ issue_type_id: Number(quickTypeId), summary: quickSummary.trim() });
-        if (ok) {
-            setQuickSummary('');
+        if (!quickSummary.trim() || !quickTypeId || quickSubmitting) return;
+        setQuickSubmitting(true);
+        const summary = quickSummary.trim();
+        await createIssue({ issue_type_id: Number(quickTypeId), summary }, () => {
+            setQuickSummary((current) => (current.trim() === summary ? '' : current));
             setQuickCreateOpen(false);
-        }
+        }).finally(() => setQuickSubmitting(false));
     };
 
     const doneStatusIds = useMemo(
@@ -258,14 +342,17 @@ export default function ProjectBoard({
         return { ...filters, assigneeIds: [standupSpeaker] };
     }, [filters, standupActive, standupSpeaker]);
     const visibleCount = useMemo(
-        () => issues.filter((i) => matchesFilters(i, effectiveFilters)).length,
-        [issues, effectiveFilters],
+        () => issues.filter((i) => matchesFilters(i, effectiveFilters) && matchesVersion(i, version)).length,
+        [issues, effectiveFilters, version],
     );
-    const filtering = hasAnyFilter(effectiveFilters) || jqlQuery.trim() !== '';
+    const filtering =
+        hasAnyFilter(effectiveFilters) ||
+        version !== 'all' ||
+        activeQuickFilterIds.length > 0 ||
+        jqlQuery.trim() !== '';
 
     const groupOptions: BoardGroupBy[] = board.swimlane_by === 'query' ? [...GROUP_OPTIONS, 'query'] : GROUP_OPTIONS;
     const sprintDaysLeft = activeSprint?.end_date ? daysUntil(activeSprint.end_date) : null;
-    const canCreateHere = permissions.canCreate && (board.board_type === 'kanban' || Boolean(activeSprint));
 
     const togglePanel = (next: BoardPanel) => setPanel((cur) => (cur === next ? null : next));
 
@@ -275,20 +362,25 @@ export default function ProjectBoard({
             projectKey={project.key}
             projectName={project.name}
             columns={columns}
+            columnsFingerprint={columnsFingerprint}
             initialIssues={issues}
+            statusTotals={statusTotals}
             querySwimlanes={querySwimlanes}
             metadata={metadata}
+            creationTypes={creatableTypes}
             permissions={permissions}
+            canManageSchemes={canManageSchemes}
             groupBy={view.groupBy}
             cardLayout={view.cardLayout}
             hideDoneDays={view.hideDoneDays}
             columnMode={view.columnMode}
             scrollMode={view.scrollMode}
             filters={effectiveFilters}
+            version={version}
             collapsedColumns={view.collapsedColumns}
             currentUserId={currentUserId}
             onToggleColumn={view.toggleColumn}
-            onSelectIssue={(iss) => setSelectedIssueId(iss.id)}
+            onSelectIssue={selectIssue}
             onCreateIssue={canCreateHere ? createIssue : undefined}
             onError={(msg) => toast.error(msg)}
         />
@@ -297,9 +389,10 @@ export default function ProjectBoard({
     return (
         <ProjectLayout project={project} wide tabs>
             <Head title={`${project.key} · ${t('agile.board.title')}`} />
-            <div className="flex min-h-[calc(100vh-10rem)]">
+            <div className="flex">
                 <div className="min-w-0 flex-1 space-y-3">
                     <BoardToolbar
+                        projectId={project.id}
                         issues={issues}
                         metadata={metadata}
                         filters={filters}
@@ -312,11 +405,21 @@ export default function ProjectBoard({
                         onGroupByChange={view.setGroupBy}
                         quickFilters={quickFilters}
                         activeQuickFilterIds={activeQuickFilterIds}
+                        serverSearch={searchQuery}
+                        hasVersionFilter={version !== 'all'}
+                        hasStandupFilter={standupActive && standupSpeaker !== 'all'}
+                        onSavePinnedFilters={
+                            pin
+                                ? (snapshot) =>
+                                      save({ boardFilters: snapshot, filters: sharedFilters(snapshot.filters) })
+                                : undefined
+                        }
                         onToggleQuickFilter={toggleQuickFilter}
                         onClearAll={clearAll}
                         currentUserId={currentUserId}
                         trailing={
                             <>
+                                <VersionFilter versions={metadata.versions} value={version} onChange={changeVersion} />
                                 {activeSprint && (
                                     <span
                                         className={`mr-1 inline-flex max-w-64 items-center gap-1 truncate text-xs ${
@@ -430,18 +533,24 @@ export default function ProjectBoard({
                                             <Users className="h-4 w-4 text-[var(--text-muted)]" />
                                             {t('agile.board.standupMode')}
                                         </DropdownMenuItem>
-                                        <DropdownMenuItem asChild>
-                                            <Link href={`/projects/${project.id}/board/settings`}>
-                                                <Settings2 className="h-4 w-4 text-[var(--text-muted)]" />
-                                                {t('agile.board.configureColumns')}
-                                            </Link>
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem asChild>
-                                            <Link href={`/projects/${project.id}/board/settings`}>
-                                                <SlidersHorizontal className="h-4 w-4 text-[var(--text-muted)]" />
-                                                {t('agile.board.manageQuickFilters')}
-                                            </Link>
-                                        </DropdownMenuItem>
+                                        {permissions.canAdminister && (
+                                            <DropdownMenuItem asChild>
+                                                <Link href={`/projects/${project.id}/board/settings#board-columns`}>
+                                                    <Settings2 className="h-4 w-4 text-[var(--text-muted)]" />
+                                                    {t('agile.board.configureColumns')}
+                                                </Link>
+                                            </DropdownMenuItem>
+                                        )}
+                                        {permissions.canAdminister && (
+                                            <DropdownMenuItem asChild>
+                                                <Link
+                                                    href={`/projects/${project.id}/board/settings#board-quick-filters`}
+                                                >
+                                                    <SlidersHorizontal className="h-4 w-4 text-[var(--text-muted)]" />
+                                                    {t('agile.board.manageQuickFilters')}
+                                                </Link>
+                                            </DropdownMenuItem>
+                                        )}
                                         <DropdownMenuItem asChild>
                                             <Link href={`/organizations/workflows?project_id=${project.id}`}>
                                                 <Workflow className="h-4 w-4 text-[var(--text-muted)]" />
@@ -466,11 +575,20 @@ export default function ProjectBoard({
                         />
                     )}
 
-                    {filtering && (
+                    {filtering && visibleCount === 0 && (
                         <p className="text-xs text-[var(--text-muted)]" data-testid="board-filter-summary">
-                            {visibleCount === 0
-                                ? t('agile.board.noMatches')
-                                : t('agile.board.showingCount', { shown: visibleCount, total: issues.length })}
+                            {t('agile.board.noMatches')}
+                        </p>
+                    )}
+                    {canCreateOnlyInBacklog && (
+                        <p className="text-xs text-[var(--text-muted)]">
+                            {t('agile.backlog.sprintQuickCreateDenied')}{' '}
+                            <Link
+                                href={`/projects/${project.id}/backlog`}
+                                className="font-medium text-[var(--accent-fg)] underline"
+                            >
+                                {t('agile.board.goToBacklog')}
+                            </Link>
                         </p>
                     )}
 
@@ -487,12 +605,12 @@ export default function ProjectBoard({
                             {boardElement}
                             <EmptyState
                                 variant="board"
-                                actionLabel={permissions.canCreate ? t('empty.board.cta') : undefined}
-                                onAction={permissions.canCreate ? () => setQuickCreateOpen(true) : undefined}
+                                actionLabel={canCreateHere ? t('empty.board.cta') : undefined}
+                                onAction={canCreateHere ? () => setQuickCreateOpen(true) : undefined}
                             />
                         </div>
                     ) : (
-                        boardElement
+                        <div data-density={view.compactCards ? 'compact' : undefined}>{boardElement}</div>
                     )}
                 </div>
 
@@ -512,8 +630,10 @@ export default function ProjectBoard({
                             onColumnModeChange={view.setColumnMode}
                             scrollMode={view.scrollMode}
                             onScrollModeChange={view.setScrollMode}
+                            compactCards={view.compactCards}
+                            onCompactCardsChange={view.setCompactCards}
                             onResetView={view.reset}
-                            onSelectIssue={(iss) => setSelectedIssueId(iss.id)}
+                            onSelectIssue={selectIssue}
                         />
                     </div>
                 )}
@@ -540,30 +660,33 @@ export default function ProjectBoard({
                             onColumnModeChange={view.setColumnMode}
                             scrollMode={view.scrollMode}
                             onScrollModeChange={view.setScrollMode}
+                            compactCards={view.compactCards}
+                            onCompactCardsChange={view.setCompactCards}
                             onResetView={view.reset}
                             onSelectIssue={(iss) => {
                                 setPanel(null);
-                                setSelectedIssueId(iss.id);
+                                selectIssue(iss);
                             }}
                         />
                     )}
                 </SheetContent>
             </Sheet>
 
-            <IssueSlideOver
-                key={selectedIssue?.id ?? 'none'}
-                issue={selectedIssue}
-                open={Boolean(selectedIssue)}
-                onClose={() => setSelectedIssueId(null)}
-                metadata={metadata}
-                sprints={activeSprint ? [activeSprint, ...futureSprints] : futureSprints}
-                permissions={permissions}
-                onUpdated={() =>
-                    router.reload({
-                        only: ['issues', 'querySwimlanes', 'activeSprintCounts', 'statusTimeStats'],
-                    })
-                }
-            />
+            {issueMode !== 'page' && selectedIssue && (
+                <IssuePreview
+                    key={selectedIssue.id}
+                    projectId={project.id}
+                    issueId={selectedIssue.id}
+                    fullUrl={selectedIssue.fullUrl}
+                    mode={issueMode}
+                    onClose={() => setSelectedIssue(null)}
+                    onRefresh={() =>
+                        router.reload({
+                            only: ['issues', 'querySwimlanes', 'activeSprintCounts', 'statusTimeStats', 'statusTotals'],
+                        })
+                    }
+                />
+            )}
 
             <Dialog open={completeOpen} onOpenChange={setCompleteOpen}>
                 <DialogContent className="max-w-md" data-testid="complete-sprint-modal">
@@ -621,7 +744,7 @@ export default function ProjectBoard({
                 </DialogContent>
             </Dialog>
 
-            <Dialog open={quickCreateOpen} onOpenChange={setQuickCreateOpen}>
+            <Dialog open={quickCreateOpen && canCreateHere} onOpenChange={setQuickCreateOpen}>
                 <DialogContent className="max-w-md">
                     <DialogHeader>
                         <DialogTitle>{t('projects.createIssue')}</DialogTitle>
@@ -655,7 +778,9 @@ export default function ProjectBoard({
                             <Button type="button" variant="ghost" onClick={() => setQuickCreateOpen(false)}>
                                 {t('common.cancel')}
                             </Button>
-                            <Button type="submit">{t('common.create')}</Button>
+                            <Button type="submit" disabled={quickSubmitting}>
+                                {t('common.create')}
+                            </Button>
                         </div>
                     </form>
                 </DialogContent>

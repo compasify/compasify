@@ -1,3 +1,5 @@
+use std::sync::{Arc, OnceLock};
+
 use integration_sdk::hash_secret_sha256;
 use laravel::auth::RequestGuard;
 use laravel::container::singleton;
@@ -8,12 +10,30 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::models::{
-    Board, Goal, Issue, IssueKeyRedirect, OauthAccessToken, OauthApp, OrganizationMember, Page, PersonalApiToken,
-    Project, ProjectPage, Sprint, User, Webhook,
+    AgentAccount, Board, Goal, Issue, IssueKeyRedirect, OauthAccessToken, OauthApp, OrganizationMember, Page,
+    PersonalApiToken, Project, ProjectPage, Sprint, User, Webhook,
 };
 
 #[singleton]
 pub struct ApiTokens;
+
+/// Per-request proof for the outer audit middleware, even if authorization aborts.
+#[derive(Clone, Default)]
+pub(crate) struct VerifiedAgent {
+    account: Arc<OnceLock<AgentAccount>>,
+    guard_result: Arc<OnceLock<Option<&'static str>>>,
+}
+
+impl VerifiedAgent {
+    pub(crate) fn account(&self) -> Option<&AgentAccount> {
+        self.account.get()
+    }
+
+    pub(crate) fn guard_denial(&self) -> Option<&'static str> {
+        // A new early exit after authentication must also be sampled.
+        self.guard_result.get().copied().unwrap_or(Some("guard"))
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct TokenScopeContext {
@@ -36,6 +56,10 @@ pub fn required_oauth_scope_for_route(method: &Method, uri: &str) -> Option<&'st
 pub fn required_scope_for_route(method: &Method, uri: &str) -> Option<&'static str> {
     let normalized = uri.strip_prefix("/api/v1").unwrap_or(uri);
     let is_read = *method == Method::GET || *method == Method::HEAD;
+
+    if normalized.starts_with("/agent-events/") {
+        return Some("work:events");
+    }
 
     if normalized == "/me" && is_read {
         return Some("read:user");
@@ -73,7 +97,8 @@ pub fn required_scope_for_route(method: &Method, uri: &str) -> Option<&'static s
         return Some(if is_read { "read:projects" } else { "write:projects" });
     }
 
-    if normalized.starts_with("/issues") || normalized.starts_with("/filters") || normalized.starts_with("/dashboards") {
+    if normalized.starts_with("/issues") || normalized.starts_with("/filters") || normalized.starts_with("/dashboards")
+    {
         return Some(if is_read { "read:issues" } else { "write:issues" });
     }
 
@@ -232,9 +257,11 @@ async fn resolve_project_id_by_key(user: &User, raw_key: &str) -> laravel::Resul
         return Ok(None);
     }
 
-    Ok(Project::first_where(Project::organization_id.is_in(org_ids) & Project::key.eq(&key_upper))
-        .await?
-        .map(|p| p.id))
+    Ok(
+        Project::first_where(Project::organization_id.is_in(org_ids) & Project::key.eq(&key_upper))
+            .await?
+            .map(|p| p.id),
+    )
 }
 
 async fn resolve_issue_for_scope_check(user: &User, raw_key: &str) -> laravel::Result<Option<Issue>> {
@@ -287,7 +314,8 @@ pub async fn require_oauth_scope(mut request: Request, next: Next, scope: &'stat
     if let Some(token) = request.bearer_token().map(str::to_owned) {
         if token.starts_with("jco_") {
             let hash = hash_secret_sha256(&token);
-            let Some(record) = OauthAccessToken::first_where(OauthAccessToken::access_token_hash.eq(hash)).await? else {
+            let Some(record) = OauthAccessToken::first_where(OauthAccessToken::access_token_hash.eq(hash)).await?
+            else {
                 return Err(laravel::abort(401));
             };
             if record.revoked_at.is_some() || record.expires_at.is_past() {
@@ -380,6 +408,42 @@ pub async fn require_oauth_scope(mut request: Request, next: Next, scope: &'stat
     Ok(next.run(request).await)
 }
 
+fn agent_route_allowed(request: &Request) -> bool {
+    let Some(route) = request.current_route() else {
+        return false;
+    };
+    let path = route.uri().strip_prefix("/api/v1").unwrap_or(route.uri());
+    match *request.method() {
+        Method::GET => matches!(
+            path,
+            "/me"
+                | "/agent-events/ready"
+                | "/agent-events/subscriptions"
+                | "/projects"
+                | "/projects/{project}"
+                | "/projects/{project}/context"
+                | "/projects/{project}/memories"
+                | "/projects/{project}/docs"
+                | "/docs/{page}"
+                | "/issues/search"
+                | "/issues/work-queue"
+                | "/issues/{key}"
+                | "/issues/{key}/subtasks"
+                | "/issues/{key}/transitions"
+        ),
+        Method::POST => matches!(
+            path,
+            "/issues/{key}/lease"
+                | "/projects/{project}/memories"
+                | "/agent-events/subscriptions"
+                | "/agent-events/claim"
+                | "/agent-events/settle"
+        ),
+        Method::PATCH => path == "/issues/{key}/lease",
+        _ => false,
+    }
+}
+
 impl RequestGuard for ApiTokens {
     type User = User;
 
@@ -409,7 +473,7 @@ impl RequestGuard for ApiTokens {
             let Some(user) = User::find(record.user_id).await? else {
                 return Ok(None);
             };
-            if user.suspended_at.is_some() {
+            if user.suspended_at.is_some() || user.is_agent() {
                 return Ok(None);
             }
 
@@ -451,6 +515,29 @@ impl RequestGuard for ApiTokens {
             return Ok(None);
         }
 
+        if user.is_agent() || token.starts_with("jca_") {
+            let Some(account) = AgentAccount::for_user(&user).await? else {
+                return Ok(None);
+            };
+            if !token.starts_with("jca_") || !account.accepts(&user, &record).await? {
+                return Ok(None);
+            }
+            let verified = request.extension::<VerifiedAgent>().or_abort(403)?;
+            verified.account.get_or_init(|| account);
+            // Broad PAT write scopes never grant arbitrary mutations to an agent.
+            if !agent_route_allowed(request) {
+                verified.guard_result.get_or_init(|| Some("route"));
+                return Err(laravel::abort(403));
+            }
+            // PAT scope implications (e.g. read:projects -> read:docs) do not apply to agents.
+            let route = request.current_route().or_abort(403)?;
+            let scope = required_scope_for_route(request.method(), route.uri()).or_abort(403)?;
+            if !record.scopes.0.iter().any(|s| s == scope) {
+                verified.guard_result.get_or_init(|| Some("scope"));
+                return Err(laravel::abort(403));
+            }
+        }
+
         if let Some(route) = request.current_route()
             && let Some(required_scope) = required_scope_for_route(request.method(), route.uri())
             && !record.allows_scope(required_scope)
@@ -461,12 +548,22 @@ impl RequestGuard for ApiTokens {
             ));
         }
 
-        check_project_scope_from_route(request, &record, &user).await?;
+        let project_check = check_project_scope_from_route(request, &record, &user).await;
+        if user.is_agent() {
+            let verified = request.extension::<VerifiedAgent>().or_abort(403)?;
+            verified
+                .guard_result
+                .get_or_init(|| project_check.is_err().then_some("project"));
+        }
+        project_check?;
 
-        update!(record {
-            last_used_at: laravel::now(),
-        })
-        .await?;
+        // The normal usage limiter runs after this guard. Avoid writes on every retry.
+        if !user.is_agent() || record.last_used_at.is_none_or(|last| (last + 60.seconds()).is_past()) {
+            update!(record {
+                last_used_at: laravel::now(),
+            })
+            .await?;
+        }
 
         Ok(Some(user))
     }

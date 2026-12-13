@@ -282,6 +282,45 @@ pub fn is_safe_url(raw: &str) -> bool {
         || url.starts_with('#')
 }
 
+/// Rebuild only ordinary prose. Embedded labels, links and unknown subtrees can
+/// carry cached information from resources the reader cannot access.
+pub fn agent_document(doc: &Value) -> Value {
+    fn project(node: &Value) -> Option<Value> {
+        let kind = node.get("type")?.as_str()?;
+        match kind {
+            "text" => {
+                if node.get("marks").is_some_and(|m| {
+                    !m.as_array().is_some_and(|marks| {
+                        marks.iter().all(|mark| {
+                            matches!(
+                                mark["type"].as_str(),
+                                Some("bold" | "italic" | "underline" | "strike" | "code" | "commentHighlight")
+                            )
+                        })
+                    })
+                }) {
+                    return None;
+                }
+                Some(json!({"type":"text", "text":node.get("text")?.as_str()?}))
+            }
+            "hardBreak" => Some(json!({"type":kind})),
+            "doc" | "paragraph" | "heading" | "bulletList" | "orderedList" | "listItem" | "blockquote"
+            | "codeBlock" | "table" | "tableRow" | "tableHeader" | "tableCell" | "taskList" | "taskItem" => {
+                let content = node
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(project)
+                    .collect::<Vec<_>>();
+                Some(json!({"type":kind,"content":content}))
+            }
+            _ => None,
+        }
+    }
+    project(doc).filter(|v| v["type"] == "doc").unwrap_or_else(empty_doc)
+}
+
 /// Normalizes a document before it is persisted on a page: issue embeds keep only their identity and unsafe URLs are removed.
 pub fn sanitize_doc_for_page(doc: &Value) -> Value {
     let mut sanitized = sanitize_node(doc).unwrap_or_else(empty_doc);

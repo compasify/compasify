@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use laravel::db;
 use laravel::http::{Created, Response};
 use laravel::inertia::{self, props};
@@ -9,16 +7,18 @@ use laravel::validation::Sometimes;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use super::components::ProjectPerson;
 use crate::actions::forms::{
-    fields_config_to_json, generate_public_token, generate_unique_slug, parse_and_validate_fields_config,
-    project_form_to_dto, submission_to_dto, validate_default_reporter, validate_form_issue_type,
+    fields_config_to_json, generate_public_token, generate_unique_slug, intake_fields, missing_required_intake_field,
+    parse_and_validate_fields_config, project_form_to_dto, validate_default_reporter, validate_form_issue_type,
+    visible_submissions,
 };
 use crate::actions::organizations::bootstrap::ensure_organization_metadata_defaults;
 use crate::models::{
-    Component, CustomField, CustomFieldContext, CustomFieldType, FormChannel, FormSubmission, Issue, IssueType, Label,
-    OrganizationMember, Priority, Project, ProjectForm, ProjectFormPolicy, ProjectPolicy, User, UserSummary, Version,
+    Component, CustomField, CustomFieldContext, CustomFieldType, FormChannel, IssueType, Label, OrganizationMember,
+    Priority, Project, ProjectForm, ProjectFormPolicy, ProjectPolicy, User, Version,
 };
-use crate::services::custom_fields::parse_string_options;
+use crate::services::custom_fields::{CustomFieldService, is_people_field, parse_string_options};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct FormCustomFieldDto {
@@ -30,12 +30,6 @@ pub struct FormCustomFieldDto {
     pub description: Option<String>,
     pub options: Vec<String>,
     pub contexts: Vec<CustomFieldContext>,
-}
-
-#[derive(db::FromRow)]
-struct FormSubmissionCountRow {
-    project_form_id: i64,
-    cnt: i64,
 }
 
 #[laravel::input]
@@ -122,54 +116,20 @@ pub async fn index(
         .get()
         .await?;
 
-    let pid = project.id as i64;
-    let count_rows = db::query!(
-        "SELECT project_form_id, COUNT(*)::bigint AS cnt
-         FROM form_submissions
-         WHERE project_id = {pid}
-         GROUP BY project_form_id"
-    )
-    .select_as::<FormSubmissionCountRow>()
-    .await?;
-    let counts_map: HashMap<u64, usize> = count_rows
-        .into_iter()
-        .map(|r| (r.project_form_id as u64, r.cnt.max(0) as usize))
-        .collect();
+    let (counts_map, submission_dtos) = visible_submissions(&user, &project, true).await?;
 
     let form_dtos: Vec<_> = forms
         .into_iter()
         .map(|f| {
             let cnt = counts_map.get(&f.id).copied().unwrap_or(0);
             let it = Some((*f.issue_type).clone());
-            project_form_to_dto(f, it, cnt)
-        })
-        .collect();
-
-    let raw_submissions = FormSubmission::query()
-        .filter(FormSubmission::project_id.eq(project.id) & FormSubmission::organization_id.eq(project.organization_id))
-        .order_by(FormSubmission::id.desc())
-        .limit(50)
-        .get()
-        .await?;
-
-    let issue_ids: Vec<u64> = raw_submissions.iter().filter_map(|s| s.issue_id).collect();
-    let issue_key_map: HashMap<u64, String> = if issue_ids.is_empty() {
-        HashMap::new()
-    } else {
-        Issue::query()
-            .filter(Issue::id.is_in(issue_ids))
-            .get()
-            .await?
-            .into_iter()
-            .map(|i| (i.id, i.key))
-            .collect()
-    };
-
-    let submission_dtos: Vec<_> = raw_submissions
-        .into_iter()
-        .map(|s| {
-            let key = s.issue_id.and_then(|iid| issue_key_map.get(&iid).cloned());
-            submission_to_dto(s, key)
+            let mut form = project_form_to_dto(f, it, cnt);
+            if !can_administer {
+                for field in &mut form.fields_config {
+                    field.default_value = None;
+                }
+            }
+            form
         })
         .collect();
 
@@ -189,12 +149,11 @@ pub async fn index(
         .order_by(Priority::rank)
         .get()
         .await?;
-    let org_members = OrganizationMember::query()
-        .filter(OrganizationMember::organization_id.eq(project.organization_id))
-        .with(OrganizationMember::user)
-        .get()
-        .await?;
-    let users: Vec<UserSummary> = org_members.into_iter().map(|m| m.user.to_summary()).collect();
+    let users = if can_administer {
+        form_people(&project).await?
+    } else {
+        Vec::new()
+    };
     let labels = Label::query()
         .filter(Label::organization_id.eq(project.organization_id))
         .order_by(Label::name)
@@ -210,15 +169,19 @@ pub async fn index(
         .order_by(Version::id.desc())
         .get()
         .await?;
-    let custom_fields: Vec<FormCustomFieldDto> = CustomField::query()
-        .filter(CustomField::organization_id.eq(project.organization_id))
-        .with(CustomField::contexts)
-        .order_by(CustomField::id)
-        .get()
-        .await?
-        .into_iter()
-        .map(map_custom_field_dto)
-        .collect();
+    let custom_fields: Vec<FormCustomFieldDto> = if can_administer {
+        CustomField::query()
+            .filter(CustomField::organization_id.eq(project.organization_id))
+            .with(CustomField::contexts)
+            .order_by(CustomField::id)
+            .get()
+            .await?
+            .into_iter()
+            .map(map_custom_field_dto)
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     Ok(inertia::render(
         "Projects/Forms",
@@ -250,7 +213,14 @@ pub async fn store(
 
     let issue_type = validate_form_issue_type(&project, input.issue_type_id).await?;
     validate_default_reporter(project.organization_id, input.default_reporter_id).await?;
-    let validated_fields = parse_and_validate_fields_config(project.organization_id, &input.fields_config).await?;
+    let validated_fields = parse_and_validate_fields_config(
+        &project,
+        issue_type.id,
+        input.is_active && input.internal_enabled,
+        input.is_active && input.public_enabled,
+        &input.fields_config,
+    )
+    .await?;
 
     let title = input.title.trim().to_owned();
     let description = input
@@ -323,10 +293,41 @@ pub async fn update(
         validate_default_reporter(project.organization_id, default_reporter_id).await?;
     }
 
+    let issue_type_id = next_issue_type_id.unwrap_or(project_form.issue_type_id);
+    let active = match input.is_active {
+        Sometimes::Present(active) => active,
+        Sometimes::Missing => project_form.is_active,
+    };
+    let internal_enabled = active
+        && match input.internal_enabled {
+            Sometimes::Present(enabled) => enabled,
+            Sometimes::Missing => project_form.internal_enabled,
+        };
+    let public_enabled = active
+        && match input.public_enabled {
+            Sometimes::Present(enabled) => enabled,
+            Sometimes::Missing => project_form.public_enabled,
+        };
     let next_fields_json = if let Sometimes::Present(ref fields_val) = input.fields_config {
-        let validated_fields = parse_and_validate_fields_config(project.organization_id, fields_val).await?;
+        let validated_fields =
+            parse_and_validate_fields_config(&project, issue_type_id, internal_enabled, public_enabled, fields_val)
+                .await?;
         Some(fields_config_to_json(&validated_fields))
     } else {
+        if next_issue_type_id.is_some()
+            || matches!(input.is_active, Sometimes::Present(true))
+            || matches!(input.internal_enabled, Sometimes::Present(true))
+            || matches!(input.public_enabled, Sometimes::Present(true))
+        {
+            parse_and_validate_fields_config(
+                &project,
+                issue_type_id,
+                internal_enabled,
+                public_enabled,
+                &project_form.fields_config,
+            )
+            .await?;
+        }
         None
     };
 
@@ -401,10 +402,8 @@ pub async fn update(
     .await?;
 
     let issue_type = IssueType::find(project_form.issue_type_id).await?;
-    let sub_count = FormSubmission::query()
-        .filter(FormSubmission::project_form_id.eq(project_form.id))
-        .count()
-        .await? as usize;
+    let (counts, _) = visible_submissions(&user, &project, false).await?;
+    let sub_count = counts.get(&project_form.id).copied().unwrap_or_default();
     let dto = project_form_to_dto(project_form, issue_type, sub_count);
 
     if request.wants_json() && request.header("x-inertia").is_none() {
@@ -466,12 +465,6 @@ pub async fn show_internal(
         .order_by(Priority::rank)
         .get()
         .await?;
-    let org_members = OrganizationMember::query()
-        .filter(OrganizationMember::organization_id.eq(project.organization_id))
-        .with(OrganizationMember::user)
-        .get()
-        .await?;
-    let users: Vec<UserSummary> = org_members.into_iter().map(|m| m.user.to_summary()).collect();
     let labels = Label::query()
         .filter(Label::organization_id.eq(project.organization_id))
         .order_by(Label::name)
@@ -487,18 +480,41 @@ pub async fn show_internal(
         .order_by(Version::id.desc())
         .get()
         .await?;
-    let custom_fields: Vec<FormCustomFieldDto> = CustomField::query()
-        .filter(CustomField::organization_id.eq(project.organization_id))
-        .with(CustomField::contexts)
-        .order_by(CustomField::id)
-        .get()
-        .await?
+    let applicable = CustomFieldService::issue_fields(&project, issue_type.id, "create").await?;
+    let fields = intake_fields(&project_form.fields_config, &applicable, FormChannel::Internal);
+    if missing_required_intake_field(&fields, &applicable, FormChannel::Internal).is_some() {
+        return Err(laravel::abort(404));
+    }
+    let custom_fields: Vec<_> = applicable
         .into_iter()
-        .map(map_custom_field_dto)
+        .filter(|field| {
+            fields
+                .iter()
+                .any(|config| !config.hidden && config.source == "custom" && config.custom_id() == Some(field.id))
+        })
+        .collect();
+    let users = if fields
+        .iter()
+        .any(|field| !field.hidden && field.field_key == "assignee_id")
+        || custom_fields.iter().any(|field| is_people_field(field.field_type))
+    {
+        form_people(&project).await?
+    } else {
+        Vec::new()
+    };
+    let custom_fields: Vec<_> = custom_fields
+        .into_iter()
+        .map(|field| {
+            json!({
+                "id": field.id, "name": field.name, "field_type": field.field_type,
+                "description": field.description, "options": field.options,
+            })
+        })
         .collect();
 
     let submit_url = format!("/projects/{}/forms/{}/submit", project.id, project_form.id);
-    let form_dto = project_form_to_dto(project_form, Some(issue_type.clone()), 0);
+    let mut form_dto = project_form_to_dto(project_form, Some(issue_type.clone()), 0);
+    form_dto.fields_config = fields.into_iter().filter(|field| !field.hidden).collect();
 
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Json(json!({
@@ -536,6 +552,17 @@ pub async fn show_internal(
         },
     )
     .into_response())
+}
+
+async fn form_people(project: &Project) -> laravel::Result<Vec<ProjectPerson>> {
+    Ok(OrganizationMember::query()
+        .filter(OrganizationMember::organization_id.eq(project.organization_id))
+        .with(OrganizationMember::user)
+        .get()
+        .await?
+        .into_iter()
+        .map(|member| ProjectPerson::from(&*member.user))
+        .collect())
 }
 
 pub async fn submit_internal(

@@ -11,6 +11,8 @@ members = [
     "crates/pm-format",
     "crates/pm-sched",
     "crates/pm-wasm",
+    "crates/pm-mcp",
+    "apps/pm-cli",
 ]
 
 [package]

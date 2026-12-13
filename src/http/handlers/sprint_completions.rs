@@ -4,7 +4,7 @@ use laravel::validation::ValidRequest;
 use serde_json::json;
 
 use crate::actions::sprints::complete::{SprintCompletionCountsDto, complete_sprint, sprint_completion_counts};
-use crate::models::{Sprint, SprintPolicy, User};
+use crate::models::{Project, ProjectPolicy, Sprint, SprintPolicy, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -16,8 +16,9 @@ pub async fn summary(
     Authenticated(user): Authenticated<User>,
     sprint: Sprint,
 ) -> laravel::Result<Json<SprintCompletionCountsDto>> {
-    user.authorize(SprintPolicy::view, &sprint).await?;
-    let counts = sprint_completion_counts(&sprint).await?;
+    let project = Project::find_or_fail(sprint.project_id).await?;
+    user.authorize(ProjectPolicy::browse, &project).await?;
+    let counts = sprint_completion_counts(&sprint, &project, &user).await?;
     Ok(Json(counts))
 }
 

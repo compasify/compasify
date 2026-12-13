@@ -1,3 +1,4 @@
+use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
@@ -12,7 +13,7 @@ use crate::actions::projects::from_template::{CreateProjectFromTemplateParams, c
 use crate::models::{
     Attachment, ChatConnection, ChatProjectChannel, CiAlertReceiver, ConfluenceInstance, ConfluenceSpaceMapping,
     DefaultAssignee, FieldScreenScheme, GitLabInstance, GitLabRepoMapping, Group, Issue, IssueSecurityScheme,
-    IssueType, NotificationScheme, OrganizationMember, OrganizationPolicy, PermissionScheme, Project,
+    IssueType, NotificationScheme, Organization, OrganizationMember, OrganizationPolicy, PermissionScheme, Project,
     ProjectAccessLevel, ProjectCategory, ProjectPolicy, ProjectRole, ProjectRoleAssignment, ProjectTemplate,
     SubjectType, User, WorkflowScheme,
 };
@@ -195,6 +196,7 @@ pub async fn create(Authenticated(mut user): Authenticated<User>) -> laravel::Re
     let org = ensure_user_has_organization(&mut user).await?;
     user.authorize(OrganizationPolicy::create_project, &org).await?;
     ensure_organization_metadata_defaults(org.id).await?;
+    let can_manage_schemes = user.can(OrganizationPolicy::manage_schemes, &org).await?;
 
     let schemes = PermissionScheme::query()
         .filter(PermissionScheme::organization_id.eq(org.id))
@@ -227,6 +229,7 @@ pub async fn create(Authenticated(mut user): Authenticated<User>) -> laravel::Re
         "Projects/Create",
         props! {
             "organization" => org,
+            "canManageSchemes" => can_manage_schemes,
             "schemes" => schemes,
             "categories" => categories,
             "notificationSchemes" => notification_schemes,
@@ -238,11 +241,40 @@ pub async fn create(Authenticated(mut user): Authenticated<User>) -> laravel::Re
 
 pub async fn store(
     Authenticated(mut user): Authenticated<User>,
-    Valid(input): Valid<CreateProjectInput>,
+    Valid(mut input): Valid<CreateProjectInput>,
 ) -> laravel::Result<Redirect> {
     let org = ensure_user_has_organization(&mut user).await?;
     user.authorize(OrganizationPolicy::create_project, &org).await?;
 
+    // Older galleries always submit both defaults. Normalize them to omission
+    // so creation resolves the defaults itself, never a stale caller override.
+    if let Some(id) = input.permission_scheme_id
+        && PermissionScheme::query()
+            .filter(
+                PermissionScheme::organization_id.eq(org.id)
+                    & PermissionScheme::id.eq(id)
+                    & PermissionScheme::is_default.eq(true),
+            )
+            .exists()
+            .await?
+    {
+        input.permission_scheme_id = None;
+    }
+    if let Some(id) = input.notification_scheme_id
+        && NotificationScheme::query()
+            .filter(
+                NotificationScheme::organization_id.eq(org.id)
+                    & NotificationScheme::id.eq(id)
+                    & NotificationScheme::is_default.eq(true),
+            )
+            .exists()
+            .await?
+    {
+        input.notification_scheme_id = None;
+    }
+    if input.permission_scheme_id.is_some() || input.notification_scheme_id.is_some() {
+        user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
+    }
     let use_blueprint = input.blueprint_key.as_deref().is_some_and(|k| !k.trim().is_empty())
         || input.access_level.is_some()
         || input.seed_sample_data == Some(true);
@@ -315,6 +347,13 @@ pub async fn settings(Authenticated(user): Authenticated<User>, project: Project
     user.authorize(ProjectPolicy::browse, &project).await?;
     ensure_organization_metadata_defaults(project.organization_id).await?;
     let can_administer = user.can(ProjectPolicy::administer, &project).await?;
+    let can_manage_schemes = can_administer
+        && user
+            .can(
+                OrganizationPolicy::manage_schemes,
+                &Organization::find_or_fail(project.organization_id).await?,
+            )
+            .await?;
 
     let schemes = PermissionScheme::query()
         .filter(PermissionScheme::organization_id.eq(project.organization_id))
@@ -376,6 +415,7 @@ pub async fn settings(Authenticated(user): Authenticated<User>, project: Project
         .with(OrganizationMember::user)
         .get()
         .await?;
+    let can_manage_agents = can_administer && org_members.iter().any(|m| m.user_id == user.id && m.role.is_admin());
     let users: Vec<_> = org_members.into_iter().map(|m| m.user.to_summary()).collect();
 
     let assignments = ProjectRoleAssignment::query()
@@ -512,6 +552,8 @@ pub async fn settings(Authenticated(user): Authenticated<User>, project: Project
             "users" => users,
             "roleAssignments" => assignment_dtos,
             "canAdminister" => can_administer,
+            "canManageSchemes" => can_manage_schemes,
+            "canManageAgents" => can_manage_agents,
             "grantedPermissions" => permissions,
             "confluenceInstances" => confluence_instances,
             "confluenceSpaceMappings" => confluence_space_mappings,
@@ -526,10 +568,64 @@ pub async fn settings(Authenticated(user): Authenticated<User>, project: Project
 
 pub async fn update(
     Authenticated(user): Authenticated<User>,
-    mut project: Project,
+    project: Project,
     Valid(input): Valid<UpdateProjectSettingsInput>,
 ) -> laravel::Result<Redirect> {
+    let pid = project.id as i64;
+    let project = Box::pin(db::transaction(async |_| {
+        let project = db::query!("SELECT * FROM projects WHERE id = {pid} FOR NO KEY UPDATE")
+            .select_one_as::<Project>()
+            .await?
+            .or_abort(404)?;
+        Box::pin(apply_settings(&user, project, input)).await
+    }))
+    .await?;
+    let _ = AuditLogger::record(
+        project.organization_id,
+        Some(user.id),
+        "projects",
+        "project.updated",
+        Some("Project"),
+        Some(project.id),
+        format!("Updated settings for project {}", project.key),
+        serde_json::json!({}),
+        None,
+    )
+    .await;
+    inertia::flash("toast", "Project settings saved.")?;
+    Ok(Redirect::back())
+}
+
+async fn apply_settings(
+    user: &User,
+    mut project: Project,
+    input: UpdateProjectSettingsInput,
+) -> laravel::Result<Project> {
     user.authorize(ProjectPolicy::administer, &project).await?;
+    let changes_schemes = input
+        .permission_scheme_id
+        .present()
+        .is_some_and(|v| *v != project.permission_scheme_id)
+        || input
+            .notification_scheme_id
+            .present()
+            .is_some_and(|v| *v != project.notification_scheme_id)
+        || input
+            .workflow_scheme_id
+            .present()
+            .is_some_and(|v| *v != project.workflow_scheme_id)
+        || input
+            .field_screen_scheme_id
+            .present()
+            .is_some_and(|v| *v != project.field_screen_scheme_id)
+        || input
+            .issue_security_scheme_id
+            .present()
+            .is_some_and(|v| *v != project.issue_security_scheme_id);
+    if changes_schemes {
+        let org = Organization::find_or_fail(project.organization_id).await?;
+        user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
+    }
 
     if let Sometimes::Present(name) = &input.name {
         update!(project { name: name.trim() }).await?;
@@ -561,7 +657,9 @@ pub async fn update(
     if let Sometimes::Present(avatar_color) = &input.avatar_color {
         update!(project { avatar_color }).await?;
     }
-    if let Sometimes::Present(scheme_id) = input.permission_scheme_id {
+    if let Sometimes::Present(scheme_id) = input.permission_scheme_id
+        && scheme_id != project.permission_scheme_id
+    {
         let valid_scheme = PermissionScheme::query()
             .filter(PermissionScheme::id.eq(scheme_id) & PermissionScheme::organization_id.eq(project.organization_id))
             .exists()
@@ -586,7 +684,9 @@ pub async fn update(
         }
         update!(project { category_id }).await?;
     }
-    if let Sometimes::Present(notification_scheme_id) = input.notification_scheme_id {
+    if let Sometimes::Present(notification_scheme_id) = input.notification_scheme_id
+        && notification_scheme_id != project.notification_scheme_id
+    {
         if let Some(nsid) = notification_scheme_id {
             let valid_ns = NotificationScheme::query()
                 .filter(
@@ -600,7 +700,9 @@ pub async fn update(
         }
         update!(project { notification_scheme_id }).await?;
     }
-    if let Sometimes::Present(workflow_scheme_id) = input.workflow_scheme_id {
+    if let Sometimes::Present(workflow_scheme_id) = input.workflow_scheme_id
+        && workflow_scheme_id != project.workflow_scheme_id
+    {
         if let Some(wsid) = workflow_scheme_id {
             let valid_ws = WorkflowScheme::query()
                 .filter(WorkflowScheme::id.eq(wsid) & WorkflowScheme::organization_id.eq(project.organization_id))
@@ -610,9 +712,16 @@ pub async fn update(
                 invalid!(workflow_scheme_id => "Invalid workflow scheme.");
             }
         }
+        crate::services::workflow_engine::WorkflowEngine::validate_assignment(
+            project.organization_id,
+            workflow_scheme_id,
+        )
+        .await?;
         update!(project { workflow_scheme_id }).await?;
     }
-    if let Sometimes::Present(field_screen_scheme_id) = input.field_screen_scheme_id {
+    if let Sometimes::Present(field_screen_scheme_id) = input.field_screen_scheme_id
+        && field_screen_scheme_id != project.field_screen_scheme_id
+    {
         if let Some(fsid) = field_screen_scheme_id {
             let valid_fs = FieldScreenScheme::query()
                 .filter(FieldScreenScheme::id.eq(fsid) & FieldScreenScheme::organization_id.eq(project.organization_id))
@@ -624,7 +733,9 @@ pub async fn update(
         }
         update!(project { field_screen_scheme_id }).await?;
     }
-    if let Sometimes::Present(issue_security_scheme_id) = input.issue_security_scheme_id {
+    if let Sometimes::Present(issue_security_scheme_id) = input.issue_security_scheme_id
+        && issue_security_scheme_id != project.issue_security_scheme_id
+    {
         if let Some(issid) = issue_security_scheme_id {
             let valid_iss = IssueSecurityScheme::query()
                 .filter(
@@ -674,21 +785,7 @@ pub async fn update(
         .await?;
     }
 
-    let _ = AuditLogger::record(
-        project.organization_id,
-        Some(user.id),
-        "projects",
-        "project.updated",
-        Some("Project"),
-        Some(project.id),
-        format!("Updated settings for project {}", project.key),
-        serde_json::json!({}),
-        None,
-    )
-    .await;
-
-    inertia::flash("toast", "Project settings saved.")?;
-    Ok(Redirect::back())
+    Ok(project)
 }
 
 pub async fn destroy(

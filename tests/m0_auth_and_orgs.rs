@@ -174,6 +174,24 @@ async fn project_creation_requires_owner_or_admin_in_active_organization(app: Ap
         .assert_inertia()
         .equals("canCreateProject", false);
     app.get("/projects/create").acting_as(&user).await.assert_forbidden();
+    use app::models::{NotificationScheme, PermissionScheme, Project};
+    let permission = PermissionScheme::first_where(
+        PermissionScheme::organization_id.eq(allowed.id) & PermissionScheme::is_default.eq(true),
+    )
+    .await?
+    .unwrap();
+    let notification = NotificationScheme::first_where(
+        NotificationScheme::organization_id.eq(allowed.id) & NotificationScheme::is_default.eq(true),
+    )
+    .await?
+    .unwrap();
+    let gallery = json!({"name":"Gallery", "key":"GAL", "template":"scrum", "blueprint_key":"blank",
+        "permission_scheme_id":permission.id,"notification_scheme_id":notification.id});
+    app.post("/projects")
+        .acting_as(&user)
+        .json(gallery.clone())
+        .await
+        .assert_forbidden();
     let project = [("name", "Admin project"), ("key", "ADM"), ("template", "scrum")];
     app.post("/projects")
         .acting_as(&user)
@@ -191,7 +209,29 @@ async fn project_creation_requires_owner_or_admin_in_active_organization(app: Ap
         .await
         .assert_ok()
         .assert_inertia()
-        .equals("canCreateProject", true);
+        .equals("canCreateProject", true)
+        .equals("canManageSchemes", true);
+    app.post("/projects")
+        .acting_as(&user)
+        .json(gallery)
+        .await
+        .assert_redirect()
+        .assert_session_missing("errors");
+    let created = Project::first_where(Project::organization_id.eq(allowed.id) & Project::key.eq("GAL"))
+        .await?
+        .unwrap();
+    assert_eq!(created.permission_scheme_id, permission.id);
+    assert_eq!(created.notification_scheme_id, Some(notification.id));
+    let foreign = PermissionScheme::first_where(
+        PermissionScheme::organization_id.eq(denied.id) & PermissionScheme::is_default.eq(true),
+    )
+    .await?
+    .unwrap();
+    app.post("/projects")
+        .acting_as(&user)
+        .json(json!({"name":"Invalid", "key":"INV", "template":"scrum", "permission_scheme_id":foreign.id}))
+        .await
+        .assert_unprocessable();
     app.post("/projects")
         .acting_as(&user)
         .form(project)

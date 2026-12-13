@@ -88,7 +88,7 @@ function TreeRow({
     draggingId: number | null;
 }) {
     const { t } = useTranslation();
-    const { attributes, listeners, setNodeRef: setDragRef } = useDraggable({ id: node.id, disabled: !canCreate });
+    const { attributes, listeners, setNodeRef: setDragRef } = useDraggable({ id: node.id, disabled: !node.can_move });
     const { setNodeRef: setDropRef } = useDroppable({ id: node.id });
     const isOpen = expanded.has(node.id);
     const active = node.id === activePageId;
@@ -352,7 +352,7 @@ export function PageTreeSidebar({
         <aside
             data-testid="page-tree-sidebar"
             data-print-hidden
-            className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-64 shrink-0 flex-col self-start border-r border-[var(--border-default)] bg-[var(--bg-surface)] md:flex"
+            className="flex max-h-[50dvh] w-full shrink-0 flex-col self-start border-b border-[var(--border-default)] bg-[var(--bg-surface)] md:sticky md:top-14 md:h-[calc(100dvh-3.5rem)] md:max-h-none md:w-64 md:border-r md:border-b-0"
         >
             <div className="space-y-2 border-b border-[var(--border-subtle)] p-3">
                 <Link

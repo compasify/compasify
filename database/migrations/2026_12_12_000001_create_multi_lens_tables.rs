@@ -1,12 +1,22 @@
 use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    tx.schema()
-        .alter("issues", |table| {
-            table.index(["project_id", "due_date"]);
-            table.index(["assignee_id", "archived_at", "due_date"]);
-        })
-        .await?;
+    let project_due = ["project_id", "due_date"];
+    let assignee_due = ["assignee_id", "archived_at", "due_date"];
+    if !tx.schema().has_index("issues", project_due).await? {
+        tx.schema()
+            .alter("issues", |table| {
+                table.index(project_due);
+            })
+            .await?;
+    }
+    if !tx.schema().has_index("issues", assignee_due).await? {
+        tx.schema()
+            .alter("issues", |table| {
+                table.index(assignee_due);
+            })
+            .await?;
+    }
 
     tx.schema()
         .create("table_views", |table| {

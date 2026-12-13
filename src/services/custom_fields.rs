@@ -15,6 +15,7 @@ use crate::models::{
 #[derive(Clone, Debug, Serialize)]
 pub struct ResolvedCustomFieldDto {
     pub id: u64,
+    pub organization_id: u64,
     pub name: String,
     pub field_key: String,
     pub field_type: CustomFieldType,
@@ -33,6 +34,16 @@ pub struct ScreenFieldEntryDto {
 }
 
 pub struct CustomFieldService;
+
+pub fn is_people_field(field_type: CustomFieldType) -> bool {
+    matches!(field_type, CustomFieldType::UserPicker | CustomFieldType::MultiUserPicker)
+}
+
+pub(crate) fn is_usable_non_people_default(field: &ResolvedCustomFieldDto, value: &Value) -> bool {
+    !is_people_field(field.field_type)
+        && !value.is_null()
+        && normalize_value(field, value.clone(), &HashMap::new()).is_ok_and(|value| !value.is_empty())
+}
 
 impl CustomFieldService {
     pub async fn applicable_fields(
@@ -53,6 +64,7 @@ impl CustomFieldService {
                 let options = parse_string_options(&cf.options);
                 resolved.push(ResolvedCustomFieldDto {
                     id: cf.id,
+                    organization_id,
                     name: cf.name,
                     field_key: cf.field_key,
                     field_type: cf.field_type,
@@ -110,6 +122,20 @@ impl CustomFieldService {
         None
     }
 
+    pub async fn issue_fields(project: &Project, issue_type_id: u64, screen: &str) -> laravel::Result<Vec<ResolvedCustomFieldDto>> {
+        let mut fields = Self::applicable_fields(project.organization_id, project.id, issue_type_id).await?;
+        let screen_fields = Self::resolve_project_screen_fields(project, screen).await?;
+        let required_ids: HashSet<u64> = screen_fields
+            .iter()
+            .filter(|field| field.required)
+            .filter_map(|field| field.custom_field_id.or_else(|| Self::parse_custom_field_id_from_key(&field.field)))
+            .collect();
+        for field in &mut fields {
+            field.is_required |= required_ids.contains(&field.id);
+        }
+        Ok(fields)
+    }
+
     /// Normalize & validate incoming custom field map (`{ "cf_1": ..., "cf[1]": ..., "<field_key>": ... }`)
     /// into canonical `HashMap<u64, Value>`.
     pub async fn prepare_create_values(
@@ -117,32 +143,31 @@ impl CustomFieldService {
         project: &Project,
         issue_type_id: u64,
         raw_values: &Map<String, Value>,
+        public_intake: bool,
     ) -> laravel::Result<HashMap<u64, NormalizedCustomValue>> {
-        let applicable = Self::applicable_fields(organization_id, project.id, issue_type_id).await?;
-        let screen_fields = Self::resolve_project_screen_fields(project, "create").await?;
-        let screen_required_cf_ids: HashSet<u64> = screen_fields
-            .iter()
-            .filter(|f| f.required)
-            .filter_map(|f| {
-                f.custom_field_id
-                    .or_else(|| Self::parse_custom_field_id_from_key(&f.field))
-            })
-            .collect();
+        let applicable = Self::issue_fields(project, issue_type_id, "create").await?;
 
-        let org_user_names = load_org_user_names(organization_id).await?;
+        let org_user_names = if public_intake {
+            HashMap::new()
+        } else {
+            load_org_user_names(organization_id).await?
+        };
         let mut prepared = HashMap::new();
 
         for cf in applicable {
+            if public_intake && is_people_field(cf.field_type) {
+                if cf.is_required {
+                    invalid!(custom_fields => "This issue type is unavailable for public intake.");
+                }
+                continue;
+            }
             let supplied = find_raw_value(raw_values, cf.id, &cf.field_key);
-            let effective = match supplied {
-                Some(v) if !v.is_null() => Some(v.clone()),
-                _ => cf.default_value.clone().filter(|v| !v.is_null()),
-            };
+            let effective = supplied.or(cf.default_value.as_ref()).filter(|value| !value.is_null());
 
-            let required = cf.is_required || screen_required_cf_ids.contains(&cf.id);
+            let required = cf.is_required;
             match effective {
                 Some(val) => {
-                    let norm = normalize_value(&cf, val, &org_user_names)?;
+                    let norm = normalize_value(&cf, val.clone(), &org_user_names)?;
                     if norm.is_empty() {
                         if required {
                             invalid!(custom_fields => format!("Custom field '{}' is required.", cf.name));
@@ -166,23 +191,14 @@ impl CustomFieldService {
         project: &Project,
         raw_values: &Map<String, Value>,
     ) -> laravel::Result<HashMap<u64, NormalizedCustomValue>> {
-        let applicable = Self::applicable_fields(issue.organization_id, project.id, issue.issue_type_id).await?;
-        let screen_fields = Self::resolve_project_screen_fields(project, "edit").await?;
-        let screen_required_cf_ids: HashSet<u64> = screen_fields
-            .iter()
-            .filter(|f| f.required)
-            .filter_map(|f| {
-                f.custom_field_id
-                    .or_else(|| Self::parse_custom_field_id_from_key(&f.field))
-            })
-            .collect();
+        let applicable = Self::issue_fields(project, issue.issue_type_id, "edit").await?;
 
         let org_user_names = load_org_user_names(issue.organization_id).await?;
         let mut prepared = HashMap::new();
 
         for cf in applicable {
             if let Some(val) = find_raw_value(raw_values, cf.id, &cf.field_key) {
-                let required = cf.is_required || screen_required_cf_ids.contains(&cf.id);
+                let required = cf.is_required;
                 if val.is_null() {
                     if required {
                         invalid!(custom_fields => format!("Custom field '{}' is required.", cf.name));

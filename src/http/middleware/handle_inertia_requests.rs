@@ -52,6 +52,7 @@ pub struct ProjectTeamMiniDto {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectContextProp {
+    pub preferences: serde_json::Value,
     pub project_id: u64,
     pub is_starred: bool,
     pub can_administer: bool,
@@ -343,6 +344,7 @@ async fn build_project_context(
     contributing_teams.sort_by(|a, b| a.name.cmp(&b.name));
 
     Ok(Some(ProjectContextProp {
+        preferences: crate::http::handlers::project_preferences::load(user, project).await?,
         project_id: project.id,
         is_starred: starred_set.contains(&project.id),
         can_administer,

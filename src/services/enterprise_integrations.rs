@@ -37,10 +37,11 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::actions::issues::create::{CreateIssueParams, create_issue_with_options};
-use crate::actions::issues::update::{UpdateIssueParams, update_issue};
+use crate::actions::issues::update::{UpdateIssueParams, assign_issue_to_self, update_issue};
 use crate::actions::issues::worklog::log_work;
 use crate::config::services::app_secret_cipher;
 use crate::events::IssueCommented;
+use crate::models::ProjectPolicy;
 use crate::models::{
     ActivityAction, AlertIncident, Attachment, ChatConnection, ChatProjectChannel, ChatUserLink, CiAlertReceiver,
     Comment, ConfluenceImportBatch, ConfluenceInstance, ConfluenceSpaceMapping, DevIntegration, DevLinkKind,
@@ -1008,7 +1009,8 @@ impl GitLabService {
             .await
             .map_err(|err| laravel::Error::msg(err.to_string()))?;
 
-        let access_ct = encrypt_enterprise_secret(inst.organization_id, "gitlab_oauth_access_token", &tok.access_token)?;
+        let access_ct =
+            encrypt_enterprise_secret(inst.organization_id, "gitlab_oauth_access_token", &tok.access_token)?;
         let refresh_ct = match tok.refresh_token {
             Some(ref rt) if !rt.trim().is_empty() => {
                 encrypt_enterprise_secret(inst.organization_id, "gitlab_oauth_refresh_token", rt)?
@@ -1036,7 +1038,9 @@ impl GitLabService {
 
     pub fn build_context_readonly(inst: &GitLabInstance) -> laravel::Result<PluginContext> {
         let mut secrets = SecretMap::new();
-        if let Some(tok) = decrypt_enterprise_secret(inst.organization_id, "gitlab_token", inst.token_ciphertext.as_deref())? {
+        if let Some(tok) =
+            decrypt_enterprise_secret(inst.organization_id, "gitlab_token", inst.token_ciphertext.as_deref())?
+        {
             secrets.insert("api_token", tok);
         }
         if let Some(ws) = decrypt_enterprise_secret(
@@ -1479,7 +1483,7 @@ impl GitLabService {
                                         find_status_by_slug_or_name(inst.organization_id, slug).await?
                                     && target_status.id != issue.status_id
                                 {
-                                    let res = WorkflowEngine::execute_transition(
+                                    let res = WorkflowEngine::execute_internal_transition(
                                         issue.clone(),
                                         actor,
                                         TransitionInput {
@@ -1491,6 +1495,11 @@ impl GitLabService {
                                     .await;
                                     if res.is_ok() {
                                         smart_transitions += 1;
+                                    } else {
+                                        warnings.push(
+                                            "Smart transition failed; check the workflow and required evidence."
+                                                .to_owned(),
+                                        );
                                     }
                                 }
                             }
@@ -1610,7 +1619,7 @@ impl GitLabService {
                     web_url,
                     ..
                 } if mapping.bidirectional_issue_sync => {
-                    if let Some(iid) = handle_inbound_gitlab_issue_sync(
+                    match handle_inbound_gitlab_issue_sync(
                         inst.organization_id,
                         &mapping,
                         *gl_issue_id,
@@ -1621,9 +1630,34 @@ impl GitLabService {
                         labels,
                         web_url,
                     )
-                    .await?
+                    .await
                     {
-                        synced_issue_ids.push(iid);
+                        Ok(Some(iid)) => synced_issue_ids.push(iid),
+                        Ok(None) => (),
+                        Err(err) if matches!(err.status().as_u16(), 403 | 404 | 409 | 422) => {
+                            // The per-mapping transaction rolled back. Require a durable,
+                            // content-free reconciliation record before acknowledging GitLab.
+                            let warning = format!(
+                                "GitLab issue #{gl_issue_iid} not synced for mapping {}; review permissions and workflow, then replay.",
+                                mapping.id
+                            );
+                            create!(IntegrationDeliveryLog {
+                                organization_id: inst.organization_id,
+                                plugin_installation_id: None,
+                                plugin_id: "dev-gitlab",
+                                direction: "inbound",
+                                event_name: "gitlab.issue_sync_denied",
+                                target_url: None,
+                                status_code: Some(i32::from(err.status().as_u16())),
+                                duration_ms: None,
+                                payload_excerpt: json!({"mapping_id":mapping.id,"gitlab_issue_iid":gl_issue_iid}),
+                                error_message: Some(warning.clone()),
+                                created_at: laravel::now(),
+                            })
+                            .await?;
+                            warnings.push(warning);
+                        }
+                        Err(err) => return Err(err),
                     }
                 }
                 _ => {}
@@ -1890,6 +1924,43 @@ pub fn compute_issue_sync_hash(title: &str, description: &str, state_cat: &str, 
     hex::encode(digest)
 }
 
+// GitLab only distinguishes open and closed. Preserve an already matching
+// state; never choose another edge just because the first one has a gate.
+async fn gitlab_status(project: &Project, issue: &Issue, closed: bool) -> laravel::Result<u64> {
+    let current = Status::find_or_fail(issue.status_id).await?;
+    if (current.category == StatusCategory::Done) == closed {
+        return Ok(current.id);
+    }
+    WorkflowEngine::lock_scheme(project).await?;
+    let workflow = WorkflowEngine::resolve_workflow(project, issue.issue_type_id)
+        .await?
+        .or_abort(422)?;
+    WorkflowEngine::lock_definition(workflow.id).await?;
+    let wid = workflow.id as i64;
+    let org = project.organization_id as i64;
+    let from = issue.status_id as i64;
+    let candidates = db::query!(
+        "SELECT s.* FROM statuses s
+        JOIN workflow_statuses ws ON ws.status_id = s.id AND ws.workflow_id = {wid}
+        WHERE s.organization_id = {org} AND EXISTS (
+            SELECT 1 FROM workflow_transitions t WHERE t.workflow_id = ws.workflow_id
+            AND t.to_status_id = s.id AND (t.from_status_id = {from} OR t.from_status_id IS NULL))
+        ORDER BY ws.is_initial DESC, ws.id"
+    )
+    .select_as::<Status>()
+    .await?;
+    let category = if closed {
+        StatusCategory::Done
+    } else {
+        StatusCategory::ToDo
+    };
+    candidates
+        .iter()
+        .find(|s| s.category == category)
+        .map(|s| s.id)
+        .or_abort(422)
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn handle_inbound_gitlab_issue_sync(
     org_id: u64,
@@ -1911,76 +1982,100 @@ async fn handle_inbound_gitlab_issue_sync(
     let content_hash = compute_issue_sync_hash(title, desc_str, state_cat, labels);
 
     let outcome: Option<u64> = db::transaction(async |_| {
-        if let Some(mut link) = GitLabIssueSyncLink::first_where(
-            GitLabIssueSyncLink::gitlab_repo_mapping_id.eq(mapping.id)
-                & GitLabIssueSyncLink::gitlab_issue_iid.eq(gl_issue_iid),
+        let pid = mapping.project_id as i64;
+        let project = db::query!("SELECT * FROM projects WHERE id = {pid} FOR NO KEY UPDATE")
+            .select_one_as::<Project>()
+            .await?
+            .or_abort(404)?;
+        laravel::abort_unless(project.organization_id == org_id, 404)?;
+        let mapping_id = mapping.id as i64;
+        let remote_id = gl_issue_iid as i64;
+        if let Some(iid) = db::query!(
+            "SELECT issue_id FROM gitlab_issue_sync_links
+             WHERE gitlab_repo_mapping_id = {mapping_id} AND gitlab_issue_iid = {remote_id}"
         )
+        .scalar::<i64>()
         .await?
         {
+            // Lock the issue before the child link, then recheck the binding
+            // and loop-suppression hash after waiting for any prior delivery.
+            let issue = db::query!(
+                "SELECT * FROM issues WHERE id = {iid} AND deleted_at IS NULL AND archived_at IS NULL FOR UPDATE"
+            )
+            .select_one_as::<Issue>()
+            .await?
+            .or_abort(404)?;
+            laravel::abort_unless(
+                issue.project_id == mapping.project_id && issue.organization_id == org_id,
+                404,
+            )?;
+            let mut link = db::query!(
+                "SELECT * FROM gitlab_issue_sync_links WHERE gitlab_repo_mapping_id = {mapping_id}
+                 AND gitlab_issue_iid = {remote_id} AND issue_id = {iid} FOR UPDATE"
+            )
+            .select_one_as::<GitLabIssueSyncLink>()
+            .await?
+            .or_abort(409)?;
             if link.last_synced_hash == content_hash {
                 return Ok(None);
             }
 
-            let Some(issue) = Issue::find(link.issue_id).await? else {
-                return Ok(None);
+            let actor = resolve_project_sync_actor(org_id, mapping.project_id)
+                .await?
+                .or_abort(403)?;
+            laravel::abort_unless(
+                actor.suspended_at.is_none()
+                    && !actor.is_agent()
+                    && actor.can(IssuePolicy::view, &issue).await?
+                    && actor.can(IssuePolicy::update, &issue).await?,
+                403,
+            )?;
+            let sid = gitlab_status(&project, &issue, state_cat == "closed").await?;
+            let mut params = UpdateIssueParams {
+                summary: laravel::validation::Sometimes::Present(title.to_owned()),
+                labels: laravel::validation::Sometimes::Present(labels.to_vec()),
+                ..Default::default()
             };
-            let actor = resolve_project_sync_actor(org_id, mapping.project_id).await?;
-            let target_status_id = if state_cat == "closed" {
-                Status::first_where(Status::organization_id.eq(org_id) & Status::category.eq(StatusCategory::Done))
-                    .await?
-                    .map(|s| s.id)
-            } else {
-                Status::first_where(Status::organization_id.eq(org_id) & Status::category.eq(StatusCategory::ToDo))
-                    .await?
-                    .map(|s| s.id)
-            };
-
+            if sid != issue.status_id {
+                params.status_id = laravel::validation::Sometimes::Present(sid);
+            }
+            let mut updated = update_issue(issue, &actor, params, 1).await?;
+            if description.is_some() {
+                let doc = tiptap::plain_text_to_doc(desc_str);
+                update!(updated {
+                    description_json: Some(doc),
+                    description_text: Some(desc_str),
+                })
+                .await?;
+            }
+            // Advance loop suppression only after the workflow and content writes succeed.
             update!(link {
                 last_sync_origin: "gitlab",
                 last_synced_hash: &content_hash,
                 last_synced_at: laravel::now(),
             })
             .await?;
-
-            if let Some(actor) = actor {
-                let mut params = UpdateIssueParams {
-                    summary: laravel::validation::Sometimes::Present(title.to_owned()),
-                    labels: laravel::validation::Sometimes::Present(labels.to_vec()),
-                    ..Default::default()
-                };
-                if let Some(sid) = target_status_id
-                    && sid != issue.status_id
-                {
-                    params.status_id = laravel::validation::Sometimes::Present(sid);
-                }
-                let updated = update_issue(issue, &actor, params, 1).await?;
-                if !desc_str.is_empty() {
-                    let mut u2 = updated;
-                    let doc = tiptap::plain_text_to_doc(desc_str);
-                    let _ = update!(u2 {
-                        description_json: Some(doc),
-                        description_text: Some(desc_str),
-                    })
-                    .await;
-                }
-            }
-
             return Ok(Some(link.issue_id));
         }
 
-        let project = Project::find_or_fail(mapping.project_id).await?;
-        let Some(actor) = resolve_project_sync_actor(org_id, mapping.project_id).await? else {
-            return Ok(None);
-        };
+        let actor = resolve_project_sync_actor(org_id, mapping.project_id)
+            .await?
+            .or_abort(403)?;
+        laravel::abort_unless(
+            actor.suspended_at.is_none()
+                && !actor.is_agent()
+                && actor.can(ProjectPolicy::create_issues, &project).await?,
+            403,
+        )?;
         let type_id = IssueType::default_for_project(&project, "task")
             .await?
-            .or_abort(500)?
+            .or_abort(422)?
             .id;
 
         let created = create_issue_with_options(
             CreateIssueParams {
-                project,
-                reporter: actor,
+                project: project.clone(),
+                reporter: actor.clone(),
                 issue_type_id: type_id,
                 status_id: None,
                 priority_id: None,
@@ -2006,6 +2101,19 @@ async fn handle_inbound_gitlab_issue_sync(
         )
         .await?;
 
+        let target = gitlab_status(&project, &created, state_cat == "closed").await?;
+        if created.status_id != target {
+            update_issue(
+                created.clone(),
+                &actor,
+                UpdateIssueParams {
+                    status_id: laravel::validation::Sometimes::Present(target),
+                    ..Default::default()
+                },
+                1,
+            )
+            .await?;
+        }
         create!(GitLabIssueSyncLink {
             organization_id: org_id,
             gitlab_repo_mapping_id: mapping.id,
@@ -2981,16 +3089,20 @@ impl ChatOpsService {
                         "You do not have permission to assign this issue.",
                     ));
                 }
-                update_issue(
-                    issue,
-                    &user,
-                    UpdateIssueParams {
-                        assignee_id: laravel::validation::Sometimes::Present(Some(user.id)),
-                        ..Default::default()
-                    },
-                    0,
-                )
-                .await?;
+                if let Err(error) = assign_issue_to_self(issue, &user).await {
+                    let message = match error.status() {
+                        StatusCode::NOT_FOUND => "You do not have access to this issue.",
+                        StatusCode::FORBIDDEN => "You do not have permission to assign this issue.",
+                        _ => return Err(error),
+                    };
+                    return Ok(format_command_response(
+                        platform,
+                        true,
+                        "Permission Denied",
+                        &[],
+                        message,
+                    ));
+                }
                 Ok(format_command_response(
                     platform,
                     false,

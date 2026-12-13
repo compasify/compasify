@@ -1,8 +1,8 @@
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{
-    Board, BoardColumn, BoardQuickFilter, BoardType, Issue, IssueLink, IssueLinkType, IssueStatusHistory, IssueType,
-    OrgRole, OrganizationMember, Priority, Project, ProjectRole, ProjectRoleAssignment, Sprint, SprintEvent,
-    SprintEventType, SprintState, Status, SubjectType, User, Version, VersionStatus,
+    ActivityAction, Board, BoardColumn, BoardQuickFilter, BoardType, Issue, IssueActivity, IssueLink, IssueLinkType,
+    IssueStatusHistory, IssueType, OrgRole, OrganizationMember, Priority, Project, ProjectRole, ProjectRoleAssignment,
+    Sprint, SprintEvent, SprintEventType, SprintState, Status, SubjectType, User, Version, VersionStatus,
 };
 use laravel::broadcast;
 use laravel::model::{create, update};
@@ -112,9 +112,13 @@ async fn board_settings_quick_filters_and_channel_auth_work(app: Application) ->
         .await?
         .unwrap();
 
-    app.patch(format!("/projects/{}/board/settings", project.id))
+    let settings_url = format!("/projects/{}/board/settings", project.id);
+    let settings = app.get(&settings_url).acting_as(&owner).await.assert_inertia();
+    app.patch(&settings_url)
         .acting_as(&owner)
         .json(json!({
+            "expected_columns": settings.page().props["columnsFingerprint"],
+            "expected_metadata": settings.page().props["metadataFingerprint"],
             "name": "Engineering Kanban",
             "swimlane_by": "query",
             "swimlane_queries": [
@@ -405,7 +409,7 @@ async fn all_five_agile_reports_compute_accurate_metrics(app: Application) -> la
     })
     .await?;
 
-    // Issue 1 in closed Sprint 1 (completed)
+    // Issue 1 in closed Sprint 1 (completed — assign historical closed sprint directly)
     let i1_res = app
         .post(format!("/projects/{}/issues", project.id))
         .acting_as(&owner)
@@ -413,13 +417,13 @@ async fn all_five_agile_reports_compute_accurate_metrics(app: Application) -> la
             "issue_type_id": story_type.id,
             "summary": "S1 Story",
             "story_points": 8.0,
-            "sprint_id": sp1.id,
         }))
         .await
         .assert_created()
         .json();
     let mut i1 = Issue::find_or_fail(i1_res["id"].as_u64().unwrap()).await?;
     update!(i1 {
+        sprint_id: Some(sp1.id),
         status_id: done.id,
         created_at: three_days_ago,
         resolved_at: Some(one_day_ago),
@@ -510,7 +514,11 @@ async fn all_five_agile_reports_compute_accurate_metrics(app: Application) -> la
         .assert_created()
         .json();
     let i3_id = i3_res["id"].as_u64().unwrap();
-    let i3 = Issue::find_or_fail(i3_id).await?;
+    let mut i3 = Issue::find_or_fail(i3_id).await?;
+    update!(i3 {
+        due_date: Some(now.in_tz("UTC").unwrap().date())
+    })
+    .await?;
     app.post(format!("/issues/{i3_id}/transitions"))
         .acting_as(&owner)
         .json(json!({ "to_status_id": in_prog.id }))
@@ -584,6 +592,62 @@ async fn all_five_agile_reports_compute_accurate_metrics(app: Application) -> la
     assert_eq!(cvr["total_resolved"], 2);
     let last_cvr = cvr["series"].as_array().unwrap().last().unwrap();
     assert_eq!(last_cvr["cumulative_unresolved"], 1);
+
+    app.get(format!("/projects/{}/reports", project.id))
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .component("Projects/Reports/Index")
+        .equals("weekly", cvr["series"].clone());
+    for _ in 0..20 {
+        create!(IssueActivity {
+            issue_id: i3_id,
+            actor_id: Some(owner.id),
+            action: ActivityAction::Updated,
+        })
+        .await?;
+    }
+    let summary = app
+        .get(format!("/projects/{}/summary", project.id))
+        .acting_as(&owner)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(summary["weekDates"].as_array().unwrap().len(), 7);
+    let weekly_issues = summary["weeklyIssues"].as_array().unwrap();
+    assert!(
+        weekly_issues
+            .iter()
+            .any(|issue| issue["id"] == i3_id && issue["due_soon"] == true)
+    );
+    assert_eq!(
+        weekly_issues
+            .iter()
+            .filter(|issue| issue["created"].is_string())
+            .count(),
+        3
+    );
+    assert_eq!(
+        weekly_issues
+            .iter()
+            .filter(|issue| issue["resolved"].is_string())
+            .count(),
+        2
+    );
+    let unfiltered_activity = summary["recentActivities"].as_array().unwrap();
+    assert_eq!(unfiltered_activity.len(), 20);
+    assert!(unfiltered_activity.iter().all(|activity| activity["issue_id"] == i3_id));
+    let filtered = app
+        .get(format!("/projects/{}/summary?activity_issue_ids={}", project.id, i1.id))
+        .acting_as(&owner)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    let filtered_activity = filtered["recentActivities"].as_array().unwrap();
+    assert!(!filtered_activity.is_empty());
+    assert!(filtered_activity.iter().all(|activity| activity["issue_id"] == i1.id));
 
     Ok(())
 }
@@ -731,6 +795,18 @@ async fn closed_sprint_burndown_retains_rolled_over_remaining_and_filters_securi
         .assert_created()
         .json();
     let sec_key = sec_iss["key"].as_str().unwrap().to_owned();
+    let sec_id = sec_iss["id"].as_u64().unwrap();
+    let filtered_url = format!("/projects/{}/summary?activity_issue_ids={done_id},{sec_id}", project.id);
+    let filtered = app
+        .get(&filtered_url)
+        .acting_as(&viewer)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    let activity = filtered["recentActivities"].as_array().unwrap();
+    assert!(!activity.is_empty());
+    assert!(activity.iter().all(|event| event["issue_id"] == done_id));
 
     // Start and complete Sprint 1 rolling incomplete issues to Sprint 2
     app.post(format!("/sprints/{s1_id}/start"))

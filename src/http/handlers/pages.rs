@@ -352,6 +352,7 @@ async fn render_show(
     if wants_json(request) {
         let mut payload = page_dto;
         payload["issuePreviews"] = json!(issue_previews);
+        payload["links"] = docs::page_links(user, &page).await?;
         return Ok(Json(payload).into_response());
     }
 
@@ -660,17 +661,24 @@ pub async fn save_content(
     }
 
     match docs::save_content(&page, &user, input.title, &input.content_json, input.expected_version).await? {
-        Ok(saved) => Ok(Json(json!({
-            "conflict": false,
-            "id": saved.id,
-            "title": saved.title,
-            "content_version": saved.content_version,
-            "content_json": saved.content_json,
-            "updated_at": saved.updated_at,
-            "stats": tiptap::doc_stats(&saved.content_json),
-            "headings": tiptap::extract_headings(&saved.content_json),
-        }))
-        .into_response()),
+        Ok(saved) => {
+            let links = docs::page_links(&user, &saved).await.unwrap_or_else(|err| {
+                tracing::warn!(page_id = saved.id, error = %err, "Could not load links for saved page");
+                Value::Null
+            });
+            Ok(Json(json!({
+                "conflict": false,
+                "id": saved.id,
+                "title": saved.title,
+                "content_version": saved.content_version,
+                "content_json": saved.content_json,
+                "updated_at": saved.updated_at,
+                "stats": tiptap::doc_stats(&saved.content_json),
+                "headings": tiptap::extract_headings(&saved.content_json),
+                "links": links,
+            }))
+            .into_response())
+        }
         Err(conflict) => Ok((StatusCode::CONFLICT, Json(conflict)).into_response()),
     }
 }

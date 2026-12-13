@@ -4,6 +4,7 @@ import { EmptyState } from '@/components/empty/EmptyState';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useTranslation } from '@/i18n';
+import { ProjectSearch, useProjectSearch } from '@/components/shell/ProjectSearch';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { AlertIncidentDto, DevDeploymentDto, DevPipelineDto } from '@/types/enterprise-integrations';
 import type { Project } from '@/types/org';
@@ -30,9 +31,9 @@ function statusVariant(status: string): 'success' | 'danger' | 'warning' | 'defa
 export default function ProjectDeployments({
     project,
     environments = [],
-    pipelines = [],
-    deployments = [],
-    alertIncidents = [],
+    pipelines: allPipelines = [],
+    deployments: allDeployments = [],
+    alertIncidents: allIncidents = [],
 }: {
     project: Project;
     environments?: Array<string | EnvironmentItem>;
@@ -42,26 +43,46 @@ export default function ProjectDeployments({
 }) {
     const { t } = useTranslation();
 
-    const normalizedEnvs: EnvironmentItem[] = environments.map((env) =>
-        typeof env === 'string' ? { name: env } : env,
+    const search = useProjectSearch();
+    const allEnvs: EnvironmentItem[] = environments.map((env) => (typeof env === 'string' ? { name: env } : env));
+    const envStatus = (env: EnvironmentItem) => env.latest_status ?? env.status ?? 'available';
+    const statuses = new Set([
+        ...allEnvs.map(envStatus),
+        ...allDeployments.map((d) => d.status),
+        ...allPipelines.map((p) => p.status),
+        ...allIncidents.map((i) => i.status),
+    ]);
+    const normalizedEnvs = allEnvs.filter(
+        (env) => search.includes(envStatus(env)) && search.matches(env.name, env.environment_name, envStatus(env)),
     );
+    const deployments = allDeployments.filter(
+        (d) =>
+            search.includes(d.status) &&
+            search.matches(d.environment_name, d.status, d.repo_name, d.git_ref, d.commit_sha),
+    );
+    const pipelines = allPipelines.filter(
+        (p) => search.includes(p.status) && search.matches(p.status, p.external_id, p.repo_name, p.git_ref, p.provider),
+    );
+    const alertIncidents = allIncidents.filter(
+        (i) => search.includes(i.status) && search.matches(i.status, i.provider, i.severity, i.title, i.issue_key),
+    );
+    const filtering = Boolean(search.controls.query.trim() || search.controls.selected.length);
 
     return (
         <ProjectLayout project={project} tabs>
             <Head title={`${project.key} · ${t('enterpriseIntegrations.sidebar.deployments')}`} />
             <div className="space-y-6" data-testid="project-deployments-page">
-                <div>
-                    <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight">
-                        <Rocket className="h-5 w-5 text-[var(--accent-fg)]" />
-                        <span>{t('enterpriseIntegrations.sidebar.deployments')}</span>
-                    </h1>
-                    <p className="text-sm text-[var(--text-muted)]">
-                        {project.name} ({project.key})
-                    </p>
-                </div>
-
+                {statuses.size > 0 && (
+                    <ProjectSearch
+                        {...search.controls}
+                        options={Object.fromEntries([...statuses].sort().map((status) => [status, status]))}
+                        empty={
+                            !normalizedEnvs.length && !deployments.length && !pipelines.length && !alertIncidents.length
+                        }
+                    />
+                )}
                 {/* Environments */}
-                <Card>
+                <Card hidden={filtering && !normalizedEnvs.length}>
                     <CardHeader>
                         <CardTitle className="flex items-center gap-2 text-base">
                             <Server className="h-4 w-4 text-[var(--accent-fg)]" />
@@ -114,7 +135,7 @@ export default function ProjectDeployments({
                 </Card>
 
                 {/* Deployments */}
-                <Card>
+                <Card hidden={filtering && !deployments.length}>
                     <CardHeader>
                         <CardTitle className="flex items-center gap-2 text-base">
                             <Rocket className="h-4 w-4 text-[var(--accent-fg)]" />
@@ -184,7 +205,7 @@ export default function ProjectDeployments({
                 </Card>
 
                 {/* Pipelines */}
-                <Card>
+                <Card hidden={filtering && !pipelines.length}>
                     <CardHeader>
                         <CardTitle className="flex items-center gap-2 text-base">
                             <Activity className="h-4 w-4 text-[var(--accent-fg)]" />
@@ -242,7 +263,7 @@ export default function ProjectDeployments({
                 </Card>
 
                 {/* Alert Incidents */}
-                <Card>
+                <Card hidden={filtering && !alertIncidents.length}>
                     <CardHeader>
                         <CardTitle className="flex items-center gap-2 text-base">
                             <AlertTriangle className="h-4 w-4 text-[var(--warning-fg)]" />

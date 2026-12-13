@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
+import { ProjectSearch, useProjectSearch } from '@/components/shell/ProjectSearch';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { Project } from '@/types/org';
 
@@ -24,6 +25,8 @@ interface Props {
 
 export default function Plans({ project, plans, canEdit, recovery }: Props) {
     const { t, locale } = useTranslation();
+    const search = useProjectSearch();
+    const visible = plans.filter((p) => search.matches(p.name, ...p.projects));
     const form = useForm({ name: '' });
     const url = `/projects/${project.id}/plans`;
     const remove = (id: number) => {
@@ -39,7 +42,6 @@ export default function Plans({ project, plans, canEdit, recovery }: Props) {
         <ProjectLayout project={project} wide tabs>
             <Head title={t('planning.portfolio')} />
             <section className="mx-auto max-w-3xl space-y-5 p-6">
-                <h1 className="text-xl font-semibold">{t('planning.portfolio')}</h1>
                 {canEdit && (
                     <form
                         className="flex gap-2"
@@ -60,7 +62,8 @@ export default function Plans({ project, plans, canEdit, recovery }: Props) {
                     </form>
                 )}
                 {form.errors.name && <p role="alert">{form.errors.name}</p>}
-                {plans.map((p) => (
+                {plans.length > 0 && <ProjectSearch {...search.controls} empty={!visible.length} />}
+                {visible.map((p) => (
                     <div key={p.id} className="flex items-center justify-between gap-4 border-b py-3">
                         <div>
                             <strong>{p.name}</strong>

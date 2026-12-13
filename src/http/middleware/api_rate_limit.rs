@@ -3,6 +3,7 @@ use laravel::config::Section;
 use laravel::http::middleware::Throttle;
 use laravel::http::{Method, Next, middleware};
 use laravel::prelude::*;
+use laravel::rate_limit::{self, Limit};
 use sha2::{Digest, Sha256};
 
 use crate::config::services::ApiSafetyConfig;
@@ -13,6 +14,44 @@ fn token_key(token: &str) -> String {
     format!("token:{}", &digest[..24])
 }
 
+fn is_write(request: &Request) -> bool {
+    matches!(
+        *request.method(),
+        Method::POST | Method::PATCH | Method::PUT | Method::DELETE
+    )
+}
+
+/// Reject repeated denials before the guard does any database work. A key is
+/// never proof of identity; only the inner authentication guard can establish it.
+#[middleware]
+pub async fn limit_bearer_denials(
+    config: Section<ApiSafetyConfig>,
+    request: Request,
+    next: Next,
+) -> laravel::Result<Response> {
+    let Some(token) = request.bearer_token() else {
+        return Ok(next.run(request).await);
+    };
+    let (class, quota) = if is_write(&request) {
+        ("write", config.write_rate_limit_per_minute)
+    } else {
+        ("read", config.rate_limit_per_minute)
+    };
+    let key = format!("api-v1-denials:{class}:{}", token_key(token));
+    let limit = Limit::per_minute(quota.max(1));
+    rate_limit::check(&key, limit).await.map_err(|_| {
+        tracing::warn!("Could not check API denial counter");
+        laravel::abort(503)
+    })??;
+    let response = next.run(request).await;
+    // Include downstream 429 retries, but never allocate counters for arbitrary
+    // invalid credentials (401), nor clear a denial window on successful calls.
+    if matches!(response.status().as_u16(), 403 | 429) && rate_limit::hit(&key, limit).await.is_err() {
+        tracing::warn!("Could not update API denial counter");
+    }
+    Ok(response)
+}
+
 #[middleware]
 pub async fn enforce_api_rate_limit(
     auth: Auth<User>,
@@ -20,10 +59,7 @@ pub async fn enforce_api_rate_limit(
     request: Request,
     next: Next,
 ) -> laravel::Result<Response> {
-    let is_write = matches!(
-        *request.method(),
-        Method::POST | Method::PATCH | Method::PUT | Method::DELETE
-    );
+    let is_write = is_write(&request);
 
     let bearer = request.bearer_token().map(str::to_owned);
     let user = auth.user().await?;

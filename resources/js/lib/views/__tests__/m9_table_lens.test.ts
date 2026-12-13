@@ -1,4 +1,13 @@
 import { describe, expect, it } from 'vite-plus/test';
+import {
+    buildListPatches,
+    copyListCells,
+    listCellRange,
+    readListCells,
+    visibleListIssues,
+} from '../../../components/issues/listCells';
+import { buildTableHierarchy } from '../../../components/issues/tableHierarchy';
+import type { UserSummary } from '../../../types/auth';
 
 import type { StatusDto } from '../../../types/issue';
 import type { CustomFieldDto } from '../../../types/search';
@@ -27,6 +36,165 @@ const TODO_STATUS: StatusDto = {
     description: null,
     is_system: true,
 };
+
+describe('List cell editing', () => {
+    it('round trips a rectangular selection in visible order, including quoted text and empty cells', () => {
+        const newer = makeIssue({ id: 2, summary: 'Fix "tab\there"\nand newline', story_points: null });
+        const older = makeIssue({ id: 1 });
+        const area = listCellRange(
+            [newer, older].map((issue) => ({ groupKey: 'all', issue })),
+            ['summary', 'story_points'],
+            {
+                anchor: { id: 1, groupKey: 'all', column: 'story_points' },
+                end: { id: 2, groupKey: 'all', column: 'summary' },
+            },
+        );
+        expect(area?.rows.map(({ issue }) => issue.id)).toEqual([2, 1]);
+        expect(
+            readListCells(
+                copyListCells(
+                    area!.rows.map(({ issue }) => issue),
+                    area!.columns,
+                ),
+            ),
+        ).toEqual([
+            [newer.summary, ''],
+            [older.summary, '5'],
+        ]);
+        expect(readListCells('one\ttwo\r\nthree\t\r\n')).toEqual([
+            ['one', 'two'],
+            ['three', ''],
+        ]);
+        expect(readListCells('"unclosed')).toBeNull();
+    });
+
+    it('anchors paste to the visible label occurrence and rejects duplicate issue rows in one batch', () => {
+        const shared = makeIssue({ id: 1 });
+        const first = makeIssue({ id: 2 });
+        const second = makeIssue({ id: 3 });
+        const occurrences = [
+            { groupKey: 'label-a', issue: shared },
+            { groupKey: 'label-a', issue: first },
+            { groupKey: 'label-b', issue: shared },
+            { groupKey: 'label-b', issue: second },
+        ];
+        const fromSecondGroup = { id: 1, groupKey: 'label-b', column: 'summary' } as const;
+        const range = listCellRange(occurrences, ['summary'], { anchor: fromSecondGroup, end: fromSecondGroup });
+        expect(range?.firstRow).toBe(2);
+        expect(occurrences.slice(range?.firstRow).map(({ issue }) => issue.id)).toEqual([1, 3]);
+        const rows = occurrences.slice(0, 3).map(({ issue }) => issue);
+        expect(
+            buildListPatches({
+                rows,
+                originalRows: rows,
+                columns: ['summary'],
+                data: [['A'], ['B'], ['C']],
+                priorities: [],
+                users: [],
+                canAssign: false,
+                keepUnchanged: false,
+            }),
+        ).toEqual({ row: 2, duplicate: true });
+        expect(visibleListIssues(occurrences).map(({ id }) => id)).toEqual([1, 2, 3]);
+    });
+
+    it('selects only visible issues even when rows in the hierarchy are still in the filter result', () => {
+        const parent = makeIssue({ id: 1 });
+        const child = makeIssue({ id: 2, parent_id: 1 });
+        const items = [parent, child].map((issue) => ({ kind: 'row' as const, groupKey: 'all', issue }));
+        const visible = buildTableHierarchy(items, new Set(['all:1'])).filter((item) => item.kind === 'row');
+        expect(visibleListIssues(visible).map(({ id }) => id)).toEqual([1]);
+    });
+
+    it('skips already applied input and permits editing a successful row with rebased date guards', () => {
+        const succeeded = makeIssue({ id: 1, start_date: '2026-12-15' });
+        const pending = makeIssue({ id: 2 });
+        const options = {
+            originalRows: [succeeded, pending],
+            rows: [{ ...succeeded, start_date: '2026-12-16' }, pending],
+            columns: ['start_date', 'due_date'] as const,
+            priorities: [],
+            users: [],
+            canAssign: false,
+            keepUnchanged: false,
+            appliedValues: new Map([[1, ['2026-12-15', '2026-12-20']]]),
+        };
+        expect(
+            buildListPatches({
+                ...options,
+                columns: [...options.columns],
+                data: [['2026-12-15', '2026-12-20'], ['2026-12-14']],
+            }),
+        ).toMatchObject([{ row: { id: 2 }, patch: { start_date: '2026-12-14', expected_start_date: '2026-12-10' } }]);
+        expect(
+            buildListPatches({
+                ...options,
+                rows: options.originalRows,
+                columns: [...options.columns],
+                keepUnchanged: true,
+                data: [['2026-12-10', '2026-12-20']],
+            }),
+        ).toMatchObject([{ row: { id: 1 }, patch: { start_date: '2026-12-10', expected_start_date: '2026-12-15' } }]);
+    });
+
+    it('sends one patch per issue, keeps date preconditions, and rejects invalid assignments and dates', () => {
+        const rows = [makeIssue({ id: 3 }), makeIssue({ id: 7 })];
+        const assignee: UserSummary = {
+            id: 9,
+            name: 'Khánh',
+            email: 'k@example.com',
+            avatar_url: null,
+            job_title: null,
+            department: null,
+            timezone: 'UTC',
+            locale: 'vi',
+            theme: 'system',
+            email_verified_at: null,
+            active_organization_id: null,
+            has_password: true,
+            provider: null,
+        };
+        const options = {
+            rows,
+            originalRows: rows,
+            priorities: [],
+            keepUnchanged: false,
+            users: [assignee],
+            canAssign: true,
+        };
+        const data = [
+            ['New summary', '4', '2026-12-18', 'k@example.com'],
+            ['Issue 7', '', '', ''],
+        ];
+        const columns = ['summary', 'story_points', 'start_date', 'assignee_id'] as const;
+        expect(buildListPatches({ ...options, columns: [...columns], data })).toMatchObject([
+            {
+                row: { id: 3 },
+                patch: {
+                    summary: 'New summary',
+                    story_points: 4,
+                    start_date: '2026-12-18',
+                    expected_start_date: '2026-12-10',
+                    expected_due_date: '2026-12-20',
+                    assignee_id: 9,
+                },
+            },
+            { row: { id: 7 }, patch: { story_points: null, start_date: null } },
+        ]);
+        expect(buildListPatches({ ...options, columns: [...columns], data, canAssign: false })).toEqual({
+            row: 0,
+            column: 'assignee_id',
+        });
+        expect(buildListPatches({ ...options, columns: ['start_date'], data: [['2026-02-30']] })).toEqual({
+            row: 0,
+            column: 'start_date',
+        });
+        expect(buildListPatches({ ...options, columns: ['start_date'], data: [['2026-12-21']] })).toEqual({
+            row: 0,
+            column: 'due_date',
+        });
+    });
+});
 
 const IN_PROGRESS_STATUS: StatusDto = {
     id: 2,

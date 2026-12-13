@@ -13,6 +13,7 @@ use crate::models::{
     User, Workflow, WorkflowSchemeEntry, WorkflowStatus, WorkflowTransition,
 };
 use crate::services::audit_logger::AuditLogger;
+use crate::services::workflow_engine::HandoffContract;
 
 #[derive(Serialize)]
 pub struct WorkflowDto {
@@ -22,7 +23,52 @@ pub struct WorkflowDto {
     pub description: Option<String>,
     pub is_default: bool,
     pub statuses: Vec<WorkflowStatusDto>,
-    pub transitions: Vec<WorkflowTransition>,
+    pub transitions: Vec<EditorTransition>,
+}
+
+#[derive(Serialize)]
+pub struct EditorTransition {
+    #[serde(flatten)]
+    transition: WorkflowTransition,
+    validator_errors: Vec<ValidatorError>,
+}
+
+#[derive(Serialize)]
+struct ValidatorError {
+    index: Option<usize>,
+    message: &'static str,
+}
+
+// Use the execution parser, including its cross-rule checks. Never rewrite
+// stored JSON on read, even when the entire value is not an array.
+fn editor_transition(transition: WorkflowTransition) -> EditorTransition {
+    let mut validator_errors = Vec::new();
+    if let Err(message) = HandoffContract::parse(&transition.validators) {
+        if let Some(rules) = transition.validators.as_array() {
+            let mut has_handoff = false;
+            for (index, rule) in rules.iter().enumerate() {
+                let reason = match HandoffContract::parse(&json!([rule])) {
+                    Err(error) => error,
+                    Ok(Some(_)) if has_handoff => "Only one handoff validator is allowed.",
+                    Ok(contract) => {
+                        has_handoff |= contract.is_some();
+                        continue;
+                    }
+                };
+                validator_errors.push(ValidatorError {
+                    index: Some(index),
+                    message: reason,
+                });
+            }
+        }
+        if validator_errors.is_empty() {
+            validator_errors.push(ValidatorError { index: None, message });
+        }
+    }
+    EditorTransition {
+        transition,
+        validator_errors,
+    }
 }
 
 #[derive(Serialize)]
@@ -70,6 +116,17 @@ fn empty_array() -> Value {
     json!([])
 }
 
+fn validate_initial(nodes: &[WorkflowStatusInput]) -> laravel::Result<()> {
+    if nodes.iter().filter(|node| node.is_initial).count() != 1 {
+        invalid!(statuses => "Select exactly one initial status before saving the workflow.");
+    }
+    let mut ids = std::collections::HashSet::new();
+    if nodes.iter().any(|node| !ids.insert(node.status_id)) {
+        invalid!(statuses => "Add each workflow status only once.");
+    }
+    Ok(())
+}
+
 #[laravel::query]
 pub struct WorkflowIndexQuery {
     pub project_id: Option<u64>,
@@ -83,8 +140,7 @@ pub struct StoreWorkflowInput {
     pub name: String,
     #[validate(max_length(500))]
     pub description: Option<String>,
-    #[serde(default)]
-    pub statuses: Vec<WorkflowStatusInput>,
+    pub statuses: Sometimes<Vec<WorkflowStatusInput>>,
     #[serde(default)]
     pub transitions: Vec<WorkflowTransitionInput>,
 }
@@ -167,7 +223,7 @@ pub async fn index(
                 description: w.description,
                 is_default: w.is_default,
                 statuses: ws_dtos,
-                transitions: w.transitions.to_vec(),
+                transitions: w.transitions.iter().cloned().map(editor_transition).collect(),
             }
         })
         .collect();
@@ -235,12 +291,18 @@ pub async fn store(
         .into_iter()
         .collect();
 
-    for st in &form.statuses {
+    if let Sometimes::Present(nodes) = &form.statuses {
+        validate_initial(nodes)?;
+    }
+    for st in form.statuses.present().into_iter().flatten() {
         if !valid_status_ids.contains(&st.status_id) {
             invalid!(statuses => "Invalid status for this organization.");
         }
     }
     for tr in &form.transitions {
+        if let Err(message) = HandoffContract::parse(&tr.validators) {
+            invalid!(transitions => message);
+        }
         if let Some(fid) = tr.from_status_id
             && !valid_status_ids.contains(&fid)
         {
@@ -265,7 +327,7 @@ pub async fn store(
         })
         .await?;
 
-        if form.statuses.is_empty() {
+        if form.statuses.is_missing() {
             if let Some(todo) =
                 Status::first_where(Status::organization_id.eq(org.id) & Status::slug.eq("to-do")).await?
             {
@@ -277,16 +339,17 @@ pub async fn store(
                     is_initial: true,
                 })
                 .await?;
+            } else {
+                invalid!(statuses => "No To Do status is available. Supply a workflow with exactly one initial status.");
             }
-        } else {
-            let has_initial = form.statuses.iter().any(|s| s.is_initial);
-            for (idx, st) in form.statuses.iter().enumerate() {
+        } else if let Sometimes::Present(nodes) = &form.statuses {
+            for st in nodes {
                 create!(WorkflowStatus {
                     workflow_id: wf.id,
                     status_id: st.status_id,
                     pos_x: st.pos_x,
                     pos_y: st.pos_y,
-                    is_initial: if has_initial { st.is_initial } else { idx == 0 },
+                    is_initial: st.is_initial,
                 })
                 .await?;
             }
@@ -353,6 +416,7 @@ pub async fn update(
         .collect();
 
     if let Some(ref statuses) = form.statuses {
+        validate_initial(statuses)?;
         for st in statuses {
             if !valid_status_ids.contains(&st.status_id) {
                 invalid!(statuses => "Invalid status for this organization.");
@@ -367,6 +431,9 @@ pub async fn update(
             .into_iter()
             .collect();
         for tr in transitions {
+            if let Err(message) = HandoffContract::parse(&tr.validators) {
+                invalid!(transitions => message);
+            }
             if let Some(fid) = tr.from_status_id
                 && !valid_status_ids.contains(&fid)
             {
@@ -387,6 +454,14 @@ pub async fn update(
     }
 
     db::transaction(async |_| {
+        let wid = workflow.id as i64;
+        db::query!("SELECT id FROM workflows WHERE id = {wid} FOR UPDATE")
+            .scalar::<i64>()
+            .await?
+            .or_abort(404)?;
+        if form.statuses.is_none() {
+            crate::services::workflow_engine::WorkflowEngine::validate_initial(workflow.id).await?;
+        }
         if let Sometimes::Present(ref name) = form.name {
             update!(workflow { name: name.trim() }).await?;
         }
@@ -397,19 +472,17 @@ pub async fn update(
             .await?;
         }
 
-        let wid = workflow.id as i64;
         if let Some(ref statuses) = form.statuses {
             db::query!("DELETE FROM workflow_statuses WHERE workflow_id = {wid}")
                 .delete()
                 .await?;
-            let has_initial = statuses.iter().any(|s| s.is_initial);
-            for (idx, st) in statuses.iter().enumerate() {
+            for st in statuses {
                 create!(WorkflowStatus {
                     workflow_id: workflow.id,
                     status_id: st.status_id,
                     pos_x: st.pos_x,
                     pos_y: st.pos_y,
-                    is_initial: if has_initial { st.is_initial } else { idx == 0 },
+                    is_initial: st.is_initial,
                 })
                 .await?;
             }
@@ -497,23 +570,10 @@ pub async fn store_status(
     if slug.is_empty() {
         invalid!(name => "Status name must contain alphanumeric characters.");
     }
-    let exists = Status::query()
-        .filter(Status::organization_id.eq(org.id) & Status::slug.eq(&slug))
-        .exists()
-        .await?;
-    if exists {
+    let description = form.description.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let Some(status) = Status::insert_if_slug_available(org.id, &name, &slug, form.category, description).await? else {
         invalid!(name => "A status with this name already exists.");
-    }
-
-    let status = create!(Status {
-        organization_id: org.id,
-        name: &name,
-        slug: &slug,
-        category: form.category,
-        description: form.description.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-        is_system: false,
-    })
-    .await?;
+    };
 
     let _ = AuditLogger::record_from_request(
         &request,

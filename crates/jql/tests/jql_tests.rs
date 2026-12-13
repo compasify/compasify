@@ -8,6 +8,111 @@ use jql::{
 };
 use serde_json::json;
 
+#[test]
+fn agent_search_cannot_test_redacted_fields_through_filters_history_or_sorting() {
+    let mut ctx = sample_ctx();
+    for field in ["description", "text"] {
+        let sql = compile(&format!("{field} ~ \"marker\""), &ctx).unwrap().where_sql;
+        assert!(sql.contains("description_text") || sql.contains("fts_vector"));
+    }
+    ctx.restrict_redacted_fields = true;
+    for query in [
+        "description ~ \"marker\"",
+        "DeScrIPTion !~ \"marker\"",
+        "\"TEXT\" = \"marker\"",
+        "text != \"marker\"",
+        "text !~ \"marker\"",
+        "description IS EMPTY",
+        "description IS NOT EMPTY",
+        "description IN (\"one\", \"two\")",
+        "text NOT IN (\"one\", \"two\")",
+        "NOT (project = ORION OR (status = Done AND text ~ \"marker\"))",
+        "description WAS \"marker\"",
+        "text CHANGED",
+        "ORDER BY description",
+        "ORDER BY text",
+        "cf[123] ~ \"marker\"",
+        "cf[99999] IS NOT EMPTY",
+        "ORDER BY \"ARR\"",
+        "\"ARR\" = 5",
+    ] {
+        assert!(
+            matches!(compile(query, &ctx), Err(JqlError::InvalidValue { .. })),
+            "{query}: {:?}",
+            compile(query, &ctx)
+        );
+    }
+    let safe = compile(
+        "summary ~ \"description\" AND assignee = currentUser() ORDER BY id",
+        &ctx,
+    )
+    .unwrap();
+    assert!(!safe.where_sql.contains("description_text") && !safe.where_sql.contains("fts_vector"));
+}
+
+#[test]
+fn restricted_user_operands_never_reach_directory_or_sql_fallbacks() {
+    let mut ctx = sample_ctx();
+    ctx.users.insert("known@example.org".into(), 23);
+    assert!(
+        compile("reporter = \"unknown@example.org\"", &ctx)
+            .unwrap()
+            .where_sql
+            .contains("u.email")
+    );
+    ctx.restrict_user_operands = true;
+    for (id, field_type) in [
+        (501, CustomFieldType::UserPicker),
+        (502, CustomFieldType::MultiUserPicker),
+    ] {
+        ctx.custom_fields.insert(
+            format!("cf[{id}]"),
+            CustomFieldMeta {
+                id,
+                name: format!("people{id}"),
+                field_key: format!("people{id}"),
+                field_type,
+            },
+        );
+    }
+    for query in [
+        "reporter = \"known@example.org\"",
+        "assignee != \"unknown@example.org\"",
+        "NOT (project = ORION OR (watchers IN (10, \"hidden@example.org\") AND voters != 12))",
+        "voter NOT IN (currentUser(), \"hidden@example.org\")",
+        "assignee IN membersOf(\"qa\")",
+        "assignee WAS \"hidden@example.org\"",
+        "status CHANGED BY \"hidden@example.org\"",
+        "assignee CHANGED FROM 10 TO \"hidden@example.org\"",
+        "cf[501] = \"known@example.org\"",
+        "cf[502] != \"hidden@example.org\"",
+        "reporter = \"+23\"",
+        "watcher = \"9223372036854775808\"",
+        "reporter = currentUser(\"bad\")",
+        "assignee = Alice",
+    ] {
+        assert!(
+            matches!(compile(query, &ctx), Err(JqlError::InvalidValue { .. })),
+            "{query}: {:?}",
+            compile(query, &ctx)
+        );
+    }
+    assert!(matches!(
+        compile("cf[501] ~ \"hidden\"", &ctx),
+        Err(JqlError::UnsupportedOperator { .. })
+    ));
+    for query in [
+        "reporter = \"23\" AND (assignee = currentUser() OR assignee IS EMPTY)",
+        "watcher IN (10, 12) AND voter != currentUser()",
+        "status CHANGED BY currentUser()",
+        "summary ~ \"unknown@example.org\"",
+        "cf[502] = 12",
+    ] {
+        let result = compile(query, &ctx).unwrap();
+        assert!(!result.where_sql.contains("u.email"));
+    }
+}
+
 fn sample_ctx() -> JqlContext {
     let mut groups = HashMap::new();
     groups.insert("developers".into(), vec![10, 11]);

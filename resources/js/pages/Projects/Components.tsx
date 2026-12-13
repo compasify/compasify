@@ -1,5 +1,5 @@
-import { Head, router, useForm } from '@inertiajs/react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { EmptyState } from '@/components/empty/EmptyState';
 import {
@@ -21,9 +21,12 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
+import { ProjectSearch, useProjectSearch } from '@/components/shell/ProjectSearch';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { UserSummary } from '@/types/auth';
-import type { ComponentDto } from '@/types/issue';
+import type { ComponentDto as IssueComponentDto } from '@/types/issue';
+
+type ComponentDto = Omit<IssueComponentDto, 'lead'> & { lead: Pick<UserSummary, 'id' | 'name'> | null };
 import type { Project } from '@/types/org';
 
 export default function ProjectComponents({
@@ -34,32 +37,45 @@ export default function ProjectComponents({
 }: {
     project: Project;
     components: ComponentDto[];
-    users: UserSummary[];
+    users: Pick<UserSummary, 'id' | 'name'>[];
     canAdminister: boolean;
 }) {
     const { t } = useTranslation();
+    const search = useProjectSearch();
+    const visible = components.filter((c) => search.matches(c.name, c.description, c.lead?.name));
     const [open, setOpen] = useState(false);
+    const [editingId, setEditingId] = useState<number | null>(null);
     const [deleteId, setDeleteId] = useState<number | null>(null);
 
     const form = useForm({
         name: '',
         description: '',
         lead_id: 'none',
-        default_assignee_type: 'component_lead',
+        default_assignee_type: 'project_default',
     });
 
-    const submitCreate = (e: React.FormEvent) => {
+    const openEditor = (component?: ComponentDto) => {
+        form.clearErrors();
+        form.setData({
+            name: component?.name ?? '',
+            description: component?.description ?? '',
+            lead_id: component?.lead_id == null ? 'none' : String(component.lead_id),
+            default_assignee_type: component?.default_assignee_type ?? 'project_default',
+        });
+        setEditingId(component?.id ?? null);
+        setOpen(true);
+    };
+
+    const submit = (e: React.FormEvent) => {
         e.preventDefault();
         form.transform((data) => ({
             ...data,
             lead_id: data.lead_id === 'none' ? null : Number(data.lead_id),
         }));
-        form.post(`/projects/${project.id}/components`, {
-            onSuccess: () => {
-                form.reset();
-                setOpen(false);
-            },
-        });
+        const baseUrl = `/projects/${project.id}/components`;
+        const options = { preserveScroll: true, onSuccess: () => setOpen(false) };
+        if (editingId === null) form.post(baseUrl, options);
+        else form.patch(`${baseUrl}/${editingId}`, options);
     };
 
     const confirmDeleteComponent = () => {
@@ -74,22 +90,10 @@ export default function ProjectComponents({
         <ProjectLayout project={project} tabs>
             <Head title={`${project.key} · ${t('agile.components.title')}`} />
             <div className="space-y-5">
-                <div className="flex items-center justify-between gap-3">
-                    <div>
-                        <h1 className="text-2xl font-bold tracking-tight" data-testid="components-title">
-                            {t('agile.components.title')}
-                        </h1>
-                        <p className="text-sm text-[var(--text-muted)]">
-                            {project.name} ({project.key})
-                        </p>
-                    </div>
+                <div className="flex flex-wrap items-center justify-end empty:hidden gap-3">
+                    {components.length > 0 && <ProjectSearch {...search.controls} empty={!visible.length} />}
                     {canAdminister && (
-                        <Button
-                            type="button"
-                            size="sm"
-                            onClick={() => setOpen(true)}
-                            data-testid="create-component-btn"
-                        >
+                        <Button type="button" size="sm" onClick={() => openEditor()} data-testid="create-component-btn">
                             <Plus className="h-4 w-4" />
                             <span>{t('agile.components.createComponent')}</span>
                         </Button>
@@ -102,8 +106,10 @@ export default function ProjectComponents({
                         title={t('agile.components.noComponents')}
                         description={t('agile.components.title')}
                         actionLabel={canAdminister ? t('agile.components.createComponent') : undefined}
-                        onAction={canAdminister ? () => setOpen(true) : undefined}
+                        onAction={canAdminister ? () => openEditor() : undefined}
                     />
+                ) : visible.length === 0 ? (
+                    <p className="py-8 text-center text-sm text-[var(--text-muted)]">{t('common.noResults')}</p>
                 ) : (
                     <Card className="overflow-hidden">
                         <div className="overflow-x-auto">
@@ -118,7 +124,7 @@ export default function ProjectComponents({
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-[var(--border-subtle)]">
-                                    {components.map((c) => (
+                                    {visible.map((c) => (
                                         <tr key={c.id} className="hover:bg-[var(--bg-surface)]">
                                             <td className="px-4 py-3">
                                                 <p className="font-semibold text-[var(--text-primary)]">{c.name}</p>
@@ -131,24 +137,46 @@ export default function ProjectComponents({
                                                 <Badge variant="outline" className="text-[10px]">
                                                     {c.default_assignee_type === 'component_lead'
                                                         ? t('agile.components.leadAutoAssign')
-                                                        : c.default_assignee_type === 'unassigned'
-                                                          ? t('agile.components.unassigned')
-                                                          : t('agile.components.projectDefault')}
+                                                        : c.default_assignee_type === 'project_lead'
+                                                          ? t('agile.components.projectLead')
+                                                          : c.default_assignee_type === 'unassigned'
+                                                            ? t('agile.components.unassigned')
+                                                            : t('agile.components.projectDefault')}
                                                 </Badge>
                                             </td>
-                                            <td className="px-4 py-3 text-xs font-mono">{c.issue_count ?? 0}</td>
+                                            <td className="px-4 py-3 text-xs font-mono">
+                                                <Link
+                                                    href={`/projects/${project.id}/issues?component_id=${c.id}`}
+                                                    aria-label={`${t('agile.openInList')} — ${c.name} (${c.issue_count ?? 0})`}
+                                                    className="text-[var(--accent-fg)] hover:underline"
+                                                >
+                                                    {c.issue_count ?? 0}
+                                                </Link>
+                                            </td>
                                             <td className="px-4 py-3 text-right">
                                                 {canAdminister && (
-                                                    <Button
-                                                        type="button"
-                                                        size="icon"
-                                                        variant="ghost"
-                                                        aria-label={t('common.delete')}
-                                                        onClick={() => setDeleteId(c.id)}
-                                                        className="h-7 w-7 text-[var(--danger-fg)]"
-                                                    >
-                                                        <Trash2 className="h-3.5 w-3.5" />
-                                                    </Button>
+                                                    <div className="inline-flex gap-1">
+                                                        <Button
+                                                            type="button"
+                                                            size="icon"
+                                                            variant="ghost"
+                                                            className="h-7 w-7"
+                                                            aria-label={t('common.edit')}
+                                                            onClick={() => openEditor(c)}
+                                                        >
+                                                            <Pencil className="h-3.5 w-3.5" />
+                                                        </Button>
+                                                        <Button
+                                                            type="button"
+                                                            size="icon"
+                                                            variant="ghost"
+                                                            aria-label={t('common.delete')}
+                                                            onClick={() => setDeleteId(c.id)}
+                                                            className="h-7 w-7 text-[var(--danger-fg)]"
+                                                        >
+                                                            <Trash2 className="h-3.5 w-3.5" />
+                                                        </Button>
+                                                    </div>
                                                 )}
                                             </td>
                                         </tr>
@@ -163,9 +191,15 @@ export default function ProjectComponents({
             <Dialog open={open} onOpenChange={setOpen}>
                 <DialogContent className="max-w-md" data-testid="create-component-modal">
                     <DialogHeader>
-                        <DialogTitle>{t('agile.components.createComponent')}</DialogTitle>
+                        <DialogTitle>
+                            {t(
+                                editingId === null
+                                    ? 'agile.components.createComponent'
+                                    : 'agile.components.editComponent',
+                            )}
+                        </DialogTitle>
                     </DialogHeader>
-                    <form onSubmit={submitCreate} className="space-y-4">
+                    <form onSubmit={submit} className="space-y-4">
                         <div className="space-y-1">
                             <Label>{t('agile.components.componentName')}</Label>
                             <Input
@@ -208,6 +242,7 @@ export default function ProjectComponents({
                                     <SelectItem value="project_default">
                                         {t('agile.components.projectDefault')}
                                     </SelectItem>
+                                    <SelectItem value="project_lead">{t('agile.components.projectLead')}</SelectItem>
                                     <SelectItem value="unassigned">{t('agile.components.unassigned')}</SelectItem>
                                 </SelectContent>
                             </Select>
@@ -225,9 +260,14 @@ export default function ProjectComponents({
                                 {t('common.cancel')}
                             </Button>
                             <Button type="submit" disabled={form.processing} data-testid="component-submit-btn">
-                                {t('common.create')}
+                                {t(editingId === null ? 'common.create' : 'common.save')}
                             </Button>
                         </div>
+                        {Object.entries(form.errors).map(([field, message]) => (
+                            <p key={field} className="text-xs text-[var(--danger-fg)]" role="alert">
+                                {message}
+                            </p>
+                        ))}
                     </form>
                 </DialogContent>
             </Dialog>

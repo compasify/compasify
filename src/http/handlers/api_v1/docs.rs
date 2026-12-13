@@ -7,7 +7,7 @@ use laravel::prelude::*;
 use laravel::validation::{Sometimes, Valid, invalid};
 use serde_json::{Value, json};
 
-use crate::actions::issues::create::{CreateIssueParams, create_issue, resolve_mentioned_targets};
+use crate::actions::issues::create::{CreateIssueParams, create_user_issue, resolve_mentioned_targets};
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::events::{PageCommentChanged, PageMetadataUpdated};
 use crate::http::guards;
@@ -218,6 +218,15 @@ pub async fn show(Authenticated(user): Authenticated<User>, page: Page) -> larav
     }
     user.authorize(PagePolicy::view, &page).await?;
     let project = page.project().await?;
+    if user.is_agent() {
+        // A document scope must not expand linked issues or workspace backlinks.
+        let project = project.or_abort(404)?;
+        user.authorize(ProjectPolicy::browse, &project).await?;
+        return Ok(Json(json!({
+            "id": page.id, "project_id": project.id, "title": page.title, "content_json": tiptap::agent_document(&page.content_json),
+            "content_version": page.content_version, "updated_at": page.updated_at,
+        })));
+    }
     let mut dto = docs::page_dto(&page, &user, project.as_ref()).await?;
     dto["issue_previews"] = json!(docs::issue_previews(&user, &page).await?);
     dto["links"] = docs::page_links(&user, &page).await?;
@@ -522,7 +531,7 @@ pub async fn convert_to_issue(
         _ => None,
     };
 
-    let issue = create_issue(CreateIssueParams {
+    let issue = create_user_issue(CreateIssueParams {
         project,
         reporter: user.clone(),
         issue_type_id,

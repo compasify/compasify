@@ -15,11 +15,13 @@ export function CommentSection({
     comments,
     canComment,
     showComposer = true,
+    onUpdated,
 }: {
     issueId: number;
     comments: CommentDto[];
     canComment: boolean;
     showComposer?: boolean;
+    onUpdated?: () => void;
 }) {
     const { t } = useTranslation();
     const [composing, setComposing] = useState(false);
@@ -41,10 +43,12 @@ export function CommentSection({
         if (!draftJson) return;
         setSubmitting(true);
         router.post(`/issues/${issueId}/comments`, { body_json: draftJson } as never, {
+            preserveState: true,
             preserveScroll: true,
             onSuccess: () => {
                 setDraftJson(null);
                 setComposing(false);
+                onUpdated?.();
             },
             onFinish: () => setSubmitting(false),
         });
@@ -53,20 +57,30 @@ export function CommentSection({
     const submitEdit = (commentId: number) => {
         if (!editJson) return;
         router.patch(`/issues/${issueId}/comments/${commentId}`, { body_json: editJson } as never, {
+            preserveState: true,
             preserveScroll: true,
             onSuccess: () => {
                 setEditingId(null);
                 setEditJson(null);
+                onUpdated?.();
             },
         });
     };
 
     const deleteComment = (commentId: number) => {
-        router.delete(`/issues/${issueId}/comments/${commentId}`, { preserveScroll: true });
+        router.delete(`/issues/${issueId}/comments/${commentId}`, {
+            preserveState: true,
+            preserveScroll: true,
+            onSuccess: onUpdated,
+        });
     };
 
     const toggleReaction = (commentId: number, emoji: string) => {
-        router.post(`/comments/${commentId}/reactions`, { emoji }, { preserveScroll: true });
+        router.post(
+            `/comments/${commentId}/reactions`,
+            { emoji },
+            { preserveState: true, preserveScroll: true, onSuccess: onUpdated },
+        );
     };
 
     return (

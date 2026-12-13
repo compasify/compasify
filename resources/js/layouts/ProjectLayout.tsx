@@ -1,8 +1,9 @@
 import { Minimize2 } from 'lucide-react';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { ProjectSidebar } from '@/components/shell/ProjectSidebar';
+import { ProjectIssuePreview } from '@/components/issues/ProjectIssuePreview';
 import { ProjectTabs } from '@/components/shell/ProjectTabs';
 import { getProjectBackdropStyle } from '@/components/shell/projectViews';
+import { SharedFilterProvider } from '@/hooks/useSharedFilters';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
@@ -89,7 +90,7 @@ export function ProjectLayout({
     useEffect(() => {
         if (!isFullscreen || typeof window === 'undefined') return;
         const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape' && !document.fullscreenElement) {
+            if (e.key === 'Escape' && !e.defaultPrevented && !document.fullscreenElement) {
                 exitFullscreen();
             }
         };
@@ -101,43 +102,50 @@ export function ProjectLayout({
 
     return (
         <ProjectFullscreenContext.Provider value={{ isFullscreen, toggleFullscreen, exitFullscreen }}>
-            <AppShell fullBleed>
-                {!isFullscreen && <ProjectSidebar project={project} />}
-                <div
-                    data-project-fullscreen={isFullscreen ? 'true' : 'false'}
-                    data-project-background={project.background || undefined}
-                    className={
-                        isFullscreen
-                            ? 'fixed inset-0 z-50 flex min-w-0 flex-1 flex-col bg-[var(--bg-canvas)]'
-                            : 'flex min-w-0 flex-1 flex-col'
-                    }
-                >
-                    <main
-                        style={backdropStyle}
-                        className="relative min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6"
+            <SharedFilterProvider key={project.id}>
+                <AppShell fullBleed="viewport" sidebarProject={isFullscreen ? null : project}>
+                    <div
+                        data-project-fullscreen={isFullscreen ? 'true' : 'false'}
+                        data-project-background={project.background || undefined}
+                        className={
+                            isFullscreen
+                                ? 'fixed inset-0 z-50 flex min-w-0 flex-1 flex-col bg-[var(--bg-canvas)]'
+                                : 'flex min-w-0 flex-1 flex-col'
+                        }
                     >
-                        {isFullscreen && !tabs && (
-                            <div className="mb-3 flex justify-end">
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={exitFullscreen}
-                                    data-testid="project-fullscreen-btn"
-                                    className="gap-1.5"
-                                >
-                                    <Minimize2 className="h-3.5 w-3.5" />
-                                    <span>{t('projects.fullscreen.exit')}</span>
-                                </Button>
-                            </div>
-                        )}
-                        <div className={wide ? 'mx-auto max-w-full' : 'mx-auto max-w-5xl'}>
+                        <main style={backdropStyle} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
                             {tabs && <ProjectTabs project={project} activeTab={activeTab} />}
-                            {children}
-                        </div>
-                    </main>
-                </div>
-            </AppShell>
+                            {isFullscreen && !tabs && (
+                                <div className="flex justify-end px-4 pt-5 sm:px-6 sm:pt-6">
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={exitFullscreen}
+                                        data-testid="project-fullscreen-btn"
+                                        className="gap-1.5"
+                                    >
+                                        <Minimize2 className="h-3.5 w-3.5" />
+                                        <span>{t('projects.fullscreen.exit')}</span>
+                                    </Button>
+                                </div>
+                            )}
+                            <div
+                                scroll-region=""
+                                className={`relative min-h-0 flex-1 overflow-auto px-4 pb-5 sm:px-6 sm:pb-6 ${tabs ? 'pt-4' : 'pt-5 sm:pt-6'}`}
+                            >
+                                {activeTab && ['issues', 'calendar', 'summary', 'timeline'].includes(activeTab) ? (
+                                    <ProjectIssuePreview key={project.id} projectId={project.id}>
+                                        {children}
+                                    </ProjectIssuePreview>
+                                ) : (
+                                    <div className={tabs || wide ? 'w-full' : 'mx-auto max-w-5xl'}>{children}</div>
+                                )}
+                            </div>
+                        </main>
+                    </div>
+                </AppShell>
+            </SharedFilterProvider>
         </ProjectFullscreenContext.Provider>
     );
 }

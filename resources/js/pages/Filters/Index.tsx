@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { AppShell } from '@/layouts/AppShell';
 import { useTranslation } from '@/i18n';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
-import type { FilterShareScope, SavedFilterDto, SubscriptionFrequency } from '@/types/search';
+import type { FilterShareScope, SavedFilterDto, SavedFilterShareDto, SubscriptionFrequency } from '@/types/search';
 import type { GroupDto, Organization, Project, TeamDto } from '@/types/org';
 
 interface FiltersPageProps extends SharedPageProps {
@@ -23,19 +23,29 @@ interface FiltersPageProps extends SharedPageProps {
 
 export default function FiltersIndex() {
     const { t } = useTranslation();
-    const { auth, filters, projects, groups, teams } = usePage<FiltersPageProps>().props;
+    const {
+        url,
+        props: { auth, filters, projects, groups, teams, users },
+    } = usePage<FiltersPageProps>();
+    const initialQuery = new URLSearchParams(url.split('?')[1]);
     const currentUserId = auth.user?.id;
 
     const [tab, setTab] = useState<'mine' | 'favorites' | 'shared'>('mine');
     const [editingFilter, setEditingFilter] = useState<SavedFilterDto | null>(null);
-    const [formOpen, setFormOpen] = useState(false);
+    const [formOpen, setFormOpen] = useState(() => initialQuery.get('new') === '1');
 
     // Filter form state
     const [name, setName] = useState('');
     const [description, setDescription] = useState('');
-    const [jql, setJql] = useState('ORDER BY updated DESC');
+    const [jql, setJql] = useState(() => initialQuery.get('jql') || 'ORDER BY updated DESC');
     const [shareScope, setShareScope] = useState<FilterShareScope>('private');
     const [shareTargetId, setShareTargetId] = useState<string>('');
+    const [shares, setShares] = useState<SavedFilterShareDto[]>([]);
+    const [newShareType, setNewShareType] = useState<FilterShareScope>('user');
+    const [newShareTargetId, setNewShareTargetId] = useState<string>('');
+    const [newSharePermission, setNewSharePermission] = useState<'view' | 'edit'>('view');
+    const [formError, setFormError] = useState('');
+    const [savingFilter, setSavingFilter] = useState(false);
 
     // Subscription modal state
     const [subFilter, setSubFilter] = useState<SavedFilterDto | null>(null);
@@ -48,53 +58,112 @@ export default function FiltersIndex() {
     const visibleFilters = useMemo(() => {
         if (tab === 'mine') return filters.filter((f) => f.owner_id === currentUserId);
         if (tab === 'favorites') return filters.filter((f) => f.is_favorite);
-        return filters.filter((f) => f.share_scope !== 'private');
+        return filters.filter((f) => f.share_scope !== 'private' || (f.shares?.length ?? 0) > 0);
     }, [filters, tab, currentUserId]);
 
     const openCreate = () => {
+        setFormError('');
         setEditingFilter(null);
         setName('');
         setDescription('');
         setJql('ORDER BY updated DESC');
         setShareScope('private');
         setShareTargetId('');
+        setShares([]);
+        setNewShareType('user');
+        setNewShareTargetId('');
+        setNewSharePermission('view');
         setFormOpen(true);
     };
 
     const openEdit = (f: SavedFilterDto) => {
+        setFormError('');
         setEditingFilter(f);
         setName(f.name);
         setDescription(f.description ?? '');
         setJql(f.jql);
         setShareScope(f.share_scope);
         setShareTargetId(f.share_target_id ? String(f.share_target_id) : '');
+        setShares(f.shares ?? []);
+        setNewShareType('user');
+        setNewShareTargetId('');
+        setNewSharePermission('view');
         setFormOpen(true);
     };
 
+    const resolveShareTargetName = (type: FilterShareScope, targetId: number | null): string | null => {
+        if (targetId === null) return null;
+        if (type === 'user') return users.find((u) => u.id === targetId)?.name ?? `#${targetId}`;
+        if (type === 'group') return groups.find((g) => g.id === targetId)?.name ?? `#${targetId}`;
+        if (type === 'team') return teams.find((tm) => tm.id === targetId)?.name ?? `#${targetId}`;
+        if (type === 'project') {
+            const proj = projects.find((p) => p.id === targetId);
+            return proj ? `${proj.key} — ${proj.name}` : `#${targetId}`;
+        }
+        return null;
+    };
+
+    const addShareRule = () => {
+        const needsTarget = newShareType !== 'organization';
+        const targetNum = needsTarget ? Number(newShareTargetId) : null;
+        if (needsTarget && (!targetNum || !Number.isFinite(targetNum))) return;
+        setShares((prev) => {
+            const exists = prev.some((s) => s.share_type === newShareType && s.target_id === targetNum);
+            if (exists) {
+                return prev.map((s) =>
+                    s.share_type === newShareType && s.target_id === targetNum
+                        ? { ...s, permission: newSharePermission }
+                        : s,
+                );
+            }
+            return [
+                ...prev,
+                {
+                    share_type: newShareType,
+                    target_id: targetNum,
+                    target_name: resolveShareTargetName(newShareType, targetNum),
+                    permission: newSharePermission,
+                },
+            ];
+        });
+        setNewShareTargetId('');
+    };
+
+    const canManageEditingSharing = !editingFilter || (editingFilter.can_manage_sharing ?? editingFilter.can_edit);
+
     const saveFilter = () => {
-        if (!name.trim() || !jql.trim()) return;
-        const payload = {
+        if (savingFilter || !name.trim() || !jql.trim()) return;
+        const payload: Record<string, unknown> = {
             name: name.trim(),
             description: description.trim() || null,
             jql: jql.trim(),
-            share_scope: shareScope,
-            share_target_id:
+        };
+        if (canManageEditingSharing) {
+            payload.share_scope = shareScope;
+            payload.share_target_id =
                 shareScope === 'private' ||
                 shareScope === 'organization' ||
                 !shareTargetId ||
                 shareTargetId === '__none__'
                     ? null
-                    : Number(shareTargetId),
-        };
-        if (editingFilter) {
-            router.patch(`/filters/${editingFilter.id}`, payload, {
-                onSuccess: () => setFormOpen(false),
-            });
-        } else {
-            router.post('/filters', payload, {
-                onSuccess: () => setFormOpen(false),
-            });
+                    : Number(shareTargetId);
+            payload.shares = shares.map((s) => ({
+                share_type: s.share_type,
+                target_id: s.target_id,
+                permission: s.permission,
+            }));
         }
+        setFormError('');
+        setSavingFilter(true);
+        router.visit(editingFilter ? `/filters/${editingFilter.id}` : '/filters', {
+            method: editingFilter ? 'patch' : 'post',
+            data: payload as never,
+            preserveState: true,
+            preserveScroll: true,
+            onSuccess: () => setFormOpen(false),
+            onError: (errors) => setFormError(Object.values(errors).flat()[0] ?? t('errors.serverErrorTitle')),
+            onFinish: () => setSavingFilter(false),
+        });
     };
 
     const toggleFavorite = (f: SavedFilterDto) => {
@@ -212,7 +281,17 @@ export default function FiltersIndex() {
                                         </Link>
                                         <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[11px] uppercase text-[var(--text-muted)]">
                                             {f.share_scope}
+                                            {f.share_target_name ? `: ${f.share_target_name}` : ''}
                                         </span>
+                                        {(f.shares ?? []).map((share, idx) => (
+                                            <span
+                                                key={`${share.share_type}-${share.target_id ?? 'all'}-${idx}`}
+                                                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]"
+                                            >
+                                                {share.share_type}
+                                                {share.target_name ? `: ${share.target_name}` : ''} ({share.permission})
+                                            </span>
+                                        ))}
                                         {f.owner_name && (
                                             <span className="text-[11px] text-[var(--text-muted)]">
                                                 {t('ui.filterByOwner', { name: f.owner_name })}
@@ -252,14 +331,16 @@ export default function FiltersIndex() {
                                             >
                                                 <Pencil className="h-3.5 w-3.5" />
                                             </Button>
-                                            <Button
-                                                size="sm"
-                                                variant="ghost"
-                                                onClick={() => deleteFilter(f)}
-                                                className="h-8 w-8 p-0 text-rose-500"
-                                            >
-                                                <Trash2 className="h-3.5 w-3.5" />
-                                            </Button>
+                                            {(f.can_manage_sharing ?? true) && (
+                                                <Button
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    onClick={() => deleteFilter(f)}
+                                                    className="h-8 w-8 p-0 text-rose-500"
+                                                >
+                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                </Button>
+                                            )}
                                         </>
                                     )}
                                 </div>
@@ -290,79 +371,233 @@ export default function FiltersIndex() {
                             <label className="mb-1 block font-medium">{t('search.filters.jql')}</label>
                             <Input value={jql} onChange={(e) => setJql(e.target.value)} className="font-mono" />
                         </div>
-                        <div>
-                            <label className="mb-1 block font-medium">{t('search.filters.sharing')}</label>
-                            <Select
-                                value={shareScope}
-                                onValueChange={(v) => {
-                                    setShareScope(v as FilterShareScope);
-                                    setShareTargetId('');
-                                }}
-                            >
-                                <SelectTrigger className="h-9 text-xs">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="private">{t('search.filters.sharePrivate')}</SelectItem>
-                                    <SelectItem value="project">{t('search.filters.shareProject')}</SelectItem>
-                                    <SelectItem value="group">{t('search.filters.shareGroup')}</SelectItem>
-                                    <SelectItem value="team">{t('search.filters.shareTeam')}</SelectItem>
-                                    <SelectItem value="organization">{t('search.filters.shareOrg')}</SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </div>
+                        {canManageEditingSharing && (
+                            <>
+                                <div>
+                                    <label className="mb-1 block font-medium">{t('search.filters.sharing')}</label>
+                                    <Select
+                                        value={shareScope}
+                                        onValueChange={(v) => {
+                                            setShareScope(v as FilterShareScope);
+                                            setShareTargetId('');
+                                        }}
+                                    >
+                                        <SelectTrigger className="h-9 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="private">{t('search.filters.sharePrivate')}</SelectItem>
+                                            <SelectItem value="user">{t('search.filters.shareUser')}</SelectItem>
+                                            <SelectItem value="project">{t('search.filters.shareProject')}</SelectItem>
+                                            <SelectItem value="group">{t('search.filters.shareGroup')}</SelectItem>
+                                            <SelectItem value="team">{t('search.filters.shareTeam')}</SelectItem>
+                                            <SelectItem value="organization">{t('search.filters.shareOrg')}</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </div>
 
-                        {shareScope === 'project' && (
-                            <Select value={shareTargetId || '__none__'} onValueChange={setShareTargetId}>
-                                <SelectTrigger className="h-9 text-xs">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="__none__">{t('ui.selectProject')}</SelectItem>
-                                    {projects.map((p) => (
-                                        <SelectItem key={p.id} value={String(p.id)}>
-                                            {p.key} — {p.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        )}
-                        {shareScope === 'group' && (
-                            <Select value={shareTargetId || '__none__'} onValueChange={setShareTargetId}>
-                                <SelectTrigger className="h-9 text-xs">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="__none__">{t('ui.selectGroup')}</SelectItem>
-                                    {groups.map((g) => (
-                                        <SelectItem key={g.id} value={String(g.id)}>
-                                            {g.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        )}
-                        {shareScope === 'team' && (
-                            <Select value={shareTargetId || '__none__'} onValueChange={setShareTargetId}>
-                                <SelectTrigger className="h-9 text-xs">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="__none__">{t('ui.selectTeam')}</SelectItem>
-                                    {teams.map((tm) => (
-                                        <SelectItem key={tm.id} value={String(tm.id)}>
-                                            {tm.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                                {shareScope === 'user' && (
+                                    <Select value={shareTargetId || '__none__'} onValueChange={setShareTargetId}>
+                                        <SelectTrigger className="h-9 text-xs" aria-label={t('ui.selectUser')}>
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__none__">{t('ui.selectUser')}</SelectItem>
+                                            {users.map((user) => (
+                                                <SelectItem key={user.id} value={String(user.id)}>
+                                                    {user.name} — {user.email}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                )}
+                                {shareScope === 'project' && (
+                                    <Select value={shareTargetId || '__none__'} onValueChange={setShareTargetId}>
+                                        <SelectTrigger className="h-9 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__none__">{t('ui.selectProject')}</SelectItem>
+                                            {projects.map((p) => (
+                                                <SelectItem key={p.id} value={String(p.id)}>
+                                                    {p.key} — {p.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                )}
+                                {shareScope === 'group' && (
+                                    <Select value={shareTargetId || '__none__'} onValueChange={setShareTargetId}>
+                                        <SelectTrigger className="h-9 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__none__">{t('ui.selectGroup')}</SelectItem>
+                                            {groups.map((g) => (
+                                                <SelectItem key={g.id} value={String(g.id)}>
+                                                    {g.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                )}
+                                {shareScope === 'team' && (
+                                    <Select value={shareTargetId || '__none__'} onValueChange={setShareTargetId}>
+                                        <SelectTrigger className="h-9 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="__none__">{t('ui.selectTeam')}</SelectItem>
+                                            {teams.map((tm) => (
+                                                <SelectItem key={tm.id} value={String(tm.id)}>
+                                                    {tm.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                )}
+
+                                <div className="space-y-2 rounded-md border border-[var(--border-subtle)] p-2.5">
+                                    <label className="block font-medium text-[var(--text-secondary)]">
+                                        {t('search.filters.additionalShares')}
+                                    </label>
+                                    {shares.length > 0 && (
+                                        <div className="flex flex-wrap gap-1.5">
+                                            {shares.map((s, idx) => (
+                                                <span
+                                                    key={`${s.share_type}-${s.target_id ?? 'all'}-${idx}`}
+                                                    className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px]"
+                                                >
+                                                    <span>
+                                                        {s.share_type}
+                                                        {s.target_name ? `: ${s.target_name}` : ''} ({s.permission})
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            setShares((prev) => prev.filter((_, i) => i !== idx))
+                                                        }
+                                                        className="ml-0.5 text-[var(--text-muted)] hover:text-[var(--danger-fg)] cursor-pointer"
+                                                        aria-label={t('common.delete')}
+                                                    >
+                                                        ×
+                                                    </button>
+                                                </span>
+                                            ))}
+                                        </div>
+                                    )}
+                                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                                        <Select
+                                            value={newShareType}
+                                            onValueChange={(v) => {
+                                                setNewShareType(v as FilterShareScope);
+                                                setNewShareTargetId('');
+                                            }}
+                                        >
+                                            <SelectTrigger className="h-8 text-xs">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="user">{t('search.filters.shareUser')}</SelectItem>
+                                                <SelectItem value="group">{t('search.filters.shareGroup')}</SelectItem>
+                                                <SelectItem value="team">{t('search.filters.shareTeam')}</SelectItem>
+                                                <SelectItem value="project">
+                                                    {t('search.filters.shareProject')}
+                                                </SelectItem>
+                                                <SelectItem value="organization">
+                                                    {t('search.filters.shareOrg')}
+                                                </SelectItem>
+                                            </SelectContent>
+                                        </Select>
+
+                                        {newShareType !== 'organization' ? (
+                                            <Select
+                                                value={newShareTargetId || '__none__'}
+                                                onValueChange={(v) => setNewShareTargetId(v === '__none__' ? '' : v)}
+                                            >
+                                                <SelectTrigger className="h-8 text-xs">
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="__none__">{t('common.select')}</SelectItem>
+                                                    {newShareType === 'user' &&
+                                                        users.map((u) => (
+                                                            <SelectItem key={u.id} value={String(u.id)}>
+                                                                {u.name}
+                                                            </SelectItem>
+                                                        ))}
+                                                    {newShareType === 'group' &&
+                                                        groups.map((g) => (
+                                                            <SelectItem key={g.id} value={String(g.id)}>
+                                                                {g.name}
+                                                            </SelectItem>
+                                                        ))}
+                                                    {newShareType === 'team' &&
+                                                        teams.map((tm) => (
+                                                            <SelectItem key={tm.id} value={String(tm.id)}>
+                                                                {tm.name}
+                                                            </SelectItem>
+                                                        ))}
+                                                    {newShareType === 'project' &&
+                                                        projects.map((p) => (
+                                                            <SelectItem key={p.id} value={String(p.id)}>
+                                                                {p.key} — {p.name}
+                                                            </SelectItem>
+                                                        ))}
+                                                </SelectContent>
+                                            </Select>
+                                        ) : (
+                                            <div className="flex items-center text-[11px] text-[var(--text-muted)]">
+                                                {t('search.filters.shareOrg')}
+                                            </div>
+                                        )}
+
+                                        <div className="flex items-center gap-1">
+                                            <Select
+                                                value={newSharePermission}
+                                                onValueChange={(v) => setNewSharePermission(v as 'view' | 'edit')}
+                                            >
+                                                <SelectTrigger className="h-8 text-xs">
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="view">
+                                                        {t('search.filters.permissionView')}
+                                                    </SelectItem>
+                                                    <SelectItem value="edit">
+                                                        {t('search.filters.permissionEdit')}
+                                                    </SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                className="h-8 px-2 text-xs"
+                                                onClick={addShareRule}
+                                            >
+                                                <Plus className="h-3.5 w-3.5" />
+                                            </Button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </>
                         )}
 
+                        {formError && (
+                            <p role="alert" className="text-[var(--danger-fg)]">
+                                {formError}
+                            </p>
+                        )}
                         <div className="flex justify-end gap-2 pt-2">
                             <Button variant="outline" size="sm" onClick={() => setFormOpen(false)}>
                                 {t('common.cancel')}
                             </Button>
-                            <Button size="sm" onClick={saveFilter}>
+                            <Button
+                                size="sm"
+                                onClick={saveFilter}
+                                disabled={savingFilter || !name.trim() || !jql.trim()}
+                            >
                                 {t('common.save')}
                             </Button>
                         </div>

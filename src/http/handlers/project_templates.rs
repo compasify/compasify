@@ -144,6 +144,9 @@ pub async fn store(
     )
     .await?;
 
+    if blueprint.workflow.statuses.iter().filter(|s| s.is_initial).count() != 1 {
+        laravel::validation::invalid!(workflow => "Select exactly one initial status in the source workflow before saving this template.");
+    }
     let blueprint_json = serde_json::to_value(&blueprint)
         .map_err(|e| laravel::Error::msg(format!("Failed to serialize project blueprint: {e}")))?;
 

@@ -5,8 +5,10 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde_json::json;
 
+use crate::actions::issues::create::validate_restored_subtask;
+use crate::actions::sprints::restore_issue::{lock_issue_for_restore, return_incomplete_issue_to_backlog};
 use crate::events::{BoardCardMoved, IssueUpdated};
-use crate::models::{ActivityAction, Issue, IssueActivity, IssuePolicy, User};
+use crate::models::{ActivityAction, Issue, IssueActivity, IssuePolicy, Project, User};
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
@@ -42,7 +44,7 @@ pub async fn store(
         })
         .await?;
 
-        broadcast_archive_change(&issue, user.id).await;
+        broadcast_issue_change(&issue, user.id, vec!["archived".into()]).await;
         crate::actions::goals::rollup::recalculate_for_issue(&issue).await?;
     }
 
@@ -63,39 +65,50 @@ pub async fn store(
 
 pub async fn destroy(
     Authenticated(user): Authenticated<User>,
-    mut issue: Issue,
+    issue: Issue,
     request: Request,
 ) -> laravel::Result<Response> {
     user.authorize(IssuePolicy::update, &issue).await?;
 
-    if issue.archived_at.is_some() {
+    let (issue, changed_fields) = db::transaction(async |_| {
+        let mut issue = lock_issue_for_restore(issue.project_id, issue.id).await?;
+        user.authorize(IssuePolicy::update, &issue).await?;
+        if issue.archived_at.is_none() {
+            return Ok((issue, Vec::new()));
+        }
+        let project = Project::find_or_fail(issue.project_id).await?;
+        validate_restored_subtask(&issue, &project, &user).await?;
         let now = laravel::now();
         let uid = user.id;
-        db::transaction(async |_| {
-            update!(issue {
-                archived_at: None,
-                archived_by: None,
-            })
-            .await?;
-
-            create!(IssueActivity {
-                issue_id: issue.id,
-                actor_id: Some(uid),
-                action: ActivityAction::Updated,
-                field_name: Some("archived"),
-                old_value: Some(json!(true)),
-                new_value: Some(json!(false)),
-                old_display: Some("Archived"),
-                new_display: Some("Active"),
-                created_at: now,
-            })
-            .await?;
-
-            Ok(())
+        let mut changed_fields = vec!["archived".into()];
+        if return_incomplete_issue_to_backlog(&mut issue, uid).await? {
+            changed_fields.push("sprint_id".into());
+        }
+        update!(issue {
+            archived_at: None,
+            archived_by: None,
         })
         .await?;
 
-        broadcast_archive_change(&issue, user.id).await;
+        create!(IssueActivity {
+            issue_id: issue.id,
+            actor_id: Some(uid),
+            action: ActivityAction::Updated,
+            field_name: Some("archived"),
+            old_value: Some(json!(true)),
+            new_value: Some(json!(false)),
+            old_display: Some("Archived"),
+            new_display: Some("Active"),
+            created_at: now,
+        })
+        .await?;
+
+        Ok((issue, changed_fields))
+    })
+    .await?;
+
+    if !changed_fields.is_empty() {
+        broadcast_issue_change(&issue, user.id, changed_fields).await;
         crate::actions::goals::rollup::recalculate_for_issue(&issue).await?;
     }
 
@@ -114,14 +127,14 @@ pub async fn destroy(
     Ok(Redirect::back().into_response())
 }
 
-async fn broadcast_archive_change(issue: &Issue, actor_id: u64) {
+pub(super) async fn broadcast_issue_change(issue: &Issue, actor_id: u64, updated_fields: Vec<String>) {
     let _ = broadcast::event(IssueUpdated {
         issue_id: issue.id,
         organization_id: issue.organization_id,
         project_id: issue.project_id,
         issue_key: issue.key.clone(),
         actor_id,
-        updated_fields: vec!["archived".into()],
+        updated_fields,
         description_version: issue.description_version,
         assignee_changed: false,
         mentioned_user_ids: Vec::new(),

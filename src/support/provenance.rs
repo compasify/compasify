@@ -60,6 +60,10 @@ pub fn current_correlation_id() -> Option<String> {
     context::get::<String>(CTX_CORRELATION_ID).filter(|s| !s.trim().is_empty())
 }
 
+pub fn set_correlation_id(id: &str) {
+    context::add(CTX_CORRELATION_ID, id.to_owned());
+}
+
 pub fn ensure_correlation_id() -> String {
     if let Some(existing) = current_correlation_id() {
         return existing;

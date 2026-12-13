@@ -60,6 +60,7 @@ export interface BoardCardLayout {
 export interface ExtendedBoardCardLayout extends BoardCardLayout {
     show_flagged?: boolean;
     show_development?: boolean;
+    show_versions?: boolean;
 }
 
 export interface SwimlaneQueryItem {
@@ -220,7 +221,8 @@ export interface WorkflowTransitionDto {
     description: string | null;
     transition_fields: TransitionFieldConfig[];
     conditions: Record<string, unknown>[];
-    validators: Record<string, unknown>[];
+    validators: unknown;
+    validator_errors?: { index: number | null; message: string }[];
     post_functions: Record<string, unknown>[];
     field_screen_id?: number | null;
 }

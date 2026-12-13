@@ -19,29 +19,51 @@ import {
     verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Head, router } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
+import type { SharedPageProps } from '@/types/auth';
+import { BoardToolbar } from '@/components/boards/BoardToolbar';
+import { useInitialSharedFilters } from '@/hooks/useSharedFilters';
+import { EMPTY_FILTERS, canQuickCreateInBucket, matchesFilters, hasAnyFilter } from '@/components/boards/boardView';
 import { useEcho } from '@laravel/echo-react';
-import { BookOpen, Calendar, ChevronDown, ChevronRight, GripVertical, Layers, Play, Plus, Trash2 } from 'lucide-react';
+import {
+    ArrowDown,
+    ArrowUp,
+    BookOpen,
+    Calendar,
+    ChevronDown,
+    ChevronRight,
+    GripVertical,
+    Layers,
+    Play,
+    Plus,
+    Tag,
+    Trash2,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { IssueSlideOver } from '@/components/boards/IssueSlideOver';
+import { matchesVersion, VersionFilter, useVersionSelection } from '@/components/boards/VersionFilter';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
+import { IssuePreview, useIssueSelection } from '@/components/issues/ProjectIssuePreview';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
+import { useProjectPreferences } from '@/hooks/useProjectPreferences';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
+import { openIssueCreate } from '@/layouts/AppShell';
 import { buildJsonHeaders } from '@/lib/http';
 import type {
     BoardIssueDto,
     BoardMetadata,
     BoardPermissions,
+    BoardQuickFilterDto,
     EpicBacklogProgressDto,
     SprintCompletionCountsDto,
     SprintDto,
@@ -67,7 +89,7 @@ function EpicDropRow({
     onClick: () => void;
 }) {
     const { t } = useTranslation();
-    const { setNodeRef, isOver } = useDroppable({ id, disabled: id === 'all-epics' });
+    const { setNodeRef, isOver } = useDroppable({ id, disabled: id === 'all-epics' || id === 'all-versions' });
     const pct = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
 
     return (
@@ -107,8 +129,31 @@ function EpicDropRow({
     );
 }
 
+type BulkSelection = {
+    ids: Set<number>;
+    busy: boolean;
+    toggle: (rows: BoardIssueDto[], checked: boolean) => void;
+};
+
+function PriorityOptions({ priorities }: Pick<BoardMetadata, 'priorities'>) {
+    return (
+        <SelectContent>
+            {priorities.map((p) => (
+                <SelectItem key={p.id} value={String(p.id)}>
+                    <span className="inline-flex items-center gap-1.5">
+                        <PriorityIcon slug={p.slug} color={p.color} size={12} />
+                        <span>{p.name}</span>
+                    </span>
+                </SelectItem>
+            ))}
+        </SelectContent>
+    );
+}
+
 function BacklogIssueRow({
     issue,
+    selection,
+    canSelect,
     canDrag,
     canEdit,
     canAssign,
@@ -117,6 +162,8 @@ function BacklogIssueRow({
     onPatch,
 }: {
     issue: BoardIssueDto;
+    selection: BulkSelection;
+    canSelect: boolean;
     canDrag: boolean;
     canEdit: boolean;
     canAssign: boolean;
@@ -130,6 +177,7 @@ function BacklogIssueRow({
         data: { issue },
         disabled: !canDrag,
     });
+    const checked = canSelect && selection.ids.has(issue.id);
     const style = {
         transform: CSS.Transform.toString(transform),
         transition,
@@ -142,8 +190,18 @@ function BacklogIssueRow({
             ref={setNodeRef}
             style={style}
             data-testid={`backlog-row-${issue.key}`}
-            className="flex items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs hover:bg-[var(--bg-surface)] last:border-b-0"
+            className={`flex items-center gap-2 border-b border-[var(--border-subtle)] px-3 text-xs last:border-b-0 ${
+                checked ? 'bg-[var(--accent-subtle)]' : 'bg-[var(--bg-canvas)] hover:bg-[var(--bg-surface)]'
+            }`}
         >
+            {canSelect && (
+                <Checkbox
+                    aria-label={t('ui.selectIssue', { key: issue.key })}
+                    checked={checked}
+                    disabled={selection.busy}
+                    onCheckedChange={(value) => selection.toggle([issue], value === true)}
+                />
+            )}
             {canDrag && (
                 <button
                     type="button"
@@ -189,26 +247,27 @@ function BacklogIssueRow({
                 </span>
             )}
 
+            {issue.fix_versions.length > 0 && (
+                <span className="hidden md:inline-flex shrink-0 items-center gap-1">
+                    {issue.fix_versions.slice(0, 2).map((v) => (
+                        <Badge key={v.id} variant="outline" className="px-1.5 py-0 text-[10px]">
+                            {v.name}
+                        </Badge>
+                    ))}
+                </span>
+            )}
+
             <StatusBadge name={issue.status.name} category={issue.status.category} className="text-[10px] shrink-0" />
 
             <Select
-                disabled={!canEdit}
+                disabled={!canEdit || (checked && selection.busy)}
                 value={String(issue.priority_id)}
                 onValueChange={(v) => onPatch({ priority_id: Number(v) })}
             >
                 <SelectTrigger className="h-7 w-28 text-[11px] shrink-0">
                     <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
-                    {metadata.priorities.map((p) => (
-                        <SelectItem key={p.id} value={String(p.id)}>
-                            <span className="inline-flex items-center gap-1.5">
-                                <PriorityIcon slug={p.slug} color={p.color} size={12} />
-                                <span>{p.name}</span>
-                            </span>
-                        </SelectItem>
-                    ))}
-                </SelectContent>
+                <PriorityOptions priorities={metadata.priorities} />
             </Select>
 
             <Input
@@ -265,6 +324,8 @@ function SprintContainer({
     title,
     sprint,
     issues,
+    selection,
+    canSelect,
     canDrag,
     canEdit,
     canAssign,
@@ -279,11 +340,15 @@ function SprintContainer({
     onCreateRetroPage,
     onEditSprint,
     onDeleteSprint,
+    onMoveSprintUp,
+    onMoveSprintDown,
 }: {
     droppableId: string;
     title: string;
     sprint: SprintDto | null;
     issues: BoardIssueDto[];
+    selection: BulkSelection;
+    canSelect: boolean;
     canDrag: boolean;
     canEdit: boolean;
     canAssign: boolean;
@@ -292,20 +357,24 @@ function SprintContainer({
     metadata: BoardMetadata;
     onSelectIssue: (issue: BoardIssueDto) => void;
     onPatchIssue: (issueId: number, payload: Record<string, unknown>) => void;
-    onQuickCreate: (sprintId: number | null, summary: string) => void;
+    onQuickCreate: (sprintId: number | null, summary: string, onCreated: () => void, onFinished: () => void) => void;
     onStartSprint?: (s: SprintDto) => void;
     onCompleteSprint?: (s: SprintDto) => void;
     onCreateRetroPage?: (s: SprintDto) => void;
     onEditSprint?: (s: SprintDto) => void;
     onDeleteSprint?: (s: SprintDto) => void;
+    onMoveSprintUp?: (s: SprintDto) => void;
+    onMoveSprintDown?: (s: SprintDto) => void;
 }) {
     const { t } = useTranslation();
     const { setNodeRef, isOver } = useDroppable({ id: droppableId });
     const [collapsed, setCollapsed] = useState(false);
     const [creating, setCreating] = useState(false);
     const [newSummary, setNewSummary] = useState('');
+    const [submittingIssue, setSubmittingIssue] = useState(false);
 
     const totalPoints = issues.reduce((acc, i) => acc + (i.story_points ?? 0), 0);
+    const selectedCount = issues.filter((issue) => selection.ids.has(issue.id)).length;
 
     return (
         <div
@@ -318,8 +387,19 @@ function SprintContainer({
         >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-default)] px-4 py-2.5">
                 <div className="flex items-center gap-2 min-w-0">
+                    {canSelect && issues.length > 0 && (
+                        <Checkbox
+                            className="-ml-1"
+                            aria-label={`${title}: ${t('views.table.selectMatching')}`}
+                            checked={selectedCount === issues.length || (selectedCount > 0 && 'indeterminate')}
+                            disabled={selection.busy}
+                            onCheckedChange={(value) => selection.toggle(issues, value === true)}
+                        />
+                    )}
                     <button
                         type="button"
+                        aria-label={`${title} (${t('agile.backlog.issuesCount', { count: issues.length })})`}
+                        aria-expanded={!collapsed}
                         onClick={() => setCollapsed((c) => !c)}
                         className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
@@ -381,6 +461,32 @@ function SprintContainer({
                                     <span>{t('enterpriseIntegrations.confluence.createRetroPage')}</span>
                                 </Button>
                             )}
+                            {sprint.state === 'future' && onMoveSprintUp && (
+                                <Button
+                                    type="button"
+                                    size="icon"
+                                    variant="ghost"
+                                    onClick={() => onMoveSprintUp(sprint)}
+                                    aria-label={t('agile.backlog.moveSprintUp')}
+                                    title={t('agile.backlog.moveSprintUp')}
+                                    className="h-7 w-7"
+                                >
+                                    <ArrowUp className="h-3.5 w-3.5" />
+                                </Button>
+                            )}
+                            {sprint.state === 'future' && onMoveSprintDown && (
+                                <Button
+                                    type="button"
+                                    size="icon"
+                                    variant="ghost"
+                                    onClick={() => onMoveSprintDown(sprint)}
+                                    aria-label={t('agile.backlog.moveSprintDown')}
+                                    title={t('agile.backlog.moveSprintDown')}
+                                    className="h-7 w-7"
+                                >
+                                    <ArrowDown className="h-3.5 w-3.5" />
+                                </Button>
+                            )}
                             {onEditSprint && (
                                 <Button
                                     type="button"
@@ -425,6 +531,8 @@ function SprintContainer({
                                     <BacklogIssueRow
                                         key={iss.id}
                                         issue={iss}
+                                        selection={selection}
+                                        canSelect={canSelect}
                                         canDrag={canDrag}
                                         canEdit={canEdit}
                                         canAssign={canAssign}
@@ -443,21 +551,29 @@ function SprintContainer({
                                 <form
                                     onSubmit={(e) => {
                                         e.preventDefault();
-                                        if (!newSummary.trim()) return;
-                                        onQuickCreate(sprint ? sprint.id : null, newSummary.trim());
-                                        setNewSummary('');
-                                        setCreating(false);
+                                        if (!newSummary.trim() || submittingIssue) return;
+                                        setSubmittingIssue(true);
+                                        onQuickCreate(
+                                            sprint?.id ?? null,
+                                            newSummary.trim(),
+                                            () => {
+                                                setNewSummary('');
+                                                setCreating(false);
+                                            },
+                                            () => setSubmittingIssue(false),
+                                        );
                                     }}
                                     className="flex items-center gap-2"
                                 >
                                     <Input
                                         value={newSummary}
+                                        disabled={submittingIssue}
                                         onChange={(e) => setNewSummary(e.target.value)}
                                         placeholder={t('agile.backlog.quickCreatePlaceholder')}
                                         className="h-8 text-xs"
                                         autoFocus
                                     />
-                                    <Button type="submit" size="sm" className="h-8 text-xs">
+                                    <Button type="submit" size="sm" className="h-8 text-xs" disabled={submittingIssue}>
                                         {t('common.create')}
                                     </Button>
                                     <Button
@@ -488,17 +604,7 @@ function SprintContainer({
     );
 }
 
-export default function ProjectBacklog({
-    project,
-    sprints,
-    sprintCounts = {},
-    epics,
-    issues: initialIssues,
-    permissions,
-    metadata,
-    confluenceInstances = [],
-    confluenceSpaceMappings = [],
-}: {
+interface BacklogProps {
     project: Project;
     sprints: SprintDto[];
     sprintCounts?: Record<number, SprintCompletionCountsDto>;
@@ -506,15 +612,69 @@ export default function ProjectBacklog({
     issues: BoardIssueDto[];
     permissions: BoardPermissions;
     metadata: BoardMetadata;
+    quickFilters?: BoardQuickFilterDto[];
+    activeQuickFilterIds?: number[];
+    jqlQuery?: string;
+    jqlError?: string | null;
+    creationTypes?: BoardMetadata['issueTypes'];
     confluenceInstances?: ConfluenceInstanceDto[];
     confluenceSpaceMappings?: ConfluenceSpaceMappingDto[];
-}) {
+}
+
+export default function ProjectBacklog(props: BacklogProps) {
+    return <BacklogView key={props.project.id} {...props} />;
+}
+
+function BacklogView({
+    project,
+    sprints,
+    sprintCounts = {},
+    epics,
+    issues: initialIssues,
+    permissions,
+    metadata,
+    quickFilters = [],
+    activeQuickFilterIds = [],
+    jqlQuery = '',
+    jqlError = null,
+    creationTypes = [],
+    confluenceInstances = [],
+    confluenceSpaceMappings = [],
+}: BacklogProps) {
     const { t } = useTranslation();
     const [issues, setIssues] = useState<BoardIssueDto[]>(initialIssues);
     const [activeIssue, setActiveIssue] = useState<BoardIssueDto | null>(null);
-    const [epicPanelOpen, setEpicPanelOpen] = useState(true);
-    const [selectedEpicFilter, setSelectedEpicFilter] = useState<'all' | 'none' | number>('all');
-    const [selectedIssueId, setSelectedIssueId] = useState<number | null>(null);
+    const [dragCount, setDragCount] = useState(0);
+    const [epicPanelOpen, setEpicPanelOpen] = useState(false);
+    const [versionPanelOpen, setVersionPanelOpen] = useState(false);
+    const [addingVersion, setAddingVersion] = useState(false);
+    const [newVersionName, setNewVersionName] = useState('');
+    const [bulkIds, setBulkIds] = useState(new Set<number>());
+    const [bulkPriority, setBulkPriority] = useState('');
+    const [bulkDestination, setBulkDestination] = useState('');
+    const [bulkBusy, setBulkBusy] = useState(false);
+    const { preferences, save } = useProjectPreferences(project.id);
+    const [savedVersion, changeVersion] = useVersionSelection(preferences.backlogVersion ?? 'all', (backlogVersion) =>
+        save({ backlogVersion }),
+    );
+    const version =
+        typeof savedVersion === 'number' && !metadata.versions.some((v) => v.id === savedVersion)
+            ? 'all'
+            : savedVersion;
+    const storyType =
+        creationTypes.find((type) => type.slug === 'story' && type.hierarchy_level === 1) ??
+        creationTypes.find((type) => type.hierarchy_level === 1);
+    const epicType =
+        creationTypes.find((type) => type.slug === 'epic' && type.hierarchy_level >= 2) ??
+        creationTypes.find((type) => type.hierarchy_level >= 2);
+    const shared = useInitialSharedFilters(project.id);
+    const [filters, setFilters] = useState({ ...EMPTY_FILTERS, ...shared });
+    const currentUserId = usePage<SharedPageProps>().props.auth?.user?.id;
+    const selectedEpicFilter =
+        filters.epicIds.length === 0 ? 'all' : filters.epicIds.length === 1 ? filters.epicIds[0] : null;
+    const setSelectedEpicFilter = (id: 'all' | 'none' | number) =>
+        setFilters({ ...filters, epicIds: id === 'all' ? [] : [id] });
+    const { mode: issueMode, selectedIssue, setSelectedIssue, selectIssue } = useIssueSelection(project.id);
 
     const [startTarget, setStartTarget] = useState<SprintDto | null>(null);
     const [editTarget, setEditTarget] = useState<SprintDto | null>(null);
@@ -564,20 +724,88 @@ export default function ProjectBacklog({
         if (epicHits.length > 0) {
             return epicHits;
         }
+        const issueHits = pointerHits.filter((hit) => String(hit.id).startsWith('issue-'));
+        if (issueHits.length > 0) return issueHits;
         return pointerHits.length > 0 ? pointerHits : closestCorners(args);
     };
 
-    const filteredIssues = useMemo(() => {
-        if (selectedEpicFilter === 'all') return issues;
-        if (selectedEpicFilter === 'none') return issues.filter((i) => i.epic_id === null);
-        return issues.filter((i) => i.epic_id === selectedEpicFilter);
-    }, [issues, selectedEpicFilter]);
+    const filteredIssues = useMemo(
+        () => issues.filter((issue) => matchesFilters(issue, filters) && matchesVersion(issue, version)),
+        [issues, filters, version],
+    );
+
+    const selectedIds = useMemo(() => {
+        const sprintIds = new Set(sprints.map((sprint) => sprint.id));
+        return filteredIssues
+            .filter((issue) => bulkIds.has(issue.id) && (issue.sprint_id === null || sprintIds.has(issue.sprint_id)))
+            .map((issue) => issue.id);
+    }, [bulkIds, filteredIssues, sprints]);
+
+    useEffect(() => {
+        if (bulkIds.size !== selectedIds.length) setBulkIds(new Set(selectedIds));
+        if (!selectedIds.length) setBulkPriority('');
+    }, [bulkIds, selectedIds]);
+
+    const selection: BulkSelection = {
+        ids: bulkIds,
+        busy: bulkBusy,
+        toggle: (rows, checked) => {
+            if ((!permissions.canEdit && !permissions.canManageSprints) || bulkBusy) return;
+            setBulkIds((previous) => {
+                const next = new Set(previous);
+                for (const row of rows) {
+                    if (checked) next.add(row.id);
+                    else next.delete(row.id);
+                }
+                return next;
+            });
+        },
+    };
+
+    const applyBulkPriority = async () => {
+        const priority = metadata.priorities.find((p) => String(p.id) === bulkPriority);
+        if (!permissions.canEdit || bulkBusy || !priority || !selectedIds.length) return;
+        setBulkBusy(true);
+        try {
+            const response = await fetch('/issues/bulk', {
+                method: 'POST',
+                headers: buildJsonHeaders(),
+                body: JSON.stringify({
+                    operation: 'edit',
+                    issue_ids: selectedIds,
+                    edit: { priority_id: priority.id },
+                }),
+            });
+            const result = await response.json();
+            if (!response.ok || !Array.isArray(result.succeeded_ids)) {
+                toast.error(result.error ?? result.message ?? t('views.table.cellUpdateFailed'));
+                return;
+            }
+            const updated = new Set<number>(result.succeeded_ids);
+            const failed = selectedIds.filter((id) => !updated.has(id));
+            setIssues((rows) =>
+                rows.map((row) => (updated.has(row.id) ? { ...row, priority_id: priority.id, priority } : row)),
+            );
+            setBulkIds(new Set(failed));
+            const summary = t('search.bulk.resultSummary', {
+                ok: selectedIds.length - failed.length,
+                total: selectedIds.length,
+                failed: failed.length,
+            });
+            if (failed.length) {
+                const first = result.failed?.[0];
+                toast.error(summary, { description: first ? `${first.key}: ${first.error}` : undefined });
+            } else {
+                toast.success(summary);
+            }
+        } catch {
+            toast.error(t('views.table.cellUpdateFailed'));
+        } finally {
+            setBulkBusy(false);
+        }
+    };
 
     const futureSprints = useMemo(() => sprints.filter((s) => s.state === 'future'), [sprints]);
-    const selectedIssue = useMemo(
-        () => issues.find((i) => i.id === selectedIssueId) ?? null,
-        [issues, selectedIssueId],
-    );
 
     const openSprintModal = (s: SprintDto, mode: 'start' | 'edit') => {
         setSprintName(s.name);
@@ -648,44 +876,123 @@ export default function ProjectBacklog({
         );
     };
 
-    const handleQuickCreate = (sprintId: number | null, summary: string) => {
-        const storyType =
-            metadata.issueTypes.find((it) => it.slug === 'story') ??
-            metadata.issueTypes.find((it) => !it.is_subtask && it.hierarchy_level === 1) ??
-            metadata.issueTypes[0];
-        if (!storyType) return;
-        router.post(
-            `/projects/${project.id}/issues`,
-            {
-                issue_type_id: storyType.id,
-                summary,
-                sprint_id: sprintId,
-                redirect_back: true,
+    const handleQuickCreate = (
+        sprintId: number | null,
+        summary: string,
+        onCreated: () => void,
+        onFinished: () => void,
+    ) => {
+        if (!storyType || !canQuickCreateInBucket(permissions, sprintId)) {
+            onFinished();
+            return;
+        }
+        const draft = {
+            issue_type_id: storyType.id,
+            summary,
+            sprint_id: sprintId,
+            ...(typeof version === 'number' ? { fix_version_ids: [version] } : {}),
+            redirect_back: true,
+        };
+        router.post(`/projects/${project.id}/issues`, draft, {
+            preserveScroll: true,
+            onSuccess: onCreated,
+            onFinish: onFinished,
+            onError: (errors) => {
+                if (errors.custom_fields) openIssueCreate({ ...draft, projectId: project.id, onCreated });
+                else toast.error(Object.values(errors).join(' '));
             },
-            { preserveScroll: true },
-        );
+        });
     };
 
     const handleCreateEpic = (e: React.FormEvent) => {
         e.preventDefault();
-        const epicType = metadata.issueTypes.find((it) => it.hierarchy_level >= 2);
-        if (!epicType || !newEpicSummary.trim()) return;
-        router.post(
-            `/projects/${project.id}/issues`,
-            {
-                issue_type_id: epicType.id,
-                summary: newEpicSummary.trim(),
-                redirect_back: true,
+        if (!permissions.canCreate || !epicType || !newEpicSummary.trim()) return;
+        const draft = { issue_type_id: epicType.id, summary: newEpicSummary.trim(), redirect_back: true };
+        const onCreated = () => {
+            setNewEpicSummary('');
+            setAddingEpic(false);
+        };
+        router.post(`/projects/${project.id}/issues`, draft, {
+            preserveScroll: true,
+            onSuccess: onCreated,
+            onError: (errors) => {
+                if (errors.custom_fields) openIssueCreate({ ...draft, projectId: project.id, onCreated });
+                else toast.error(Object.values(errors).join(' '));
             },
+        });
+    };
+
+    const applyBacklogServerQuery = (nextQfIds: number[], nextJql: string) => {
+        const params: Record<string, string> = {};
+        if (nextQfIds.length > 0) params.qf = nextQfIds.join(',');
+        if (nextJql.trim()) params.jql = nextJql.trim();
+        router.get(`/projects/${project.id}/backlog`, params, {
+            preserveState: true,
+            preserveScroll: true,
+        });
+    };
+
+    const toggleQuickFilter = (id: number) => {
+        const next = activeQuickFilterIds.includes(id)
+            ? activeQuickFilterIds.filter((x) => x !== id)
+            : [...activeQuickFilterIds, id];
+        applyBacklogServerQuery(next, jqlQuery);
+    };
+
+    const handleCreateVersion = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!newVersionName.trim()) return;
+        router.post(
+            `/projects/${project.id}/releases`,
+            { name: newVersionName.trim() },
             {
                 preserveScroll: true,
                 onSuccess: () => {
-                    setNewEpicSummary('');
-                    setAddingEpic(false);
+                    setNewVersionName('');
+                    setAddingVersion(false);
                 },
             },
         );
     };
+
+    const moveFutureSprint = async (sprint: SprintDto, direction: 'up' | 'down') => {
+        const idx = futureSprints.findIndex((s) => s.id === sprint.id);
+        const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+        if (idx < 0 || swapIdx < 0 || swapIdx >= futureSprints.length) return;
+        const other = futureSprints[swapIdx];
+        const posA = sprint.position;
+        const posB = other.position === posA ? (direction === 'up' ? posA - 1 : posA + 1) : other.position;
+        await fetch(`/sprints/${sprint.id}`, {
+            method: 'PATCH',
+            headers: buildJsonHeaders(),
+            body: JSON.stringify({ position: posB }),
+        });
+        await fetch(`/sprints/${other.id}`, {
+            method: 'PATCH',
+            headers: buildJsonHeaders(),
+            body: JSON.stringify({ position: posA }),
+        });
+        router.reload({ only: ['sprints'] });
+    };
+
+    const versionProgress = useMemo(() => {
+        const stats = new Map<number, { total: number; done: number; totalPoints: number; donePoints: number }>();
+        for (const iss of issues) {
+            const pts = iss.story_points ?? 0;
+            const isDone = iss.status.category === 'done';
+            for (const v of iss.fix_versions) {
+                const entry = stats.get(v.id) ?? { total: 0, done: 0, totalPoints: 0, donePoints: 0 };
+                entry.total += 1;
+                entry.totalPoints += pts;
+                if (isDone) {
+                    entry.done += 1;
+                    entry.donePoints += pts;
+                }
+                stats.set(v.id, entry);
+            }
+        }
+        return stats;
+    }, [issues]);
 
     const patchIssue = (issueId: number, payload: Record<string, unknown>) => {
         router.patch(`/issues/${issueId}`, payload as never, { preserveScroll: true });
@@ -693,23 +1000,77 @@ export default function ProjectBacklog({
 
     const handleDragStart = (event: DragStartEvent) => {
         const iss = event.active.data.current?.issue as BoardIssueDto | undefined;
-        if (iss) setActiveIssue(iss);
+        if (iss) {
+            setActiveIssue(iss);
+            setDragCount(selectedIds.includes(iss.id) ? selectedIds.length : 1);
+        }
     };
 
     const handleDragEnd = async (event: DragEndEvent) => {
         setActiveIssue(null);
         const { active, over } = event;
-        if (!over) return;
-        const dragged = active.data.current?.issue as BoardIssueDto | undefined;
+        if (!over || bulkBusy) return;
+        const dragged = issues.find((issue) => issue.id === active.data.current?.issue?.id);
         if (!dragged) return;
 
         const overId = String(over.id);
 
-        // Drop onto an Epic in left Epic panel
+        const movingIds = selectedIds.includes(dragged.id) ? selectedIds : [dragged.id];
         if (overId === 'epic-none' || overId.startsWith('epic-')) {
+            if (!permissions.canEdit) return;
             const nextEpicId = overId === 'epic-none' ? null : Number(overId.replace('epic-', ''));
-            if (dragged.epic_id !== nextEpicId) {
-                patchIssue(dragged.id, { epic_id: nextEpicId });
+            const targets = movingIds
+                .map((id) => issues.find((i) => i.id === id))
+                .filter((i): i is BoardIssueDto => i !== undefined && i.epic_id !== nextEpicId);
+            if (!targets.length) return;
+            if (targets.length === 1) {
+                patchIssue(targets[0].id, { epic_id: nextEpicId });
+            } else {
+                setBulkBusy(true);
+                try {
+                    for (const iss of targets) {
+                        await fetch(`/issues/${iss.id}`, {
+                            method: 'PATCH',
+                            headers: buildJsonHeaders(),
+                            body: JSON.stringify({ epic_id: nextEpicId }),
+                        });
+                    }
+                    router.reload({ only: ['issues', 'epics'], onFinish: () => setBulkBusy(false) });
+                } catch {
+                    toast.error(t('agile.board.requestFailed'));
+                    setBulkBusy(false);
+                }
+            }
+            return;
+        }
+
+        if (overId === 'version-none' || overId.startsWith('version-')) {
+            if (!permissions.canEdit) return;
+            const targetVersionId = overId === 'version-none' ? null : Number(overId.replace('version-', ''));
+            const targets = movingIds
+                .map((id) => issues.find((i) => i.id === id))
+                .filter((i): i is BoardIssueDto => Boolean(i));
+            if (!targets.length) return;
+            setBulkBusy(true);
+            try {
+                for (const iss of targets) {
+                    const currentIds = iss.fix_versions.map((v) => v.id);
+                    const nextIds =
+                        targetVersionId === null
+                            ? []
+                            : currentIds.includes(targetVersionId)
+                              ? currentIds
+                              : [...currentIds, targetVersionId];
+                    await fetch(`/issues/${iss.id}`, {
+                        method: 'PATCH',
+                        headers: buildJsonHeaders(),
+                        body: JSON.stringify({ fix_version_ids: nextIds }),
+                    });
+                }
+                router.reload({ only: ['issues'], onFinish: () => setBulkBusy(false) });
+            } catch {
+                toast.error(t('agile.board.requestFailed'));
+                setBulkBusy(false);
             }
             return;
         }
@@ -727,54 +1088,70 @@ export default function ProjectBacklog({
             if (overIssue) {
                 targetSprintId = overIssue.sprint_id;
             }
-        }
+        } else return;
+        const below = Boolean(
+            overIssue && targetSprintId === dragged.sprint_id && issues.indexOf(overIssue) > issues.indexOf(dragged),
+        );
+        void moveIssues(dragged.id, movingIds, targetSprintId, overIssue, below);
+    };
 
-        const bucketIssues = issues.filter((i) => i.id !== dragged.id && i.sprint_id === targetSprintId);
+    async function moveIssues(
+        anchor: number,
+        movingIds: number[],
+        targetSprintId: number | null,
+        overIssue?: BoardIssueDto,
+        below = false,
+    ) {
+        if (bulkBusy || !movingIds.length) return;
+        const moving = new Set(movingIds);
+        const movingIssues = issues.filter((i) => moving.has(i.id));
+        if (overIssue && moving.has(overIssue.id)) return;
+        if (
+            movingIssues.some((i) =>
+                i.sprint_id === targetSprintId ? !permissions.canEdit : !permissions.canManageSprints,
+            )
+        ) {
+            toast.error(t('projectScheduling.moveDenied'));
+            return;
+        }
+        if (movingIds.length > 100) {
+            toast.error(t('projectScheduling.moveLimit'));
+            return;
+        }
+        const bucketIssues = issues.filter((i) => !moving.has(i.id) && i.sprint_id === targetSprintId);
         let insertIdx = bucketIssues.length;
-        if (overIssue && overIssue.id !== dragged.id) {
+        if (overIssue) {
             const idx = bucketIssues.findIndex((i) => i.id === overIssue.id);
-            if (idx >= 0) insertIdx = idx;
+            if (idx >= 0) insertIdx = idx + (below ? 1 : 0);
         }
 
         const prevIssueId = insertIdx > 0 ? bucketIssues[insertIdx - 1].id : null;
         const nextIssueId = insertIdx < bucketIssues.length ? bucketIssues[insertIdx].id : null;
 
-        if (targetSprintId === dragged.sprint_id && overIssue?.id === dragged.id) return;
-
-        // Optimistic update
-        const snapshot = issues;
-        setIssues((prev) => {
-            const without = prev.filter((i) => i.id !== dragged.id);
-            const updated: BoardIssueDto = { ...dragged, sprint_id: targetSprintId };
-            if (nextIssueId !== null) {
-                const idx = without.findIndex((i) => i.id === nextIssueId);
-                if (idx >= 0) {
-                    without.splice(idx, 0, updated);
-                    return without;
-                }
-            }
-            return [...without, updated];
-        });
-
+        setBulkBusy(true);
         try {
-            const res = await fetch(`/issues/${dragged.id}/rank`, {
+            const res = await fetch(`/issues/${anchor}/rank`, {
                 method: 'PATCH',
                 headers: buildJsonHeaders(),
                 body: JSON.stringify({
                     target_sprint_id: targetSprintId,
                     prev_issue_id: prevIssueId,
                     next_issue_id: nextIssueId,
+                    issue_ids: movingIds.length > 1 ? movingIds : undefined,
                 }),
             });
-            if (res.ok) {
-                router.reload({ only: ['issues', 'epics', 'sprintCounts'] });
-            } else {
-                setIssues(snapshot);
+            if (!res.ok) {
+                const error = await res.json().catch(() => null);
+                toast.error(error?.error ?? error?.message ?? t('agile.board.updateFailed'));
+                setBulkBusy(false);
+                return;
             }
+            router.reload({ only: ['issues', 'epics', 'sprintCounts'], onFinish: () => setBulkBusy(false) });
         } catch {
-            setIssues(snapshot);
+            toast.error(t('agile.board.requestFailed'));
+            setBulkBusy(false);
         }
-    };
+    }
 
     const doneStatusIds = useMemo(
         () => new Set(metadata.statuses.filter((s) => s.category === 'done').map((s) => s.id)),
@@ -788,28 +1165,57 @@ export default function ProjectBacklog({
         ? completeSprintCounts.incomplete_count
         : completeTargetIssues.length - fallbackDoneCount;
 
-    const canDrag = permissions.canEdit || permissions.canManageSprints;
+    const canSelect = permissions.canEdit || permissions.canManageSprints;
+    const canDrag = canSelect && !bulkBusy;
 
     return (
         <ProjectLayout project={project} wide tabs>
             <Head title={`${project.key} · ${t('agile.backlog.title')}`} />
             <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <h1 className="text-2xl font-bold tracking-tight" data-testid="backlog-title">
-                            {t('agile.backlog.title')}
-                        </h1>
-                        <p className="text-sm text-[var(--text-muted)]">
-                            {project.name} ({project.key})
-                        </p>
-                    </div>
+                    <BoardToolbar
+                        projectId={project.id}
+                        scope="backlog"
+                        currentUserId={currentUserId}
+                        issues={issues}
+                        metadata={metadata}
+                        filters={filters}
+                        quickFilters={quickFilters}
+                        activeQuickFilterIds={activeQuickFilterIds}
+                        jqlQuery={jqlQuery}
+                        jqlError={jqlError}
+                        hasVersionFilter={version !== 'all'}
+                        onFiltersChange={setFilters}
+                        onToggleQuickFilter={toggleQuickFilter}
+                        onApplyJql={(nextJql) => applyBacklogServerQuery(activeQuickFilterIds, nextJql)}
+                        onClearAll={() => {
+                            setFilters(EMPTY_FILTERS);
+                            changeVersion('all');
+                            if (activeQuickFilterIds.length > 0 || jqlQuery.trim()) {
+                                applyBacklogServerQuery([], '');
+                            }
+                        }}
+                    />
                     <div className="flex items-center gap-2">
+                        <VersionFilter versions={metadata.versions} value={version} onChange={changeVersion} />
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setVersionPanelOpen((o) => !o)}
+                            aria-pressed={versionPanelOpen}
+                            className="gap-1.5 aria-pressed:bg-[var(--accent-subtle)] aria-pressed:text-[var(--accent-fg)]"
+                        >
+                            <Tag className="h-4 w-4" />
+                            <span>{t('agile.releases.title')}</span>
+                        </Button>
                         <Button
                             type="button"
                             size="sm"
                             variant="outline"
                             onClick={() => setEpicPanelOpen((o) => !o)}
-                            className="gap-1.5"
+                            aria-pressed={epicPanelOpen}
+                            className="gap-1.5 aria-pressed:bg-[var(--accent-subtle)] aria-pressed:text-[var(--accent-fg)]"
                         >
                             <Layers className="h-4 w-4" />
                             <span>{t('agile.backlog.epicsPanel')}</span>
@@ -823,13 +1229,183 @@ export default function ProjectBacklog({
                     </div>
                 </div>
 
+                {canSelect && selectedIds.length > 0 && (
+                    <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-md bg-[var(--accent-subtle)] px-3 py-1.5 text-xs">
+                        <span aria-live="polite" className="font-semibold text-[var(--accent-fg)]">
+                            {t('search.navigator.selectedCount', { count: selectedIds.length })}
+                        </span>
+                        {permissions.canEdit && (
+                            <>
+                                <Select value={bulkPriority} onValueChange={setBulkPriority} disabled={bulkBusy}>
+                                    <SelectTrigger
+                                        className="h-7 w-36 text-xs"
+                                        aria-label={t('search.bulk.setPriority')}
+                                    >
+                                        <SelectValue placeholder={t('search.bulk.setPriority')} />
+                                    </SelectTrigger>
+                                    <PriorityOptions priorities={metadata.priorities} />
+                                </Select>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    className="h-7 text-xs"
+                                    disabled={bulkBusy || !bulkPriority}
+                                    onClick={applyBulkPriority}
+                                >
+                                    {bulkBusy ? t('search.bulk.running') : t('common.save')}
+                                </Button>
+                            </>
+                        )}
+                        {permissions.canManageSprints && (
+                            <>
+                                <Select value={bulkDestination} onValueChange={setBulkDestination} disabled={bulkBusy}>
+                                    <SelectTrigger
+                                        className="h-7 w-40 text-xs"
+                                        aria-label={t('projectScheduling.moveSelected')}
+                                    >
+                                        <SelectValue placeholder={t('projectScheduling.moveSelected')} />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="backlog">{t('agile.backlog.backlogSection')}</SelectItem>
+                                        {sprints.map((sprint) => (
+                                            <SelectItem key={sprint.id} value={String(sprint.id)}>
+                                                {sprint.name}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-7 text-xs"
+                                    disabled={bulkBusy || !bulkDestination}
+                                    onClick={() => {
+                                        void moveIssues(
+                                            selectedIds[0],
+                                            selectedIds,
+                                            bulkDestination === 'backlog' ? null : Number(bulkDestination),
+                                        );
+                                    }}
+                                >
+                                    {t('projectScheduling.move')}
+                                </Button>
+                            </>
+                        )}
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 text-xs"
+                            disabled={bulkBusy}
+                            onClick={() => setBulkIds(new Set())}
+                        >
+                            {t('search.navigator.clearBtn')}
+                        </Button>
+                    </div>
+                )}
+                {(hasAnyFilter(filters) || version !== 'all') && filteredIssues.length === 0 && (
+                    <p role="status" className="text-sm text-[var(--text-muted)]">
+                        {t('agile.board.noMatches')}
+                    </p>
+                )}
+                {permissions.canCreate && !permissions.canManageSprints && sprints.length > 0 && (
+                    <p className="text-xs text-[var(--text-muted)]">{t('agile.backlog.sprintQuickCreateDenied')}</p>
+                )}
                 <DndContext
                     sensors={sensors}
                     collisionDetection={backlogCollisionDetection}
                     onDragStart={handleDragStart}
                     onDragEnd={(e) => void handleDragEnd(e)}
+                    onDragCancel={() => setActiveIssue(null)}
                 >
                     <div className="flex flex-col lg:flex-row gap-5 items-start">
+                        {versionPanelOpen && (
+                            <aside
+                                data-testid="versions-panel"
+                                className="w-full lg:w-64 shrink-0 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 space-y-2"
+                            >
+                                <div className="flex items-center justify-between px-1">
+                                    <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                                        {t('agile.releases.title')}
+                                    </h2>
+                                    {permissions.canAdminister && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setAddingVersion((v) => !v)}
+                                            className="text-xs text-[var(--accent-fg)] hover:underline cursor-pointer"
+                                        >
+                                            + {t('common.add')}
+                                        </button>
+                                    )}
+                                </div>
+
+                                {addingVersion && permissions.canAdminister && (
+                                    <form onSubmit={handleCreateVersion} className="space-y-1.5 p-1">
+                                        <Input
+                                            value={newVersionName}
+                                            onChange={(e) => setNewVersionName(e.target.value)}
+                                            placeholder={t('agile.releases.versionName')}
+                                            className="h-7 text-xs"
+                                            required
+                                        />
+                                        <div className="flex justify-end gap-1">
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="ghost"
+                                                onClick={() => setAddingVersion(false)}
+                                                className="h-6 px-2 text-[11px]"
+                                            >
+                                                {t('common.cancel')}
+                                            </Button>
+                                            <Button type="submit" size="sm" className="h-6 px-2 text-[11px]">
+                                                {t('common.create')}
+                                            </Button>
+                                        </div>
+                                    </form>
+                                )}
+
+                                <EpicDropRow
+                                    id="all-versions"
+                                    label={t('agile.backlog.allIssues')}
+                                    active={version === 'all'}
+                                    onClick={() => changeVersion('all')}
+                                />
+                                <EpicDropRow
+                                    id="version-none"
+                                    label={t('agile.backlog.withoutVersion')}
+                                    active={version === 'none'}
+                                    onClick={() => changeVersion('none')}
+                                />
+
+                                <div className="space-y-1.5 pt-1">
+                                    {metadata.versions.map((ver) => {
+                                        const st = versionProgress.get(ver.id) ?? {
+                                            total: 0,
+                                            done: 0,
+                                            totalPoints: 0,
+                                            donePoints: 0,
+                                        };
+                                        return (
+                                            <EpicDropRow
+                                                key={ver.id}
+                                                id={`version-${ver.id}`}
+                                                label={ver.name}
+                                                subtitle={ver.release_date ?? undefined}
+                                                progress={st}
+                                                active={version === ver.id}
+                                                onClick={() => changeVersion(ver.id)}
+                                            />
+                                        );
+                                    })}
+                                </div>
+                                <p className="px-1 pt-1 text-[10px] text-[var(--text-muted)]">
+                                    {t('agile.backlog.dragToAssignVersion')}
+                                </p>
+                            </aside>
+                        )}
+
                         {epicPanelOpen && (
                             <aside
                                 data-testid="epics-panel"
@@ -839,7 +1415,7 @@ export default function ProjectBacklog({
                                     <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
                                         {t('agile.backlog.epicsPanel')}
                                     </h2>
-                                    {permissions.canCreate && (
+                                    {permissions.canCreate && epicType && (
                                         <button
                                             type="button"
                                             onClick={() => setAddingEpic((a) => !a)}
@@ -850,7 +1426,7 @@ export default function ProjectBacklog({
                                     )}
                                 </div>
 
-                                {addingEpic && (
+                                {addingEpic && permissions.canCreate && epicType && (
                                     <form onSubmit={handleCreateEpic} className="space-y-1.5 p-1">
                                         <Input
                                             value={newEpicSummary}
@@ -915,55 +1491,73 @@ export default function ProjectBacklog({
                         )}
 
                         <div className="w-full min-w-0 flex-1 space-y-4 overflow-x-auto">
-                            {sprints.map((sp) => (
-                                <SprintContainer
-                                    key={sp.id}
-                                    droppableId={`sprint-${sp.id}`}
-                                    title={sp.name}
-                                    sprint={sp}
-                                    issues={filteredIssues.filter((i) => i.sprint_id === sp.id)}
-                                    canDrag={canDrag}
-                                    canEdit={permissions.canEdit}
-                                    canAssign={permissions.canAssign}
-                                    canManageSprints={permissions.canManageSprints}
-                                    canCreate={permissions.canCreate}
-                                    metadata={metadata}
-                                    onSelectIssue={(iss) => setSelectedIssueId(iss.id)}
-                                    onPatchIssue={patchIssue}
-                                    onQuickCreate={handleQuickCreate}
-                                    onStartSprint={(s) => openSprintModal(s, 'start')}
-                                    onCompleteSprint={(s) => {
-                                        setRolloverSprintId(
-                                            futureSprints[0]?.id ? String(futureSprints[0].id) : 'backlog',
-                                        );
-                                        setCompleteTarget(s);
-                                    }}
-                                    onCreateRetroPage={
-                                        permissions.canManageSprints
-                                            ? (s) => {
-                                                  setRetroTitle(`${project.key} — ${s.name} Retrospective`);
-                                                  setRetroError(null);
-                                                  setRetroTarget(s);
-                                              }
-                                            : undefined
-                                    }
-                                    onEditSprint={(s) => openSprintModal(s, 'edit')}
-                                    onDeleteSprint={(s) => router.delete(`/sprints/${s.id}`, { preserveScroll: true })}
-                                />
-                            ))}
+                            {sprints.map((sp) => {
+                                const futureIdx =
+                                    sp.state === 'future' ? futureSprints.findIndex((f) => f.id === sp.id) : -1;
+                                return (
+                                    <SprintContainer
+                                        key={sp.id}
+                                        droppableId={`sprint-${sp.id}`}
+                                        title={sp.name}
+                                        sprint={sp}
+                                        issues={filteredIssues.filter((i) => i.sprint_id === sp.id)}
+                                        selection={selection}
+                                        canSelect={canSelect}
+                                        canDrag={canDrag}
+                                        canEdit={permissions.canEdit}
+                                        canAssign={permissions.canAssign}
+                                        canManageSprints={permissions.canManageSprints}
+                                        canCreate={Boolean(storyType) && canQuickCreateInBucket(permissions, sp.id)}
+                                        metadata={metadata}
+                                        onSelectIssue={selectIssue}
+                                        onPatchIssue={patchIssue}
+                                        onQuickCreate={handleQuickCreate}
+                                        onStartSprint={(s) => openSprintModal(s, 'start')}
+                                        onCompleteSprint={(s) => {
+                                            setRolloverSprintId(
+                                                futureSprints[0]?.id ? String(futureSprints[0].id) : 'backlog',
+                                            );
+                                            setCompleteTarget(s);
+                                        }}
+                                        onCreateRetroPage={
+                                            permissions.canManageSprints
+                                                ? (s) => {
+                                                      setRetroTitle(`${project.key} — ${s.name} Retrospective`);
+                                                      setRetroError(null);
+                                                      setRetroTarget(s);
+                                                  }
+                                                : undefined
+                                        }
+                                        onEditSprint={(s) => openSprintModal(s, 'edit')}
+                                        onDeleteSprint={(s) =>
+                                            router.delete(`/sprints/${s.id}`, { preserveScroll: true })
+                                        }
+                                        onMoveSprintUp={
+                                            futureIdx > 0 ? (s) => void moveFutureSprint(s, 'up') : undefined
+                                        }
+                                        onMoveSprintDown={
+                                            futureIdx >= 0 && futureIdx < futureSprints.length - 1
+                                                ? (s) => void moveFutureSprint(s, 'down')
+                                                : undefined
+                                        }
+                                    />
+                                );
+                            })}
 
                             <SprintContainer
                                 droppableId="sprint-backlog"
                                 title={t('agile.backlog.backlogSection')}
                                 sprint={null}
                                 issues={filteredIssues.filter((i) => i.sprint_id === null)}
+                                selection={selection}
+                                canSelect={canSelect}
                                 canDrag={canDrag}
                                 canEdit={permissions.canEdit}
                                 canAssign={permissions.canAssign}
                                 canManageSprints={permissions.canManageSprints}
-                                canCreate={permissions.canCreate}
+                                canCreate={Boolean(storyType) && canQuickCreateInBucket(permissions, null)}
                                 metadata={metadata}
-                                onSelectIssue={(iss) => setSelectedIssueId(iss.id)}
+                                onSelectIssue={selectIssue}
                                 onPatchIssue={patchIssue}
                                 onQuickCreate={handleQuickCreate}
                             />
@@ -973,6 +1567,11 @@ export default function ProjectBacklog({
                     <DragOverlay>
                         {activeIssue ? (
                             <div className="rounded-md border border-[var(--accent-primary)] bg-[var(--bg-canvas)] px-3 py-2 text-xs shadow-lg">
+                                {dragCount > 1 && (
+                                    <Badge className="mr-2">
+                                        {t('agile.backlog.issuesCount', { count: dragCount })}
+                                    </Badge>
+                                )}
                                 <span className="font-mono font-semibold text-[var(--accent-fg)] mr-2">
                                     {activeIssue.key}
                                 </span>
@@ -983,16 +1582,17 @@ export default function ProjectBacklog({
                 </DndContext>
             </div>
 
-            <IssueSlideOver
-                key={selectedIssue?.id ?? 'none'}
-                issue={selectedIssue}
-                open={Boolean(selectedIssue)}
-                onClose={() => setSelectedIssueId(null)}
-                metadata={metadata}
-                sprints={sprints}
-                permissions={permissions}
-                onUpdated={() => router.reload({ only: ['issues', 'epics', 'sprintCounts'] })}
-            />
+            {issueMode !== 'page' && selectedIssue && (
+                <IssuePreview
+                    key={selectedIssue.id}
+                    projectId={project.id}
+                    issueId={selectedIssue.id}
+                    fullUrl={selectedIssue.fullUrl}
+                    mode={issueMode}
+                    onClose={() => setSelectedIssue(null)}
+                    onRefresh={() => router.reload({ only: ['issues', 'epics', 'sprintCounts'] })}
+                />
+            )}
 
             {/* Start / Edit Sprint Modal */}
             <Dialog
@@ -1065,7 +1665,7 @@ export default function ProjectBacklog({
                         </DialogTitle>
                     </DialogHeader>
                     <form onSubmit={submitCompleteSprint} className="space-y-4">
-                        {selectedEpicFilter !== 'all' && (
+                        {hasAnyFilter(filters) && (
                             <p className="rounded-md bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs text-[var(--text-muted)]">
                                 {t('agile.board.completeSprintWholeNote')}
                             </p>

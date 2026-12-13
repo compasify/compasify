@@ -99,7 +99,16 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const [conflict, setConflict] = useState<SaveContentConflict | null>(null);
     const [remoteNewer, setRemoteNewer] = useState<PageContentSyncedPayload | null>(null);
     const [issuePreviews, setIssuePreviews] = useState<Record<string, DocIssuePreview>>(docs.issuePreviews ?? {});
-    const [linkedIssues, setLinkedIssues] = useState(docs.links.issues);
+    const [links, setLinks] = useState(docs.links);
+    const updateLinks = useCallback((next: DocsShowPayload['links'] | null) => {
+        setLinks(next ?? { issues: [], backlinks: [], forward_links: [] });
+        if (next) {
+            setIssuePreviews((previous) => ({
+                ...previous,
+                ...Object.fromEntries(next.issues.map((issue) => [issue.key, issue])),
+            }));
+        }
+    }, []);
     const [stats, setStats] = useState(docs.stats);
     const [headings, setHeadings] = useState<DocHeading[]>(docs.headings);
     const [assets, setAssets] = useState(docs.assets);
@@ -143,6 +152,13 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     }, [docs.page, docs.tree, docs.shares, docs.orgLabels]);
 
     useEffect(() => {
+        if (docs.page.content_version === versionRef.current) {
+            setLinks(docs.links);
+            setIssuePreviews(docs.issuePreviews);
+        }
+    }, [docs.issuePreviews, docs.links, docs.page.content_version]);
+
+    useEffect(() => {
         const fromUrl = readPaneTab();
         if (fromUrl) {
             setPaneTabState(fromUrl);
@@ -165,6 +181,22 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
 
     // ---------- Autosave ----------
     const flushRef = useRef<(expectedOverride?: number) => Promise<void>>(async () => {});
+
+    const refreshLinks = useCallback(
+        async (version: number) => {
+            const res = await docsRequest<
+                PageDto & {
+                    links?: DocsShowPayload['links'];
+                    issuePreviews?: Record<string, DocIssuePreview>;
+                }
+            >('GET', `/docs/${page.id}`);
+            if (res.ok && res.data?.links && res.data.content_version === version && versionRef.current === version) {
+                updateLinks(res.data.links);
+                if (res.data.issuePreviews) setIssuePreviews(res.data.issuePreviews);
+            }
+        },
+        [page.id, updateLinks],
+    );
 
     const schedule = useCallback(() => {
         if (timerRef.current) clearTimeout(timerRef.current);
@@ -225,8 +257,11 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         }
 
         const saved = res.data as SaveContentOk;
+        if (saved.content_version < versionRef.current) return;
         versionRef.current = saved.content_version;
         setStats(saved.stats);
+        updateLinks(saved.links ?? null);
+        if (!saved.links) void refreshLinks(saved.content_version);
         setPage((prev) => ({
             ...prev,
             title: saved.title,
@@ -285,37 +320,53 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         schedule();
     };
 
-    const applyContent = useCallback((doc: TipTapDoc | null, nextTitle: string, version: number) => {
-        const ed = editorRef.current;
-        const scrollY = typeof window !== 'undefined' ? window.scrollY : 0;
-        if (ed) {
-            ed.commands.setContent(doc ?? { type: 'doc', content: [{ type: 'paragraph' }] }, { emitUpdate: false });
-        }
-        if (typeof window !== 'undefined') window.scrollTo({ top: scrollY });
-        setTitle(nextTitle);
-        titleRef.current = nextTitle;
-        versionRef.current = version;
-        dirtyRef.current = false;
-        setHeadings(extractHeadings(doc));
-        setRemoteNewer(null);
-        setConflict(null);
-        setSyncStatus('saved');
-    }, []);
+    const applyContent = useCallback(
+        (doc: TipTapDoc | null, nextTitle: string, version: number, nextLinks?: DocsShowPayload['links']) => {
+            const ed = editorRef.current;
+            const scrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+            if (ed) {
+                ed.commands.setContent(doc ?? { type: 'doc', content: [{ type: 'paragraph' }] }, { emitUpdate: false });
+            }
+            if (typeof window !== 'undefined') window.scrollTo({ top: scrollY });
+            setTitle(nextTitle);
+            titleRef.current = nextTitle;
+            versionRef.current = version;
+            setIssuePreviews({});
+            updateLinks(nextLinks ?? null);
+            if (!nextLinks) void refreshLinks(version);
+            dirtyRef.current = false;
+            setHeadings(extractHeadings(doc));
+            setRemoteNewer(null);
+            setConflict(null);
+            setSyncStatus('saved');
+        },
+        [refreshLinks, updateLinks],
+    );
 
-    const fetchLatest = useCallback(async () => {
-        const res = await docsRequest<PageDto & { issuePreviews?: Record<string, DocIssuePreview> }>(
-            'GET',
-            `/docs/${page.id}`,
-        );
-        if (!res.ok || !res.data) {
-            toast.error(res.message ?? t('docs.errors.generic'));
-            return;
-        }
-        const latest = res.data;
-        if (latest.issuePreviews) setIssuePreviews((prev) => ({ ...prev, ...latest.issuePreviews }));
-        setPage((prev) => ({ ...prev, ...latest }));
-        applyContent(latest.content_json, latest.title, latest.content_version);
-    }, [applyContent, page.id, t]);
+    const fetchLatest = useCallback(
+        async (replaceLocal = false) => {
+            const startingVersion = versionRef.current;
+            const res = await docsRequest<
+                PageDto & { issuePreviews?: Record<string, DocIssuePreview>; links?: DocsShowPayload['links'] }
+            >('GET', `/docs/${page.id}`);
+            if (!res.ok || !res.data) {
+                toast.error(res.message ?? t('docs.errors.generic'));
+                return;
+            }
+            const latest = res.data;
+            if (
+                latest.content_version < versionRef.current ||
+                savingRef.current ||
+                (!replaceLocal && dirtyRef.current) ||
+                versionRef.current !== startingVersion
+            )
+                return;
+            setPage((prev) => ({ ...prev, ...latest }));
+            applyContent(latest.content_json, latest.title, latest.content_version, latest.links);
+            if (latest.issuePreviews) setIssuePreviews(latest.issuePreviews);
+        },
+        [applyContent, page.id, t],
+    );
 
     // ---------- Realtime ----------
     const realtimeRef = useRef({ applyContent, fetchLatest });
@@ -331,6 +382,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         if (payload.content_json && !payload.requires_refresh) {
             realtimeRef.current.applyContent(payload.content_json, payload.title, payload.content_version);
         } else {
+            setRemoteNewer(payload);
             void realtimeRef.current.fetchLatest();
         }
     });
@@ -544,7 +596,11 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     // ---------- Issue conversion ----------
     const handleIssueCreated = (result: ConvertedIssue) => {
         setIssuePreviews((prev) => ({ ...prev, [result.issue_key]: result.issue }));
-        setLinkedIssues((prev) => (prev.some((i) => i.key === result.issue_key) ? prev : [...prev, result.issue]));
+        setLinks((prev) =>
+            prev.issues.some((issue) => issue.key === result.issue_key)
+                ? prev
+                : { ...prev, issues: [...prev.issues, result.issue] },
+        );
         const ed = editorRef.current;
         const sel = convertSelection;
         setConvertSelection(null);
@@ -559,8 +615,14 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     };
 
     const handleRestored = (restored: RestoredVersion) => {
+        if (restored.content_version < versionRef.current) return;
         applyContent(restored.content_json, restored.title, restored.content_version);
-        setPage((prev) => ({ ...prev, title: restored.title, updated_at: restored.updated_at }));
+        setPage((prev) => ({
+            ...prev,
+            title: restored.title,
+            updated_at: restored.updated_at,
+            content_version: restored.content_version,
+        }));
     };
 
     const pageUrlFor = useCallback((id: number) => tree.find((item) => item.id === id)?.url ?? `/docs/${id}`, [tree]);
@@ -632,13 +694,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                         type="button"
                                         size="sm"
                                         variant="outline"
-                                        onClick={() =>
-                                            applyContent(
-                                                conflict.current_content_json,
-                                                conflict.current_title,
-                                                conflict.current_version,
-                                            )
-                                        }
+                                        onClick={() => void fetchLatest(true)}
                                         data-testid="conflict-reload"
                                     >
                                         {t('docs.conflict.reload')}
@@ -690,7 +746,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                         type="button"
                                         size="sm"
                                         variant="outline"
-                                        onClick={() => void fetchLatest()}
+                                        onClick={() => void fetchLatest(true)}
                                     >
                                         {t('docs.conflict.reload')}
                                     </Button>
@@ -804,9 +860,9 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                     contributors={docs.contributors}
                                     orgLabels={orgLabels}
                                     canEdit={canEdit}
-                                    linkedIssues={linkedIssues.map((i) => issuePreviews[i.key] ?? i)}
-                                    backlinks={docs.links.backlinks}
-                                    forwardLinks={docs.links.forward_links}
+                                    linkedIssues={links.issues.map((issue) => issuePreviews[issue.key] ?? issue)}
+                                    backlinks={links.backlinks}
+                                    forwardLinks={links.forward_links}
                                     onAttachLabel={(input) => void attachLabel(input)}
                                     onDetachLabel={(id) => void detachLabel(id)}
                                 />

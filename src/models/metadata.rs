@@ -1,3 +1,4 @@
+use laravel::db;
 use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::prelude::*;
 use laravel::time::{Timestamp, civil::Date};
@@ -98,6 +99,26 @@ pub struct Status {
     pub organization: BelongsTo<Organization>,
 }
 
+impl Status {
+    pub(crate) async fn insert_if_slug_available(
+        organization_id: u64,
+        name: &str,
+        slug: &str,
+        category: StatusCategory,
+        description: Option<&str>,
+    ) -> laravel::Result<Option<Self>> {
+        let organization_id = organization_id as i64;
+        let now: Timestamp = laravel::now().into();
+        db::query!(
+            "INSERT INTO statuses (organization_id, name, slug, category, description, created_at, updated_at)
+             VALUES ({organization_id}, {name}, {slug}, {category}, {description}, {now}, {now})
+             ON CONFLICT (organization_id, slug) DO NOTHING RETURNING *"
+        )
+        .select_one_as::<Self>()
+        .await
+    }
+}
+
 #[model]
 pub struct Priority {
     pub id: u64,
@@ -175,11 +196,15 @@ pub struct Version {
     pub start_date: Option<Date>,
     pub release_date: Option<Date>,
     pub released_at: Option<Timestamp>,
+    pub lead_id: Option<u64>,
+    pub release_notes: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
     #[belongs_to]
     pub project: BelongsTo<Project>,
+    #[belongs_to(foreign_key = "lead_id")]
+    pub lead: BelongsTo<Option<User>>,
 }
 
 #[factory(IssueType)]

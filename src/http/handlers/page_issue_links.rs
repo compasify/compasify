@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::{Value, json};
 
-use crate::actions::issues::create::{CreateIssueParams, create_issue};
+use crate::actions::issues::create::{CreateIssueParams, create_user_issue};
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{Issue, IssueType, Page, PageLog, PageLogEntityType, PagePolicy, Project, ProjectPolicy, User};
 use crate::services::docs;
@@ -106,7 +106,7 @@ pub async fn convert_to_issue(
         }
     };
 
-    let issue = create_issue(CreateIssueParams {
+    let issue = create_user_issue(CreateIssueParams {
         project,
         reporter: user.clone(),
         issue_type_id,

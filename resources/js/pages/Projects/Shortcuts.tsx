@@ -35,6 +35,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
+import { ProjectSearch, useProjectSearch } from '@/components/shell/ProjectSearch';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { Project, ProjectShortcut } from '@/types/org';
 
@@ -77,6 +78,8 @@ export default function ProjectShortcuts({
     canAdminister?: boolean;
 }) {
     const { t } = useTranslation();
+    const search = useProjectSearch();
+    const visible = shortcuts.filter((sc) => search.matches(sc.name, sc.description, sc.url));
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editing, setEditing] = useState<ProjectShortcut | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<ProjectShortcut | null>(null);
@@ -167,15 +170,8 @@ export default function ProjectShortcuts({
         <ProjectLayout project={project} activeTab="shortcuts" tabs>
             <Head title={`${project.key} · ${t('projects.shortcutsPage.title')}`} />
             <div className="space-y-5" data-testid="project-shortcuts-page">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <h1 className="text-2xl font-bold tracking-tight" data-testid="shortcuts-title">
-                            {t('projects.shortcutsPage.title')}
-                        </h1>
-                        <p className="text-sm text-[var(--text-muted)]">
-                            {t('projects.shortcutsPage.subtitle', { name: project.name })}
-                        </p>
-                    </div>
+                <div className="flex flex-wrap items-center justify-end empty:hidden gap-3">
+                    {shortcuts.length > 0 && <ProjectSearch {...search.controls} empty={!visible.length} />}
                     {canAdminister && (
                         <Button type="button" size="sm" onClick={openCreate} data-testid="add-shortcut-btn">
                             <Plus className="h-4 w-4" />
@@ -194,7 +190,7 @@ export default function ProjectShortcuts({
                     />
                 ) : (
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                        {shortcuts.map((sc) => {
+                        {visible.map((sc) => {
                             const safeUrl = isSafeHttpUrl(sc.url) ? sc.url.trim() : null;
                             const isInternal = Boolean(safeUrl && safeUrl.startsWith('/') && !safeUrl.startsWith('//'));
                             return (

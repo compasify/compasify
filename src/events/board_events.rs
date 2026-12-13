@@ -5,11 +5,18 @@ use laravel::queue::Queueable;
 #[event(broadcast(private = "projects.{project_id}.board"))]
 pub struct BoardCardMoved {
     pub project_id: u64,
+    // Board subscribers have project access, not necessarily access to this issue.
+    #[event(skip)]
     pub issue_id: u64,
+    #[event(skip)]
     pub issue_key: String,
+    #[event(skip)]
     pub status_id: u64,
+    #[event(skip)]
     pub sprint_id: Option<u64>,
+    #[event(skip)]
     pub rank: String,
+    #[event(skip)]
     pub actor_id: u64,
 }
 

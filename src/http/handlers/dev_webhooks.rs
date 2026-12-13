@@ -31,6 +31,7 @@ pub async fn github(integration: DevIntegration, request: Request) -> laravel::R
         "event": event_name,
         "links_upserted": summary.links_upserted,
         "smart_transitions": summary.smart_transitions,
+        "failed_transitions": summary.failed_transitions,
         "matched_issue_keys": summary.matched_issue_keys,
     }))
     .into_response())
@@ -61,6 +62,7 @@ pub async fn gitlab(integration: DevIntegration, request: Request) -> laravel::R
         "event": event_name,
         "links_upserted": summary.links_upserted,
         "smart_transitions": summary.smart_transitions,
+        "failed_transitions": summary.failed_transitions,
         "matched_issue_keys": summary.matched_issue_keys,
     }))
     .into_response())

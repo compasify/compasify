@@ -29,6 +29,10 @@ function ImportJobLiveRow({
     const { t } = useTranslation();
     useEcho<ImportProgressPayload>(`imports.${job.id}`, '.import.progress', (payload) => {
         onProgress(payload);
+        // Progress events omit row diagnostics. Fetch the saved log once at completion.
+        if (payload.status === 'completed' || payload.status === 'failed') {
+            router.reload({ only: ['jobs'] });
+        }
     });
 
     const summary = job.summary ?? {};
@@ -87,11 +91,9 @@ function ImportJobLiveRow({
             </div>
 
             {Array.isArray(job.error_log) && job.error_log.length > 0 && (
-                <div className="rounded bg-rose-500/10 p-2.5 text-xs text-rose-500 space-y-1">
-                    {job.error_log.slice(0, 10).map((err, idx) => (
-                        <div key={idx}>{err}</div>
-                    ))}
-                </div>
+                <pre className="max-h-56 overflow-auto rounded bg-amber-500/10 p-2.5 font-sans text-xs whitespace-pre-wrap break-words text-[var(--text-primary)]">
+                    {job.error_log.join('\n')}
+                </pre>
             )}
         </div>
     );
