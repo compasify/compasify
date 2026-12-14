@@ -1,5 +1,6 @@
 //! Server boundaries for new apps. Existing M6/M7 plugins keep their own
 //! installation resolution, JSON descriptors and default behavior.
+pub mod catalog;
 mod execution;
 pub mod namespace;
 

@@ -96,6 +96,7 @@ pub async fn store(
     let (form, request) = input.into_parts();
 
     let plugin_id = form.plugin_id.trim().to_owned();
+    crate::actions::apps::catalog::legacy_only(&plugin_id).await?;
     let Some(plugin) = global_registry().get(&plugin_id) else {
         invalid!(plugin_id => "Unknown integration plugin ID.");
     };
@@ -206,6 +207,8 @@ pub async fn update(
     installation: PluginInstallation,
     input: ValidRequest<UpdatePluginInstallationInput>,
 ) -> laravel::Result<Response> {
+    laravel::abort_unless(installation.category != "managed", 403)?;
+    crate::actions::apps::catalog::legacy_only(&installation.plugin_id).await?;
     user.authorize(PluginInstallationPolicy::manage, &installation).await?;
     let (form, request) = input.into_parts();
     let installation = db::transaction(async |_| {
@@ -215,7 +218,9 @@ pub async fn update(
             .first()
             .await?
             .or_abort(404)?;
-        user.authorize(PluginInstallationPolicy::manage, &installation).await?;
+        laravel::abort_unless(installation.category!="managed",403)?;
+    crate::actions::apps::catalog::legacy_only(&installation.plugin_id).await?;
+    user.authorize(PluginInstallationPolicy::manage, &installation).await?;
         if let Sometimes::Present(expected) = &form.expected_updated_at
             && *expected != installation.updated_at.to_string()
         {
@@ -338,6 +343,8 @@ pub async fn destroy(
     installation: PluginInstallation,
     request: Request,
 ) -> laravel::Result<Response> {
+    laravel::abort_unless(installation.category != "managed", 403)?;
+    crate::actions::apps::catalog::legacy_only(&installation.plugin_id).await?;
     user.authorize(PluginInstallationPolicy::manage, &installation).await?;
     let org_id = installation.organization_id;
     let id = installation.id;
@@ -370,6 +377,8 @@ pub async fn health_check(
     mut installation: PluginInstallation,
     request: Request,
 ) -> laravel::Result<Response> {
+    laravel::abort_unless(installation.category != "managed", 403)?;
+    crate::actions::apps::catalog::legacy_only(&installation.plugin_id).await?;
     user.authorize(PluginInstallationPolicy::manage, &installation).await?;
     let plugin = global_registry().get(&installation.plugin_id).or_abort(404)?;
 

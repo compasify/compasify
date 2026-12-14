@@ -78,6 +78,11 @@ impl PluginService {
     }
 
     pub fn build_context(installation: &crate::models::PluginInstallation) -> SdkResult<PluginContext> {
+        if installation.category == "managed" {
+            return Err(integration_sdk::SdkError::InvalidConfig(
+                "Managed app requires a scoped permit".to_owned(),
+            ));
+        }
         let secrets = Self::decrypt_secrets(
             installation.organization_id,
             &installation.plugin_id,
@@ -153,6 +158,9 @@ impl PluginService {
 
         let mut by_plugin: HashMap<String, crate::models::PluginInstallation> = HashMap::new();
         for inst in all {
+            if inst.category == "managed" {
+                continue;
+            }
             match inst.project_id {
                 None => {
                     by_plugin.entry(inst.plugin_id.clone()).or_insert(inst);

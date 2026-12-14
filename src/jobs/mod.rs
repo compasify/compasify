@@ -1,3 +1,4 @@
+pub mod apply_apps;
 pub mod deliver_webhook;
 pub mod import_jira_archive;
 pub mod poll_mail_ingest;

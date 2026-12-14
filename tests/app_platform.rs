@@ -1,4 +1,7 @@
-//! M13.01: app contracts do not enable the catalog or touch legacy defaults.
+#![recursion_limit = "256"]
+//! The platform uses synthetic host attestations and the isolated test database.
+#[path = "app_platform/lifecycle.rs"]
+mod lifecycle;
 use app::actions::apps::{
     Caller, SystemAction, TenantAction, authorize_call, authorize_system, authorize_tenant,
     namespace::{LegacyName, NamespaceError, check_new_name, legacy_names, validate_release},

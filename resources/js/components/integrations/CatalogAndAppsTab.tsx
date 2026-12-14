@@ -31,6 +31,7 @@ import type {
     PluginInstallationDto,
 } from '@/types/integrations';
 import type { Project } from '@/types/org';
+import { ManagedApps } from './ManagedApps';
 import { PluginIcon } from './PluginUiSlotRenderer';
 
 const CATEGORIES: PluginCategory[] = ['identity', 'wiki', 'scm_cicd', 'chat_ops', 'email', 'monitoring'];
@@ -52,10 +53,12 @@ export function CatalogAndAppsTab({
     catalog,
     installations,
     projects,
+    org,
 }: {
     catalog: PluginDescriptor[];
     installations: PluginInstallationDto[];
     projects: Project[];
+    org: number;
 }) {
     const { t } = useTranslation();
     const [search, setSearch] = useState('');
@@ -308,6 +311,7 @@ export function CatalogAndAppsTab({
 
     return (
         <div className="space-y-6" data-testid="hub-marketplace-panel">
+            <ManagedApps key={org} org={org} projects={projects} />
             {/* Search & Category Filter */}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="relative flex-1 max-w-md">

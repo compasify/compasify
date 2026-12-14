@@ -7,7 +7,7 @@ import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 
 export default function SystemSettings({ allowSelfServiceOrganizations }: { allowSelfServiceOrganizations: boolean }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const form = useForm({ allow_self_service_organizations: allowSelfServiceOrganizations });
 
     function save(event: React.FormEvent) {
@@ -19,6 +19,9 @@ export default function SystemSettings({ allowSelfServiceOrganizations }: { allo
         <AppShell>
             <Head title={t('nav.systemSettings')} />
             <h1 className="mb-6 text-2xl font-bold tracking-tight">{t('nav.systemSettings')}</h1>
+            <a href="/admin/system-apps" className="mb-5 inline-block font-medium underline">
+                {locale === 'vi' ? 'Quản lý phiên bản và chính sách ứng dụng' : 'Manage app releases and policies'}
+            </a>
             <Card className="max-w-2xl">
                 <CardHeader>
                     <CardTitle>{t('orgs.createOrgTitle')}</CardTitle>

@@ -91,6 +91,7 @@ function getInitialTab(): string {
 }
 
 export default function AdminIntegrations({
+    organization,
     integrations,
     catalog = [],
     installations = [],
@@ -262,7 +263,12 @@ export default function AdminIntegrations({
                     </TabsList>
 
                     <TabsContent value="marketplace">
-                        <CatalogAndAppsTab catalog={catalog} installations={installations} projects={projects} />
+                        <CatalogAndAppsTab
+                            org={organization.id}
+                            catalog={catalog}
+                            installations={installations}
+                            projects={projects}
+                        />
                     </TabsContent>
 
                     <TabsContent value="directory">
@@ -505,7 +511,7 @@ export default function AdminIntegrations({
                     </TabsContent>
 
                     <TabsContent value="logs">
-                        <LogsTab syncLogs={syncLogs} deliveryLogs={deliveryLogs} />
+                        <LogsTab org={organization.id} syncLogs={syncLogs} deliveryLogs={deliveryLogs} />
                     </TabsContent>
                 </Tabs>
             </div>

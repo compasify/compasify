@@ -64,7 +64,7 @@ pub enum NamespaceError {
 
 /// Read IDs only, never legacy configuration or encrypted material.
 pub async fn legacy_names() -> laravel::Result<Vec<LegacyName>> {
-    db::query!("SELECT organization_id, project_id, plugin_id FROM plugin_installations ORDER BY id")
+    db::query!("SELECT organization_id, project_id, plugin_id FROM plugin_installations WHERE category <> 'managed' ORDER BY id")
         .select_as::<LegacyName>()
         .await
 }
