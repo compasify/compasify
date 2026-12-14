@@ -1,6 +1,6 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import type { EChartsOption } from 'echarts';
-import { Activity, AlertTriangle, CheckCircle2, Clock, Layers, Users } from 'lucide-react';
+import { CalendarClock, CheckCircle2, FilePlus2, Pencil, Users } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { EChart } from '@/components/charts/EChart';
 import { BoardToolbar } from '@/components/boards/BoardToolbar';
@@ -8,12 +8,12 @@ import { useProjectIssueFilter } from '@/hooks/useProjectIssueFilter';
 import { EMPTY_FILTERS, matchesFilters, type BoardFilters } from '@/components/boards/boardView';
 import type { TableIssueRowDto } from '@/types/views';
 import { EmptyState } from '@/components/empty/EmptyState';
-import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
+import { IssueTypeIcon, PriorityIcon } from '@/components/icons/JiraIcons';
 import { ProjectWidgets } from '@/components/projects/ProjectWidgets';
 import { WeeklyActivity } from '@/components/projects/WeeklyActivity';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useTranslation } from '@/i18n';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import { buildJsonHeaders } from '@/lib/http';
@@ -82,10 +82,12 @@ interface WeeklyIssueDates {
     due_soon: boolean;
 }
 
-function categoryColor(cat: StatusCategory): string {
-    if (cat === 'done') return '#1F845A';
-    if (cat === 'in_progress') return '#0C66E4';
-    return '#8C9BAB';
+const STATUS_TODO_PALETTE = ['#9F8FEF', '#FEA362', '#F87168', '#6CC3E0', '#E774BB', '#8590A2'];
+
+function statusSliceColor(cat: StatusCategory, index: number): string {
+    if (cat === 'done') return '#4BCE97';
+    if (cat === 'in_progress') return '#2684FF';
+    return STATUS_TODO_PALETTE[index % STATUS_TODO_PALETTE.length];
 }
 
 async function loadFilteredActivities(projectId: number, rows: TableIssueRowDto[], signal: AbortSignal) {
@@ -230,37 +232,50 @@ export default function ProjectSummary({
     };
     const teams = projectContext?.contributingTeams ?? contributingTeams;
 
+    const statusSlices = useMemo(
+        () =>
+            statusBreakdown.map((st, idx) => ({
+                ...st,
+                sliceColor: statusSliceColor(st.category, idx),
+            })),
+        [statusBreakdown],
+    );
+
     const statusChartOption = useMemo<EChartsOption>(
         () => ({
             tooltip: {
                 trigger: 'item',
                 formatter: '{b}: {c} ({d}%)',
             },
-            legend: {
-                bottom: 0,
-                type: 'scroll',
-            },
             series: [
                 {
                     name: t('projects.summaryPage.statusBreakdown'),
                     type: 'pie',
-                    radius: ['50%', '74%'],
-                    center: ['50%', '44%'],
+                    radius: ['62%', '88%'],
+                    center: ['50%', '50%'],
                     avoidLabelOverlap: true,
+                    itemStyle: {
+                        borderRadius: 3,
+                        borderColor: 'transparent',
+                        borderWidth: 2,
+                    },
                     label: { show: false },
-                    data: statusBreakdown.map((st) => ({
+                    data: statusSlices.map((st) => ({
                         name: st.name,
                         value: st.count,
-                        itemStyle: { color: categoryColor(st.category) },
+                        itemStyle: { color: st.sliceColor },
                     })),
                 },
             ],
         }),
-        [statusBreakdown, t],
+        [statusSlices, t],
     );
 
     const maxPriorityCount = Math.max(1, ...priorityBreakdown.map((p) => p.count));
-    const maxTypeCount = Math.max(1, ...typeBreakdown.map((tp) => tp.count));
+    const totalTypeCount = Math.max(
+        1,
+        typeBreakdown.reduce((sum, tp) => sum + tp.count, 0),
+    );
     const { weekly, dueSoon } = useMemo(() => {
         const matched = filter.active ? new Set(filter.matches.map(({ id }) => id)) : null;
         const days = new Map(weekDates.map((date) => [date, { date, created: 0, resolved: 0, updated: 0 }]));
@@ -281,151 +296,189 @@ export default function ProjectSummary({
         return { weekly: [...days.values()], dueSoon };
     }, [filter.active, filter.failed, filter.matches, filter.ready, weekDates, weeklyIssues]);
 
+    const completedLast7 = weekly.length ? weekly.reduce((sum, day) => sum + day.resolved, 0) : stats.completed;
+    const updatedLast7 = weekly.length ? weekly.reduce((sum, day) => sum + day.updated, 0) : stats.total;
+    const createdLast7 = weekly.length ? weekly.reduce((sum, day) => sum + day.created, 0) : stats.created_last_7_days;
+    const doneStatusIds = statusBreakdown.filter((st) => st.category === 'done').map((st) => st.id);
+
+    const summaryToolbar =
+        initialStats.total > 0 ? (
+            filter.failed ? (
+                <p role="alert" className="text-xs text-[var(--danger-fg)]">
+                    {t('projectUi.filterError')}
+                </p>
+            ) : filter.ready ? (
+                <BoardToolbar scope="summary" {...filter.toolbar} currentUserId={auth?.user?.id} />
+            ) : (
+                <div className="h-8 text-sm text-[var(--text-muted)]">{t('common.loading')}</div>
+            )
+        ) : undefined;
+
     return (
         <ProjectLayout project={project} activeTab="summary" tabs>
             <Head title={`${project.key} · ${t('projects.summaryPage.title')}`} />
-            <div className="mx-auto max-w-6xl space-y-6" data-testid="project-summary-page">
-                {initialStats.total > 0 &&
-                    (filter.failed ? (
-                        <p role="alert">{t('projectUi.filterError')}</p>
-                    ) : filter.ready ? (
-                        <BoardToolbar scope="summary" {...filter.toolbar} currentUserId={auth?.user?.id} />
-                    ) : (
-                        <div className="h-8 text-sm">{t('common.loading')}</div>
-                    ))}
+            <div className="mx-auto max-w-6xl space-y-4" data-testid="project-summary-page">
                 {filter.active && !stats.total && (
-                    <p role="status" className="text-sm">
+                    <p role="status" className="text-sm text-[var(--text-muted)]">
                         {t('agile.board.noMatches')}
                     </p>
                 )}
                 <ProjectWidgets
                     projectId={project.id}
                     preference="summaryWidgets"
+                    headerLeft={summaryToolbar}
                     widgets={[
                         {
                             id: 'metrics',
                             title: t('projectWidgets.totals'),
                             wide: true,
                             content: (
-                                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                                    <Card>
-                                        <CardContent className="flex items-center justify-between p-4">
-                                            <div>
-                                                <p className="text-xs text-[var(--text-muted)]">
-                                                    {t('projects.summaryPage.totalIssues')}
-                                                </p>
-                                                <p className="text-2xl font-bold" data-testid="summary-stat-total">
-                                                    {stats.total}
-                                                </p>
-                                                <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                                                    {t('projects.summaryPage.createdLast7Days', {
-                                                        count: weekly.length
-                                                            ? weekly.reduce((total, day) => total + day.created, 0)
-                                                            : stats.created_last_7_days,
-                                                    })}
-                                                </p>
-                                            </div>
-                                            <Layers className="h-5 w-5 text-[var(--accent-primary)]" />
-                                        </CardContent>
-                                    </Card>
+                                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                                    <Link
+                                        href={doneStatusIds.length ? listUrl({ statusIds: doneStatusIds }) : listUrl()}
+                                        className="group flex items-center gap-3.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 py-3.5 shadow-[var(--shadow-sm)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]/40"
+                                    >
+                                        <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-subtle)] text-[#1F845A]">
+                                            <CheckCircle2 className="size-5" />
+                                        </span>
+                                        <div className="min-w-0">
+                                            <p
+                                                className="truncate text-[15px] font-semibold text-[var(--text-primary)] tabular-nums"
+                                                data-testid="summary-stat-completed"
+                                            >
+                                                {t('projects.summaryPage.statCompleted', { count: completedLast7 })}
+                                            </p>
+                                            <p className="truncate text-xs text-[var(--text-muted)]">
+                                                {t('projects.summaryPage.inLast7Days')}
+                                            </p>
+                                        </div>
+                                    </Link>
 
-                                    <Card>
-                                        <CardContent className="flex items-center justify-between p-4">
-                                            <div>
-                                                <p className="text-xs text-[var(--text-muted)]">
-                                                    {t('projects.summaryPage.completedIssues')}
-                                                </p>
-                                                <p className="text-2xl font-bold" data-testid="summary-stat-completed">
-                                                    {stats.completed}
-                                                </p>
-                                                <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                                                    {stats.total > 0
-                                                        ? `${Math.round((stats.completed / stats.total) * 100)}%`
-                                                        : '0%'}
-                                                </p>
-                                            </div>
-                                            <CheckCircle2 className="h-5 w-5 text-[#1F845A]" />
-                                        </CardContent>
-                                    </Card>
+                                    <Link
+                                        href={listUrl()}
+                                        className="group flex items-center gap-3.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 py-3.5 shadow-[var(--shadow-sm)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]/40"
+                                    >
+                                        <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
+                                            <Pencil className="size-4" />
+                                        </span>
+                                        <div className="min-w-0">
+                                            <p
+                                                className="truncate text-[15px] font-semibold text-[var(--text-primary)] tabular-nums"
+                                                data-testid="summary-stat-updated"
+                                            >
+                                                {t('projects.summaryPage.statUpdated', { count: updatedLast7 })}
+                                            </p>
+                                            <p className="truncate text-xs text-[var(--text-muted)]">
+                                                {t('projects.summaryPage.inLast7Days')}
+                                            </p>
+                                        </div>
+                                    </Link>
 
-                                    <Card>
-                                        <CardContent className="flex items-center justify-between p-4">
-                                            <div>
-                                                <p className="text-xs text-[var(--text-muted)]">
-                                                    {t('projects.summaryPage.openIssues')}
-                                                </p>
-                                                <p className="text-2xl font-bold" data-testid="summary-stat-open">
-                                                    {stats.open}
-                                                </p>
-                                            </div>
-                                            <Clock className="h-5 w-5 text-[#0C66E4]" />
-                                        </CardContent>
-                                    </Card>
+                                    <Link
+                                        href={listUrl()}
+                                        className="group flex items-center gap-3.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 py-3.5 shadow-[var(--shadow-sm)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]/40"
+                                    >
+                                        <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
+                                            <FilePlus2 className="size-4" />
+                                        </span>
+                                        <div className="min-w-0">
+                                            <p
+                                                className="truncate text-[15px] font-semibold text-[var(--text-primary)] tabular-nums"
+                                                data-testid="summary-stat-created"
+                                            >
+                                                {t('projects.summaryPage.statCreated', { count: createdLast7 })}
+                                            </p>
+                                            <p className="truncate text-xs text-[var(--text-muted)]">
+                                                {t('projects.summaryPage.inLast7Days')}
+                                            </p>
+                                        </div>
+                                    </Link>
 
-                                    <Card>
-                                        <CardContent className="flex items-center justify-between p-4">
-                                            <div>
-                                                <p className="text-xs text-[var(--text-muted)]">
-                                                    {t('projects.summaryPage.overdueIssues')}
-                                                </p>
-                                                <p
-                                                    className={`text-2xl font-bold ${stats.overdue > 0 ? 'text-[var(--danger-fg)]' : ''}`}
-                                                    data-testid="summary-stat-overdue"
-                                                >
-                                                    {stats.overdue}
-                                                </p>
-                                            </div>
-                                            <AlertTriangle
-                                                className={`h-5 w-5 ${stats.overdue > 0 ? 'text-[var(--danger-fg)]' : 'text-[var(--text-muted)]'}`}
-                                            />
-                                        </CardContent>
-                                    </Card>
+                                    <Link
+                                        href={listUrl({ due: 'due_soon' })}
+                                        className="group flex items-center gap-3.5 rounded-xl border border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 py-3.5 shadow-[var(--shadow-sm)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]/40"
+                                    >
+                                        <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-subtle)] text-[#E56910]">
+                                            <CalendarClock className="size-5" />
+                                        </span>
+                                        <div className="min-w-0">
+                                            <p
+                                                className="truncate text-[15px] font-semibold text-[var(--text-primary)] tabular-nums"
+                                                data-testid="summary-stat-due-soon"
+                                            >
+                                                {t('projects.summaryPage.statDueSoon', { count: dueSoon })}
+                                            </p>
+                                            <p className="truncate text-xs text-[var(--text-muted)]">
+                                                {t('projects.summaryPage.inNext7Days')}
+                                            </p>
+                                        </div>
+                                    </Link>
                                 </div>
                             ),
-                        },
-                        {
-                            id: 'weekly',
-                            title: t('projectWidgets.weekly'),
-                            wide: true,
-                            content: <WeeklyActivity points={weekly} dueSoon={dueSoon} />,
                         },
                         {
                             id: 'status',
                             title: t('projects.summaryPage.statusBreakdown'),
                             content: (
-                                <Card>
-                                    <CardHeader className="flex flex-row items-center justify-between pb-2">
-                                        <CardTitle className="text-sm font-semibold">
+                                <Card className="h-full">
+                                    <CardHeader className="pb-2">
+                                        <CardTitle className="text-[15px] font-semibold">
                                             {t('projects.summaryPage.statusBreakdown')}
                                         </CardTitle>
-                                        <Link
-                                            className="text-xs text-[var(--accent-fg)] hover:underline"
-                                            href={listUrl()}
-                                        >
-                                            {t('projects.views.issues')} ({stats.total})
-                                        </Link>
+                                        <CardDescription className="text-xs">
+                                            {t('projects.summaryPage.statusDesc')}{' '}
+                                            <Link
+                                                className="font-medium text-[var(--accent-fg)] hover:underline"
+                                                href={listUrl()}
+                                            >
+                                                {t('projects.summaryPage.viewAllWorkItems')}
+                                            </Link>
+                                        </CardDescription>
                                     </CardHeader>
                                     <CardContent>
-                                        {statusBreakdown.length === 0 ? (
-                                            <p className="py-8 text-center text-xs text-[var(--text-muted)]">
+                                        {statusSlices.length === 0 ? (
+                                            <p className="py-10 text-center text-xs text-[var(--text-muted)]">
                                                 {t('projects.summaryPage.noData')}
                                             </p>
                                         ) : (
-                                            <div className="space-y-3">
-                                                <EChart
-                                                    option={statusChartOption}
-                                                    height={240}
-                                                    testId="summary-status-chart"
-                                                />
-                                                <div className="flex flex-wrap gap-2">
-                                                    {statusBreakdown.map((st) => (
+                                            <div className="grid items-center gap-4 sm:grid-cols-[200px_1fr]">
+                                                <div className="relative mx-auto h-[200px] w-[200px]">
+                                                    <EChart
+                                                        option={statusChartOption}
+                                                        height={200}
+                                                        testId="summary-status-chart"
+                                                    />
+                                                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+                                                        <span
+                                                            className="text-2xl font-bold leading-none text-[var(--text-primary)] tabular-nums"
+                                                            data-testid="summary-stat-total"
+                                                        >
+                                                            {stats.total}
+                                                        </span>
+                                                        <span className="mt-1 max-w-[96px] text-[11px] leading-tight text-[var(--text-muted)]">
+                                                            {t('projects.summaryPage.totalIssues')}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                                <div className="space-y-1.5">
+                                                    {statusSlices.map((st) => (
                                                         <Link
                                                             href={listUrl({ statusIds: [st.id] })}
                                                             key={st.id}
-                                                            className="flex items-center gap-1.5 text-xs hover:underline"
+                                                            className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-[13px] transition-colors hover:bg-[var(--bg-hover)]"
                                                         >
-                                                            <StatusBadge name={st.name} category={st.category} />
-                                                            <span className="font-mono font-semibold">{st.count}</span>
+                                                            <span className="flex min-w-0 items-center gap-2">
+                                                                <span
+                                                                    className="size-3 shrink-0 rounded-[3px]"
+                                                                    style={{ backgroundColor: st.sliceColor }}
+                                                                />
+                                                                <span className="truncate text-[var(--text-primary)]">
+                                                                    {st.name}
+                                                                </span>
+                                                            </span>
+                                                            <span className="shrink-0 font-mono text-xs font-medium text-[var(--text-secondary)] tabular-nums">
+                                                                {st.count}
+                                                            </span>
                                                         </Link>
                                                     ))}
                                                 </div>
@@ -436,243 +489,17 @@ export default function ProjectSummary({
                             ),
                         },
                         {
-                            id: 'priority',
-                            title: t('projects.summaryPage.priorityBreakdown'),
-                            content: (
-                                <Card>
-                                    <CardHeader className="pb-2">
-                                        <CardTitle className="text-sm font-semibold">
-                                            {t('projects.summaryPage.priorityBreakdown')}
-                                        </CardTitle>
-                                    </CardHeader>
-                                    <CardContent>
-                                        {priorityBreakdown.length === 0 ? (
-                                            <p className="py-8 text-center text-xs text-[var(--text-muted)]">
-                                                {t('projects.summaryPage.noData')}
-                                            </p>
-                                        ) : (
-                                            <div className="space-y-3 pt-1">
-                                                {priorityBreakdown.map((pr) => {
-                                                    const pct = Math.round((pr.count / maxPriorityCount) * 100);
-                                                    return (
-                                                        <div key={pr.id} className="space-y-1">
-                                                            <div className="flex items-center justify-between text-xs">
-                                                                <span className="inline-flex items-center gap-1.5 font-medium">
-                                                                    <PriorityIcon
-                                                                        slug={pr.slug}
-                                                                        color={pr.color}
-                                                                        size={13}
-                                                                    />
-                                                                    <Link
-                                                                        className="hover:underline"
-                                                                        href={listUrl({ priorityIds: [pr.id] })}
-                                                                    >
-                                                                        {pr.name}
-                                                                    </Link>
-                                                                </span>
-                                                                <span className="font-mono text-[var(--text-muted)]">
-                                                                    {pr.count}
-                                                                </span>
-                                                            </div>
-                                                            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                                                                <div
-                                                                    className="h-full rounded-full transition-all"
-                                                                    style={{
-                                                                        width: `${pct}%`,
-                                                                        backgroundColor: pr.color || '#0C66E4',
-                                                                    }}
-                                                                />
-                                                            </div>
-                                                        </div>
-                                                    );
-                                                })}
-                                            </div>
-                                        )}
-                                    </CardContent>
-                                </Card>
-                            ),
-                        },
-                        {
-                            id: 'type',
-                            title: t('projects.summaryPage.typeBreakdown'),
-                            content: (
-                                <Card>
-                                    <CardHeader className="pb-2">
-                                        <CardTitle className="text-sm font-semibold">
-                                            {t('projects.summaryPage.typeBreakdown')}
-                                        </CardTitle>
-                                    </CardHeader>
-                                    <CardContent>
-                                        {typeBreakdown.length === 0 ? (
-                                            <p className="py-8 text-center text-xs text-[var(--text-muted)]">
-                                                {t('projects.summaryPage.noData')}
-                                            </p>
-                                        ) : (
-                                            <div className="space-y-3 pt-1">
-                                                {typeBreakdown.map((tp) => {
-                                                    const pct = Math.round((tp.count / maxTypeCount) * 100);
-                                                    return (
-                                                        <div key={tp.id} className="space-y-1">
-                                                            <div className="flex items-center justify-between text-xs">
-                                                                <span className="inline-flex items-center gap-1.5 font-medium">
-                                                                    <IssueTypeIcon
-                                                                        slug={tp.slug}
-                                                                        icon={tp.icon}
-                                                                        color={tp.color}
-                                                                        size={14}
-                                                                    />
-                                                                    <Link
-                                                                        className="hover:underline"
-                                                                        href={listUrl({ typeIds: [tp.id] })}
-                                                                    >
-                                                                        {tp.name}
-                                                                    </Link>
-                                                                </span>
-                                                                <span className="font-mono text-[var(--text-muted)]">
-                                                                    {tp.count}
-                                                                </span>
-                                                            </div>
-                                                            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                                                                <div
-                                                                    className="h-full rounded-full transition-all"
-                                                                    style={{
-                                                                        width: `${pct}%`,
-                                                                        backgroundColor: tp.color || '#0C66E4',
-                                                                    }}
-                                                                />
-                                                            </div>
-                                                        </div>
-                                                    );
-                                                })}
-                                            </div>
-                                        )}
-                                    </CardContent>
-                                </Card>
-                            ),
-                        },
-                        {
-                            id: 'workload',
-                            title: t('projects.summaryPage.workload'),
-                            content: (
-                                <Card>
-                                    <CardHeader className="pb-2">
-                                        <CardTitle className="text-sm font-semibold">
-                                            {t('projects.summaryPage.workload')}
-                                        </CardTitle>
-                                    </CardHeader>
-                                    <CardContent>
-                                        {workload.length === 0 ? (
-                                            <p className="py-8 text-center text-xs text-[var(--text-muted)]">
-                                                {t('projects.summaryPage.noData')}
-                                            </p>
-                                        ) : (
-                                            <div className="space-y-3 pt-1">
-                                                {workload.map((row, idx) => {
-                                                    const pct =
-                                                        stats.total > 0
-                                                            ? Math.round((row.count / stats.total) * 100)
-                                                            : 0;
-                                                    const name =
-                                                        row.assignee?.name ?? t('projects.summaryPage.unassigned');
-                                                    return (
-                                                        <div
-                                                            key={row.assignee?.id ?? `unassigned-${idx}`}
-                                                            className="space-y-1 text-xs"
-                                                        >
-                                                            <div className="flex items-center justify-between gap-2">
-                                                                <span className="flex items-center gap-2 min-w-0">
-                                                                    <Avatar className="h-5 w-5 shrink-0">
-                                                                        {row.assignee?.avatar_url && (
-                                                                            <AvatarImage
-                                                                                src={row.assignee.avatar_url}
-                                                                            />
-                                                                        )}
-                                                                        <AvatarFallback className="text-[9px]">
-                                                                            {name.slice(0, 2).toUpperCase()}
-                                                                        </AvatarFallback>
-                                                                    </Avatar>
-                                                                    <Link
-                                                                        href={listUrl({
-                                                                            assigneeIds: [row.assignee?.id ?? 'none'],
-                                                                        })}
-                                                                        className="truncate font-medium hover:underline"
-                                                                    >
-                                                                        {name}
-                                                                    </Link>
-                                                                </span>
-                                                                <span className="shrink-0 font-mono text-[var(--text-muted)]">
-                                                                    {row.done_count}/{row.count}
-                                                                </span>
-                                                            </div>
-                                                            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                                                                <div
-                                                                    className="h-full rounded-full bg-[var(--accent-primary)] transition-all"
-                                                                    style={{ width: `${pct}%` }}
-                                                                />
-                                                            </div>
-                                                        </div>
-                                                    );
-                                                })}
-                                            </div>
-                                        )}
-                                    </CardContent>
-                                </Card>
-                            ),
-                        },
-                        {
-                            id: 'epics',
-                            title: t('projectUi.epicProgress'),
-                            wide: true,
-                            content: (
-                                <Card>
-                                    <CardHeader className="pb-2">
-                                        <CardTitle className="text-sm font-semibold">
-                                            {t('projectUi.epicProgress')}
-                                        </CardTitle>
-                                    </CardHeader>
-                                    <CardContent className="max-h-64 space-y-3 overflow-auto">
-                                        {!epics.length && (
-                                            <p className="py-6 text-center text-xs text-[var(--text-muted)]">
-                                                {t('projects.summaryPage.noData')}
-                                            </p>
-                                        )}
-                                        {epics.map(({ epic, total, done }) => (
-                                            <Link
-                                                key={epic.id}
-                                                href={listUrl({ epicIds: [epic.id] })}
-                                                className="grid grid-cols-[minmax(0,1fr)_30%_auto] items-center gap-3 rounded p-1 text-sm hover:bg-[var(--bg-hover)]"
-                                            >
-                                                <span className="truncate">
-                                                    <span className="mr-2 text-xs text-[var(--accent-fg)]">
-                                                        {epic.key}
-                                                    </span>
-                                                    {epic.summary}
-                                                </span>
-                                                <progress
-                                                    className="h-2 w-full accent-[var(--accent-primary)]"
-                                                    aria-label={epic.key}
-                                                    value={done}
-                                                    max={total}
-                                                />
-                                                <span className="text-xs tabular-nums">
-                                                    {done}/{total} · {Math.round((done * 100) / total)}%
-                                                </span>
-                                            </Link>
-                                        ))}
-                                    </CardContent>
-                                </Card>
-                            ),
-                        },
-                        {
                             id: 'activity',
                             title: t('projects.summaryPage.recentActivity'),
                             content: (
-                                <Card>
+                                <Card className="h-full">
                                     <CardHeader className="pb-2">
-                                        <CardTitle className="flex items-center gap-2 text-sm font-semibold">
-                                            <Activity className="h-4 w-4 text-[var(--accent-fg)]" />
-                                            <span>{t('projects.summaryPage.recentActivity')}</span>
+                                        <CardTitle className="text-[15px] font-semibold">
+                                            {t('projects.summaryPage.recentActivity')}
                                         </CardTitle>
+                                        <CardDescription className="text-xs">
+                                            {t('projects.summaryPage.activityDesc')}
+                                        </CardDescription>
                                     </CardHeader>
                                     <CardContent>
                                         {activeMatches && !currentActivity ? (
@@ -691,22 +518,22 @@ export default function ProjectSummary({
                                                 className="py-8"
                                             />
                                         ) : (
-                                            <div className="divide-y divide-[var(--border-subtle)]">
+                                            <div className="max-h-[224px] divide-y divide-[var(--border-subtle)] overflow-y-auto pr-1">
                                                 {recentActivities.map((act) => (
                                                     <div
                                                         key={act.id}
-                                                        className="flex items-start gap-2.5 py-2.5 text-xs"
+                                                        className="flex items-start gap-2.5 py-2.5 text-xs first:pt-0"
                                                     >
-                                                        <Avatar className="h-6 w-6 shrink-0">
+                                                        <Avatar className="mt-0.5 h-6 w-6 shrink-0">
                                                             {act.actor?.avatar_url && (
                                                                 <AvatarImage src={act.actor.avatar_url} />
                                                             )}
-                                                            <AvatarFallback className="text-[9px]">
+                                                            <AvatarFallback className="bg-[var(--accent-primary)] text-[9px] text-white">
                                                                 {(act.actor?.name ?? 'SY').slice(0, 2).toUpperCase()}
                                                             </AvatarFallback>
                                                         </Avatar>
                                                         <div className="min-w-0 flex-1 space-y-0.5">
-                                                            <p className="text-[var(--text-primary)]">
+                                                            <p className="leading-snug text-[var(--text-primary)]">
                                                                 <span className="font-semibold">
                                                                     {act.actor?.name ?? 'System'}
                                                                 </span>{' '}
@@ -717,7 +544,7 @@ export default function ProjectSummary({
                                                                 <Link
                                                                     href={`/browse/${act.issue_key}`}
                                                                     data-issue-preview={act.issue_id}
-                                                                    className="font-mono font-semibold text-[var(--accent-fg)] hover:underline"
+                                                                    className="inline-flex items-center rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--accent-fg)] hover:underline"
                                                                 >
                                                                     {act.issue_key}
                                                                 </Link>
@@ -725,7 +552,7 @@ export default function ProjectSummary({
                                                             {(act.old_display || act.new_display) && (
                                                                 <p className="text-[11px] text-[var(--text-muted)]">
                                                                     {act.old_display && (
-                                                                        <span className="line-through mr-1.5">
+                                                                        <span className="mr-1.5 line-through">
                                                                             {act.old_display}
                                                                         </span>
                                                                     )}
@@ -739,7 +566,7 @@ export default function ProjectSummary({
                                                                     )}
                                                                 </p>
                                                             )}
-                                                            <p className="text-[10px] text-[var(--text-muted)]">
+                                                            <p className="text-[11px] text-[var(--text-muted)]">
                                                                 {new Date(act.created_at).toLocaleString()}
                                                             </p>
                                                         </div>
@@ -752,12 +579,265 @@ export default function ProjectSummary({
                             ),
                         },
                         {
+                            id: 'priority',
+                            title: t('projects.summaryPage.priorityBreakdown'),
+                            content: (
+                                <Card className="h-full">
+                                    <CardHeader className="pb-2">
+                                        <CardTitle className="text-[15px] font-semibold">
+                                            {t('projects.summaryPage.priorityBreakdown')}
+                                        </CardTitle>
+                                        <CardDescription className="text-xs">
+                                            {t('projects.summaryPage.priorityDesc')}
+                                        </CardDescription>
+                                    </CardHeader>
+                                    <CardContent>
+                                        {priorityBreakdown.length === 0 ? (
+                                            <p className="py-10 text-center text-xs text-[var(--text-muted)]">
+                                                {t('projects.summaryPage.noData')}
+                                            </p>
+                                        ) : (
+                                            <div className="pt-2">
+                                                <div className="relative flex h-44 items-end justify-around gap-3 border-b border-[var(--border-default)] px-2 pb-1">
+                                                    <div className="pointer-events-none absolute inset-x-0 top-0 border-t border-dashed border-[var(--border-subtle)]" />
+                                                    <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-[var(--border-subtle)]" />
+                                                    {priorityBreakdown.map((pr) => {
+                                                        const heightPct = Math.max(
+                                                            10,
+                                                            Math.round((pr.count / maxPriorityCount) * 100),
+                                                        );
+                                                        return (
+                                                            <Link
+                                                                key={pr.id}
+                                                                href={listUrl({ priorityIds: [pr.id] })}
+                                                                className="group flex h-full w-full max-w-[56px] flex-col items-center justify-end gap-1"
+                                                            >
+                                                                <span className="font-mono text-xs font-medium text-[var(--text-secondary)] tabular-nums">
+                                                                    {pr.count}
+                                                                </span>
+                                                                <div
+                                                                    className="w-8 rounded-t-md transition-opacity group-hover:opacity-85"
+                                                                    style={{
+                                                                        height: `${heightPct}%`,
+                                                                        backgroundColor: pr.color || '#8590A2',
+                                                                    }}
+                                                                />
+                                                            </Link>
+                                                        );
+                                                    })}
+                                                </div>
+                                                <div className="mt-2 flex items-center justify-around gap-3 px-2">
+                                                    {priorityBreakdown.map((pr) => (
+                                                        <Link
+                                                            key={pr.id}
+                                                            href={listUrl({ priorityIds: [pr.id] })}
+                                                            className="inline-flex max-w-[84px] items-center gap-1 truncate text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline"
+                                                        >
+                                                            <PriorityIcon slug={pr.slug} color={pr.color} size={12} />
+                                                            <span className="truncate">{pr.name}</span>
+                                                        </Link>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </CardContent>
+                                </Card>
+                            ),
+                        },
+                        {
+                            id: 'type',
+                            title: t('projects.summaryPage.typeBreakdown'),
+                            content: (
+                                <Card className="h-full">
+                                    <CardHeader className="pb-2">
+                                        <CardTitle className="text-[15px] font-semibold">
+                                            {t('projects.summaryPage.typeBreakdown')}
+                                        </CardTitle>
+                                        <CardDescription className="text-xs">
+                                            {t('projects.summaryPage.typeDesc')}
+                                        </CardDescription>
+                                    </CardHeader>
+                                    <CardContent>
+                                        {typeBreakdown.length === 0 ? (
+                                            <p className="py-10 text-center text-xs text-[var(--text-muted)]">
+                                                {t('projects.summaryPage.noData')}
+                                            </p>
+                                        ) : (
+                                            <div className="space-y-2.5">
+                                                <div className="grid grid-cols-[minmax(0,140px)_1fr] items-center gap-3 text-[11px] font-medium text-[var(--text-muted)]">
+                                                    <span>{t('projects.summaryPage.typeColumn')}</span>
+                                                    <span>{t('projects.summaryPage.distributionColumn')}</span>
+                                                </div>
+                                                {typeBreakdown.map((tp) => {
+                                                    const pct = Math.round((tp.count / totalTypeCount) * 100);
+                                                    return (
+                                                        <Link
+                                                            key={tp.id}
+                                                            href={listUrl({ typeIds: [tp.id] })}
+                                                            className="grid grid-cols-[minmax(0,140px)_1fr] items-center gap-3 rounded-md py-1 text-[13px] transition-colors hover:bg-[var(--bg-hover)]/60"
+                                                        >
+                                                            <span className="flex min-w-0 items-center gap-2 font-medium text-[var(--text-primary)]">
+                                                                <IssueTypeIcon
+                                                                    slug={tp.slug}
+                                                                    icon={tp.icon}
+                                                                    color={tp.color}
+                                                                    size={15}
+                                                                />
+                                                                <span className="truncate">{tp.name}</span>
+                                                            </span>
+                                                            <div className="flex items-center gap-2.5">
+                                                                <div className="h-3.5 flex-1 overflow-hidden rounded bg-[var(--bg-subtle)]">
+                                                                    <div
+                                                                        className="h-full rounded transition-all"
+                                                                        style={{
+                                                                            width: `${Math.max(pct, 4)}%`,
+                                                                            backgroundColor: tp.color || '#626F86',
+                                                                        }}
+                                                                    />
+                                                                </div>
+                                                                <span className="w-10 shrink-0 text-right font-mono text-xs text-[var(--text-secondary)] tabular-nums">
+                                                                    {pct}%
+                                                                </span>
+                                                            </div>
+                                                        </Link>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                    </CardContent>
+                                </Card>
+                            ),
+                        },
+                        {
+                            id: 'workload',
+                            title: t('projects.summaryPage.workload'),
+                            content: (
+                                <Card className="h-full">
+                                    <CardHeader className="pb-2">
+                                        <CardTitle className="text-[15px] font-semibold">
+                                            {t('projects.summaryPage.workload')}
+                                        </CardTitle>
+                                        <CardDescription className="text-xs">
+                                            {t('projects.summaryPage.workloadDesc')}
+                                        </CardDescription>
+                                    </CardHeader>
+                                    <CardContent>
+                                        {workload.length === 0 ? (
+                                            <p className="py-10 text-center text-xs text-[var(--text-muted)]">
+                                                {t('projects.summaryPage.noData')}
+                                            </p>
+                                        ) : (
+                                            <div className="space-y-2.5">
+                                                <div className="grid grid-cols-[minmax(0,160px)_1fr] items-center gap-3 text-[11px] font-medium text-[var(--text-muted)]">
+                                                    <span>{t('projects.summaryPage.assigneeColumn')}</span>
+                                                    <span>{t('projects.summaryPage.workDistributionColumn')}</span>
+                                                </div>
+                                                {workload.map((row, idx) => {
+                                                    const pct =
+                                                        stats.total > 0
+                                                            ? Math.round((row.count / stats.total) * 100)
+                                                            : 0;
+                                                    const name =
+                                                        row.assignee?.name ?? t('projects.summaryPage.unassigned');
+                                                    return (
+                                                        <Link
+                                                            key={row.assignee?.id ?? `unassigned-${idx}`}
+                                                            href={listUrl({
+                                                                assigneeIds: [row.assignee?.id ?? 'none'],
+                                                            })}
+                                                            className="grid grid-cols-[minmax(0,160px)_1fr] items-center gap-3 rounded-md py-1 text-[13px] transition-colors hover:bg-[var(--bg-hover)]/60"
+                                                        >
+                                                            <span className="flex min-w-0 items-center gap-2">
+                                                                <Avatar className="h-6 w-6 shrink-0">
+                                                                    {row.assignee?.avatar_url && (
+                                                                        <AvatarImage src={row.assignee.avatar_url} />
+                                                                    )}
+                                                                    <AvatarFallback className="text-[9px]">
+                                                                        {name.slice(0, 2).toUpperCase()}
+                                                                    </AvatarFallback>
+                                                                </Avatar>
+                                                                <span className="truncate font-medium text-[var(--text-primary)]">
+                                                                    {name}
+                                                                </span>
+                                                            </span>
+                                                            <div className="flex items-center gap-2.5">
+                                                                <div className="h-3.5 flex-1 overflow-hidden rounded bg-[var(--bg-subtle)]">
+                                                                    <div
+                                                                        className="h-full rounded bg-[var(--accent-primary)] transition-all"
+                                                                        style={{ width: `${Math.max(pct, 4)}%` }}
+                                                                    />
+                                                                </div>
+                                                                <span className="w-12 shrink-0 text-right font-mono text-xs text-[var(--text-secondary)] tabular-nums">
+                                                                    {pct}%
+                                                                </span>
+                                                            </div>
+                                                        </Link>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                    </CardContent>
+                                </Card>
+                            ),
+                        },
+                        {
+                            id: 'epics',
+                            title: t('projectUi.epicProgress'),
+                            content: (
+                                <Card className="h-full">
+                                    <CardHeader className="pb-2">
+                                        <CardTitle className="text-[15px] font-semibold">
+                                            {t('projectUi.epicProgress')}
+                                        </CardTitle>
+                                        <CardDescription className="text-xs">
+                                            {t('projects.summaryPage.epicDesc')}
+                                        </CardDescription>
+                                    </CardHeader>
+                                    <CardContent className="max-h-60 space-y-2.5 overflow-auto">
+                                        {!epics.length && (
+                                            <p className="py-8 text-center text-xs text-[var(--text-muted)]">
+                                                {t('projects.summaryPage.noData')}
+                                            </p>
+                                        )}
+                                        {epics.map(({ epic, total, done }) => {
+                                            const pct = Math.round((done * 100) / total);
+                                            return (
+                                                <Link
+                                                    key={epic.id}
+                                                    href={listUrl({ epicIds: [epic.id] })}
+                                                    className="block space-y-1.5 rounded-md p-1.5 transition-colors hover:bg-[var(--bg-hover)]/60"
+                                                >
+                                                    <div className="flex items-center justify-between gap-2 text-[13px]">
+                                                        <span className="min-w-0 truncate font-medium text-[var(--text-primary)]">
+                                                            <span className="mr-1.5 font-mono text-xs text-[var(--accent-fg)]">
+                                                                {epic.key}
+                                                            </span>
+                                                            {epic.summary}
+                                                        </span>
+                                                        <span className="shrink-0 font-mono text-xs text-[var(--text-secondary)] tabular-nums">
+                                                            {done}/{total} · {pct}%
+                                                        </span>
+                                                    </div>
+                                                    <div className="h-2.5 w-full overflow-hidden rounded bg-[var(--bg-subtle)]">
+                                                        <div
+                                                            className="h-full rounded bg-[#1F845A] transition-all"
+                                                            style={{ width: `${pct}%` }}
+                                                        />
+                                                    </div>
+                                                </Link>
+                                            );
+                                        })}
+                                    </CardContent>
+                                </Card>
+                            ),
+                        },
+                        {
                             id: 'teams',
                             title: t('projects.summaryPage.contributingTeams'),
                             content: (
-                                <Card>
+                                <Card className="h-full">
                                     <CardHeader className="pb-2">
-                                        <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+                                        <CardTitle className="flex items-center gap-2 text-[15px] font-semibold">
                                             <Users className="h-4 w-4 text-[var(--accent-fg)]" />
                                             <span>{t('projects.summaryPage.contributingTeams')}</span>
                                         </CardTitle>
@@ -775,7 +855,7 @@ export default function ProjectSummary({
                                                         href={`/teams/${team.id}`}
                                                         className="flex items-center justify-between rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-xs hover:bg-[var(--bg-hover)]"
                                                     >
-                                                        <span className="flex items-center gap-2 min-w-0">
+                                                        <span className="flex min-w-0 items-center gap-2">
                                                             <span
                                                                 className="h-2.5 w-2.5 shrink-0 rounded-full"
                                                                 style={{
@@ -796,6 +876,11 @@ export default function ProjectSummary({
                                     </CardContent>
                                 </Card>
                             ),
+                        },
+                        {
+                            id: 'weekly',
+                            title: t('projectWidgets.weekly'),
+                            content: <WeeklyActivity points={weekly} dueSoon={dueSoon} />,
                         },
                     ]}
                 />

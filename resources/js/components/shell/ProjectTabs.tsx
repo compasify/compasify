@@ -11,6 +11,7 @@ import {
     Check,
     Ellipsis,
     EyeOff,
+    LoaderCircle,
     MoreVertical,
     Palette,
     Pencil,
@@ -20,10 +21,17 @@ import {
     Trash2,
     UserPlus,
     Users,
+    X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ProjectAvatar } from '@/components/icons/JiraIcons';
+import {
+    formatProjectAvatar,
+    parseProjectAvatar,
+    PROJECT_SPACE_ARTWORKS,
+    ProjectAvatar,
+    resolveProjectAvatarUrl,
+} from '@/components/icons/JiraIcons';
 import { EMPTY_FILTERS } from '@/components/boards/boardView';
 import {
     AlertDialog,
@@ -50,6 +58,7 @@ import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import { initialSharedFilters, sharedFilters } from '@/lib/views/sharedFilters';
@@ -57,150 +66,233 @@ import { resolvePinnedView, withoutPin } from '@/lib/views/preferenceWrites';
 import { captureCalendarPinSettings } from '@/lib/views/calendarUtils';
 import type { SharedPageProps } from '@/types/auth';
 import type { CalendarViewMode } from '@/types/views';
-import {
-    BLUEPRINT_CATEGORIES,
-    type Project,
-    type ProjectShareData,
-    type ProjectTeamsResponse,
-    type ProjectViewConfig,
-} from '@/types/org';
+import { BLUEPRINT_CATEGORIES, type Project, type ProjectShareData, type ProjectViewConfig } from '@/types/org';
+import { LinkTeamsDialog } from './LinkTeamsDialog';
 import { ProjectHeaderActions } from './ProjectHeaderActions';
+import { SetBackgroundDialog } from './SpaceBackgroundDialog';
 import {
     ALL_PROJECT_VIEWS,
     buildMaterializedViewsPayload,
-    isValidHexColor,
-    PROJECT_BACKGROUND_PRESETS,
     type ProjectViewKey,
     resolveProjectTabs,
 } from './projectViews';
 
-export function SetBackgroundDialog({
-    project,
-    open,
-    onOpenChange,
-}: {
-    project: Project;
-    open: boolean;
-    onOpenChange: (open: boolean) => void;
-}) {
+export { SetBackgroundDialog } from './SpaceBackgroundDialog';
+
+function ProjectAvatarPopover({ project }: { project: Project }) {
     const { t } = useTranslation();
-    const [customHex, setCustomHex] = useState(
-        project.background && project.background.startsWith('#') ? project.background : '#0C66E4',
-    );
-    const [saving, setSaving] = useState(false);
+    const [open, setOpen] = useState(false);
+    const [savingKey, setSavingKey] = useState<string | null>(null);
+    const [uploading, setUploading] = useState(false);
+    const [dragging, setDragging] = useState(false);
+    const fileInputRef = useRef<HTMLInputElement>(null);
 
-    useEffect(() => {
-        if (open && project.background && project.background.startsWith('#')) {
-            setCustomHex(project.background);
+    const parsed = parseProjectAvatar(project.avatar_color, project.key);
+    const hasCustomUpload = Boolean(resolveProjectAvatarUrl(project.id, project.avatar_url, project.avatar_path));
+    const busy = savingKey !== null || uploading;
+
+    const selectArtwork = (key: (typeof PROJECT_SPACE_ARTWORKS)[number]['key'], bg: string) => {
+        if (busy) return;
+        const encoded = formatProjectAvatar(bg, key);
+        if (!hasCustomUpload && parsed.icon === key) {
+            setOpen(false);
+            return;
         }
-    }, [open, project.background]);
-
-    const applyBackground = (background: string | null) => {
-        setSaving(true);
+        setSavingKey(key);
         router.patch(
             `/projects/${project.id}/settings`,
-            { background },
+            { avatar_color: encoded },
             {
                 preserveScroll: true,
+                showProgress: false,
                 onSuccess: () => {
-                    toast.success(t('projects.background.saved'));
-                    onOpenChange(false);
+                    setOpen(false);
                 },
                 onError: (errors) => {
                     const first = Object.values(errors)[0];
-                    toast.error(typeof first === 'string' ? first : t('projects.background.invalidHex'));
+                    toast.error(typeof first === 'string' ? first : t('errors.serverErrorTitle'));
                 },
-                onFinish: () => setSaving(false),
+                onFinish: () => setSavingKey(null),
             },
         );
     };
 
-    const handleCustomSubmit = (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!isValidHexColor(customHex)) {
-            toast.error(t('projects.background.invalidHex'));
+    const uploadFile = (file: File | null | undefined) => {
+        if (!file || busy) return;
+        if (!file.type.startsWith('image/')) {
+            toast.error(t('projects.header.uploadImageInvalid'));
             return;
         }
-        applyBackground(customHex.trim());
+        if (file.size > 2 * 1024 * 1024) {
+            toast.error(t('projects.header.uploadImageTooLarge'));
+            return;
+        }
+        setUploading(true);
+        router.post(
+            `/projects/${project.id}/avatar`,
+            { avatar: file },
+            {
+                forceFormData: true,
+                preserveScroll: true,
+                showProgress: false,
+                onSuccess: () => {
+                    setOpen(false);
+                },
+                onError: (errors) => {
+                    const first = Object.values(errors)[0];
+                    toast.error(typeof first === 'string' ? first : t('errors.serverErrorTitle'));
+                },
+                onFinish: () => {
+                    setUploading(false);
+                    if (fileInputRef.current) {
+                        fileInputRef.current.value = '';
+                    }
+                },
+            },
+        );
     };
 
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-w-md" data-testid="project-background-dialog">
-                <DialogHeader>
-                    <DialogTitle>{t('projects.background.title')}</DialogTitle>
-                    <DialogDescription>{t('projects.background.desc')}</DialogDescription>
-                </DialogHeader>
-                <div className="space-y-4">
-                    <div className="grid grid-cols-4 gap-2">
+        <Popover open={open} onOpenChange={setOpen}>
+            <Tooltip>
+                <TooltipTrigger asChild>
+                    <PopoverTrigger asChild>
                         <button
                             type="button"
-                            disabled={saving}
-                            onClick={() => applyBackground(null)}
-                            data-testid="project-bg-preset-none"
-                            className={`flex flex-col items-center gap-1.5 rounded-lg border p-2 text-xs transition-colors cursor-pointer ${
-                                !project.background
-                                    ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]/50'
-                                    : 'border-[var(--border-default)] hover:bg-[var(--bg-hover)]'
-                            }`}
+                            aria-label={t('projects.header.changeIcon')}
+                            data-testid="project-icon-edit-btn"
+                            className="group/icon relative inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
                         >
-                            <span className="h-7 w-full rounded border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)]" />
-                            <span className="truncate w-full text-center text-[11px]">
-                                {t('projects.background.none')}
+                            <ProjectAvatar
+                                projectId={project.id}
+                                projectKey={project.key}
+                                name={project.name}
+                                color={project.avatar_color}
+                                avatarUrl={project.avatar_url}
+                                avatarPath={project.avatar_path}
+                                size="sm"
+                                className="pointer-events-none h-6 w-6 rounded-[5px] transition-opacity duration-150 group-hover/icon:opacity-0 group-focus-visible/icon:opacity-0 group-aria-expanded/icon:opacity-0"
+                            />
+                            <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-hover)] text-[var(--text-primary)] opacity-0 transition-opacity duration-150 group-hover/icon:opacity-100 group-focus-visible/icon:opacity-100 group-aria-expanded/icon:opacity-100"
+                            >
+                                <Pencil className="size-3" />
                             </span>
                         </button>
-
-                        {PROJECT_BACKGROUND_PRESETS.map((preset) => {
-                            const selected = project.background === preset.key;
-                            return (
-                                <button
-                                    key={preset.key}
-                                    type="button"
-                                    disabled={saving}
-                                    onClick={() => applyBackground(preset.key)}
-                                    data-testid={`project-bg-preset-${preset.key}`}
-                                    className={`flex flex-col items-center gap-1.5 rounded-lg border p-2 text-xs transition-colors cursor-pointer ${
-                                        selected
-                                            ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]/50'
-                                            : 'border-[var(--border-default)] hover:bg-[var(--bg-hover)]'
-                                    }`}
-                                >
-                                    <span
-                                        className="relative flex h-7 w-full items-center justify-center rounded border border-black/10"
-                                        style={{ background: preset.swatch }}
-                                    >
-                                        {selected && <Check className="h-3.5 w-3.5 text-white drop-shadow" />}
-                                    </span>
-                                    <span className="truncate w-full text-center text-[11px]">
-                                        {t(preset.labelKey)}
-                                    </span>
-                                </button>
-                            );
-                        })}
-                    </div>
-
-                    <form
-                        onSubmit={handleCustomSubmit}
-                        className="space-y-1.5 border-t border-[var(--border-subtle)] pt-3"
+                    </PopoverTrigger>
+                </TooltipTrigger>
+                <TooltipContent>{t('projects.header.changeIcon')}</TooltipContent>
+            </Tooltip>
+            <PopoverContent
+                align="start"
+                sideOffset={8}
+                className="w-[min(452px,calc(100vw-2rem))] rounded-xl p-5 shadow-lg"
+                data-testid="project-icon-popover"
+            >
+                <div className="mb-4 flex items-center justify-between gap-2">
+                    <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+                        {t('projects.header.chooseIconTitle')}
+                    </h2>
+                    <button
+                        type="button"
+                        onClick={() => setOpen(false)}
+                        aria-label={t('common.close')}
+                        data-testid="project-icon-popover-close"
+                        className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                     >
-                        <Label htmlFor="project-bg-hex">{t('projects.background.customHex')}</Label>
-                        <div className="flex gap-2">
-                            <Input
-                                id="project-bg-hex"
-                                value={customHex}
-                                onChange={(e) => setCustomHex(e.target.value)}
-                                placeholder={t('projects.background.customHexPlaceholder')}
-                                className="font-mono text-xs"
-                                data-testid="project-bg-hex-input"
-                            />
-                            <Button type="submit" size="sm" disabled={saving} data-testid="project-bg-hex-submit">
-                                {t('projects.background.applyCustom')}
-                            </Button>
-                        </div>
-                    </form>
+                        <X className="size-4" />
+                    </button>
                 </div>
-            </DialogContent>
-        </Dialog>
+
+                <div className="grid grid-cols-7 gap-2.5 sm:grid-cols-9">
+                    {PROJECT_SPACE_ARTWORKS.map((art) => {
+                        const active = !hasCustomUpload && parsed.icon === art.key;
+                        const isSavingThis = savingKey === art.key;
+                        return (
+                            <button
+                                key={art.key}
+                                type="button"
+                                disabled={busy}
+                                onClick={() => selectArtwork(art.key, art.bg)}
+                                aria-label={art.label}
+                                aria-pressed={active}
+                                data-testid={`project-icon-option-${art.key}`}
+                                className={`relative inline-flex aspect-square w-full cursor-pointer items-center justify-center overflow-hidden rounded-lg transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:ring-offset-2 disabled:cursor-wait ${
+                                    active
+                                        ? 'ring-2 ring-[var(--accent-primary)] ring-offset-2 ring-offset-[var(--bg-elevated)]'
+                                        : 'hover:shadow-sm'
+                                }`}
+                            >
+                                {art.render()}
+                                {isSavingThis && (
+                                    <span className="absolute inset-0 flex items-center justify-center bg-black/35 text-white">
+                                        <LoaderCircle className="size-4 animate-spin" />
+                                    </span>
+                                )}
+                            </button>
+                        );
+                    })}
+                </div>
+
+                <div className="my-4 border-t border-[var(--border-subtle)]" />
+
+                <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    className="hidden"
+                    data-testid="project-icon-file-input"
+                    onChange={(e) => uploadFile(e.target.files?.[0])}
+                />
+                <div
+                    role="button"
+                    tabIndex={0}
+                    data-testid="project-icon-dropzone"
+                    onClick={() => !busy && fileInputRef.current?.click()}
+                    onKeyDown={(e) => {
+                        if ((e.key === 'Enter' || e.key === ' ') && !busy) {
+                            e.preventDefault();
+                            fileInputRef.current?.click();
+                        }
+                    }}
+                    onDragOver={(e) => {
+                        e.preventDefault();
+                        if (!busy) setDragging(true);
+                    }}
+                    onDragLeave={(e) => {
+                        e.preventDefault();
+                        setDragging(false);
+                    }}
+                    onDrop={(e) => {
+                        e.preventDefault();
+                        setDragging(false);
+                        if (!busy) uploadFile(e.dataTransfer.files?.[0]);
+                    }}
+                    className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed px-4 py-5 text-center transition-colors ${
+                        dragging
+                            ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)]/50'
+                            : 'border-[var(--border-strong)] bg-[var(--bg-surface)]/40 hover:border-[var(--accent-primary)] hover:bg-[var(--bg-hover)]/40'
+                    }`}
+                >
+                    {uploading ? (
+                        <span className="inline-flex items-center gap-2 text-sm font-medium text-[var(--text-secondary)]">
+                            <LoaderCircle className="size-4 animate-spin text-[var(--accent-primary)]" />
+                            {t('projects.header.uploadImageUploading')}
+                        </span>
+                    ) : (
+                        <>
+                            <span className="text-sm font-medium text-[var(--accent-fg)] underline underline-offset-2">
+                                {t('projects.header.uploadImageLink')}
+                            </span>
+                            <span className="mt-1 text-xs text-[var(--text-muted)]">
+                                {t('projects.header.uploadImageHint')}
+                            </span>
+                        </>
+                    )}
+                </div>
+            </PopoverContent>
+        </Popover>
     );
 }
 
@@ -406,60 +498,6 @@ export function ProjectTabs({
 
     // Link Contributing Teams dialog
     const [teamsOpen, setTeamsOpen] = useState(false);
-    const [teamsData, setTeamsData] = useState<ProjectTeamsResponse | null>(null);
-    const [teamsLoading, setTeamsLoading] = useState(false);
-
-    const loadTeams = useCallback(async () => {
-        setTeamsLoading(true);
-        try {
-            const res = await fetch(`${base}/teams`, {
-                credentials: 'same-origin',
-                headers: { Accept: 'application/json' },
-            });
-            if (res.ok) {
-                setTeamsData((await res.json()) as ProjectTeamsResponse);
-            }
-        } finally {
-            setTeamsLoading(false);
-        }
-    }, [base]);
-
-    useEffect(() => {
-        if (teamsOpen) {
-            void loadTeams();
-        }
-    }, [teamsOpen, loadTeams]);
-
-    const handleLinkTeam = async (teamId: number, teamName: string) => {
-        const res = await fetch(`${base}/teams`, {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: buildJsonHeaders(),
-            body: JSON.stringify({ team_id: teamId }),
-        });
-        if (!res.ok) {
-            toast.error(t('errors.serverErrorTitle'));
-            return;
-        }
-        toast.success(t('projects.header.teamLinked', { name: teamName }));
-        await loadTeams();
-        router.reload();
-    };
-
-    const handleUnlinkTeam = async (teamId: number, teamName: string) => {
-        const res = await fetch(`${base}/teams/${teamId}`, {
-            method: 'DELETE',
-            credentials: 'same-origin',
-            headers: buildJsonHeaders(),
-        });
-        if (!res.ok) {
-            toast.error(t('errors.serverErrorTitle'));
-            return;
-        }
-        toast.success(t('projects.header.teamUnlinked', { name: teamName }));
-        await loadTeams();
-        router.reload();
-    };
 
     // Add People dialog
     const [addPeopleOpen, setAddPeopleOpen] = useState(false);
@@ -547,10 +585,75 @@ export function ProjectTabs({
         });
     };
 
-    // Background, Archive, Delete dialogs
+    // Inline Name, Background, Archive, Delete dialogs
+    const [editingName, setEditingName] = useState(false);
+    const [nameDraft, setNameDraft] = useState(project.name);
+    const [savingName, setSavingName] = useState(false);
+    const nameInputRef = useRef<HTMLInputElement>(null);
     const [backgroundOpen, setBackgroundOpen] = useState(false);
     const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
     const [deleteOpen, setDeleteOpen] = useState(false);
+
+    useEffect(() => {
+        if (!editingName) {
+            setNameDraft(project.name);
+        }
+    }, [editingName, project.name]);
+
+    useEffect(() => {
+        if (editingName) {
+            nameInputRef.current?.focus();
+            nameInputRef.current?.select();
+        }
+    }, [editingName]);
+
+    const startEditingName = () => {
+        if (!canAdminister || savingName) return;
+        setNameDraft(project.name);
+        setEditingName(true);
+    };
+
+    const cancelNameEdit = () => {
+        if (savingName) return;
+        setNameDraft(project.name);
+        setEditingName(false);
+    };
+
+    const commitNameEdit = (fromBlur = false) => {
+        if (savingName) return;
+        const trimmed = nameDraft.trim();
+        if (!trimmed) {
+            if (fromBlur) {
+                cancelNameEdit();
+            } else {
+                toast.error(t('projects.header.nameRequired'));
+                nameInputRef.current?.focus();
+            }
+            return;
+        }
+        if (trimmed === project.name.trim()) {
+            setEditingName(false);
+            return;
+        }
+        setSavingName(true);
+        router.patch(
+            `${base}/settings`,
+            { name: trimmed },
+            {
+                preserveScroll: true,
+                showProgress: false,
+                onSuccess: () => {
+                    setEditingName(false);
+                },
+                onError: (errors) => {
+                    const first = Object.values(errors)[0];
+                    toast.error(typeof first === 'string' ? first : t('errors.serverErrorTitle'));
+                    nameInputRef.current?.focus();
+                },
+                onFinish: () => setSavingName(false),
+            },
+        );
+    };
 
     const toggleStar = () => {
         if (isStarred) {
@@ -721,15 +824,96 @@ export function ProjectTabs({
             {/* Row 1: Project Title, Teams, Add People, ... Menu & Header Actions */}
             <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <ProjectAvatar
-                        projectKey={project.key}
-                        name={project.name}
-                        color={project.avatar_color}
-                        size="sm"
-                    />
-                    <h1 className="truncate text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-                        {project.name}
-                    </h1>
+                    {canAdminister ? (
+                        <ProjectAvatarPopover project={project} />
+                    ) : (
+                        <ProjectAvatar
+                            projectId={project.id}
+                            projectKey={project.key}
+                            name={project.name}
+                            color={project.avatar_color}
+                            avatarUrl={project.avatar_url}
+                            avatarPath={project.avatar_path}
+                            size="sm"
+                            className="h-6 w-6 rounded-[5px]"
+                        />
+                    )}
+                    {canAdminister && editingName ? (
+                        <form
+                            onSubmit={(e) => {
+                                e.preventDefault();
+                                commitNameEdit();
+                            }}
+                            className="relative inline-flex items-center"
+                        >
+                            <input
+                                ref={nameInputRef}
+                                type="text"
+                                value={nameDraft}
+                                disabled={savingName}
+                                maxLength={120}
+                                onChange={(e) => setNameDraft(e.target.value)}
+                                onBlur={() => commitNameEdit(true)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Escape') {
+                                        e.preventDefault();
+                                        cancelNameEdit();
+                                    }
+                                }}
+                                aria-label={t('projects.header.editName')}
+                                data-testid="project-title-input"
+                                style={{ width: `${Math.min(Math.max(nameDraft.length + 2, 12), 42)}ch` }}
+                                className="h-8 min-w-[140px] max-w-[min(420px,60vw)] rounded-md border border-[var(--focus-ring)] bg-[var(--bg-canvas)] px-2 text-xl font-semibold tracking-tight text-[var(--text-primary)] shadow-2xs outline-none ring-1 ring-[var(--focus-ring)] disabled:opacity-60"
+                            />
+                            <div className="absolute top-full right-0 z-30 mt-1 flex items-center gap-1">
+                                <button
+                                    type="submit"
+                                    disabled={savingName}
+                                    onMouseDown={(e) => e.preventDefault()}
+                                    aria-label={t('common.save')}
+                                    data-testid="project-title-save-btn"
+                                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                                >
+                                    {savingName ? (
+                                        <LoaderCircle className="size-3.5 animate-spin" />
+                                    ) : (
+                                        <Check className="size-3.5" />
+                                    )}
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={savingName}
+                                    onMouseDown={(e) => e.preventDefault()}
+                                    onClick={cancelNameEdit}
+                                    aria-label={t('common.cancel')}
+                                    data-testid="project-title-cancel-btn"
+                                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                                >
+                                    <X className="size-3.5" />
+                                </button>
+                            </div>
+                        </form>
+                    ) : canAdminister ? (
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <button
+                                    type="button"
+                                    onClick={startEditingName}
+                                    data-testid="project-title-edit-btn"
+                                    className="-mx-1.5 inline-flex max-w-full cursor-text items-center rounded-md px-1.5 py-0.5 text-left transition-colors hover:bg-[var(--bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+                                >
+                                    <h1 className="truncate text-xl font-semibold tracking-tight text-[var(--text-primary)]">
+                                        {project.name}
+                                    </h1>
+                                </button>
+                            </TooltipTrigger>
+                            <TooltipContent>{t('projects.header.editName')}</TooltipContent>
+                        </Tooltip>
+                    ) : (
+                        <h1 className="truncate text-xl font-semibold tracking-tight text-[var(--text-primary)]">
+                            {project.name}
+                        </h1>
+                    )}
 
                     {isStarred && (
                         <Star
@@ -765,49 +949,42 @@ export function ProjectTabs({
                     )}
 
                     {/* Link Contributing Teams button */}
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => setTeamsOpen(true)}
-                        title={t('projects.header.linkTeams')}
-                        aria-label={t('projects.header.linkTeams')}
-                        data-testid="project-link-teams-btn"
-                        className="h-7 w-7 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    >
-                        <Users className="h-4 w-4" />
-                    </Button>
-
-                    {/* Add people shortcut */}
-                    {canAdminister && (
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => setAddPeopleOpen(true)}
-                            title={t('projects.header.addPeople')}
-                            aria-label={t('projects.header.addPeople')}
-                            data-testid="project-add-people-btn"
-                            className="h-7 w-7 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                        >
-                            <UserPlus className="h-4 w-4" />
-                        </Button>
-                    )}
-
-                    {/* Project ... More Menu */}
-                    <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
+                    <Tooltip>
+                        <TooltipTrigger asChild>
                             <Button
                                 type="button"
                                 variant="ghost"
                                 size="icon"
-                                aria-label={t('projects.menu.moreActions')}
-                                data-testid="project-more-menu-btn"
+                                onClick={() => setTeamsOpen(true)}
+                                aria-label={t('projects.header.linkTeams')}
+                                data-testid="project-link-teams-btn"
                                 className="h-7 w-7 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                             >
-                                <Ellipsis className="h-4 w-4" />
+                                <Users className="h-4 w-4" />
                             </Button>
-                        </DropdownMenuTrigger>
+                        </TooltipTrigger>
+                        <TooltipContent>{t('projects.header.linkTeams')}</TooltipContent>
+                    </Tooltip>
+
+                    {/* Project ... More Menu */}
+                    <DropdownMenu>
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <DropdownMenuTrigger asChild>
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        aria-label={t('projects.menu.moreActions')}
+                                        data-testid="project-more-menu-btn"
+                                        className="h-7 w-7 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                    >
+                                        <Ellipsis className="h-4 w-4" />
+                                    </Button>
+                                </DropdownMenuTrigger>
+                            </TooltipTrigger>
+                            <TooltipContent>{t('projects.menu.moreActions')}</TooltipContent>
+                        </Tooltip>
                         <DropdownMenuContent align="start" className="w-56">
                             <DropdownMenuItem onSelect={toggleStar} data-testid="project-menu-star">
                                 <Star className={`h-3.5 w-3.5 ${isStarred ? 'fill-amber-400 text-amber-400' : ''}`} />
@@ -975,7 +1152,7 @@ export function ProjectTabs({
                                 role="tab"
                                 aria-selected={active}
                                 data-testid={`project-tab-${tab.key}`}
-                                className={`flex items-center gap-1.5 pt-1 pr-2 pb-2 text-sm font-medium whitespace-nowrap ${canAdminister ? 'pl-0.5' : 'pl-2'}`}
+                                className={`flex items-center gap-1.5 pt-1 pr-2 pb-2 text-[13px] font-medium whitespace-nowrap ${canAdminister ? 'pl-0.5' : 'pl-2'}`}
                             >
                                 {!canAdminister && <Icon className="size-3.5" />}
                                 <span>{tab.label}</span>
@@ -1022,7 +1199,7 @@ export function ProjectTabs({
                             href={`${base}/issues?list=${view.id}`}
                             role="tab"
                             aria-selected={activeList?.id === view.id}
-                            className="max-w-48 truncate py-2 pr-2 text-sm font-medium"
+                            className="max-w-48 truncate py-2 pr-2 text-[13px] font-medium"
                         >
                             {view.name}
                         </Link>
@@ -1085,7 +1262,7 @@ export function ProjectTabs({
                                 href={pinnedHref(view)}
                                 role="tab"
                                 aria-selected={active}
-                                className="max-w-48 truncate py-2 pr-2 text-sm font-medium"
+                                className="max-w-48 truncate py-2 pr-2 text-[13px] font-medium"
                             >
                                 {view.name}
                             </Link>
@@ -1259,106 +1436,12 @@ export function ProjectTabs({
             </div>
 
             {/* Link Contributing Teams Dialog */}
-            <Dialog open={teamsOpen} onOpenChange={setTeamsOpen}>
-                <DialogContent className="max-w-md" data-testid="project-link-teams-dialog">
-                    <DialogHeader>
-                        <DialogTitle>{t('projects.header.contributingTeams')}</DialogTitle>
-                        <DialogDescription>
-                            {t('projects.header.contributingTeamsDesc', { project: project.name })}
-                        </DialogDescription>
-                    </DialogHeader>
-                    <div className="space-y-4">
-                        <div className="space-y-2">
-                            <Label className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('projects.header.contributingTeams')}
-                            </Label>
-                            {teamsLoading && !teamsData ? (
-                                <p className="text-xs text-[var(--text-muted)]">{t('common.loading')}</p>
-                            ) : !teamsData || teamsData.contributingTeams.length === 0 ? (
-                                <p className="text-xs text-[var(--text-muted)]">{t('projects.header.noTeamsLinked')}</p>
-                            ) : (
-                                <div className="divide-y divide-[var(--border-subtle)] rounded-md border border-[var(--border-subtle)]">
-                                    {teamsData.contributingTeams.map((team) => (
-                                        <div
-                                            key={team.id}
-                                            className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
-                                        >
-                                            <Link
-                                                href={`/teams/${team.id}`}
-                                                className="flex min-w-0 items-center gap-2 font-medium hover:underline"
-                                            >
-                                                <span
-                                                    className="h-2.5 w-2.5 shrink-0 rounded-full"
-                                                    style={{ backgroundColor: team.avatar_color || '#0C66E4' }}
-                                                />
-                                                <span className="truncate">{team.name}</span>
-                                                <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                                                    @{team.handle}
-                                                </span>
-                                            </Link>
-                                            {canAdminister && (
-                                                <Button
-                                                    type="button"
-                                                    variant="ghost"
-                                                    size="sm"
-                                                    onClick={() => void handleUnlinkTeam(team.id, team.name)}
-                                                    data-testid={`project-unlink-team-${team.id}`}
-                                                    className="h-7 text-xs text-[var(--danger-fg)]"
-                                                >
-                                                    {t('projects.header.unlinkTeam')}
-                                                </Button>
-                                            )}
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                        </div>
-
-                        {canAdminister && teamsData && (
-                            <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
-                                <Label className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                    {t('projects.header.availableTeams')}
-                                </Label>
-                                {teamsData.availableTeams.length === 0 ? (
-                                    <p className="text-xs text-[var(--text-muted)]">
-                                        {t('projects.header.allTeamsLinked')}
-                                    </p>
-                                ) : (
-                                    <div className="max-h-48 divide-y divide-[var(--border-subtle)] overflow-y-auto rounded-md border border-[var(--border-subtle)]">
-                                        {teamsData.availableTeams.map((team) => (
-                                            <div
-                                                key={team.id}
-                                                className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
-                                            >
-                                                <div className="flex min-w-0 items-center gap-2">
-                                                    <span
-                                                        className="h-2.5 w-2.5 shrink-0 rounded-full"
-                                                        style={{ backgroundColor: team.avatar_color || '#0C66E4' }}
-                                                    />
-                                                    <span className="truncate font-medium">{team.name}</span>
-                                                    <span className="text-[11px] text-[var(--text-muted)]">
-                                                        ({team.member_count})
-                                                    </span>
-                                                </div>
-                                                <Button
-                                                    type="button"
-                                                    variant="outline"
-                                                    size="sm"
-                                                    onClick={() => void handleLinkTeam(team.id, team.name)}
-                                                    data-testid={`project-link-team-${team.id}`}
-                                                    className="h-7 text-xs"
-                                                >
-                                                    {t('projects.header.linkTeam')}
-                                                </Button>
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-                        )}
-                    </div>
-                </DialogContent>
-            </Dialog>
+            <LinkTeamsDialog
+                project={project}
+                canAdminister={canAdminister}
+                open={teamsOpen}
+                onOpenChange={setTeamsOpen}
+            />
 
             {/* Add People Dialog */}
             <Dialog open={addPeopleOpen} onOpenChange={setAddPeopleOpen}>

@@ -279,7 +279,11 @@ function BoardView({
         (board.board_type === 'kanban' || sprintId !== null) &&
         canQuickCreateInBucket(permissions, sprintId);
     const canCreateOnlyInBacklog = permissions.canCreate && sprintId !== null && !permissions.canManageSprints;
-    const createIssue = (payload: Record<string, unknown> & { fix_version_ids?: number[] }, onCreated: () => void) =>
+    const createIssue = (
+        payload: Record<string, unknown> & { fix_version_ids?: number[] },
+        onCreated: () => void,
+        showProgress = true,
+    ) =>
         new Promise<void>((resolve) => {
             if (!canCreateHere || !creatableTypes.some((type) => type.id === payload.issue_type_id)) {
                 resolve();
@@ -294,6 +298,7 @@ function BoardView({
             router.post(`/projects/${project.id}/issues`, draft, {
                 preserveScroll: true,
                 preserveState: true,
+                showProgress,
                 onSuccess: onCreated,
                 onError: (errors) => {
                     if (errors.custom_fields) {
@@ -381,7 +386,7 @@ function BoardView({
             currentUserId={currentUserId}
             onToggleColumn={view.toggleColumn}
             onSelectIssue={selectIssue}
-            onCreateIssue={canCreateHere ? createIssue : undefined}
+            onCreateIssue={canCreateHere ? (payload, onCreated) => createIssue(payload, onCreated, false) : undefined}
             onError={(msg) => toast.error(msg)}
         />
     );

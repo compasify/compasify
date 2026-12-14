@@ -696,7 +696,7 @@ pub async fn page_dto(page: &Page, user: &User, project: Option<&Project>) -> la
         "owned_by_id": page.owned_by_id,
         "owner": owner,
         "project_id": project_id,
-        "project": project.map(|p| json!({ "id": p.id, "key": p.key, "name": p.name, "avatar_color": p.avatar_color })),
+        "project": project.map(|p| json!({ "id": p.id, "key": p.key, "name": p.name, "avatar_color": p.avatar_color, "avatar_url": p.avatar_url() })),
         "archived_at": page.archived_at,
         "created_at": page.created_at,
         "updated_at": page.updated_at,

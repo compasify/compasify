@@ -42,6 +42,7 @@ export interface NavProject {
     name: string;
     template: ProjectTemplate;
     avatar_color: string;
+    avatar_url?: string | null;
     blueprint_key?: string | null;
     enabled_views?: string[];
     is_starred?: boolean;

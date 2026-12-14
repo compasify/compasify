@@ -118,6 +118,13 @@ impl Project {
         self.archived_at.is_some()
     }
 
+    pub fn avatar_url(&self) -> Option<String> {
+        self.avatar_path.as_ref().map(|path| {
+            let version = path.rsplit('/').next().unwrap_or(path.as_str());
+            format!("/projects/{}/avatar?v={version}", self.id)
+        })
+    }
+
     /// `None` means the project accepts every issue type of its organization.
     pub fn scoped_issue_type_ids(&self) -> Option<Vec<u64>> {
         self.issue_type_ids

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { TransitionScreenModal, type TransitionSubmitPayload } from '@/components/boards/TransitionScreenModal';
 import { EmptyState } from '@/components/empty/EmptyState';
-import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
+import { getProjectAvatarColor, IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -586,8 +586,9 @@ export default function MyTasksIndex({
                                                             <span
                                                                 className="h-2 w-2 rounded-full"
                                                                 style={{
-                                                                    backgroundColor:
-                                                                        task.project_avatar_color || '#0C66E4',
+                                                                    backgroundColor: getProjectAvatarColor(
+                                                                        task.project_avatar_color,
+                                                                    ),
                                                                 }}
                                                             />
                                                             <span>{task.project_key}</span>

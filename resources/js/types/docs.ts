@@ -11,6 +11,7 @@ export interface DocsProjectSummary {
     key: string;
     name: string;
     avatar_color: string;
+    avatar_url?: string | null;
 }
 
 export interface DocsSpace {

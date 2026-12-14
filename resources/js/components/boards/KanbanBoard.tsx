@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import type {
@@ -119,8 +120,6 @@ export function KanbanBoard({
     const [rankPreview, setRankPreview] = useState<ReturnType<typeof previewBoardRank> | null>(null);
     const issues = issuesWithRankPreview(baseIssues, rankPreview);
     const [activeIssue, setActiveIssue] = useState<BoardIssueDto | null>(null);
-    const [selectedIds, setSelectedIds] = useState(new Set<number>());
-    const [movingGroup, setMovingGroup] = useState(false);
     const [collapsedLanes, setCollapsedLanes] = useState<Record<string, boolean>>({});
     const [limitColumn, setLimitColumn] = useState<BoardColumnDto | null>(null);
     const [columnDialogSnapshot, setColumnDialogSnapshot] = useState('');
@@ -424,8 +423,6 @@ export function KanbanBoard({
         }
     }, [groupBy, visibleIssues, issues, querySwimlanes, metadata.teams, projectId, projectKey, projectName, t]);
 
-    const selection = new Set(visibleIssues.filter((issue) => selectedIds.has(issue.id)).map((issue) => issue.id));
-
     const grouped = groupBy !== 'none';
     const isMultiLane = groupBy === 'labels' || groupBy === 'query';
 
@@ -563,7 +560,7 @@ export function KanbanBoard({
         nextIssueId: number | null,
         requestedTransition?: AvailableTransitionDto,
     ) => {
-        if (rankPreview || movingGroup || pendingMove || submittingTransition) return;
+        if (rankPreview || pendingMove || submittingTransition) return;
         if (targetStatusId !== dragged.status_id || requestedTransition) {
             if (!permissions.canTransition) {
                 onError?.(t('agile.board.noPermissionTransition'));
@@ -601,7 +598,7 @@ export function KanbanBoard({
     const handleDragEnd = (event: DragEndEvent) => {
         setActiveIssue(null);
         const { active, over } = event;
-        if (!over || movingGroup || rankPreview || pendingMove || submittingTransition) return;
+        if (!over || rankPreview || pendingMove || submittingTransition) return;
 
         const dragged = issues.find((issue) => issue.id === active.data.current?.issue?.id);
         if (!dragged) return;
@@ -630,33 +627,6 @@ export function KanbanBoard({
         const below = Boolean(
             overIssue && sourceColId === targetCol.id && issues.indexOf(overIssue) > issues.indexOf(dragged),
         );
-        if (selection.size > 1 && selection.has(dragged.id)) {
-            if (overIssue && selection.has(overIssue.id)) return;
-            const group = issues.filter((issue) => selection.has(issue.id));
-            const sameColumn = group.every((issue) => statusToColumnId.get(issue.status_id) === targetCol.id);
-            const targetStatusId = sameColumn
-                ? null
-                : targetCol.status_ids.find((statusId) =>
-                      group.every((issue) => {
-                          if (issue.status_id === statusId) return permissions.canEdit;
-                          if (!permissions.canTransition) return false;
-                          const transition = resolveBoardTransition(issue, statusId);
-                          return transition?.allowed && !transition.requires_screen;
-                      }),
-                  );
-            if (targetStatusId === undefined || (sameColumn && !permissions.canEdit)) {
-                onError?.(t('projectScheduling.groupTransitionDenied'));
-                return;
-            }
-
-            const targetIssues = issues.filter(
-                (issue) => !selection.has(issue.id) && statusToColumnId.get(issue.status_id) === targetCol.id,
-            );
-            const overIndex = overIssue ? targetIssues.findIndex((issue) => issue.id === overIssue.id) : -1;
-            const insert = overIndex < 0 ? targetIssues.length : overIndex + (below ? 1 : 0);
-            void moveGroup(dragged.id, group, targetStatusId, targetIssues[insert - 1]?.id, targetIssues[insert]?.id);
-            return;
-        }
         const targetStatusId =
             sourceColId === targetCol.id
                 ? dragged.status_id
@@ -722,29 +692,6 @@ export function KanbanBoard({
             return t('agile.board.requestFailed');
         }
     };
-
-    async function moveGroup(id: number, group: BoardIssueDto[], status: number | null, prev?: number, next?: number) {
-        if (group.length > 100) {
-            onError?.(t('projectScheduling.moveLimit'));
-            return;
-        }
-        setMovingGroup(true);
-        const error = await sendJson(`/issues/${id}/rank`, 'PATCH', {
-            issue_ids: group.map((issue) => issue.id),
-            target_status_id: status,
-            prev_issue_id: prev,
-            next_issue_id: next,
-        });
-        if (error) {
-            onError?.(error);
-            setMovingGroup(false);
-            return;
-        }
-        router.reload({
-            only: ['issues', 'querySwimlanes', 'activeSprintCounts', 'statusTimeStats', 'statusTotals'],
-            onFinish: () => setMovingGroup(false),
-        });
-    }
 
     const reloadBoard = () =>
         router.reload({
@@ -939,11 +886,11 @@ export function KanbanBoard({
         return {
             issueTypes,
             defaultTypeId: lane.creationTypeId ?? defaultCreateTypeId,
-            onCreate: (column, summary, issueTypeId, onCreated) =>
+            assignees: permissions.canAssign && !lane.createDefaults?.assignee_id ? metadata.users : undefined,
+            onCreate: (column, fields, onCreated) =>
                 onCreateIssue(
                     {
-                        issue_type_id: issueTypeId,
-                        summary,
+                        ...fields,
                         status_id: column.status_ids[0],
                         ...lane.createDefaults,
                     },
@@ -964,20 +911,6 @@ export function KanbanBoard({
 
     return (
         <div className="space-y-2">
-            {selection.size > 0 && (
-                <div className="flex items-center gap-2 text-xs" role="status">
-                    <span>{t('search.navigator.selectedCount', { count: selection.size })}</span>
-                    <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        disabled={movingGroup}
-                        onClick={() => setSelectedIds(new Set())}
-                    >
-                        {t('search.navigator.clearBtn')}
-                    </Button>
-                </div>
-            )}
             {grouped && swimlanes.length > 1 && (
                 <div className="flex justify-end">
                     <button
@@ -1008,7 +941,7 @@ export function KanbanBoard({
             >
                 <div className="overflow-x-auto pb-3">
                     <div
-                        className={`grid gap-x-2 ${columnMode === 'flexible' ? 'w-full' : 'w-max'} ${grouped ? 'gap-y-2' : ''}`}
+                        className={`grid gap-x-2 ${columnMode === 'flexible' ? 'w-full' : 'w-max'} ${grouped ? 'gap-y-1' : ''}`}
                         style={gridStyle}
                         data-testid="board-grid"
                     >
@@ -1033,14 +966,18 @@ export function KanbanBoard({
                             (canManageSchemes ? (
                                 <AddColumnButton onAdd={addColumn} />
                             ) : (
-                                <Link
-                                    href={`/projects/${projectId}/board/settings#board-columns`}
-                                    title={t('agile.board.addColumnMappingOnly')}
-                                    aria-label={t('agile.board.addColumnMappingOnly')}
-                                    className="flex h-10 w-10 items-center justify-center rounded-md bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                                >
-                                    <Plus className="h-4 w-4" />
-                                </Link>
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <Link
+                                            href={`/projects/${projectId}/board/settings#board-columns`}
+                                            aria-label={t('agile.board.addColumnMappingOnly')}
+                                            className="flex size-8 place-self-center items-center justify-center rounded-full bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                                        >
+                                            <Plus className="h-4 w-4" />
+                                        </Link>
+                                    </TooltipTrigger>
+                                    <TooltipContent>{t('agile.board.addColumnMappingOnly')}</TooltipContent>
+                                </Tooltip>
                             ))}
 
                         {swimlanes.map((lane) => {
@@ -1082,30 +1019,12 @@ export function KanbanBoard({
                                                 cardLayout={cardLayout}
                                                 scrollMode={scrollMode}
                                                 canDrag={
-                                                    canDrag &&
-                                                    !movingGroup &&
-                                                    !rankPreview &&
-                                                    !pendingMove &&
-                                                    !submittingTransition
+                                                    canDrag && !rankPreview && !pendingMove && !submittingTransition
                                                 }
                                                 collapsed={collapsedColumns.includes(col.name)}
                                                 detached={grouped}
                                                 onSelectIssue={onSelectIssue}
                                                 cardActions={cardActions}
-                                                selection={
-                                                    canDrag
-                                                        ? {
-                                                              ids: selection,
-                                                              toggle: (id, checked) => {
-                                                                  if (movingGroup) return;
-                                                                  const next = new Set(selection);
-                                                                  if (checked) next.add(id);
-                                                                  else next.delete(id);
-                                                                  setSelectedIds(next);
-                                                              },
-                                                          }
-                                                        : undefined
-                                                }
                                                 create={createConfigFor(lane)}
                                             />
                                         ))}
@@ -1119,11 +1038,6 @@ export function KanbanBoard({
                 <DragOverlay>
                     {activeIssue && (
                         <div>
-                            {selection.size > 1 && selection.has(activeIssue.id) && (
-                                <span className="rounded bg-[var(--accent-primary)] px-2 py-1 text-xs text-white">
-                                    {t('agile.backlog.issuesCount', { count: selection.size })}
-                                </span>
-                            )}
                             <IssueCard issue={activeIssue} layout={cardLayout} isOverlay />
                         </div>
                     )}

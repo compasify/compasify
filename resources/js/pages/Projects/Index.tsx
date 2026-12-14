@@ -128,9 +128,11 @@ export default function ProjectsIndex({
                                                         className="flex items-center gap-2.5 font-medium hover:text-[var(--accent-fg)]"
                                                     >
                                                         <ProjectAvatar
+                                                            projectId={p.id}
                                                             projectKey={p.key}
                                                             name={p.name}
                                                             color={p.avatar_color}
+                                                            avatarUrl={p.avatar_url}
                                                             size="sm"
                                                         />
                                                         <span>{p.name}</span>

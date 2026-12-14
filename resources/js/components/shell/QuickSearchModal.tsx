@@ -41,6 +41,7 @@ interface QuickSearchProject {
     key: string;
     name: string;
     avatar_color: string;
+    avatar_url?: string | null;
     template: string;
     url: string;
 }
@@ -411,9 +412,11 @@ export function QuickSearchModal({
                                         onSelect={() => go(p.url)}
                                     >
                                         <ProjectAvatar
+                                            projectId={p.id}
                                             projectKey={p.key}
                                             name={p.name}
                                             color={p.avatar_color}
+                                            avatarUrl={p.avatar_url}
                                             size="xs"
                                         />
                                         <span className="font-medium text-[var(--text-primary)]">{p.name}</span>

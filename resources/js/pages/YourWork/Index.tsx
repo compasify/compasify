@@ -72,9 +72,12 @@ export default function YourWorkIndex({
                                     <Card className="h-full transition-colors hover:border-[var(--accent-primary)]">
                                         <CardHeader className="flex-row items-start gap-3 space-y-0 pb-2">
                                             <ProjectAvatar
+                                                projectId={project.id}
                                                 projectKey={project.key}
                                                 name={project.name}
                                                 color={project.avatar_color}
+                                                avatarUrl={project.avatar_url}
+                                                avatarPath={project.avatar_path}
                                                 size="md"
                                             />
                                             <div className="min-w-0 flex-1">

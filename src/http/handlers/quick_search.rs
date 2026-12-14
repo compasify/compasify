@@ -20,6 +20,7 @@ pub struct QuickSearchProjectItem {
     pub key: String,
     pub name: String,
     pub avatar_color: String,
+    pub avatar_url: Option<String>,
     pub template: String,
     pub url: String,
 }
@@ -84,13 +85,17 @@ pub async fn index(
         .into_iter()
         .filter(|p| term.is_empty() || p.name.to_lowercase().contains(&term) || p.key.to_lowercase().contains(&term))
         .take(8)
-        .map(|p| QuickSearchProjectItem {
-            url: format!("/projects/{}/issues", p.id),
-            id: p.id,
-            key: p.key,
-            name: p.name,
-            avatar_color: p.avatar_color,
-            template: format!("{:?}", p.template).to_lowercase(),
+        .map(|p| {
+            let avatar_url = p.avatar_url();
+            QuickSearchProjectItem {
+                url: format!("/projects/{}/issues", p.id),
+                id: p.id,
+                key: p.key,
+                name: p.name,
+                avatar_url,
+                avatar_color: p.avatar_color,
+                template: format!("{:?}", p.template).to_lowercase(),
+            }
         })
         .collect();
 

@@ -384,9 +384,12 @@ export default function ProjectSettings({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                         <ProjectAvatar
+                            projectId={project.id}
                             projectKey={project.key}
                             name={project.name}
                             color={project.avatar_color}
+                            avatarUrl={project.avatar_url}
+                            avatarPath={project.avatar_path}
                             size="lg"
                         />
                         <div>

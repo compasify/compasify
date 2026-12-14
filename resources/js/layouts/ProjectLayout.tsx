@@ -101,7 +101,7 @@ export function ProjectLayout({
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [isFullscreen, exitFullscreen]);
 
-    const backdropStyle = getProjectBackdropStyle(project.background);
+    const backdropStyle = getProjectBackdropStyle(project.background, project.id);
 
     return (
         <ProjectFullscreenContext.Provider value={{ isFullscreen, toggleFullscreen, exitFullscreen }}>

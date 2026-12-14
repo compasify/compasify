@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { type TranslationKey, useTranslation } from '@/i18n';
 import type { BoardColumnDto, BoardIssueDto } from '@/types/board';
 
@@ -63,17 +64,21 @@ export function AddColumnButton({
 
     return (
         <Popover open={open} onOpenChange={reset}>
-            <PopoverTrigger asChild>
-                <button
-                    type="button"
-                    title={t('agile.board.addColumn')}
-                    aria-label={t('agile.board.addColumn')}
-                    data-testid="board-add-column-btn"
-                    className="flex h-10 w-10 items-center justify-center rounded-md bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] data-[state=open]:bg-[var(--accent-subtle)] data-[state=open]:text-[var(--accent-fg)] cursor-pointer"
-                >
-                    <Plus className="h-4 w-4" />
-                </button>
-            </PopoverTrigger>
+            <Tooltip>
+                <TooltipTrigger asChild>
+                    <PopoverTrigger asChild>
+                        <button
+                            type="button"
+                            aria-label={t('agile.board.addColumn')}
+                            data-testid="board-add-column-btn"
+                            className="flex size-8 place-self-center items-center justify-center rounded-full bg-transparent text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] data-[state=open]:bg-[var(--accent-subtle)] data-[state=open]:text-[var(--accent-fg)] cursor-pointer"
+                        >
+                            <Plus className="h-4 w-4" />
+                        </button>
+                    </PopoverTrigger>
+                </TooltipTrigger>
+                <TooltipContent>{t('agile.board.addColumn')}</TooltipContent>
+            </Tooltip>
             <PopoverContent align="end" className="w-72" data-testid="board-add-column-popover">
                 <form onSubmit={submit} className="space-y-3">
                     <p className="text-sm font-semibold text-[var(--text-primary)]">{t('agile.board.addColumn')}</p>

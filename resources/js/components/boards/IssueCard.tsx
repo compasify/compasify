@@ -13,7 +13,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { IssueTypeIcon, PriorityIcon } from '@/components/icons/JiraIcons';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { Checkbox } from '@/components/ui/checkbox';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import type { BoardIssueDto, BoardMetadata, BoardPermissions, ExtendedBoardCardLayout } from '@/types/board';
 import { dueState, formatShortDate, initials } from './boardView';
@@ -44,8 +44,6 @@ export function IssueCard({
     isOverlay = false,
     onSelect,
     actions,
-    checked,
-    onCheckedChange,
 }: {
     issue: BoardIssueDto;
     layout: ExtendedBoardCardLayout;
@@ -54,8 +52,6 @@ export function IssueCard({
     isOverlay?: boolean;
     onSelect?: (issue: BoardIssueDto) => void;
     actions?: IssueCardActions;
-    checked?: boolean;
-    onCheckedChange?: (checked: boolean) => void;
 }) {
     const { t, locale } = useTranslation();
     const [menuOpen, setMenuOpen] = useState(false);
@@ -101,6 +97,8 @@ export function IssueCard({
 
     const showKey = layout.show_key !== false;
     const showAssignee = layout.show_assignee !== false;
+    const priorityLabel = `${t('issues.priority')}: ${issue.priority.name}`;
+    const assigneeLabel = `${t('issues.assignee')}: ${issue.assignee?.name ?? t('agile.board.unassigned')}`;
     const showPriority = layout.show_priority !== false;
     const showPoints = layout.show_story_points !== false;
     const showLabels = layout.show_labels !== false;
@@ -127,8 +125,7 @@ export function IssueCard({
             }}
             data-testid={`board-card-${issue.key}`}
             data-flagged={isFlaggedVisible || undefined}
-            data-selected={checked || undefined}
-            className={`group/card relative rounded-md border text-left transition-[box-shadow,background-color,border-color] cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
+            className={`group/card relative rounded-lg border text-left transition-[box-shadow,background-color,border-color] cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] ${
                 isFlaggedVisible ? 'bg-amber-50 dark:bg-amber-500/10' : 'bg-[var(--bg-elevated)]'
             } ${
                 isOverlay
@@ -138,19 +135,9 @@ export function IssueCard({
                       : isFlaggedVisible
                         ? 'border-amber-300/70 shadow-[var(--shadow-card)] hover:bg-amber-100/70 dark:border-amber-500/30 dark:hover:bg-amber-500/15'
                         : 'border-transparent shadow-[var(--shadow-card)] hover:bg-[var(--bg-surface)]'
-            } ${checked ? 'ring-2 ring-[var(--accent-primary)]' : ''}`}
+            }`}
         >
             <div className="flex items-start gap-2">
-                {onCheckedChange && (
-                    <Checkbox
-                        aria-label={t('ui.selectIssue', { key: issue.key })}
-                        checked={checked}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onKeyDown={(event) => event.stopPropagation()}
-                        onClick={(event) => event.stopPropagation()}
-                        onCheckedChange={(value) => onCheckedChange(value === true)}
-                    />
-                )}
                 {editing ? (
                     <textarea
                         ref={editRef}
@@ -208,16 +195,20 @@ export function IssueCard({
             {hasTags && (
                 <div className="mt-2 flex flex-wrap gap-1">
                     {showEpic && issue.epic && (
-                        <span
-                            className="inline-flex max-w-full items-center truncate rounded-sm px-1.5 py-px text-[11px] font-semibold"
-                            style={{
-                                color: issue.epic.color || '#6E5DC6',
-                                backgroundColor: `color-mix(in srgb, ${issue.epic.color || '#6E5DC6'} 14%, transparent)`,
-                            }}
-                            title={`${issue.epic.key} · ${issue.epic.summary}`}
-                        >
-                            {issue.epic.summary}
-                        </span>
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <span
+                                    className="inline-flex max-w-full items-center truncate rounded-sm px-1.5 py-px text-[11px] font-semibold"
+                                    style={{
+                                        color: issue.epic.color || '#6E5DC6',
+                                        backgroundColor: `color-mix(in srgb, ${issue.epic.color || '#6E5DC6'} 14%, transparent)`,
+                                    }}
+                                >
+                                    {issue.epic.summary}
+                                </span>
+                            </TooltipTrigger>
+                            <TooltipContent>{`${issue.epic.key} · ${issue.epic.summary}`}</TooltipContent>
+                        </Tooltip>
                     )}
                     {showLabels &&
                         issue.labels.slice(0, 3).map((label) => (
@@ -232,32 +223,38 @@ export function IssueCard({
                         <span className="text-[11px] text-[var(--text-muted)]">+{issue.labels.length - 3}</span>
                     )}
                     {versions.length > 0 && (
-                        <span
-                            className="max-w-full truncate rounded-sm bg-[var(--accent-subtle)] px-1.5 py-px text-[11px] text-[var(--accent-fg)]"
-                            title={`${t('issues.fixVersions')}: ${versions.map((version) => version.name).join(', ')}`}
-                        >
-                            {versions[0].name}
-                            {versions.length > 1 ? ` +${versions.length - 1}` : ''}
-                        </span>
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <span className="max-w-full truncate rounded-sm bg-[var(--accent-subtle)] px-1.5 py-px text-[11px] text-[var(--accent-fg)]">
+                                    {versions[0].name}
+                                    {versions.length > 1 ? ` +${versions.length - 1}` : ''}
+                                </span>
+                            </TooltipTrigger>
+                            <TooltipContent>{`${t('issues.fixVersions')}: ${versions.map((version) => version.name).join(', ')}`}</TooltipContent>
+                        </Tooltip>
                     )}
                 </div>
             )}
 
             {due && issue.due_date && (
                 <div className="mt-2">
-                    <span
-                        className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-px text-[11px] font-medium ${
-                            due === 'overdue'
-                                ? 'border-[var(--danger-fg)]/40 bg-[var(--danger-fg)]/10 text-[var(--danger-fg)]'
-                                : due === 'soon'
-                                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400'
-                                  : 'border-[var(--border-default)] text-[var(--text-secondary)]'
-                        }`}
-                        title={due === 'overdue' ? t('agile.board.overdue') : undefined}
-                    >
-                        <CalendarDays className="h-3 w-3" />
-                        {formatShortDate(issue.due_date, locale)}
-                    </span>
+                    <Tooltip>
+                        <TooltipTrigger asChild>
+                            <span
+                                className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-px text-[11px] font-medium ${
+                                    due === 'overdue'
+                                        ? 'border-[var(--danger-fg)]/40 bg-[var(--danger-fg)]/10 text-[var(--danger-fg)]'
+                                        : due === 'soon'
+                                          ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400'
+                                          : 'border-[var(--border-default)] text-[var(--text-secondary)]'
+                                }`}
+                            >
+                                <CalendarDays className="h-3 w-3" />
+                                {formatShortDate(issue.due_date, locale)}
+                            </span>
+                        </TooltipTrigger>
+                        <TooltipContent>{`${t('issues.dueDate')}: ${formatShortDate(issue.due_date, locale)}${due === 'overdue' ? ` · ${t('agile.board.overdue')}` : ''}`}</TooltipContent>
+                    </Tooltip>
                 </div>
             )}
 
@@ -285,28 +282,32 @@ export function IssueCard({
                         );
                         if (isSafeHttpUrl(dl.url)) {
                             return (
-                                <a
-                                    key={dl.id}
-                                    href={dl.url.trim()}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    onClick={(e) => e.stopPropagation()}
-                                    onPointerDown={(e) => e.stopPropagation()}
-                                    title={`${dl.title} (${dl.status})`}
-                                    className="inline-flex max-w-full items-center gap-1 rounded-sm border border-[var(--border-default)] bg-[var(--bg-surface)] px-1.5 py-px text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-fg)]"
-                                >
-                                    {content}
-                                </a>
+                                <Tooltip key={dl.id}>
+                                    <TooltipTrigger asChild>
+                                        <a
+                                            href={dl.url.trim()}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            onClick={(e) => e.stopPropagation()}
+                                            onPointerDown={(e) => e.stopPropagation()}
+                                            className="inline-flex max-w-full items-center gap-1 rounded-sm border border-[var(--border-default)] bg-[var(--bg-surface)] px-1.5 py-px text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-fg)]"
+                                        >
+                                            {content}
+                                        </a>
+                                    </TooltipTrigger>
+                                    <TooltipContent>{`${dl.title} (${dl.status})`}</TooltipContent>
+                                </Tooltip>
                             );
                         }
                         return (
-                            <span
-                                key={dl.id}
-                                title={`${dl.title} (${dl.status})`}
-                                className="inline-flex max-w-full items-center gap-1 rounded-sm border border-[var(--border-default)] bg-[var(--bg-surface)] px-1.5 py-px text-[10px] font-medium text-[var(--text-secondary)]"
-                            >
-                                {content}
-                            </span>
+                            <Tooltip key={dl.id}>
+                                <TooltipTrigger asChild>
+                                    <span className="inline-flex max-w-full items-center gap-1 rounded-sm border border-[var(--border-default)] bg-[var(--bg-surface)] px-1.5 py-px text-[10px] font-medium text-[var(--text-secondary)]">
+                                        {content}
+                                    </span>
+                                </TooltipTrigger>
+                                <TooltipContent>{`${dl.title} (${dl.status})`}</TooltipContent>
+                            </Tooltip>
                         );
                     })}
                     {devLinks.length > 3 && (
@@ -317,13 +318,19 @@ export function IssueCard({
 
             <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
                 <div className="flex min-w-0 items-center gap-1.5">
-                    <IssueTypeIcon
-                        slug={issue.issue_type.slug}
-                        icon={issue.issue_type.icon}
-                        color={issue.issue_type.color}
-                        size={16}
-                        title={issue.issue_type.name}
-                    />
+                    <Tooltip>
+                        <TooltipTrigger asChild>
+                            <span className="inline-flex" role="img" aria-label={issue.issue_type.name}>
+                                <IssueTypeIcon
+                                    slug={issue.issue_type.slug}
+                                    icon={issue.issue_type.icon}
+                                    color={issue.issue_type.color}
+                                    size={16}
+                                />
+                            </span>
+                        </TooltipTrigger>
+                        <TooltipContent>{issue.issue_type.name}</TooltipContent>
+                    </Tooltip>
                     {showKey && (
                         <span
                             className={`truncate text-xs font-semibold text-[var(--text-secondary)] ${
@@ -334,68 +341,85 @@ export function IssueCard({
                         </span>
                     )}
                     {isFlaggedVisible && (
-                        <span
-                            className="inline-flex items-center rounded-sm bg-amber-500/15 p-0.5 text-amber-700 dark:text-amber-400"
-                            title={t('agile.board.flagged')}
-                            data-testid={`board-card-flagged-${issue.key}`}
-                        >
-                            <Flag className="h-3 w-3 fill-current" />
-                        </span>
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <span
+                                    className="inline-flex items-center rounded-sm bg-amber-500/15 p-0.5 text-amber-700 dark:text-amber-400"
+                                    data-testid={`board-card-flagged-${issue.key}`}
+                                >
+                                    <Flag className="h-3 w-3 fill-current" />
+                                </span>
+                            </TooltipTrigger>
+                            <TooltipContent>{t('agile.board.flagged')}</TooltipContent>
+                        </Tooltip>
                     )}
                     {issue.is_blocked && (
-                        <span
-                            className="inline-flex items-center rounded-sm bg-[var(--danger-fg)]/10 p-0.5 text-[var(--danger-fg)]"
-                            title={t('agile.board.blocked')}
-                        >
-                            <AlertTriangle className="h-3 w-3" />
-                        </span>
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <span className="inline-flex items-center rounded-sm bg-[var(--danger-fg)]/10 p-0.5 text-[var(--danger-fg)]">
+                                    <AlertTriangle className="h-3 w-3" />
+                                </span>
+                            </TooltipTrigger>
+                            <TooltipContent>{t('agile.board.blocked')}</TooltipContent>
+                        </Tooltip>
                     )}
                     {issue.subtask_count > 0 && (
-                        <span
-                            className="inline-flex items-center gap-0.5 text-[11px]"
-                            title={t('agile.board.subtasks', { count: issue.subtask_count })}
-                        >
-                            <GitBranch className="h-3 w-3" />
-                            <span>{issue.subtask_count}</span>
-                        </span>
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <span className="inline-flex items-center gap-0.5 text-[11px]">
+                                    <GitBranch className="h-3 w-3" />
+                                    <span>{issue.subtask_count}</span>
+                                </span>
+                            </TooltipTrigger>
+                            <TooltipContent>{t('agile.board.subtasks', { count: issue.subtask_count })}</TooltipContent>
+                        </Tooltip>
                     )}
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1.5">
                     {showPoints && issue.story_points !== null && (
-                        <span
-                            className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--bg-subtle)] px-1.5 text-[11px] font-semibold text-[var(--text-primary)]"
-                            title={t('agile.board.fieldStoryPoints')}
-                        >
-                            {issue.story_points}
-                        </span>
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--bg-subtle)] px-1.5 text-[11px] font-semibold text-[var(--text-primary)]">
+                                    {issue.story_points}
+                                </span>
+                            </TooltipTrigger>
+                            <TooltipContent>{`${t('agile.board.fieldStoryPoints')}: ${issue.story_points}`}</TooltipContent>
+                        </Tooltip>
                     )}
                     {showPriority && (
-                        <PriorityIcon
-                            slug={issue.priority.slug}
-                            color={issue.priority.color}
-                            size={16}
-                            title={issue.priority.name}
-                        />
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <span className="inline-flex" role="img" aria-label={priorityLabel}>
+                                    <PriorityIcon slug={issue.priority.slug} color={issue.priority.color} size={16} />
+                                </span>
+                            </TooltipTrigger>
+                            <TooltipContent>{priorityLabel}</TooltipContent>
+                        </Tooltip>
                     )}
-                    {showAssignee &&
-                        (issue.assignee ? (
-                            <Avatar className="h-6 w-6" title={issue.assignee.name}>
-                                {issue.assignee.avatar_url && (
-                                    <AvatarImage src={issue.assignee.avatar_url} alt={issue.assignee.name} />
-                                )}
-                                <AvatarFallback className="bg-[var(--accent-primary)] text-[10px] text-white">
-                                    {initials(issue.assignee.name)}
-                                </AvatarFallback>
-                            </Avatar>
-                        ) : (
-                            <span
-                                className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)]"
-                                title={t('agile.board.unassigned')}
-                            >
-                                <UserRound className="h-3.5 w-3.5" />
-                            </span>
-                        ))}
+                    {showAssignee && (
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <span className="inline-flex" role="img" aria-label={assigneeLabel}>
+                                    {issue.assignee ? (
+                                        <Avatar className="size-6">
+                                            {issue.assignee.avatar_url && (
+                                                <AvatarImage src={issue.assignee.avatar_url} alt="" />
+                                            )}
+                                            <AvatarFallback className="bg-[var(--accent-primary)] text-[10px] text-white">
+                                                {initials(issue.assignee.name)}
+                                            </AvatarFallback>
+                                        </Avatar>
+                                    ) : (
+                                        <span className="flex size-6 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                                            <UserRound aria-hidden="true" className="size-3.5" />
+                                        </span>
+                                    )}
+                                </span>
+                            </TooltipTrigger>
+                            <TooltipContent>{assigneeLabel}</TooltipContent>
+                        </Tooltip>
+                    )}
                 </div>
             </div>
         </div>

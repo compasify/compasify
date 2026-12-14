@@ -179,6 +179,10 @@ pub fn routes(route: &mut Router) {
         route.post("/projects", projects::store);
         route.get("/projects/{project}/settings", projects::settings);
         route.patch("/projects/{project}/settings", projects::update);
+        route.post("/projects/{project}/avatar", projects::upload_avatar);
+        route.get("/projects/{project}/avatar", projects::avatar);
+        route.post("/projects/{project}/background", projects::upload_background);
+        route.get("/projects/{project}/background", projects::background);
         route.patch(
             "/projects/{project}/settings/agent-runtime",
             agent_runtime_settings::update_project,

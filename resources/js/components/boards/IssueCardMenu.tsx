@@ -26,6 +26,7 @@ import {
     DropdownMenuSubTrigger,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import type { AvailableTransitionDto, BoardIssueDto, BoardMetadata, BoardPermissions } from '@/types/board';
 
@@ -72,16 +73,21 @@ export function IssueCardMenu({
             onKeyDown={(e) => e.stopPropagation()}
         >
             <DropdownMenu open={open} onOpenChange={onOpenChange}>
-                <DropdownMenuTrigger asChild>
-                    <button
-                        type="button"
-                        aria-label={t('agile.board.cardActions')}
-                        data-testid={`board-card-menu-${issue.key}`}
-                        className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] data-[state=open]:bg-[var(--accent-subtle)] data-[state=open]:text-[var(--accent-fg)] cursor-pointer"
-                    >
-                        <Ellipsis className="h-4 w-4" />
-                    </button>
-                </DropdownMenuTrigger>
+                <Tooltip>
+                    <TooltipTrigger asChild>
+                        <DropdownMenuTrigger asChild>
+                            <button
+                                type="button"
+                                aria-label={t('agile.board.cardActions')}
+                                data-testid={`board-card-menu-${issue.key}`}
+                                className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] data-[state=open]:bg-[var(--accent-subtle)] data-[state=open]:text-[var(--accent-fg)] cursor-pointer"
+                            >
+                                <Ellipsis className="h-4 w-4" />
+                            </button>
+                        </DropdownMenuTrigger>
+                    </TooltipTrigger>
+                    <TooltipContent>{t('agile.board.cardActions')}</TooltipContent>
+                </Tooltip>
                 <DropdownMenuContent
                     align="start"
                     className="w-56"

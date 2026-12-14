@@ -243,7 +243,15 @@ export function buildMaterializedViewsPayload(
     };
 }
 
-export type ProjectBackgroundPresetKey = 'ocean' | 'emerald' | 'sunset' | 'violet' | 'slate' | 'graphite' | 'grid';
+export type ProjectBackgroundPresetKey =
+    | 'ocean'
+    | 'aqua'
+    | 'emerald'
+    | 'sunset'
+    | 'violet'
+    | 'slate'
+    | 'graphite'
+    | 'grid';
 
 export interface ProjectBackgroundPreset {
     key: ProjectBackgroundPresetKey;
@@ -252,49 +260,207 @@ export interface ProjectBackgroundPreset {
     style: CSSProperties;
 }
 
+export interface ProjectBackgroundPhoto {
+    id: string;
+    label: string;
+    tags: string;
+    thumb: string;
+    full: string;
+    fallbackBg: string;
+}
+
+export interface ProjectBackgroundSolidColor {
+    hex: string;
+    label: string;
+}
+
+export const PROJECT_BACKGROUND_PHOTOS: readonly ProjectBackgroundPhoto[] = [
+    {
+        id: 'skyline',
+        label: 'Blue city skyline',
+        tags: 'city skyline night blue buildings urban',
+        thumb: 'https://images.unsplash.com/photo-1477959858617-67f85cf4f1df?auto=format&fit=crop&w=320&q=70',
+        full: 'https://images.unsplash.com/photo-1477959858617-67f85cf4f1df?auto=format&fit=crop&w=1920&q=80',
+        fallbackBg: 'linear-gradient(135deg, #0b2a5b 0%, #1d4ed8 100%)',
+    },
+    {
+        id: 'dusk',
+        label: 'Horizon dusk',
+        tags: 'dusk night horizon orange dark evening',
+        thumb: 'https://images.unsplash.com/photo-1495616811223-4d98c6e9c869?auto=format&fit=crop&w=320&q=70',
+        full: 'https://images.unsplash.com/photo-1495616811223-4d98c6e9c869?auto=format&fit=crop&w=1920&q=80',
+        fallbackBg: 'linear-gradient(135deg, #1f2937 0%, #9a3412 100%)',
+    },
+    {
+        id: 'golden-city',
+        label: 'Golden sunset',
+        tags: 'sunset golden orange city warm sky',
+        thumb: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=320&q=70',
+        full: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=1920&q=80',
+        fallbackBg: 'linear-gradient(135deg, #d97706 0%, #7c2d12 100%)',
+    },
+    {
+        id: 'bokeh',
+        label: 'Night lights',
+        tags: 'bokeh abstract dark red neon lights night',
+        thumb: 'https://images.unsplash.com/photo-1519681393784-d120267933ba?auto=format&fit=crop&w=320&q=70',
+        full: 'https://images.unsplash.com/photo-1519681393784-d120267933ba?auto=format&fit=crop&w=1920&q=80',
+        fallbackBg: 'linear-gradient(135deg, #18181b 0%, #7f1d1d 100%)',
+    },
+    {
+        id: 'twilight',
+        label: 'Lavender twilight',
+        tags: 'twilight purple city tower evening',
+        thumb: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=320&q=70',
+        full: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1920&q=80',
+        fallbackBg: 'linear-gradient(135deg, #6d28d9 0%, #1e1b4b 100%)',
+    },
+    {
+        id: 'desert',
+        label: 'Desert dunes',
+        tags: 'desert sand dunes trees warm landscape minimal',
+        thumb: 'https://images.unsplash.com/photo-1509316975850-ff9c5deb0cd9?auto=format&fit=crop&w=320&q=70',
+        full: 'https://images.unsplash.com/photo-1509316975850-ff9c5deb0cd9?auto=format&fit=crop&w=1920&q=80',
+        fallbackBg: 'linear-gradient(135deg, #a8a29e 0%, #57534e 100%)',
+    },
+    {
+        id: 'eclipse',
+        label: 'Cosmos',
+        tags: 'space moon eclipse galaxy dark stars astronomy',
+        thumb: 'https://images.unsplash.com/photo-1462331940025-496dfbfc7564?auto=format&fit=crop&w=320&q=70',
+        full: 'https://images.unsplash.com/photo-1462331940025-496dfbfc7564?auto=format&fit=crop&w=1920&q=80',
+        fallbackBg: 'linear-gradient(135deg, #09090b 0%, #7c2d12 100%)',
+    },
+    {
+        id: 'clouds',
+        label: 'Above the clouds',
+        tags: 'clouds sky blue aerial flight calm',
+        thumb: 'https://images.unsplash.com/photo-1501785888041-af3ef285b470?auto=format&fit=crop&w=320&q=70',
+        full: 'https://images.unsplash.com/photo-1501785888041-af3ef285b470?auto=format&fit=crop&w=1920&q=80',
+        fallbackBg: 'linear-gradient(135deg, #0369a1 0%, #0c4a6e 100%)',
+    },
+    {
+        id: 'peaks',
+        label: 'Alpine peaks',
+        tags: 'mountains snow peaks nature alpine winter',
+        thumb: 'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=320&q=70',
+        full: 'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1920&q=80',
+        fallbackBg: 'linear-gradient(135deg, #334155 0%, #0f172a 100%)',
+    },
+    {
+        id: 'forest',
+        label: 'Misty forest',
+        tags: 'forest trees mist green pine nature',
+        thumb: 'https://images.unsplash.com/photo-1441974231531-c6227db76b6e?auto=format&fit=crop&w=320&q=70',
+        full: 'https://images.unsplash.com/photo-1441974231531-c6227db76b6e?auto=format&fit=crop&w=1920&q=80',
+        fallbackBg: 'linear-gradient(135deg, #14532d 0%, #052e16 100%)',
+    },
+    {
+        id: 'aurora',
+        label: 'Northern aurora',
+        tags: 'aurora northern lights night green sky stars',
+        thumb: 'https://images.unsplash.com/photo-1531366936337-7c912a4589a7?auto=format&fit=crop&w=320&q=70',
+        full: 'https://images.unsplash.com/photo-1531366936337-7c912a4589a7?auto=format&fit=crop&w=1920&q=80',
+        fallbackBg: 'linear-gradient(135deg, #065f46 0%, #1e1b4b 100%)',
+    },
+    {
+        id: 'waves',
+        label: 'Ocean waves',
+        tags: 'ocean sea waves blue water coast beach',
+        thumb: 'https://images.unsplash.com/photo-1505118380757-91f5f5632de0?auto=format&fit=crop&w=320&q=70',
+        full: 'https://images.unsplash.com/photo-1505118380757-91f5f5632de0?auto=format&fit=crop&w=1920&q=80',
+        fallbackBg: 'linear-gradient(135deg, #0284c7 0%, #0f172a 100%)',
+    },
+    {
+        id: 'canyon',
+        label: 'Canyon glow',
+        tags: 'canyon desert red rock warm sunset',
+        thumb: 'https://images.unsplash.com/photo-1474044159687-1ee9f3a51722?auto=format&fit=crop&w=320&q=70',
+        full: 'https://images.unsplash.com/photo-1474044159687-1ee9f3a51722?auto=format&fit=crop&w=1920&q=80',
+        fallbackBg: 'linear-gradient(135deg, #c2410c 0%, #431407 100%)',
+    },
+    {
+        id: 'lake',
+        label: 'Serene lake',
+        tags: 'lake reflection water calm mountain blue',
+        thumb: 'https://images.unsplash.com/photo-1439066615861-d1af74d74000?auto=format&fit=crop&w=320&q=70',
+        full: 'https://images.unsplash.com/photo-1439066615861-d1af74d74000?auto=format&fit=crop&w=1920&q=80',
+        fallbackBg: 'linear-gradient(135deg, #0ea5e9 0%, #1e3a8a 100%)',
+    },
+    {
+        id: 'minimal-arch',
+        label: 'Minimal architecture',
+        tags: 'minimal architecture white modern clean geometric',
+        thumb: 'https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=320&q=70',
+        full: 'https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=1920&q=80',
+        fallbackBg: 'linear-gradient(135deg, #cbd5e1 0%, #475569 100%)',
+    },
+    {
+        id: 'pastel-sky',
+        label: 'Pastel horizon',
+        tags: 'pastel pink blue soft sky clouds calm',
+        thumb: 'https://images.unsplash.com/photo-1513002749550-c59d786b8e6c?auto=format&fit=crop&w=320&q=70',
+        full: 'https://images.unsplash.com/photo-1513002749550-c59d786b8e6c?auto=format&fit=crop&w=1920&q=80',
+        fallbackBg: 'linear-gradient(135deg, #fbcfe8 0%, #93c5fd 100%)',
+    },
+] as const;
+
+export const PROJECT_BACKGROUND_SOLID_COLORS: readonly ProjectBackgroundSolidColor[] = [
+    { hex: '#F1F2F4', label: 'Neutral' },
+    { hex: '#F3F0FF', label: 'Lavender' },
+    { hex: '#E9F2FF', label: 'Sky' },
+    { hex: '#E7F9FF', label: 'Ice' },
+    { hex: '#DCFFF1', label: 'Mint' },
+    { hex: '#FFECF0', label: 'Blush' },
+] as const;
+
 export const PROJECT_BACKGROUND_PRESETS: readonly ProjectBackgroundPreset[] = [
     {
-        key: 'ocean',
-        labelKey: 'projects.background.presets.ocean',
-        swatch: 'linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%)',
+        key: 'slate',
+        labelKey: 'projects.background.presets.slate',
+        swatch: 'linear-gradient(135deg, #e2e8f0 0%, #94a3b8 100%)',
         style: {
-            backgroundImage:
-                'radial-gradient(ellipse at top right, rgba(14, 165, 233, 0.14), transparent 55%), linear-gradient(180deg, rgba(37, 99, 235, 0.06) 0%, transparent 220px)',
-        },
-    },
-    {
-        key: 'emerald',
-        labelKey: 'projects.background.presets.emerald',
-        swatch: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-        style: {
-            backgroundImage:
-                'radial-gradient(ellipse at top right, rgba(16, 185, 129, 0.14), transparent 55%), linear-gradient(180deg, rgba(5, 150, 105, 0.06) 0%, transparent 220px)',
-        },
-    },
-    {
-        key: 'sunset',
-        labelKey: 'projects.background.presets.sunset',
-        swatch: 'linear-gradient(135deg, #f97316 0%, #e11d48 100%)',
-        style: {
-            backgroundImage:
-                'radial-gradient(ellipse at top right, rgba(249, 115, 22, 0.14), transparent 55%), linear-gradient(180deg, rgba(225, 29, 72, 0.05) 0%, transparent 220px)',
+            backgroundImage: 'linear-gradient(135deg, rgba(226, 232, 240, 0.55) 0%, rgba(148, 163, 184, 0.25) 100%)',
         },
     },
     {
         key: 'violet',
         labelKey: 'projects.background.presets.violet',
-        swatch: 'linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%)',
+        swatch: 'linear-gradient(135deg, #e9d5ff 0%, #a5b4fc 100%)',
         style: {
-            backgroundImage:
-                'radial-gradient(ellipse at top right, rgba(139, 92, 246, 0.14), transparent 55%), linear-gradient(180deg, rgba(99, 102, 241, 0.06) 0%, transparent 220px)',
+            backgroundImage: 'linear-gradient(135deg, rgba(233, 213, 255, 0.5) 0%, rgba(165, 180, 252, 0.35) 100%)',
         },
     },
     {
-        key: 'slate',
-        labelKey: 'projects.background.presets.slate',
-        swatch: 'linear-gradient(135deg, #64748b 0%, #334155 100%)',
+        key: 'ocean',
+        labelKey: 'projects.background.presets.ocean',
+        swatch: 'linear-gradient(135deg, #bfdbfe 0%, #60a5fa 100%)',
         style: {
-            backgroundImage: 'linear-gradient(180deg, rgba(100, 116, 139, 0.09) 0%, transparent 220px)',
+            backgroundImage: 'linear-gradient(135deg, rgba(191, 219, 254, 0.55) 0%, rgba(96, 165, 250, 0.32) 100%)',
+        },
+    },
+    {
+        key: 'aqua',
+        labelKey: 'projects.background.presets.aqua',
+        swatch: 'linear-gradient(135deg, #bae6fd 0%, #38bdf8 100%)',
+        style: {
+            backgroundImage: 'linear-gradient(135deg, rgba(186, 230, 253, 0.55) 0%, rgba(56, 189, 248, 0.3) 100%)',
+        },
+    },
+    {
+        key: 'emerald',
+        labelKey: 'projects.background.presets.emerald',
+        swatch: 'linear-gradient(135deg, #bbf7d0 0%, #34d399 100%)',
+        style: {
+            backgroundImage: 'linear-gradient(135deg, rgba(187, 247, 208, 0.5) 0%, rgba(52, 211, 153, 0.3) 100%)',
+        },
+    },
+    {
+        key: 'sunset',
+        labelKey: 'projects.background.presets.sunset',
+        swatch: 'linear-gradient(135deg, #fecdd3 0%, #fb7185 100%)',
+        style: {
+            backgroundImage: 'linear-gradient(135deg, rgba(254, 205, 211, 0.52) 0%, rgba(251, 113, 133, 0.3) 100%)',
         },
     },
     {
@@ -302,7 +468,7 @@ export const PROJECT_BACKGROUND_PRESETS: readonly ProjectBackgroundPreset[] = [
         labelKey: 'projects.background.presets.graphite',
         swatch: 'linear-gradient(135deg, #3f3f46 0%, #18181b 100%)',
         style: {
-            backgroundImage: 'linear-gradient(180deg, rgba(63, 63, 70, 0.10) 0%, transparent 220px)',
+            backgroundImage: 'linear-gradient(180deg, rgba(63, 63, 70, 0.14) 0%, transparent 220px)',
         },
     },
     {
@@ -316,20 +482,55 @@ export const PROJECT_BACKGROUND_PRESETS: readonly ProjectBackgroundPreset[] = [
     },
 ] as const;
 
+export const PROJECT_BACKGROUND_GRADIENTS: readonly ProjectBackgroundPreset[] = PROJECT_BACKGROUND_PRESETS.slice(0, 6);
+
 export function isValidHexColor(value: string): boolean {
     return /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(value.trim());
 }
 
-export function getProjectBackdropStyle(background?: string | null): CSSProperties | undefined {
+export function isProjectImageBackground(background?: string | null): boolean {
+    if (!background) return false;
+    const lower = background.trim().toLowerCase();
+    return lower.startsWith('photo:') || lower.startsWith('custom:');
+}
+
+export function getProjectBackdropStyle(background?: string | null, projectId?: number): CSSProperties | undefined {
     if (!background) return undefined;
     const trimmed = background.trim();
     if (!trimmed) return undefined;
-    const preset = PROJECT_BACKGROUND_PRESETS.find((p) => p.key === trimmed.toLowerCase());
+    const lower = trimmed.toLowerCase();
+
+    if (lower.startsWith('photo:')) {
+        const photoId = lower.slice('photo:'.length);
+        const photo = PROJECT_BACKGROUND_PHOTOS.find((p) => p.id === photoId);
+        if (photo) {
+            return {
+                backgroundImage: `linear-gradient(180deg, color-mix(in srgb, var(--bg-canvas) 38%, transparent) 0%, color-mix(in srgb, var(--bg-canvas) 14%, transparent) 130px, transparent 260px), url("${photo.full}")`,
+                backgroundSize: 'cover',
+                backgroundPosition: 'center',
+            };
+        }
+    }
+
+    if (lower.startsWith('custom:') && projectId) {
+        const filename = trimmed.slice('custom:'.length);
+        if (filename) {
+            return {
+                backgroundImage: `linear-gradient(180deg, color-mix(in srgb, var(--bg-canvas) 38%, transparent) 0%, color-mix(in srgb, var(--bg-canvas) 14%, transparent) 130px, transparent 260px), url("/projects/${projectId}/background?v=${encodeURIComponent(filename)}")`,
+                backgroundSize: 'cover',
+                backgroundPosition: 'center',
+            };
+        }
+    }
+
+    const preset = PROJECT_BACKGROUND_PRESETS.find((p) => p.key === lower);
     if (preset) return preset.style;
+
     if (isValidHexColor(trimmed)) {
         return {
-            backgroundImage: `linear-gradient(180deg, color-mix(in srgb, ${trimmed} 14%, transparent) 0%, transparent 220px)`,
+            backgroundColor: `color-mix(in srgb, ${trimmed} 72%, var(--bg-canvas))`,
         };
     }
+
     return undefined;
 }

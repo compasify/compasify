@@ -17,10 +17,12 @@ export function ProjectWidgets({
     projectId,
     preference,
     widgets,
+    headerLeft,
 }: {
     projectId: number;
     preference: 'summaryWidgets' | 'reportWidgets';
     widgets: ProjectWidget[];
+    headerLeft?: ReactNode;
 }) {
     const { t } = useTranslation();
     const { preferences, save } = useProjectPreferences(projectId);
@@ -39,11 +41,16 @@ export function ProjectWidgets({
 
     return (
         <>
-            <div className="flex justify-end">
+            <div className={`flex flex-wrap items-center gap-2 ${headerLeft ? 'justify-between' : 'justify-end'}`}>
+                {headerLeft && <div className="min-w-0 flex-1">{headerLeft}</div>}
                 <Popover open={draft !== null} onOpenChange={(open) => !saving && setDraft(open ? visible : null)}>
                     <PopoverTrigger asChild>
-                        <Button variant="outline" size="sm">
-                            <Settings2 />
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-8 shrink-0 gap-1.5 bg-[var(--bg-canvas)] text-[13px]"
+                        >
+                            <Settings2 className="size-3.5" />
                             {t('projectWidgets.customize')}
                         </Button>
                     </PopoverTrigger>
@@ -122,7 +129,7 @@ export function ProjectWidgets({
                     {t('projectWidgets.none')}
                 </p>
             )}
-            <div className="grid items-start gap-5 lg:grid-cols-2" data-testid={preference}>
+            <div className="grid items-stretch gap-4 lg:grid-cols-2" data-testid={preference}>
                 {visible.map((id) => {
                     const widget = widgets.find((entry) => entry.id === id);
                     return (

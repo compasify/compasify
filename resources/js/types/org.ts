@@ -324,6 +324,8 @@ export interface Project {
     lead_id: number | null;
     default_assignee: 'unassigned' | 'project_lead';
     avatar_color: string;
+    avatar_path?: string | null;
+    avatar_url?: string | null;
     permission_scheme_id: number;
     category_id: number | null;
     notification_scheme_id: number | null;
@@ -347,6 +349,7 @@ export interface ProjectListItem {
     background?: string | null;
     view_config?: ProjectViewConfig;
     avatar_color: string;
+    avatar_url?: string | null;
     lead_name: string | null;
     category_name: string | null;
     permission_scheme_id: number;

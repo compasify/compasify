@@ -65,9 +65,11 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                         <div className="flex items-center gap-3">
                             {isProject ? (
                                 <ProjectAvatar
+                                    projectId={space.project!.id}
                                     projectKey={space.project!.key}
                                     name={space.project!.name}
                                     color={space.project!.avatar_color}
+                                    avatarUrl={space.project!.avatar_url}
                                     size="md"
                                 />
                             ) : (

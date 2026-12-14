@@ -411,7 +411,13 @@ async fn render_show(
 }
 
 fn project_summary(project: &Project) -> Value {
-    json!({ "id": project.id, "key": project.key, "name": project.name, "avatar_color": project.avatar_color })
+    json!({
+        "id": project.id,
+        "key": project.key,
+        "name": project.name,
+        "avatar_color": project.avatar_color,
+        "avatar_url": project.avatar_url(),
+    })
 }
 
 pub(crate) async fn assets_for(page: &Page) -> laravel::Result<Vec<Value>> {

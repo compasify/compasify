@@ -26,7 +26,7 @@ import type { SharedPageProps } from '@/types/auth';
 import type { Project } from '@/types/org';
 
 const linkClass =
-    'flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] aria-[current=page]:bg-[var(--accent-subtle)] aria-[current=page]:text-[var(--accent-fg)] aria-[current=page]:font-medium';
+    'flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] aria-[current=page]:bg-[var(--accent-subtle)] aria-[current=page]:text-[var(--accent-fg)] aria-[current=page]:font-medium';
 
 export function AppNavigation({ project, onNavigate }: { project?: Project | null; onNavigate?: () => void }) {
     const { t } = useTranslation();
@@ -113,7 +113,14 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
                         className={linkClass}
                         aria-current={path.startsWith(`/projects/${p.id}/`) ? 'page' : undefined}
                     >
-                        <ProjectAvatar projectKey={p.key} name={p.name} color={p.avatar_color} size="xs" />
+                        <ProjectAvatar
+                            projectId={p.id}
+                            projectKey={p.key}
+                            name={p.name}
+                            color={p.avatar_color}
+                            avatarUrl={p.avatar_url}
+                            size="xs"
+                        />
                         <span className="flex-1 truncate">{p.name}</span>
                         {p.starred && (
                             <Star

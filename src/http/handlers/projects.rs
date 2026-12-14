@@ -1,8 +1,9 @@
 use laravel::db;
+use laravel::http::UploadedFile;
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
-use laravel::storage;
+use laravel::storage::{self, FileResponse};
 use laravel::validation::{Sometimes, invalid};
 use serde::Serialize;
 use serde_json::Value;
@@ -38,6 +39,7 @@ pub struct ProjectListItem {
     pub background: Option<String>,
     pub view_config: Value,
     pub avatar_color: String,
+    pub avatar_url: Option<String>,
     pub lead_name: Option<String>,
     pub category_name: Option<String>,
     pub permission_scheme_id: u64,
@@ -111,6 +113,20 @@ pub struct UpdateProjectSettingsInput {
     pub background: Sometimes<Option<String>>,
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UploadProjectAvatarInput {
+    #[validate(required, image, max_kilobytes(2048))]
+    pub avatar: UploadedFile,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UploadProjectBackgroundInput {
+    #[validate(required, image, max_kilobytes(5120))]
+    pub background: UploadedFile,
+}
+
 #[laravel::query]
 pub struct DestroyProjectQuery {
     pub confirm_key: Option<String>,
@@ -122,13 +138,26 @@ pub struct DestroyProjectInput {
     pub confirm_key: Option<String>,
 }
 
-const VALID_BACKGROUND_PRESETS: &[&str] = &["ocean", "emerald", "sunset", "violet", "slate", "graphite", "grid"];
+const VALID_BACKGROUND_PRESETS: &[&str] = &[
+    "ocean", "emerald", "sunset", "violet", "slate", "graphite", "grid", "aqua",
+];
 
 fn is_valid_hex_color(s: &str) -> bool {
     let Some(hex) = s.strip_prefix('#') else {
         return false;
     };
     (hex.len() == 3 || hex.len() == 6) && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn is_valid_photo_background(s: &str) -> bool {
+    let Some(slug) = s.strip_prefix("photo:") else {
+        return false;
+    };
+    !slug.is_empty()
+        && slug.len() <= 32
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 fn normalize_project_background(raw: Option<String>) -> laravel::Result<Option<String>> {
@@ -141,6 +170,9 @@ fn normalize_project_background(raw: Option<String>) -> laravel::Result<Option<S
     }
     let lower = trimmed.to_ascii_lowercase();
     if VALID_BACKGROUND_PRESETS.contains(&lower.as_str()) {
+        return Ok(Some(lower));
+    }
+    if is_valid_photo_background(&lower) {
         return Ok(Some(lower));
     }
     if is_valid_hex_color(trimmed) {
@@ -163,6 +195,7 @@ pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Res
             continue;
         }
         p.load((Project::lead, Project::category)).await?;
+        let avatar_url = p.avatar_url();
         items.push(ProjectListItem {
             id: p.id,
             key: p.key,
@@ -174,6 +207,7 @@ pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Res
             enabled_views: p.enabled_views,
             background: p.background,
             view_config: p.view_config,
+            avatar_url,
             avatar_color: p.avatar_color,
             lead_name: p.lead.as_ref().map(|l| l.name.clone()),
             category_name: p.category.as_ref().map(|c| c.name.clone()),
@@ -657,7 +691,16 @@ async fn apply_settings(
         update!(project { default_assignee }).await?;
     }
     if let Sometimes::Present(avatar_color) = &input.avatar_color {
-        update!(project { avatar_color }).await?;
+        if let Some(old_path) = project.avatar_path.clone() {
+            let _ = storage::disk("local")?.delete(&old_path).await;
+            update!(project {
+                avatar_color,
+                avatar_path: None::<String>,
+            })
+            .await?;
+        } else {
+            update!(project { avatar_color }).await?;
+        }
     }
     if let Sometimes::Present(scheme_id) = input.permission_scheme_id
         && scheme_id != project.permission_scheme_id
@@ -781,6 +824,11 @@ async fn apply_settings(
     }
     if let Sometimes::Present(background) = input.background {
         let normalized = normalize_project_background(background)?;
+        if let Some(old_file) = project.background.as_deref().and_then(|b| b.strip_prefix("custom:")) {
+            let _ = storage::disk("local")?
+                .delete(&format!("project-backgrounds/{old_file}"))
+                .await;
+        }
         update!(project {
             background: normalized.as_deref(),
         })
@@ -886,4 +934,110 @@ pub async fn destroy(
 
     inertia::flash("toast", format!("Project {project_key} deleted."))?;
     Ok(Redirect::to("/projects").into_response())
+}
+
+pub async fn upload_avatar(
+    Authenticated(user): Authenticated<User>,
+    mut project: Project,
+    Valid(input): Valid<UploadProjectAvatarInput>,
+) -> laravel::Result<Redirect> {
+    user.authorize(ProjectPolicy::administer, &project).await?;
+
+    let ext = input.avatar.extension().unwrap_or("png");
+    let filename = format!("{}-{}.{ext}", project.id, laravel::str::random(8));
+    let new_path = input
+        .avatar
+        .store_as("project-avatars", &filename)
+        .disk("local")
+        .await?;
+
+    if let Some(old_path) = project.avatar_path.clone()
+        && old_path != new_path
+    {
+        let _ = storage::disk("local")?.delete(&old_path).await;
+    }
+
+    update!(project {
+        avatar_path: Some(new_path),
+    })
+    .await?;
+
+    let _ = AuditLogger::record(
+        project.organization_id,
+        Some(user.id),
+        "projects",
+        "project.avatar_updated",
+        Some("Project"),
+        Some(project.id),
+        format!("Updated avatar for project {}", project.key),
+        serde_json::json!({}),
+        None,
+    )
+    .await;
+
+    inertia::flash("toast", "Project icon updated.")?;
+    Ok(Redirect::back())
+}
+
+pub async fn avatar(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<FileResponse> {
+    user.authorize(ProjectPolicy::view, &project).await?;
+    let path = project.avatar_path.or_abort(404)?;
+    storage::disk("local")?.response(&path)
+}
+
+pub async fn upload_background(
+    Authenticated(user): Authenticated<User>,
+    mut project: Project,
+    Valid(input): Valid<UploadProjectBackgroundInput>,
+) -> laravel::Result<Redirect> {
+    user.authorize(ProjectPolicy::administer, &project).await?;
+
+    let ext = input.background.extension().unwrap_or("jpg");
+    let filename = format!("{}-{}.{ext}", project.id, laravel::str::random(8));
+    let _new_path = input
+        .background
+        .store_as("project-backgrounds", &filename)
+        .disk("local")
+        .await?;
+
+    if let Some(old_file) = project.background.as_deref().and_then(|b| b.strip_prefix("custom:"))
+        && old_file != filename
+    {
+        let _ = storage::disk("local")?
+            .delete(&format!("project-backgrounds/{old_file}"))
+            .await;
+    }
+
+    let bg_value = format!("custom:{filename}");
+    update!(project {
+        background: Some(bg_value.as_str()),
+    })
+    .await?;
+
+    let _ = AuditLogger::record(
+        project.organization_id,
+        Some(user.id),
+        "projects",
+        "project.background_updated",
+        Some("Project"),
+        Some(project.id),
+        format!("Updated background for project {}", project.key),
+        serde_json::json!({}),
+        None,
+    )
+    .await;
+
+    inertia::flash("toast", "Project background updated.")?;
+    Ok(Redirect::back())
+}
+
+pub async fn background(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<FileResponse> {
+    user.authorize(ProjectPolicy::view, &project).await?;
+    let filename = project
+        .background
+        .as_deref()
+        .and_then(|b| b.strip_prefix("custom:"))
+        .filter(|name| !name.is_empty() && !name.contains('/') && !name.contains('\\') && !name.contains(".."))
+        .or_abort(404)?;
+    storage::disk("local")?.response(&format!("project-backgrounds/{filename}"))
 }

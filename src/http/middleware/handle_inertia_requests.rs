@@ -35,6 +35,7 @@ struct NavProjectProp {
     name: String,
     template: ProjectTemplate,
     avatar_color: String,
+    avatar_url: Option<String>,
     blueprint_key: Option<String>,
     enabled_views: Value,
     is_starred: bool,
@@ -206,15 +207,19 @@ impl inertia::Middleware for HandleInertiaRequests {
 
             let nav_projects: Vec<NavProjectProp> = projects
                 .into_iter()
-                .map(|p| NavProjectProp {
-                    is_starred: starred_set.contains(&p.id),
-                    id: p.id,
-                    key: p.key,
-                    name: p.name,
-                    template: p.template,
-                    avatar_color: p.avatar_color,
-                    blueprint_key: p.blueprint_key,
-                    enabled_views: p.enabled_views,
+                .map(|p| {
+                    let avatar_url = p.avatar_url();
+                    NavProjectProp {
+                        is_starred: starred_set.contains(&p.id),
+                        id: p.id,
+                        key: p.key,
+                        name: p.name,
+                        template: p.template,
+                        avatar_url,
+                        avatar_color: p.avatar_color,
+                        blueprint_key: p.blueprint_key,
+                        enabled_views: p.enabled_views,
+                    }
                 })
                 .collect();
 

@@ -31,6 +31,7 @@ import {
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { useProjectFullscreen } from '@/layouts/ProjectLayout';
 import { buildJsonHeaders } from '@/lib/http';
@@ -239,32 +240,42 @@ export function ProjectHeaderActions({ project, canAdminister }: { project: Proj
 
     return (
         <div className="flex flex-wrap items-center gap-1.5" data-testid="project-header-actions">
-            <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setShareOpen(true)}
-                data-testid="project-share-btn"
-                className="h-8 gap-1.5 text-xs"
-            >
-                <Share2 className="h-3.5 w-3.5" />
-                <span>{t('projects.share.button')}</span>
-            </Button>
+            <Tooltip>
+                <TooltipTrigger asChild>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        onClick={() => setShareOpen(true)}
+                        aria-label={t('projects.share.button')}
+                        data-testid="project-share-btn"
+                        className="size-8 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                        <Share2 className="size-3.5" />
+                    </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t('projects.share.button')}</TooltipContent>
+            </Tooltip>
 
             {canAdminister && (
                 <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            data-testid="project-automation-menu-btn"
-                            className="h-8 gap-1.5 text-xs"
-                        >
-                            <Zap className="h-3.5 w-3.5 text-amber-500" />
-                            <span className="hidden sm:inline">{t('projects.automationMenu.label')}</span>
-                        </Button>
-                    </DropdownMenuTrigger>
+                    <Tooltip>
+                        <TooltipTrigger asChild>
+                            <DropdownMenuTrigger asChild>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="icon"
+                                    aria-label={t('projects.automationMenu.label')}
+                                    data-testid="project-automation-menu-btn"
+                                    className="size-8 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                >
+                                    <Zap className="size-3.5" />
+                                </Button>
+                            </DropdownMenuTrigger>
+                        </TooltipTrigger>
+                        <TooltipContent>{t('projects.automationMenu.label')}</TooltipContent>
+                    </Tooltip>
                     <DropdownMenuContent align="end" className="w-48">
                         <DropdownMenuItem asChild data-testid="project-automation-create-rule">
                             <Link href={`/projects/${project.id}/automation/builder`}>
@@ -288,41 +299,41 @@ export function ProjectHeaderActions({ project, canAdminister }: { project: Proj
                 </DropdownMenu>
             )}
 
-            <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setFeedbackOpen(true)}
-                data-testid="project-feedback-btn"
-                title={t('projects.feedback.button')}
-                className="h-8 gap-1.5 text-xs text-[var(--text-secondary)]"
-            >
-                <MessageSquarePlus className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">{t('projects.feedback.button')}</span>
-            </Button>
+            <Tooltip>
+                <TooltipTrigger asChild>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        onClick={() => setFeedbackOpen(true)}
+                        aria-label={t('projects.feedback.button')}
+                        data-testid="project-feedback-btn"
+                        className="size-8 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                        <MessageSquarePlus className="size-3.5" />
+                    </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t('projects.feedback.button')}</TooltipContent>
+            </Tooltip>
 
-            <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={toggleFullscreen}
-                data-testid="project-fullscreen-btn"
-                aria-label={isFullscreen ? t('projects.fullscreen.exit') : t('projects.fullscreen.enter')}
-                title={isFullscreen ? t('projects.fullscreen.exit') : t('projects.fullscreen.enter')}
-                className="h-8 gap-1.5 text-xs text-[var(--text-secondary)]"
-            >
-                {isFullscreen ? (
-                    <>
-                        <Minimize2 className="h-3.5 w-3.5" />
-                        <span>{t('projects.fullscreen.exit')}</span>
-                    </>
-                ) : (
-                    <>
-                        <Maximize2 className="h-3.5 w-3.5" />
-                        <span className="hidden lg:inline">{t('projects.fullscreen.enter')}</span>
-                    </>
-                )}
-            </Button>
+            <Tooltip>
+                <TooltipTrigger asChild>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        onClick={toggleFullscreen}
+                        data-testid="project-fullscreen-btn"
+                        aria-label={isFullscreen ? t('projects.fullscreen.exit') : t('projects.fullscreen.enter')}
+                        className="size-8 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                        {isFullscreen ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+                    </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                    {isFullscreen ? t('projects.fullscreen.exit') : t('projects.fullscreen.enter')}
+                </TooltipContent>
+            </Tooltip>
 
             {/* Share Modal */}
             <Dialog open={shareOpen} onOpenChange={setShareOpen}>

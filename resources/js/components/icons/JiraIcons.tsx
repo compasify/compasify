@@ -39,7 +39,8 @@ import {
     Wallet,
     Wrench,
 } from 'lucide-react';
-import { useId } from 'react';
+import { useEffect, useId, useState } from 'react';
+import { PROJECT_SPACE_ARTWORKS, type ProjectSpaceArtworkKey, resolveSpaceArtwork } from './ProjectSpaceArtworks';
 import type { StatusCategory } from '@/types/issue';
 import { cn } from '@/lib/utils';
 
@@ -410,19 +411,69 @@ export function StatusBadge({
     );
 }
 
+export { PROJECT_SPACE_ARTWORKS, type ProjectSpaceArtworkKey } from './ProjectSpaceArtworks';
+
+export type ProjectSpaceIconKey = ProjectSpaceArtworkKey | 'key';
+
+export function getProjectAvatarColor(raw?: string | null): string {
+    const bg = (raw || '#0C66E4').split('|')[0]?.trim();
+    return bg && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(bg) ? bg : '#0C66E4';
+}
+
+export function parseProjectAvatar(raw?: string | null, projectKey = ''): { bg: string; icon: ProjectSpaceIconKey } {
+    const parts = (raw || '#0C66E4').split('|');
+    const token = parts[1]?.trim().toLowerCase();
+    if (token === 'key') {
+        return { bg: getProjectAvatarColor(parts[0]), icon: 'key' };
+    }
+    const art = resolveSpaceArtwork(token, projectKey);
+    return { bg: art.bg, icon: art.key };
+}
+
+export function formatProjectAvatar(bg: string, icon: ProjectSpaceIconKey): string {
+    return `${getProjectAvatarColor(bg)}|${icon}`;
+}
+
+export function resolveProjectAvatarUrl(
+    projectId?: number,
+    avatarUrl?: string | null,
+    avatarPath?: string | null,
+): string | null {
+    if (avatarUrl) return avatarUrl;
+    if (projectId && avatarPath) {
+        const version = avatarPath.split('/').pop() ?? avatarPath;
+        return `/projects/${projectId}/avatar?v=${encodeURIComponent(version)}`;
+    }
+    return null;
+}
+
 export function ProjectAvatar({
+    projectId,
     projectKey,
     name,
     color = '#0C66E4',
+    avatarUrl,
+    avatarPath,
     size = 'md',
     className,
 }: {
+    projectId?: number;
     projectKey: string;
     name?: string;
     color?: string;
+    avatarUrl?: string | null;
+    avatarPath?: string | null;
     size?: 'xs' | 'sm' | 'md' | 'lg';
     className?: string;
 }) {
+    const { bg, icon } = parseProjectAvatar(color, projectKey);
+    const resolvedImageUrl = resolveProjectAvatarUrl(projectId, avatarUrl, avatarPath);
+    const [imgFailed, setImgFailed] = useState(false);
+
+    useEffect(() => {
+        setImgFailed(false);
+    }, [resolvedImageUrl]);
+
     const sizeClasses =
         size === 'xs'
             ? 'h-5 w-5 text-[9px] rounded'
@@ -432,17 +483,55 @@ export function ProjectAvatar({
                 ? 'h-10 w-10 text-xs rounded-lg'
                 : 'h-8 w-8 text-[11px] rounded-md';
 
+    if (resolvedImageUrl && !imgFailed) {
+        return (
+            <span
+                aria-label={name ? `${name} (${projectKey})` : projectKey}
+                className={cn(
+                    'inline-flex shrink-0 items-center justify-center overflow-hidden bg-[var(--bg-subtle)] shadow-2xs select-none',
+                    sizeClasses,
+                    className,
+                )}
+            >
+                <img
+                    src={resolvedImageUrl}
+                    alt={name || projectKey}
+                    className="h-full w-full object-cover"
+                    onError={() => setImgFailed(true)}
+                />
+            </span>
+        );
+    }
+
+    if (icon === 'key') {
+        return (
+            <span
+                aria-label={name ? `${name} (${projectKey})` : projectKey}
+                className={cn(
+                    'inline-flex shrink-0 items-center justify-center overflow-hidden font-mono font-bold text-white shadow-2xs select-none',
+                    sizeClasses,
+                    className,
+                )}
+                style={{ backgroundColor: bg }}
+            >
+                {projectKey.slice(0, size === 'xs' ? 2 : 3).toUpperCase()}
+            </span>
+        );
+    }
+
+    const artwork = resolveSpaceArtwork(icon, projectKey);
+
     return (
         <span
             aria-label={name ? `${name} (${projectKey})` : projectKey}
             className={cn(
-                'inline-flex shrink-0 items-center justify-center font-mono font-bold text-white shadow-2xs select-none',
+                'inline-flex shrink-0 items-center justify-center overflow-hidden shadow-2xs select-none',
                 sizeClasses,
                 className,
             )}
-            style={{ backgroundColor: color || '#0C66E4' }}
+            style={{ backgroundColor: artwork.bg }}
         >
-            {projectKey.slice(0, size === 'xs' ? 2 : 3).toUpperCase()}
+            {artwork.render()}
         </span>
     );
 }

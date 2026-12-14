@@ -350,6 +350,7 @@ export function DynamicTableLens({
     const [newViewShared, setNewViewShared] = useState(true);
     const [newViewDefault, setNewViewDefault] = useState(false);
     const [savingView, setSavingView] = useState(false);
+    const [inlineCreateOpen, setInlineCreateOpen] = useState(false);
     const [deleteViewOpen, setDeleteViewOpen] = useState(false);
 
     // Workflow Transition Modal
@@ -1958,7 +1959,10 @@ export function DynamicTableLens({
                             }
                         }}
                     >
-                        <SelectTrigger className="h-8 w-36 text-xs" data-testid="saved-views-select">
+                        <SelectTrigger
+                            className="h-8 w-auto min-w-[168px] max-w-[240px] whitespace-nowrap text-xs"
+                            data-testid="saved-views-select"
+                        >
                             <SelectValue placeholder={t('views.table.views')} />
                         </SelectTrigger>
                         <SelectContent>
@@ -2040,7 +2044,7 @@ export function DynamicTableLens({
             </div>
 
             {/* Virtualized Table */}
-            <p id={`list-cell-help-${project.id}`} className="text-xs text-[var(--text-muted)]">
+            <p id={`list-cell-help-${project.id}`} className="sr-only">
                 {t('listCells.help')}
             </p>
             <div className="overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)]">
@@ -2503,239 +2507,255 @@ export function DynamicTableLens({
                         </tbody>
                     </table>
                 </div>
-                {onOpenCreate && (
+                {onOpenCreate && inlineCreateOpen ? (
                     <TableCreateRow
                         key={project.id}
                         projectId={project.id}
                         issueTypes={issueTypes}
                         disabled={bulkBusy}
+                        open
+                        onClose={() => setInlineCreateOpen(false)}
                     />
-                )}
-                <footer className="flex flex-wrap items-center gap-2 border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">
-                    {onOpenCreate && (
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 text-xs"
-                            onClick={onOpenCreate}
-                            data-testid="project-create-issue-btn"
-                        >
-                            <Plus className="size-3.5" />
-                            {t('projects.createIssue')}
-                        </Button>
-                    )}
-                    {selected.length > 0 && (
-                        <>
-                            <span aria-live="polite" className="font-medium text-[var(--accent-fg)]">
-                                {t('search.navigator.selectedCount', { count: selected.length })}
-                            </span>
-                            {(canEdit || canTransition) && (
-                                <>
-                                    {canTransition && (
-                                        <Select
-                                            value={bulkStatus || 'unchanged'}
-                                            onValueChange={(value) => setBulkStatus(value === 'unchanged' ? '' : value)}
-                                            disabled={bulkBusy}
-                                        >
-                                            <SelectTrigger
-                                                className="h-7 w-36 text-xs"
-                                                aria-label={t('search.bulk.transitionTo')}
+                ) : (
+                    <footer className="flex flex-wrap items-center gap-2 border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">
+                        {onOpenCreate && (
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 text-xs"
+                                onClick={() => setInlineCreateOpen(true)}
+                                data-testid="project-create-issue-btn"
+                            >
+                                <Plus className="size-3.5" />
+                                {t('projects.createIssue')}
+                            </Button>
+                        )}
+                        {selected.length > 0 && (
+                            <>
+                                <span aria-live="polite" className="font-medium text-[var(--accent-fg)]">
+                                    {t('search.navigator.selectedCount', { count: selected.length })}
+                                </span>
+                                {(canEdit || canTransition) && (
+                                    <>
+                                        {canTransition && (
+                                            <Select
+                                                value={bulkStatus || 'unchanged'}
+                                                onValueChange={(value) =>
+                                                    setBulkStatus(value === 'unchanged' ? '' : value)
+                                                }
+                                                disabled={bulkBusy}
                                             >
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="unchanged">{t('issues.status')}</SelectItem>
-                                                {statuses.map((st) => (
-                                                    <SelectItem key={st.id} value={String(st.id)}>
-                                                        {st.name}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    )}
-                                    {canEdit && (
-                                        <Select
-                                            value={bulkPriority || 'unchanged'}
-                                            onValueChange={(value) =>
-                                                setBulkPriority(value === 'unchanged' ? '' : value)
-                                            }
-                                            disabled={bulkBusy}
-                                        >
-                                            <SelectTrigger
-                                                className="h-7 w-32 text-xs"
-                                                aria-label={t('search.bulk.setPriority')}
+                                                <SelectTrigger
+                                                    className="h-7 w-36 text-xs"
+                                                    aria-label={t('search.bulk.transitionTo')}
+                                                >
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="unchanged">{t('issues.status')}</SelectItem>
+                                                    {statuses.map((st) => (
+                                                        <SelectItem key={st.id} value={String(st.id)}>
+                                                            {st.name}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        )}
+                                        {canEdit && (
+                                            <Select
+                                                value={bulkPriority || 'unchanged'}
+                                                onValueChange={(value) =>
+                                                    setBulkPriority(value === 'unchanged' ? '' : value)
+                                                }
+                                                disabled={bulkBusy}
                                             >
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="unchanged">
-                                                    {t('search.bulk.setPriority')}
-                                                </SelectItem>
-                                                {priorities.map((p) => (
-                                                    <SelectItem key={p.id} value={String(p.id)}>
-                                                        {p.name}
+                                                <SelectTrigger
+                                                    className="h-7 w-32 text-xs"
+                                                    aria-label={t('search.bulk.setPriority')}
+                                                >
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="unchanged">
+                                                        {t('search.bulk.setPriority')}
                                                     </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    )}
-                                    {canEdit && canAssign && (
-                                        <Select
-                                            value={bulkAssignee || 'unchanged'}
-                                            onValueChange={(value) =>
-                                                setBulkAssignee(value === 'unchanged' ? '' : value)
-                                            }
-                                            disabled={bulkBusy}
-                                        >
-                                            <SelectTrigger
-                                                className="h-7 w-32 text-xs"
-                                                aria-label={t('search.bulk.setAssignee')}
+                                                    {priorities.map((p) => (
+                                                        <SelectItem key={p.id} value={String(p.id)}>
+                                                            {p.name}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        )}
+                                        {canEdit && canAssign && (
+                                            <Select
+                                                value={bulkAssignee || 'unchanged'}
+                                                onValueChange={(value) =>
+                                                    setBulkAssignee(value === 'unchanged' ? '' : value)
+                                                }
+                                                disabled={bulkBusy}
                                             >
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="unchanged">
-                                                    {t('search.bulk.setAssignee')}
-                                                </SelectItem>
-                                                <SelectItem value="none">{t('search.bulk.unassigned')}</SelectItem>
-                                                {users.map((person) => (
-                                                    <SelectItem key={person.id} value={String(person.id)}>
-                                                        {person.name}
+                                                <SelectTrigger
+                                                    className="h-7 w-32 text-xs"
+                                                    aria-label={t('search.bulk.setAssignee')}
+                                                >
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="unchanged">
+                                                        {t('search.bulk.setAssignee')}
                                                     </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    )}
-                                    {canEdit && sprints.length > 0 && (
-                                        <Select
-                                            value={bulkSprint || 'unchanged'}
-                                            onValueChange={(value) => setBulkSprint(value === 'unchanged' ? '' : value)}
-                                            disabled={bulkBusy}
-                                        >
-                                            <SelectTrigger
-                                                className="h-7 w-32 text-xs"
-                                                aria-label={t('views.table.columnsSprint')}
+                                                    <SelectItem value="none">{t('search.bulk.unassigned')}</SelectItem>
+                                                    {users.map((person) => (
+                                                        <SelectItem key={person.id} value={String(person.id)}>
+                                                            {person.name}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        )}
+                                        {canEdit && sprints.length > 0 && (
+                                            <Select
+                                                value={bulkSprint || 'unchanged'}
+                                                onValueChange={(value) =>
+                                                    setBulkSprint(value === 'unchanged' ? '' : value)
+                                                }
+                                                disabled={bulkBusy}
                                             >
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="unchanged">
-                                                    {t('views.table.columnsSprint')}
-                                                </SelectItem>
-                                                <SelectItem value="none">
-                                                    {t('agile.backlog.backlogSection')}
-                                                </SelectItem>
-                                                {sprints.map((sp) => (
-                                                    <SelectItem key={sp.id} value={String(sp.id)}>
-                                                        {sp.name}
+                                                <SelectTrigger
+                                                    className="h-7 w-32 text-xs"
+                                                    aria-label={t('views.table.columnsSprint')}
+                                                >
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="unchanged">
+                                                        {t('views.table.columnsSprint')}
                                                     </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    )}
-                                    {canEdit && teams.length > 0 && (
-                                        <Select
-                                            value={bulkTeam || 'unchanged'}
-                                            onValueChange={(value) => setBulkTeam(value === 'unchanged' ? '' : value)}
-                                            disabled={bulkBusy}
-                                        >
-                                            <SelectTrigger className="h-7 w-32 text-xs" aria-label={t('issues.team')}>
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="unchanged">{t('issues.team')}</SelectItem>
-                                                <SelectItem value="none">{t('common.none')}</SelectItem>
-                                                {teams.map((tm) => (
-                                                    <SelectItem key={tm.id} value={String(tm.id)}>
-                                                        {tm.name}
+                                                    <SelectItem value="none">
+                                                        {t('agile.backlog.backlogSection')}
                                                     </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    )}
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        className="h-7 text-xs"
-                                        onClick={() => void updateSelected(selected)}
-                                        disabled={
-                                            bulkBusy ||
-                                            (!bulkPriority && !bulkAssignee && !bulkStatus && !bulkSprint && !bulkTeam)
-                                        }
-                                    >
-                                        {t('search.bulk.runAction')}
-                                    </Button>
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        className="h-7 text-xs"
-                                        disabled={bulkBusy}
-                                        onClick={() => void runBulkOperation(selected, { operation: 'watch' })}
-                                    >
-                                        {t('search.bulk.watch')}
-                                    </Button>
-                                    {canDelete && (
+                                                    {sprints.map((sp) => (
+                                                        <SelectItem key={sp.id} value={String(sp.id)}>
+                                                            {sp.name}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        )}
+                                        {canEdit && teams.length > 0 && (
+                                            <Select
+                                                value={bulkTeam || 'unchanged'}
+                                                onValueChange={(value) =>
+                                                    setBulkTeam(value === 'unchanged' ? '' : value)
+                                                }
+                                                disabled={bulkBusy}
+                                            >
+                                                <SelectTrigger
+                                                    className="h-7 w-32 text-xs"
+                                                    aria-label={t('issues.team')}
+                                                >
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="unchanged">{t('issues.team')}</SelectItem>
+                                                    <SelectItem value="none">{t('common.none')}</SelectItem>
+                                                    {teams.map((tm) => (
+                                                        <SelectItem key={tm.id} value={String(tm.id)}>
+                                                            {tm.name}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        )}
                                         <Button
                                             type="button"
                                             size="sm"
-                                            variant="ghost"
-                                            className="h-7 text-xs text-[var(--danger-fg)]"
-                                            disabled={bulkBusy}
-                                            onClick={() => setBulkDeleteConfirm(selected.map((r) => r.id))}
+                                            className="h-7 text-xs"
+                                            onClick={() => void updateSelected(selected)}
+                                            disabled={
+                                                bulkBusy ||
+                                                (!bulkPriority &&
+                                                    !bulkAssignee &&
+                                                    !bulkStatus &&
+                                                    !bulkSprint &&
+                                                    !bulkTeam)
+                                            }
                                         >
-                                            <Trash2 className="size-3.5" />
-                                            {t('common.delete')}
+                                            {t('search.bulk.runAction')}
                                         </Button>
-                                    )}
-                                </>
-                            )}
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            className="h-7 text-xs"
+                                            disabled={bulkBusy}
+                                            onClick={() => void runBulkOperation(selected, { operation: 'watch' })}
+                                        >
+                                            {t('search.bulk.watch')}
+                                        </Button>
+                                        {canDelete && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="ghost"
+                                                className="h-7 text-xs text-[var(--danger-fg)]"
+                                                disabled={bulkBusy}
+                                                onClick={() => setBulkDeleteConfirm(selected.map((r) => r.id))}
+                                            >
+                                                <Trash2 className="size-3.5" />
+                                                {t('common.delete')}
+                                            </Button>
+                                        )}
+                                    </>
+                                )}
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-7 text-xs"
+                                    disabled={bulkBusy}
+                                    onClick={() => {
+                                        setSelectedIds(new Set());
+                                        setBulkPriority('');
+                                        setBulkAssignee('');
+                                        setBulkStatus('');
+                                        setBulkSprint('');
+                                        setBulkTeam('');
+                                    }}
+                                >
+                                    {t('search.navigator.clearBtn')}
+                                </Button>
+                            </>
+                        )}
+                        {selection && cellRange && canEdit && (
                             <Button
                                 type="button"
+                                variant="outline"
                                 size="sm"
-                                variant="ghost"
-                                className="h-7 text-xs"
                                 disabled={bulkBusy}
-                                onClick={() => {
-                                    setSelectedIds(new Set());
-                                    setBulkPriority('');
-                                    setBulkAssignee('');
-                                    setBulkStatus('');
-                                    setBulkSprint('');
-                                    setBulkTeam('');
-                                }}
+                                onClick={() => startCellEdit(cellRange)}
                             >
-                                {t('search.navigator.clearBtn')}
+                                {t('listCells.edit')}
                             </Button>
-                        </>
-                    )}
-                    {selection && cellRange && canEdit && (
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={bulkBusy}
-                            onClick={() => startCellEdit(cellRange)}
-                        >
-                            {t('listCells.edit')}
-                        </Button>
-                    )}
-                    <span className="ml-auto flex items-center gap-1.5 tabular-nums">
-                        {isLoadingMore && <Loader2 className="size-3 animate-spin" />}
-                        {isLoadingMore
-                            ? t('views.table.loadingMore', {
-                                  loaded: loadedCount.toLocaleString(),
-                                  total: totalCount.toLocaleString(),
-                              })
-                            : filteredRows.length !== totalCount
-                              ? t('views.table.filteredCount', {
-                                    count: filteredRows.length.toLocaleString(),
-                                    total: totalCount.toLocaleString(),
-                                })
-                              : t('views.table.rowsCount', { count: filteredRows.length.toLocaleString() })}
-                    </span>
-                </footer>
+                        )}
+                        <span className="ml-auto flex items-center gap-1.5 tabular-nums">
+                            {isLoadingMore && <Loader2 className="size-3 animate-spin" />}
+                            {isLoadingMore
+                                ? t('views.table.loadingMore', {
+                                      loaded: loadedCount.toLocaleString(),
+                                      total: totalCount.toLocaleString(),
+                                  })
+                                : filteredRows.length !== totalCount
+                                  ? t('views.table.filteredCount', {
+                                        count: filteredRows.length.toLocaleString(),
+                                        total: totalCount.toLocaleString(),
+                                    })
+                                  : t('views.table.rowsCount', { count: filteredRows.length.toLocaleString() })}
+                        </span>
+                    </footer>
+                )}
             </div>
 
             <DropdownMenu open={cellMenu !== null} onOpenChange={(open) => !open && setCellMenu(null)}>
