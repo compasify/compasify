@@ -1,5 +1,5 @@
 [package]
-name = "pm-sched"
+name = "compasify-sched"
 version = "0.1.0"
 edition = "2024"
 description = "Validated project scheduling, date explanations and scenario previews"

@@ -51,7 +51,7 @@ impl Edge {
         };
         let days = raw.delay.unwrap_or_default();
         abort_unless(
-            days == 0 || (kind == "precedes" && pm_sched::working_day_lag(days).is_ok()),
+            days == 0 || (kind == "precedes" && compasify_sched::working_day_lag(days).is_ok()),
             422,
         )?;
         let (mut from, mut to) = (raw.issue_id, raw.issue_to_id);

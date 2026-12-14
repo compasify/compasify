@@ -1,14 +1,14 @@
 use std::collections::{BTreeMap, HashSet};
 
+use compasify_sched::core::{
+    Assignment, AssignmentUid, Link, Moment, ProjectInit, Resource, ResourceUid, ScheduleAnchor, Task, TaskUid,
+};
 use laravel::db;
 use laravel::http::Created;
 use laravel::model::{create, row, update};
 use laravel::prelude::*;
 use laravel::time::civil::Date;
 use laravel::validation::{Valid, invalid};
-use pm_sched::core::{
-    Assignment, AssignmentUid, Link, Moment, ProjectInit, Resource, ResourceUid, ScheduleAnchor, Task, TaskUid,
-};
 use serde_json::{Value, json};
 
 use crate::http::guards::token_allowed_project_ids;
@@ -83,7 +83,7 @@ fn engine_template() -> laravel::Result<Value> {
     let today: Moment = format!("{}T08:00", laravel::now().date())
         .parse()
         .map_err(|_| laravel::abort(500))?;
-    let project = pm_sched::Project::new(ProjectInit {
+    let project = compasify_sched::Project::new(ProjectInit {
         name: "Compasify".into(),
         anchor: ScheduleAnchor::FromStart(today),
         current_date: today,
@@ -717,8 +717,8 @@ pub async fn capacity_rates_store(
     Ok(Created(saved))
 }
 
-fn parse_sched_doc(val: Value) -> Result<pm_sched::Project, String> {
-    let project: pm_sched::Project = match val {
+fn parse_sched_doc(val: Value) -> Result<compasify_sched::Project, String> {
+    let project: compasify_sched::Project = match val {
         Value::String(s) => serde_json::from_str(&s).map_err(|e| e.to_string())?,
         other => serde_json::from_value(other).map_err(|e| e.to_string())?,
     };
@@ -757,7 +757,7 @@ pub async fn schedule_what_if(
         let _slot = slot;
         let baseline = parse_sched_doc(form.document)?;
         let candidate = parse_sched_doc(form.candidate)?;
-        pm_sched::what_if(&baseline, &candidate).map(|out| json!(out))
+        compasify_sched::what_if(&baseline, &candidate).map(|out| json!(out))
     })
     .await
     .map_err(|_| laravel::abort(500))?;
@@ -778,7 +778,7 @@ pub async fn schedule_explain_date(
     let result = tokio::task::spawn_blocking(move || {
         let _slot = slot;
         let doc = parse_sched_doc(form.document)?;
-        pm_sched::explain_date(&doc, TaskUid::new(form.task)).map(|out| json!(out))
+        compasify_sched::explain_date(&doc, TaskUid::new(form.task)).map(|out| json!(out))
     })
     .await
     .map_err(|_| laravel::abort(500))?;
@@ -800,15 +800,15 @@ pub async fn schedule_preview(
         let _slot = slot;
         let doc = parse_sched_doc(form.document)?;
         match form.operation.as_str() {
-            "schedule" => pm_sched::schedule(&doc).map(|out| json!(out)),
+            "schedule" => compasify_sched::schedule(&doc).map(|out| json!(out)),
             "what_if" => {
                 let candidate = parse_sched_doc(form.candidate.ok_or("Missing candidate scenario")?)?;
-                pm_sched::what_if(&doc, &candidate).map(|out| json!(out))
+                compasify_sched::what_if(&doc, &candidate).map(|out| json!(out))
             }
-            "level_resources" if doc.tasks.len() <= 500 => pm_sched::level_resources(&doc).map(|out| json!(out)),
+            "level_resources" if doc.tasks.len() <= 500 => compasify_sched::level_resources(&doc).map(|out| json!(out)),
             "explain_date" => {
                 let task = form.task.ok_or("Missing task")?;
-                pm_sched::explain_date(&doc, TaskUid::new(task)).map(|out| json!(out))
+                compasify_sched::explain_date(&doc, TaskUid::new(task)).map(|out| json!(out))
             }
             _ => Err("Unsupported preview operation or leveling limit exceeded.".to_owned()),
         }

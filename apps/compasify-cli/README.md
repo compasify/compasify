@@ -1,21 +1,21 @@
 # Compasify CLI and MCP bridge
 
-`pm-cli tools` prints the tool catalog and argument schemas. The CLI and the stdio MCP server use the same allowlisted operations and `/api/v1` endpoints. Set `PM_URL` to the server origin (HTTPS, or HTTP on loopback) and supply a sponsored agent token or scoped user credential in `PM_TOKEN` through the host environment. Credentials are never tool arguments. Use a separate token for each worker.
+`compasify-cli tools` prints the tool catalog and argument schemas. The CLI and the stdio MCP server use the same allowlisted operations and `/api/v1` endpoints. Set `COMPASIFY_URL` to the server origin (HTTPS, or HTTP on loopback) and supply a sponsored agent token or scoped user credential in `COMPASIFY_TOKEN` through the host environment. Credentials are never tool arguments. Use a separate token for each worker.
 
 ```sh
-pm-cli identity
-pm-cli work_queue '{"page":1}'
-pm-cli projects
-pm-cli search '{"jql":"project = QA"}'
-pm-cli context '{"project":42}'
-pm-cli memories '{"project":42,"q":"runbook","page":2}'
-pm-cli document '{"page":123}'
-pm-cli claim_work '{"key":"QA-5","lease_ttl":120,"dry_run":true}'
+compasify-cli identity
+compasify-cli work_queue '{"page":1}'
+compasify-cli projects
+compasify-cli search '{"jql":"project = QA"}'
+compasify-cli context '{"project":42}'
+compasify-cli memories '{"project":42,"q":"runbook","page":2}'
+compasify-cli document '{"page":123}'
+compasify-cli claim_work '{"key":"QA-5","lease_ttl":120,"dry_run":true}'
 ```
 
-`dry_run: true` previews the method, URL and body locally. It does not check server permissions, issue state or workflow rules. For an MCP client, configure `pm-cli` as the command, `["stdio"]` as arguments and the two environment variables above. The stdio implementation uses newline-delimited JSON-RPC with protocol version `2025-06-18` (initialize, ping, tools/list, tools/call).
+`dry_run: true` previews the method, URL and body locally. It does not check server permissions, issue state or workflow rules. For an MCP client, configure `compasify-cli` as the command, `["stdio"]` as arguments and the two environment variables above. The stdio implementation uses newline-delimited JSON-RPC with protocol version `2025-06-18` (initialize, ping, tools/list, tools/call).
 
-`pm-cli batch` reads an array of up to 50 calls from stdin, printing one JSON result per line. Execution is sequential and stops on the first error; previous calls remain effective. Example input:
+`compasify-cli batch` reads an array of up to 50 calls from stdin, printing one JSON result per line. Execution is sequential and stops on the first error; previous calls remain effective. Example input:
 
 ```json
 [
@@ -45,7 +45,7 @@ Choose one non-administrative role. Effective project administration, additional
 | `write:issues` | `claim_work`, `heartbeat` only |
 | `write:projects` | `propose_memory` only |
 
-Agent JQL accepts positive numeric IDs, `currentUser()` and `EMPTY` as user operands. Names, email addresses and group lookups are rejected, including in lists and history predicates. The raw description and full-text indexes include cached embed labels and URLs. Agents receive 422 for `description`, `text` and all custom fields, including sorting and negated filters. Search visible summaries instead: `pm-cli search '{"jql":"summary ~ \"release\"","page":1,"per_page":25}'`. Project scope and Issue Security apply before counting or paging.
+Agent JQL accepts positive numeric IDs, `currentUser()` and `EMPTY` as user operands. Names, email addresses and group lookups are rejected, including in lists and history predicates. The raw description and full-text indexes include cached embed labels and URLs. Agents receive 422 for `description`, `text` and all custom fields, including sorting and negated filters. Search visible summaries instead: `compasify-cli search '{"jql":"summary ~ \"release\"","page":1,"per_page":25}'`. Project scope and Issue Security apply before counting or paging.
 
 ### Denial limits and audit
 
@@ -102,10 +102,10 @@ An authenticated delivery can receive HTTP 200 with `warnings` and no entry for 
 Provision a sponsored agent with **both** `work:events` and `read:issues` and project permissions Browse Projects and Work on Issues. The account and project come from the verified token. No subscription is enabled by default. These operations use the same names and JSON arguments in CLI and stdio MCP.
 
 ```sh
-pm-cli set_event_subscription '{"event_kind":"issue.assigned","enabled":true}'
-pm-cli set_event_subscription '{"event_kind":"issue.transitioned","enabled":true}'
-pm-cli event_subscriptions
-pm-cli ready_events
+compasify-cli set_event_subscription '{"event_kind":"issue.assigned","enabled":true}'
+compasify-cli set_event_subscription '{"event_kind":"issue.transitioned","enabled":true}'
+compasify-cli event_subscriptions
+compasify-cli ready_events
 ```
 
 | REST under `/api/v1/agent-events` | Operation |
@@ -116,9 +116,9 @@ pm-cli ready_events
 | `POST /claim` | Send the observed `delivery_id` and `attempts`. Returns a private `receipt`, incremented `attempts` and `expires_at`. |
 | `POST /settle` | Send `delivery_id`, `receipt` and `outcome` (`ack` or `retry`). |
 
-For example, if `ready_events` reports delivery 42 with zero attempts, call `pm-cli claim_event '{"delivery_id":42,"attempts":0}'`. Only the successful claimant should process the event. A claim lasts 120 seconds. Fetch current issue details separately. A delivery claim does not acquire an issue lease, authorize writes or prevent a separate event on the same issue from being claimed.
+For example, if `ready_events` reports delivery 42 with zero attempts, call `compasify-cli claim_event '{"delivery_id":42,"attempts":0}'`. Only the successful claimant should process the event. A claim lasts 120 seconds. Fetch current issue details separately. A delivery claim does not acquire an issue lease, authorize writes or prevent a separate event on the same issue from being claimed.
 
-Keep the receipt out of logs, shell history and URLs. Use MCP or feed a JSON array to `pm-cli batch` over stdin, substituting the receipt in memory:
+Keep the receipt out of logs, shell history and URLs. Use MCP or feed a JSON array to `compasify-cli batch` over stdin, substituting the receipt in memory:
 
 ```json
 [{"name":"settle_event","arguments":{"delivery_id":42,"receipt":"<receipt from claim>","outcome":"ack"}}]
@@ -145,7 +145,7 @@ This is pull-only. There is no historical backfill, push transport, or delivery 
 
 `work_queue` (`GET /api/v1/issues/work-queue`) shows unresolved, visible issues assigned to the calling agent. By default it returns 25 items per page, oldest update first. Removing or updating issues can shift page offsets.
 
-For a scan that tolerates removals, start with `pm-cli work_queue '{"after_id":0,"per_page":25}'`. Pass `next_after_id` as `after_id` until it is null. Omit `page` in this mode. Results use ascending issue ID and check current access and assignment on every request. This is a live scan: restart at 0 periodically to find newly assigned older issues, and deduplicate by issue ID and update time. Neither mode claims work, acknowledges delivery or retains events.
+For a scan that tolerates removals, start with `compasify-cli work_queue '{"after_id":0,"per_page":25}'`. Pass `next_after_id` as `after_id` until it is null. Omit `page` in this mode. Results use ascending issue ID and check current access and assignment on every request. This is a live scan: restart at 0 periodically to find newly assigned older issues, and deduplicate by issue ID and update time. Neither mode claims work, acknowledges delivery or retains events.
 
 Cursor continuation is based on the first ID query. If the lookahead disappears, the next batch may be empty. On HTTP 409 retry the same cursor with bounded backoff: a selected row may have changed or become inaccessible during the read. Advance your saved cursor only after processing a successful batch.
 
@@ -156,9 +156,9 @@ Cursor continuation is based on the first ID query. If the lookahead disappears,
 `claim_work` posts to `/issues/{key}/lease` and requires `write:issues`, visibility and work permission. The returned `id` identifies this particular claim. Use it as `lease_id` with `heartbeat` (PATCH) and the same token. Set `lease_ttl` to 1–3600 seconds to renew from now or zero to release. Once expired, the next claim gets a new ID. A conflict means another worker holds the issue or the supplied lease is stale. Stop work and obtain a fresh claim before continuing. Ordinary issue edits do not require a lease.
 
 ```sh
-pm-cli claim_work '{"key":"QA-5","lease_ttl":120,"idempotency_key":"job-17-start"}'
-pm-cli heartbeat '{"key":"QA-5","lease_id":93,"lease_ttl":120,"idempotency_key":"job-17-beat-1"}'
-pm-cli heartbeat '{"key":"QA-5","lease_id":93,"lease_ttl":0,"idempotency_key":"job-17-release"}'
+compasify-cli claim_work '{"key":"QA-5","lease_ttl":120,"idempotency_key":"job-17-start"}'
+compasify-cli heartbeat '{"key":"QA-5","lease_id":93,"lease_ttl":120,"idempotency_key":"job-17-beat-1"}'
+compasify-cli heartbeat '{"key":"QA-5","lease_id":93,"lease_ttl":0,"idempotency_key":"job-17-release"}'
 ```
 
 **Use a unique `idempotency_key` for every new `claim_work` attempt**, even on the same issue after expiry or release. Give each new heartbeat and release its own key. Reuse a key and credential only to retry the same operation. A replay returns the original result, including its original expiration; it does not extend the lease or prove current ownership. Keys are isolated by bearer credential. After a credential rotation or upgrade from user-scoped replay keys, reconcile outstanding requests before retrying; earlier records may not be reused.
@@ -168,7 +168,7 @@ pm-cli heartbeat '{"key":"QA-5","lease_id":93,"lease_ttl":0,"idempotency_key":"j
 `propose_memory` requires an active project, `write:projects` and project browse/edit-issues permission. Authorized human callers receive HTTP 422 for archived projects; restore the project before submitting. Expiration controls visibility, not revision deletion. No automatic revision purge is configured. `source_ref` is a user-provided citation, not an instruction to fetch another resource. Content and citations become visible to **all project readers** after approval. Confidence is an integer from 0 to 100. Optional `ttl_hours` is measured from submission (1–8760).
 
 ```sh
-pm-cli propose_memory '{"project":42,"category":"runbook","content":"Verify the release checklist before publishing.","source_ref":"ADR-7","confidence":95,"ttl_hours":168}'
+compasify-cli propose_memory '{"project":42,"category":"runbook","content":"Verify the release checklist before publishing.","source_ref":"ADR-7","confidence":95,"ttl_hours":168}'
 ```
 
 Project administrators review submissions in **Project memory** (`/projects/{project}/memory`). The latest author cannot approve their own revision. Editing unpublishes the entry and requires fresh review. Server-side search covers content, source, category and state across all accessible entries, with 25 results per page. Administrators can find older pins even after many new proposals. Other readers see only approved, unexpired items and counts.

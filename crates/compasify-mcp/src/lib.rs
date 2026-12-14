@@ -116,13 +116,13 @@ pub fn tools() -> Value {
         }
         list.push(json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":props,"required":fields,"additionalProperties":false}}));
     }
-    list.extend(pm_agent_runtime::mcp::tools(None, true));
+    list.extend(compasify_agent_runtime::mcp::tools(None, true));
     Value::Array(list)
 }
 
 impl Server {
     pub fn new(origin: &str, token: String) -> Result<Self> {
-        let base = Url::parse(origin).map_err(|_| "Invalid PM_URL")?;
+        let base = Url::parse(origin).map_err(|_| "Invalid COMPASIFY_URL")?;
         let local = matches!(base.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
         if !(base.scheme() == "https" || local && base.scheme() == "http")
             || base.path() != "/"
@@ -131,10 +131,10 @@ impl Server {
             || !base.username().is_empty()
             || base.password().is_some()
         {
-            return Err("PM_URL must be an HTTPS origin or HTTP loopback origin");
+            return Err("COMPASIFY_URL must be an HTTPS origin or HTTP loopback origin");
         }
         if token.trim().is_empty() {
-            return Err("Missing PM_TOKEN");
+            return Err("Missing COMPASIFY_TOKEN");
         }
         let client = SelfHostedHttpClient::build_client(&SelfHostedTlsConfig::default(), None)
             .map_err(|_| "Cannot initialize HTTP client")?;
@@ -147,7 +147,7 @@ impl Server {
     }
 
     pub async fn call(&self, name: &str, mut args: Value) -> Result<Value> {
-        if let Some(kind) = pm_agent_runtime::mcp::Kind::parse(name) {
+        if let Some(kind) = compasify_agent_runtime::mcp::Kind::parse(name) {
             let dry_run = match args
                 .as_object_mut()
                 .ok_or("Expected arguments object")?
@@ -157,7 +157,7 @@ impl Server {
                 Some(Value::Bool(value)) => value,
                 _ => return Err("Invalid dry_run"),
             };
-            let call = pm_agent_runtime::mcp::Call::parse(kind, args)?;
+            let call = compasify_agent_runtime::mcp::Call::parse(kind, args)?;
             let (path, mut body) = call.rest();
             let mut url = self.base.clone();
             url.set_path(&format!("/api/v1/{path}"));
@@ -289,7 +289,7 @@ impl Server {
         let result = match message["method"].as_str()? {
             "initialize" => {
                 self.ready = true;
-                json!({"protocolVersion":pm_agent_runtime::mcp::PROTOCOL_VERSION,"capabilities":{"tools":{}},"serverInfo":{"name":"pm-mcp","version":env!("CARGO_PKG_VERSION")}})
+                json!({"protocolVersion":compasify_agent_runtime::mcp::PROTOCOL_VERSION,"capabilities":{"tools":{}},"serverInfo":{"name":"compasify-mcp","version":env!("CARGO_PKG_VERSION")}})
             }
             "ping" => json!({}),
             _ if !self.ready => return Some(error(-32600, "Initialize first")),

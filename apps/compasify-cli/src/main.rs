@@ -1,4 +1,4 @@
-use pm_mcp::{Server, tools};
+use compasify_mcp::{Server, tools};
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
 
@@ -11,8 +11,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let mut server = Server::new(
-        &std::env::var("PM_URL").map_err(|_| "Set PM_URL")?,
-        std::env::var("PM_TOKEN").map_err(|_| "Set PM_TOKEN")?,
+        &std::env::var("COMPASIFY_URL").map_err(|_| "Set COMPASIFY_URL")?,
+        std::env::var("COMPASIFY_TOKEN").map_err(|_| "Set COMPASIFY_TOKEN")?,
     )?;
     if command == "stdio" {
         for line in io::stdin().lock().lines() {

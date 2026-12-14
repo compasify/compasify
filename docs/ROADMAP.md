@@ -54,7 +54,7 @@ flowchart TD
         ONB["Setup Wizard + Templates + Progressive Modules"]
         CORE_UI["Board / Backlog / Issues / JQL / Dashboards / CRM Pipeline"]
         DOCS_UI["M8 Native Docs + Project Memory Viewer + Proofing"]
-        LENS_UI["M9–M10 Lenses: Dynamic Table / Interactive Gantt + pm-wasm"]
+        LENS_UI["M9–M10 Lenses: Dynamic Table / Interactive Gantt + compasify-wasm"]
         APP_UI["M13 Sandboxed Iframe UI Slots (User-Uploaded App Views + MCP UI)"]
         WS_C["Reverb WebSocket Client (Live Sync + Presence)"]
     end
@@ -64,7 +64,7 @@ flowchart TD
         QUEUE["Event Bus + Agent Work Queue (Claim/Lease, Heartbeat, Loop Guard)"]
         MEM["Persistent Project & Workspace Memory (Structured + pgvector + Docs Link)"]
         HITL["Structured Handoff Contracts + Human-in-the-Loop Approval Gates"]
-        MCP["crates/pm-mcp (Streamable HTTP / stdio) + apps/pm-cli"]
+        MCP["crates/compasify-mcp (Streamable HTTP / stdio) + apps/compasify-cli"]
     end
 
     subgraph Server["compasify — Laravel for Rust Host (crate: app)"]
@@ -85,8 +85,8 @@ flowchart TD
 
     subgraph Engines["Pure Rust Domain Crates (crates/)"]
         JQL["crates/jql (Done: JQL -> SQL <50ms)"]
-        SCHED["crates/pm-sched + pm-wasm (M10: CPM, Levelling, EVM, Monte Carlo)"]
-        FMT["crates/pm-format (M10: .mpp, MSPDI, P6 XER, PDF Gantt)"]
+        SCHED["crates/compasify-sched + compasify-wasm (M10: CPM, Levelling, EVM, Monte Carlo)"]
+        FMT["crates/compasify-format (M10: .mpp, MSPDI, P6 XER, PDF Gantt)"]
     end
 
     ONB --> DOMAIN
@@ -301,12 +301,12 @@ flowchart TD
 
 **Trình duyệt local:** Đã chạy migration M9, mở Issues, Calendar, My Tasks, Goals và Forms bằng tài khoản test. Với 10.500 dòng giả lập trong tab Issues, bảng tải lại từ offset 500 khi làm mới cùng số dòng và hiển thị dữ liệu mới ở cuối bảng. Đã tắt scroll anchoring để tránh nhảy vị trí khi thay dòng ảo. Đã kiểm tra payload đổi loại issue và nhập 95 phút hiển thị `1h 35m` với phản hồi PATCH giả lập. Chưa xác minh lưu các thay đổi này qua API thật trên trình duyệt; kiểm tra cuộn với dữ liệu giả lập không thay thế đo hiệu năng từ máy chủ.
 
-### M10 — Microsoft Project-Class Scheduling Engine & Interactive Gantt (`crates/pm-sched` + `crates/pm-wasm`)
+### M10 — Microsoft Project-Class Scheduling Engine & Interactive Gantt (`crates/compasify-sched` + `crates/compasify-wasm`)
 *(Tận dụng/kế thừa trực tiếp các crate lõi MIT/Apache-2.0 từ `plannercraft` cho CPM 1/10 phút, `.mpp`, MSPDI XSD và PDF Gantt Import; kết hợp bổ sung Resource Levelling, EVM & Monte Carlo từ tham khảo `ProjectsCraft`)*
 
 **Trạng thái triển khai (12/12/2026):** 4/5 nhóm checklist đã triển khai; nhóm EVM/Monte Carlo/Interop còn thiếu phần EVM tích hợp. Dấu `[x]` xác nhận chức năng có trong code. Các mục ghi **Còn nghiệm thu** theo dõi riêng việc kiểm chứng.
 
-- [x] **Pure Rust Scheduling Engine (`crates/pm-sched` + `crates/pm-wasm`, dựa trên `plannercraft-core`):** Số nguyên 1/10 phút (zero float drift), Calendar đa tầng (Task ∩ Resource Calendar, cuối tuần, ngày lễ & ngoại lệ lặp), lập lịch xuôi & ngược, `FS/SS/FF/SF` + Lag/Lead, 8 constraints (`ASAP..MFO`), link trên Summary Task, 11 Baselines, Split Tasks (`Stop`/`Resume`), **`explain_date`** và **`what_if`** không ghi dữ liệu; compile sang **`wasm32`** để tính lại ngay trên trình duyệt.
+- [x] **Pure Rust Scheduling Engine (`crates/compasify-sched` + `crates/compasify-wasm`, dựa trên `plannercraft-core`):** Số nguyên 1/10 phút (zero float drift), Calendar đa tầng (Task ∩ Resource Calendar, cuối tuần, ngày lễ & ngoại lệ lặp), lập lịch xuôi & ngược, `FS/SS/FF/SF` + Lag/Lead, 8 constraints (`ASAP..MFO`), link trên Summary Task, 11 Baselines, Split Tasks (`Stop`/`Resume`), **`explain_date`** và **`what_if`** không ghi dữ liệu; compile sang **`wasm32`** để tính lại ngay trên trình duyệt.
   - **Đã tích hợp:** PlannerCraft `1.0.0-rc.2` tại revision `fdd29bdb3ec47420786574fa3e3798fa36b5c0c1`; `npm run build:with-wasm` đóng gói engine để frontend tải qua `/build/wasm/manifest.json`. Khi WASM không tải được, frontend dùng engine native trong giới hạn của endpoint preview.
   - **Còn nghiệm thu:** Đo thời gian tính lại trên trình duyệt theo kích thước lịch; `0 ms` là mục tiêu chưa đo. Kiểm tra luồng WASM/native trong image Docker hoàn chỉnh.
 - [x] **Project Tab `Timeline` & Interactive Gantt Canvas (chuyển tiếp từ M5.1):** Tích hợp tab `Timeline` vào thanh tabs dự án & nút `+` thêm view (`enabled_views`) cho chế độ Roadmap theo Epic → Child Issues ngay trong từng Project: trục ngày dương lịch (Day/Week/Month/Quarter), kéo thanh bar đổi ngày, kéo mép đổi duration, kéo nối dependency trực tiếp, Critical Path & Multiple Baselines, tooltip giải thích ngày từ `explain_date`.
@@ -319,7 +319,7 @@ flowchart TD
 - [x] **Project Tab `Capacity` & Resource Capacity / Levelling (chuyển tiếp từ M5.1):** Tích hợp tab `Capacity` vào thanh tabs dự án & nút `+` thêm view (`enabled_views`) hiển thị năng lực theo từng thành viên & Team (story points / giờ công theo Sprint hoặc khoảng thời gian, so sánh phân bổ vs sức chứa, cảnh báo quá tải), kết nối với effective-dated rates, Workload Heatmap và Priority-Rule Resource Levelling có preview diff & giải thích.
   - **Đã triển khai:** Năng lực theo thành viên hoặc Team, Sprint hoặc khoảng ngày, giờ/điểm, heatmap và cảnh báo; rates theo ngày hiệu lực và preview leveling theo ưu tiên có diff, nguyên nhân và quá tải chưa giải quyết. Preview lấy rate hiệu lực tại đầu kỳ và không ghi ngày Issue.
   - **Còn nghiệm thu:** Kiểm tra trên trình duyệt heatmap theo Team/Sprint và một fixture quá tải với diff, lý do dời lịch và phần quá tải còn lại có kết quả xác định trước.
-- [ ] **EVM, Monte Carlo & Enterprise Schedule Interop (`crates/pm-format`, kế thừa `plannercraft-mpp` / `mspdi` / `pdfimport` / `pdf`):**
+- [ ] **EVM, Monte Carlo & Enterprise Schedule Interop (`crates/compasify-format`, kế thừa `plannercraft-mpp` / `mspdi` / `pdfimport` / `pdf`):**
   - [x] Đọc trực tiếp file nhị phân **Microsoft Project `.mpp` / `.mpt` (MPP14: Project 2010–2021 & M365)** bằng pure Rust.
   - [x] Đọc/ghi **MSPDI `.xml`** với `Extras` và chế độ strict dùng XSD tin cậy qua `PLANNING_MSPDI_XSD`. Compose mặc định chưa cấp tệp XSD này.
   - [x] Đọc/ghi **Primavera P6 `.xer`** cho một Project với lịch tuần.
@@ -330,7 +330,7 @@ flowchart TD
   - **Phạm vi import:** Dựng lịch riêng để xem trước, phân tích hoặc xuất lại; chưa tạo hay cập nhật Issue Compasify.
   - **Còn nghiệm thu:** Kiểm tra `.xer` bằng Primavera P6 thực tế và mở rộng corpus MPP/MPT theo các phiên bản đã nêu.
 
-**Bằng chứng nghiệm thu:** `npm run check`, build frontend và 8/8 test frontend planning đạt. Rust đạt 14/14 `pm-sched`, 2/2 `pm-wasm`, 22/22 `pm-format` (gồm `.mpp`/`.mpt` thật và XSD Microsoft Project SDK). Smoke chạy `schedule` và `what_if` trên WASM đã đóng gói đạt. Chromium đạt 11/11 trên bản build đã sửa với PostgreSQL riêng và admin/viewer: bật/lưu tab, WASM/native fallback, kéo ngày/resize, nối dependency trong và giữa hai Project, baseline slot 10, `what_if` không ghi, chia sẻ Plan/xuất JSON, Capacity rate/preview và từ chối ghi của viewer.
+**Bằng chứng nghiệm thu:** `npm run check`, build frontend và 8/8 test frontend planning đạt. Rust đạt 14/14 `compasify-sched`, 2/2 `compasify-wasm`, 22/22 `compasify-format` (gồm `.mpp`/`.mpt` thật và XSD Microsoft Project SDK). Smoke chạy `schedule` và `what_if` trên WASM đã đóng gói đạt. Chromium đạt 11/11 trên bản build đã sửa với PostgreSQL riêng và admin/viewer: bật/lưu tab, WASM/native fallback, kéo ngày/resize, nối dependency trong và giữa hai Project, baseline slot 10, `what_if` không ghi, chia sẻ Plan/xuất JSON, Capacity rate/preview và từ chối ghi của viewer.
 
 **Sửa sau review:** REST kiểm tra phạm vi token trên tất cả Project nguồn của Portfolio Plan và cả hai đầu của dependency. Web Timeline, Plans, Capacity và baseline loại issue trong Trash. Trên PostgreSQL riêng, 17/17 kiểm thử HTTP đạt (`m10_5_api_parity_and_safety` 5, `m5_1_project_header_and_views` 8, `planning_issue_guards` 2, `schedule_exchange` 2), gồm hồi quy phân quyền và Trash, cùng luồng MSPDI strict có XSD Microsoft Project SDK.
 
@@ -360,14 +360,14 @@ flowchart TD
   - Tách **Frontend Code-Splitting / Lazy Routes** để xử lý cảnh báo chunk vượt `500 kB` trước khi thêm giao diện của M11–M16.
 - **Definition of Done:** REST API v1 phủ 100% thực thể core M0–M10 kèm integration tests; kiểm chứng `Idempotency-Key`, rate limiting, `actor_type` anti-loop, 2FA/TOTP và Project-scoped token hoạt động đúng; Issue Templates, Checklists, Notification Inbox và Trash Recovery pass feature tests; M5–M10 đạt trạng thái nghiệm thu hoàn tất và build frontend sạch cảnh báo chunk lớn.
 
-### M11 — Dual-Native Human + Agent Operating Platform (`crates/pm-mcp`, `apps/pm-cli` & Core Agent Primitives) — *(Trọng tâm chiến lược)*
+### M11 — Dual-Native Human + Agent Operating Platform (`crates/compasify-mcp`, `apps/compasify-cli` & Core Agent Primitives) — *(Trọng tâm chiến lược)*
 *Thiết kế Compasify từ lõi thành **nền tảng vận hành song hành cho cả Con người và AI Agent**. Không hardcode một kịch bản đơn lẻ (như chỉ viết code), mà xây dựng **bộ cơ chế nền tảng tổng quát** để mọi đội ngũ Agent (PM Agent, Coding Agent, QA/Testing Agent, Review Agent, DevOps/Deploy Agent, Sales/Support Agent…) có thể tự đọc tài liệu từ Docs, lưu Project Memory, nhận việc, phân rã task, bàn giao cho nhau và phối hợp có kiểm soát với con người trên chính các Workflows & Issues chuẩn của Compasify.*
 
 > **Tiến độ:** [Phase 1–4](../plans/261213-0226-m11-agent-runtime/plan.md) đã có trên nhánh `feat/m11-agent-runtime-phase-1`. Sau khi tích hợp `main`, cấu hình mặc định đạt 50/50 kiểm thử tích hợp PostgreSQL, 7/7 kiểm thử đơn vị runtime, 30/30 kiểm thử frontend và kiểm tra kiểu TypeScript. [Soạn nháp bằng Ollama](PROJECT_MEMORY.md) tuân theo cả hai công tắc Agent Runtime; soạn thủ công vẫn hoạt động khi tắt AI. Chưa triển khai lên production, chưa kết nối provider thật. Agent vẫn không được phép ghi thay đổi vào issue hoặc thực thi bước tiếp theo sau khi được duyệt.
 
 #### Quyết định kiến trúc M11: Agent Runtime tùy chọn
 
-- Tách logic điều phối độc lập khỏi HTTP/ORM vào crate nội bộ `crates/pm-agent-runtime`. Runtime giữ hợp đồng lệnh, trạng thái/chính sách, chống lặp và giới hạn; các pha sau đưa logic duyệt, retry và provider vào ranh giới này. Compasify vẫn sở hữu phân quyền issue/project, khóa giao dịch, lịch sử và thao tác ghi; crate không thể tự truy cập DB hoặc lách kiểm tra quyền. `pm-mcp` và CLI hiện hữu không đồng nghĩa với việc bật AI.
+- Tách logic điều phối độc lập khỏi HTTP/ORM vào crate nội bộ `crates/compasify-agent-runtime`. Runtime giữ hợp đồng lệnh, trạng thái/chính sách, chống lặp và giới hạn; các pha sau đưa logic duyệt, retry và provider vào ranh giới này. Compasify vẫn sở hữu phân quyền issue/project, khóa giao dịch, lịch sử và thao tác ghi; crate không thể tự truy cập DB hoặc lách kiểm tra quyền. `compasify-mcp` và CLI hiện hữu không đồng nghĩa với việc bật AI.
 - Cài đặt Agent Runtime có ở cấp **dự án** và **người dùng**, đều **mặc định bật** để giữ tương thích. Dự án tắt là quyền phủ quyết cho cả dự án; người dùng tắt không nhận tính năng runtime cá nhân và các agent do họ bảo trợ không được tiếp tục nhận hoặc thực hiện run. Người dùng không thể ghi đè lựa chọn tắt của dự án. Không xóa database, lịch sử, hay tắt Board/Backlog/Issues và automation thông thường.
 - Bản self-hosted có thể bỏ Cargo feature `agent-runtime`; gỡ feature không được bật ngầm đường khác tới M11. Mặc định bật chỉ làm tính năng khả dụng: không tự cấu hình provider, không tự gửi dữ liệu ra ngoài, và không mở cổng ghi đã khóa ở Phase 1.
 - Thực hiện tách crate và công tắc trước Phase 2; các pha 2–4 phải tái sử dụng cùng cổng chặn phía máy chủ trước lúc nhận việc và trước hiệu ứng. Kiểm tra cả hai kiểu build (có/không feature), cả hai công tắc, không hồi sinh run cũ sau khi bật lại, và giữ tương thích với thao tác người dùng.
@@ -387,7 +387,7 @@ flowchart TD
   - **Autonomy Policy Matrix:** Cấu hình chi tiết mức tự chủ theo từng Agent, Project và loại hành động: `Auto-Execute`, `Propose / Dry-Run Only` hoặc `Require Human Approval`.
   - **Unified Approval Gates:** Khi Agent chạm bước rủi ro cao (ví dụ Deploy Production, sửa Workflow/Permission, duyệt chi ngân sách, gửi phản hồi ra khách hàng), hệ thống tự tạm dừng run, đẩy bản xem trước (diff + lý do + evidence) vào **Approval Queue** để con người 1-click *Approve / Request Changes / Reject*, rồi tự nối lại trạng thái.
   - **Agent Run Ledger & Live Control:** Theo dõi mọi phiên làm việc của Agent ngay trên Activity Stream & Agent Console (trigger, Docs/Memories đã đọc, tool calls, artifacts, thời lượng, ước tính chi phí) kèm nút **Pause / Cancel / Rollback** tức thì.
-- [ ] **Permission-Aware MCP Server (`crates/pm-mcp`), CLI (`apps/pm-cli`) & Dual-Surface Parity:**
+- [ ] **Permission-Aware MCP Server (`crates/compasify-mcp`), CLI (`apps/compasify-cli`) & Dual-Surface Parity:**
   - Giao thức **MCP (Streamable HTTP & stdio)** và **CLI** xác thực bằng Scoped API/Agent Token, hỗ trợ batch & `dry_run`, phơi bày trọn vẹn năng lực của Compasify (JQL, Issues/Sub-tasks, Workflows/Transitions, Native Docs, Project Memory, DevPanel/Confluence/GitLab, CPM/What-If/EVM, và các **User-Uploaded Tools ở M13**).
   - **Runtime-Agnostic:** Kết nối trực tiếp mọi Agent harness bên ngoài (Claude Code, Codex, Antigravity, OpenHands, LangGraph, CrewAI, n8n, custom workers nội bộ) song song với tùy chọn **Built-in Triggered Agent Runners** (BYOK Cloud LLM hoặc **Local Ollama/vLLM** cho môi trường Self-Hosted air-gapped).
 

@@ -93,7 +93,7 @@ async fn generate_draft(_: &User, _: &Project, _: &str) -> laravel::Result<Issue
 #[cfg(feature = "agent-runtime")]
 async fn generate_draft(user: &User, project: &Project, text: &str) -> laravel::Result<IssueDraft> {
     use crate::services::agent_runtime_settings::current_admission;
-    use pm_agent_runtime::issue_draft;
+    use compasify_agent_runtime::issue_draft;
 
     laravel::abort_unless(!user.is_agent(), 403)?;
     let fence = current_admission(project.id, user.id).await?.or_abort(403)?;

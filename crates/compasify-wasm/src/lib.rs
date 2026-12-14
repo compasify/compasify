@@ -3,7 +3,7 @@
 
 #![forbid(unsafe_code)]
 
-use pm_sched::{Project, TaskUid};
+use compasify_sched::{Project, TaskUid};
 use wasm_bindgen::prelude::*;
 
 // Cap the synchronous browser path before CPM, including both sides of a scenario.
@@ -26,18 +26,21 @@ fn parse(document: &str, max_tasks: usize) -> Result<Project, String> {
 
 #[wasm_bindgen]
 pub fn schedule(project: &str) -> Result<String, String> {
-    serde_json::to_string(&pm_sched::schedule(&parse(project, 2000)?)?).map_err(|e| e.to_string())
+    serde_json::to_string(&compasify_sched::schedule(&parse(project, 2000)?)?).map_err(|e| e.to_string())
 }
 
 #[wasm_bindgen]
 pub fn explain_date(project: &str, task_uid: u32) -> Result<String, String> {
-    serde_json::to_string(&pm_sched::explain_date(&parse(project, 2000)?, TaskUid::new(task_uid))?)
-        .map_err(|e| e.to_string())
+    serde_json::to_string(&compasify_sched::explain_date(
+        &parse(project, 2000)?,
+        TaskUid::new(task_uid),
+    )?)
+    .map_err(|e| e.to_string())
 }
 
 #[wasm_bindgen]
 pub fn explain_finish(project: &str, task_uid: u32) -> Result<String, String> {
-    serde_json::to_string(&pm_sched::explain_finish(
+    serde_json::to_string(&compasify_sched::explain_finish(
         &parse(project, 2000)?,
         TaskUid::new(task_uid),
     )?)
@@ -46,24 +49,31 @@ pub fn explain_finish(project: &str, task_uid: u32) -> Result<String, String> {
 
 #[wasm_bindgen]
 pub fn what_if(project: &str, candidate: &str) -> Result<String, String> {
-    serde_json::to_string(&pm_sched::what_if(&parse(project, 2000)?, &parse(candidate, 2000)?)?)
-        .map_err(|e| e.to_string())
+    serde_json::to_string(&compasify_sched::what_if(
+        &parse(project, 2000)?,
+        &parse(candidate, 2000)?,
+    )?)
+    .map_err(|e| e.to_string())
 }
 
 #[wasm_bindgen]
 pub fn level_resources(project: &str) -> Result<String, String> {
-    serde_json::to_string(&pm_sched::level_resources(&parse(project, 500)?)?).map_err(|e| e.to_string())
+    serde_json::to_string(&compasify_sched::level_resources(&parse(project, 500)?)?).map_err(|e| e.to_string())
 }
 
 #[wasm_bindgen]
 pub fn capture_baseline(project: &str, number: u32, overwrite: bool) -> Result<String, String> {
-    serde_json::to_string(&pm_sched::capture_baseline(&parse(project, 2000)?, number, overwrite)?)
-        .map_err(|e| e.to_string())
+    serde_json::to_string(&compasify_sched::capture_baseline(
+        &parse(project, 2000)?,
+        number,
+        overwrite,
+    )?)
+    .map_err(|e| e.to_string())
 }
 
 #[wasm_bindgen]
 pub fn capture_baseline_audited(project: &str, number: u32, overwrite: bool) -> Result<String, String> {
-    serde_json::to_string(&pm_sched::capture_baseline_audited(
+    serde_json::to_string(&compasify_sched::capture_baseline_audited(
         &parse(project, 2000)?,
         number,
         overwrite,
@@ -73,7 +83,7 @@ pub fn capture_baseline_audited(project: &str, number: u32, overwrite: bool) -> 
 
 #[cfg(test)]
 mod tests {
-    use pm_sched::core::{Project, ProjectInit, ScheduleAnchor, Task, TaskUid};
+    use compasify_sched::core::{Project, ProjectInit, ScheduleAnchor, Task, TaskUid};
     use serde_json::Value;
 
     #[test]

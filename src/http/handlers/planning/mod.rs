@@ -123,7 +123,7 @@ pub(crate) async fn links(ids: &[u64]) -> laravel::Result<Vec<Value>> {
             .get()
             .await?
         {
-            let lag = pm_sched::working_day_lag(edge.delay_days).map_err(|_| laravel::abort(409))?;
+            let lag = compasify_sched::working_day_lag(edge.delay_days).map_err(|_| laravel::abort(409))?;
             links.push(
                 json!({"id":edge.id,"from":edge.source_issue_id,"to":edge.target_issue_id,
                 "kind":edge.link_type,"delayDays":edge.delay_days,"lag":lag}),

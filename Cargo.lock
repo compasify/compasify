@@ -1146,6 +1146,9 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "compasify-agent-runtime",
+ "compasify-format",
+ "compasify-sched",
  "cronexpr",
  "csv",
  "hex",
@@ -1162,9 +1165,6 @@ dependencies = [
  "krilla",
  "laravel-rust",
  "mimalloc",
- "pm-agent-runtime",
- "pm-format",
- "pm-sched",
  "rand 0.10.5",
  "reqwest",
  "rustls",
@@ -1181,6 +1181,74 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "compasify-agent-runtime"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "compasify-cli"
+version = "0.1.0"
+dependencies = [
+ "compasify-mcp",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "compasify-format"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "encoding_rs",
+ "plannercraft-automation",
+ "plannercraft-core",
+ "plannercraft-mpp",
+ "plannercraft-mspdi",
+ "plannercraft-pdf",
+ "plannercraft-pdfimport",
+ "plannercraft-render",
+ "rand_chacha",
+ "rand_distr",
+ "serde",
+ "thiserror",
+ "uppsala",
+]
+
+[[package]]
+name = "compasify-mcp"
+version = "0.1.0"
+dependencies = [
+ "compasify-agent-runtime",
+ "integration-sdk",
+ "reqwest",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "compasify-sched"
+version = "0.1.0"
+dependencies = [
+ "plannercraft-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "compasify-wasm"
+version = "0.1.0"
+dependencies = [
+ "compasify-sched",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -4251,74 +4319,6 @@ checksum = "04ce2d0ba56221e6c35e611c313f5cdff3686691d59ff212a042256cc0b93c37"
 dependencies = [
  "once_cell",
  "regex",
-]
-
-[[package]]
-name = "pm-agent-runtime"
-version = "0.1.0"
-dependencies = [
- "hex",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "pm-cli"
-version = "0.1.0"
-dependencies = [
- "pm-mcp",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "pm-format"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "encoding_rs",
- "plannercraft-automation",
- "plannercraft-core",
- "plannercraft-mpp",
- "plannercraft-mspdi",
- "plannercraft-pdf",
- "plannercraft-pdfimport",
- "plannercraft-render",
- "rand_chacha",
- "rand_distr",
- "serde",
- "thiserror",
- "uppsala",
-]
-
-[[package]]
-name = "pm-mcp"
-version = "0.1.0"
-dependencies = [
- "integration-sdk",
- "pm-agent-runtime",
- "reqwest",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "pm-sched"
-version = "0.1.0"
-dependencies = [
- "plannercraft-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "pm-wasm"
-version = "0.1.0"
-dependencies = [
- "pm-sched",
- "serde_json",
- "wasm-bindgen",
 ]
 
 [[package]]

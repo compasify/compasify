@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 const base = new URL('../public/build/wasm/', import.meta.url);
 const { hash } = JSON.parse(readFileSync(new URL('manifest.json', base), 'utf8'));
 assert.match(hash, /^[a-f0-9]{64}$/);
-const wasm = await import(new URL(`${hash}/pm_wasm.js`, base).href);
-wasm.initSync({ module: readFileSync(new URL(`${hash}/pm_wasm_bg.wasm`, base)) });
+const wasm = await import(new URL(`${hash}/compasify_wasm.js`, base).href);
+wasm.initSync({ module: readFileSync(new URL(`${hash}/compasify_wasm_bg.wasm`, base)) });
 assert.equal(typeof wasm.explain_date, 'function');
 assert.equal(typeof wasm.level_resources, 'function');
 

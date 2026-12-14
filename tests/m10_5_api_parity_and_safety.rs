@@ -6,14 +6,14 @@ use app::models::{
     ProjectMemory, ProjectRole, ProjectRoleAssignment, SecurityMemberType, SubjectType, User,
 };
 use app::support::provenance::{self, ActorType};
+use compasify_sched::core::{
+    Duration as SchedDuration, DurationUnit, Link, Minutes, Moment, ProjectInit, ScheduleAnchor, Task, TaskUid,
+    TimeBasis,
+};
 use laravel::db::Json as DbJson;
 use laravel::http::client::Attachment;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
-use pm_sched::core::{
-    Duration as SchedDuration, DurationUnit, Link, Minutes, Moment, ProjectInit, ScheduleAnchor, Task, TaskUid,
-    TimeBasis,
-};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -2141,9 +2141,9 @@ async fn agent_access_ends_on_role_removal_sponsor_suspension_or_expiry(app: App
     Ok(())
 }
 
-fn build_sched_project(duration_hours: i64) -> pm_sched::Project {
+fn build_sched_project(duration_hours: i64) -> compasify_sched::Project {
     let start: Moment = "2027-01-04T08:00".parse().unwrap();
-    let mut project = pm_sched::Project::new(ProjectInit {
+    let mut project = compasify_sched::Project::new(ProjectInit {
         name: "API Schedule".into(),
         anchor: ScheduleAnchor::FromStart(start),
         current_date: start,

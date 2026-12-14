@@ -1,10 +1,10 @@
 [package]
-name = "pm-cli"
+name = "compasify-cli"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [dependencies]
-pm-mcp = { path = "../../crates/pm-mcp" }
+compasify-mcp = { path = "../../crates/compasify-mcp" }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "macros"] }
