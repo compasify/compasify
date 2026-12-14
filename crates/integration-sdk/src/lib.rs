@@ -1,6 +1,7 @@
 pub mod app_database;
 pub mod app_grants;
 pub mod app_manifest;
+pub mod app_package;
 pub mod automation;
 pub mod crypto;
 pub mod error;

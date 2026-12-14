@@ -2,6 +2,10 @@
 //! The platform uses synthetic host attestations and the isolated test database.
 #[path = "app_platform/lifecycle.rs"]
 mod lifecycle;
+#[path = "app_platform/package.rs"]
+mod package;
+#[path = "app_platform/package_cli.rs"]
+mod package_cli;
 use app::actions::apps::{
     Caller, SystemAction, TenantAction, authorize_call, authorize_system, authorize_tenant,
     namespace::{LegacyName, NamespaceError, check_new_name, legacy_names, validate_release},

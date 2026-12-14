@@ -1,10 +1,13 @@
-import { Head, router } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
+import { SystemPackages } from '@/components/integrations/SystemPackages';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import { local, releaseState, sendAppCommand } from '@/lib/managedApps';
+import type { PackageIndex } from '@/lib/systemPackages';
+import type { SharedPageProps } from '@/types/auth';
 
 type Release = {
     id: number;
@@ -337,7 +340,14 @@ export function SystemCard({ item, vi }: { item: SystemProduct; vi: boolean }) {
     );
 }
 
-export default function SystemApps({ catalog }: { catalog: { apps: SystemProduct[] } }) {
+export default function SystemApps({
+    catalog,
+    packages,
+}: {
+    catalog: { apps: SystemProduct[] };
+    packages?: PackageIndex;
+}) {
+    const { auth } = usePage<SharedPageProps>().props;
     const { locale } = useTranslation();
     const vi = locale === 'vi';
     const t = local(vi);
@@ -347,12 +357,8 @@ export default function SystemApps({ catalog }: { catalog: { apps: SystemProduct
             <Head title={title} />
             <main className="max-w-4xl space-y-4">
                 <h1 className="text-2xl font-bold">{title}</h1>
-                <p>
-                    {t(
-                        'This view controls approved releases. It never uploads code or runs a deployment.',
-                        'Trang này quản lý bản đã duyệt, không tải mã hoặc chạy triển khai.',
-                    )}
-                </p>
+                {auth?.user?.is_super_admin === true && packages && <SystemPackages index={packages} vi={vi} />}
+                <h2 className="text-lg font-semibold">{t('Release distribution', 'Phân phối phiên bản')}</h2>
                 <Button type="button" variant="outline" onClick={() => router.reload()}>
                     {t('Reload progress', 'Tải lại tiến độ')}
                 </Button>

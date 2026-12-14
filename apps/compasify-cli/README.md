@@ -200,3 +200,22 @@ cannot substitute for a bearer.
 Runtime write commands can still return a preview, need independent review
 or reject execution. A continuation claim by itself is not an authorization
 to modify the issue.
+
+## Local app packaging
+
+These commands do not open a connection and do not require
+`COMPASIFY_URL` or `COMPASIFY_TOKEN`. Run in the build output directory
+containing `compasify-app.json` and `component.wasm`. Keep signing keys
+outside the directory. Output files are never overwritten.
+
+```sh
+compasify-cli app keygen ../acme.pem
+compasify-cli app pack --sign ../acme.pem
+compasify-cli app verify dist/acme-notes-1.0.0.cpk --public-key "$PUBLIC_KEY"
+# Alternatively sign an unsigned CPK1 produced by app pack:
+compasify-cli app sign unsigned.cpk --key ../acme.pem --out signed.cpk
+```
+
+`PUBLIC_KEY` is the verified lowercase hexadecimal public key. A valid
+signature does not grant runtime approval. See [CPK1, the review-only
+fixture, private trust registration and distribution](../../docs/app-packages.md).

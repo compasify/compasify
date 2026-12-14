@@ -45,7 +45,16 @@ pub async fn change(Authenticated(mut user): Authenticated<User>, request: Reque
 pub async fn system(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     authorize_system(&user, Source::Session, SystemAction::InstallSystem).await?;
     let catalog = Box::pin(catalog::system_catalog(&user)).await?;
-    Ok(inertia::render("Admin/SystemApps", props! {"catalog"=>catalog}))
+    let packages = Box::pin(crate::actions::apps::packages::execute(
+        &user,
+        Source::Session,
+        json!({"action":"list"}),
+    ))
+    .await?;
+    Ok(inertia::render(
+        "Admin/SystemApps",
+        props! {"catalog"=>catalog,"packages"=>packages},
+    ))
 }
 
 pub async fn publish(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Json<Value>> {

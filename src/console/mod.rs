@@ -1,3 +1,4 @@
+pub mod apps;
 mod inspire;
 
 use laravel::schedule::{self, Schedule};

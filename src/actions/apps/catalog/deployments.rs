@@ -12,6 +12,17 @@ pub async fn admit(user: &User, release: &Release, support: &HostSupport) -> lar
         namespace::validate_release(release, support, None).map_err(|_| laravel::abort(422))?;
         namespace::check_new_name(app, &namespace::legacy_names().await?).map_err(|_| laravel::abort(409))?;
         let publisher = &release.publisher_id;
+        let ver = &release.manifest.version;
+        let digest = &release.digest;
+        // Host-built attestations must never bypass a private draft, reuse a
+        // package digest, or claim another publisher's reserved name.
+        db::query!(
+            "SELECT 1::bigint WHERE NOT EXISTS(SELECT 1 FROM app_packages
+            WHERE digest={digest} OR (app={app} AND (publisher<>{publisher} OR version={ver})))"
+        )
+        .scalar::<i64>()
+        .await?
+        .or_abort(409)?;
         db::query!("INSERT INTO app_products(app,publisher) VALUES({app},{publisher}) ON CONFLICT DO NOTHING")
             .statement()
             .await?;
@@ -49,8 +60,6 @@ pub async fn admit(user: &User, release: &Release, support: &HostSupport) -> lar
         .await?
         .or_abort(409)?;
         let manifest = json!(&release.manifest).to_string();
-        let digest = &release.digest;
-        let ver = &release.manifest.version;
         let id = db::query!(
             "INSERT INTO app_releases(app,publisher,origin,runtime,version,digest,manifest,approved_by)
             VALUES({app},{publisher},{origin},{runtime},{ver},{digest},{manifest}::text::jsonb,{actor}) RETURNING id"
@@ -165,9 +174,13 @@ pub enum Control {
 pub async fn system(user: &User, input: SystemCommand) -> laravel::Result<()> {
     let pending = db::transaction(async |_| Box::pin(control(user, input)).await).await?;
     if let Some((policy_id, revision)) = pending {
-        crate::jobs::apply_apps::ApplyApps { policy_id, revision }
-            .dispatch()
-            .await?;
+        db::after_commit(async move || {
+            crate::jobs::apply_apps::ApplyApps { policy_id, revision }
+                .dispatch()
+                .await?;
+            Ok(())
+        })
+        .await?;
     }
     Ok(())
 }

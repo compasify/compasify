@@ -9,3 +9,5 @@ storage/
 public/build/
 bootstrap/ssr/
 *.log
+app-packages/
+**/*.cpk

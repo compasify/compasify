@@ -76,6 +76,14 @@ pub fn routes(route: &mut Router) {
         route.get("/admin/system-settings", system_settings::show);
         route.get("/admin/system-apps", managed_apps::system);
         route.post("/admin/system-apps", managed_apps::publish);
+        route
+            .post(
+                "/admin/system-apps/packages",
+                crate::http::handlers::system_apps::review,
+            )
+            .middleware(laravel::http::middleware::LimitBody::bytes(
+                integration_sdk::app_package::MAX_BYTES.div_ceil(3) * 4 + 1024,
+            ));
         route.get("/admin/managed-apps", managed_apps::index);
         route.post("/admin/managed-apps", managed_apps::change);
         route.patch("/admin/system-settings", system_settings::update);

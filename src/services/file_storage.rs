@@ -1,4 +1,5 @@
 pub(crate) mod imported;
+pub(crate) mod packages;
 
 use laravel::config::filesystems::S3Disk;
 use laravel::db;

@@ -109,6 +109,7 @@ pub mod setup;
 pub mod sprint_completions;
 pub mod sprint_starts;
 pub mod sprints;
+pub mod system_apps;
 pub mod system_settings;
 pub mod table_views;
 pub mod teams;

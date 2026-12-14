@@ -83,6 +83,7 @@ services:
             - '${APP_PORT:-8000}:8000'
         volumes:
             - storage_data:/app/storage
+            - ./app-packages:/app/app-packages:ro
         depends_on:
             postgres:
                 condition: service_healthy
@@ -106,6 +107,7 @@ services:
             <<: *app-env
         volumes:
             - storage_data:/app/storage
+            - ./app-packages:/app/app-packages:ro
         depends_on:
             app:
                 condition: service_healthy
@@ -119,6 +121,7 @@ services:
             <<: *app-env
         volumes:
             - storage_data:/app/storage
+            - ./app-packages:/app/app-packages:ro
         depends_on:
             app:
                 condition: service_healthy

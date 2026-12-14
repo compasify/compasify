@@ -11,6 +11,12 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(migrations())
+        .booted(|_| async {
+            if laravel::foundation::host().is_some_and(|host| host.is_server() || host.is_worker()) {
+                Box::pin(crate::actions::apps::packages::check_node()).await?;
+            }
+            Ok(())
+        })
         .with_schema(laravel::db::schema!("database/schema"))
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
