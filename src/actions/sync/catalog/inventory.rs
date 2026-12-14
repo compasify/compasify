@@ -27,6 +27,7 @@ pub(super) fn canonical(
         abort_unless(
             node.key.valid()
                 && node.visibility == Visibility::Public
+                && node.updated_at.is_none_or(integration_sync::exact_microseconds)
                 && !node.version.trim().is_empty()
                 && !node.version.contains('\0')
                 && !node.fields.contains_key("__edges")

@@ -7,6 +7,10 @@ approved the switch.
 
 ## Preconditions and scope
 
+- Use the original mirror connection only if it has **never** been enrolled
+  in bidirectional exchange. Downgrading to mirror preserves journal receipts
+  outside the graph ledger. Cutover rejects prior enrollment, including
+  queued retries. Do not remove receipts or recreate the namespace.
 - Run the regular target migrations first. Use PostgreSQL READ COMMITTED on the
   primary. Verify `SELECT guarded FROM sync_snapshot_ready` is true. Do not
   apply DDL or run maintenance, privileged trigger overrides, or independent
@@ -59,6 +63,16 @@ approved the switch.
    of (scope, relation, SHA-256 of the row image), including duplicates and
    encrypted bytes. Only a verified match permits release and a `restored`
    operation. Sequence numbers may have gaps; never reset global sequences.
+
+## Resuming the same upload
+
+Discovery verifies the connection and reads an existing operation's immutable
+approval without locking its row. Each chunk and finalization locks the operation
+before checking the connection, as do dispatch and execution. Concurrent resumes
+share one operation and count persisted rows under that lock. A changed state
+or lost permission can still stop a stale request. Check the current operation
+and resume the same verified upload only while staging; never create a second
+namespace or infer approval from a completed upload.
 
 ## Interruption or mismatch
 

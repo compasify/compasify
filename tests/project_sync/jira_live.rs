@@ -334,6 +334,18 @@ async fn exercise(app: &Application, variant: Variant) -> laravel::Result<()> {
         Some("Changed")
     );
     delta.since = Some(NEXT.parse().unwrap());
+    let mut stale = Local {
+        since: delta.since,
+        page: delta.page.clone(),
+    };
+    stale.page.nodes[1].updated_at = Some(FIRST.parse().unwrap());
+    let Field::Object(clocks) = stale.page.nodes[0].fields.get_mut("clocks").unwrap() else {
+        unreachable!()
+    };
+    clocks.insert("92".into(), Field::Time(FIRST.parse().unwrap()));
+    let conflict = f.run(&stale, None, false).await?;
+    assert_eq!(conflict["conflict"], 1);
+    assert!(f.run(&stale, Some(&conflict), false).await.is_err());
     let replay = f.run(&delta, None, false).await?;
     assert_eq!(replay["unchanged"], 10);
     f.run(&delta, Some(&replay), false).await?;

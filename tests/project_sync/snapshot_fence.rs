@@ -358,9 +358,8 @@ async fn rehearsal() -> laravel::Result<()> {
     Ok(())
 }
 
-#[laravel::test(app = app::testing::create)]
-async fn snapshot_two_sessions_drain_restore_and_reopen(_app: Application) -> laravel::Result<()> {
-    // Use only Laravel's exclusively leased, already-migrated test slot.
+/// Use only Laravel's exclusively leased, already-migrated test slot.
+pub(super) async fn leased_database() -> laravel::Result<(String, url::Url)> {
     let slot = db::query!("SELECT current_database()::text")
         .scalar::<String>()
         .await?
@@ -373,6 +372,12 @@ async fn snapshot_two_sessions_drain_restore_and_reopen(_app: Application) -> la
     let prefix = format!("{}_", url.path().trim_start_matches('/'));
     assert!(slot.strip_prefix(&prefix).is_some_and(|n| n.parse::<u32>().is_ok()));
     url.set_path(&format!("/{slot}"));
+    Ok((slot, url))
+}
+
+#[laravel::test(app = app::testing::create)]
+async fn snapshot_two_sessions_drain_restore_and_reopen(_app: Application) -> laravel::Result<()> {
+    let (slot, url) = leased_database().await?;
     let workers = Application::configure()
         .replace_env(laravel::config::Env::default())
         .with_envs([

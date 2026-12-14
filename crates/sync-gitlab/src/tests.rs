@@ -250,3 +250,28 @@ async fn public_view_and_final_authenticated_view_must_match_including_nested_co
     assert_eq!(source.calls.load(Ordering::SeqCst), 18);
     assert_eq!(source.read().await.unwrap(), catalog().page);
 }
+
+#[tokio::test]
+async fn only_exact_microsecond_clocks_reach_issue_and_comment_nodes() {
+    for kind in ["issue", "comment"] {
+        let sample = |time: &str| {
+            let mut source = Mock::new();
+            if kind == "issue" {
+                source.rows[A]["workItems"]["nodes"][0]["updatedAt"] = json!(time);
+                source.rows[FIRST]["updatedAt"] = json!(time);
+            } else {
+                source.rows[FIRST]["features"]["notes"]["notes"]["nodes"][0]["updatedAt"] = json!(time);
+            }
+            source
+        };
+        assert_eq!(
+            sample("2026-12-12T10:15:00.123456001Z").read().await,
+            Err(Failure::Invalid),
+            "{kind}"
+        );
+        let exact = "2026-12-12T10:15:00.123456Z";
+        let page = sample(exact).read().await.unwrap();
+        let stamp = Some(exact.parse().unwrap());
+        assert!(page.nodes.iter().any(|n| n.key.kind == kind && n.updated_at == stamp));
+    }
+}

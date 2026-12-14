@@ -537,3 +537,58 @@ async fn changed_readers_require_reapproval_before_rehearsal(app: Application) -
     app.assert_database_count("sync_catalog_reports", 2).await;
     Ok(())
 }
+
+#[laravel::test(app = test_app)]
+async fn catalog_clocks_must_round_trip_and_never_regress(app: Application) -> laravel::Result<()> {
+    let fixture: Fixture =
+        serde_json::from_str(include_str!("../../crates/sync-gitlab/tests/fixtures/catalog.json")).unwrap();
+    let pilot = Pilot::new(Provider::GitLab, &fixture).await?;
+    let mut current = Snapshot(fixture.page);
+    let stamp: integration_sync::Timestamp = "2026-12-13T09:00:00.123456Z".parse().unwrap();
+    let kinds = ["issue", "comment"];
+    for kind in kinds {
+        let node = current.0.nodes.iter_mut().find(|n| n.key.kind == kind).unwrap();
+        node.updated_at = Some(stamp);
+        node.version = stamp.to_string();
+    }
+    let preview = pilot.run(&current, None).await?;
+    assert_eq!(preview["create"], fixture.expected);
+    // An adapter-independent guard checks the re-read before the signed
+    // preview is compared. No target, mapping or checkpoint is written.
+    for kind in kinds {
+        let mut bad = current.clone();
+        let node = bad.0.nodes.iter_mut().find(|n| n.key.kind == kind).unwrap();
+        node.updated_at = Some("2026-12-13T09:00:00.123456001Z".parse().unwrap());
+        for approval in [None, Some(&preview)] {
+            let error = pilot.run(&bad, approval).await.unwrap_err();
+            assert_eq!(error.status().as_u16(), 422, "{kind}");
+        }
+    }
+    app.assert_database_empty("issues").await;
+    app.assert_database_empty("external_entity_mappings").await;
+    app.assert_database_empty("sync_catalog_reports").await;
+    app.assert_database_empty("sync_checkpoints").await;
+    pilot.run(&current, Some(&preview)).await?;
+    let mut older = current.clone();
+    for kind in kinds {
+        let node = older.0.nodes.iter_mut().find(|n| n.key.kind == kind).unwrap();
+        let stale: integration_sync::Timestamp = "2026-12-13T09:00:00.123455Z".parse().unwrap();
+        node.updated_at = Some(stale);
+        node.version = stale.to_string();
+    }
+    let conflict = pilot.run(&older, None).await?;
+    assert_eq!(conflict["conflict"], 2);
+    assert_eq!(conflict["unchanged"], fixture.expected - 2);
+    let error = pilot.run(&older, Some(&conflict)).await.unwrap_err();
+    assert_eq!(error.status().as_u16(), 409);
+    app.assert_database_count("sync_catalog_reports", 1).await;
+    let saved = db::query!("SELECT count(*) FROM external_entity_mappings WHERE source_updated_at={stamp}")
+        .scalar::<i64>()
+        .await?;
+    assert_eq!(saved, Some(2));
+    let replay = pilot.run(&current, None).await?;
+    assert_eq!(replay["unchanged"], fixture.expected);
+    pilot.run(&current, Some(&replay)).await?;
+    app.assert_database_count("sync_catalog_reports", 2).await;
+    Ok(())
+}

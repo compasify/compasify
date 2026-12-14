@@ -8,6 +8,12 @@ use sha2::{Digest, Sha256};
 pub mod acceptance;
 pub mod conflict;
 
+/// A source clock used for ordering must survive the ledger's microsecond
+/// precision unchanged. Never round two different observations into one.
+pub fn exact_microseconds(stamp: Timestamp) -> bool {
+    stamp.subsec_nanosecond() % 1_000 == 0
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Key {
     pub kind: String,

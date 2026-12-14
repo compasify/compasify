@@ -156,6 +156,9 @@ struct Graph {
 
 impl Graph {
     fn node(&mut self, key: Key, updated_at: Option<Timestamp>, fields: Fields) -> Result<()> {
+        if !updated_at.is_none_or(integration_sync::exact_microseconds) {
+            return Err(Failure::Invalid);
+        }
         let mut node = Node {
             key: key.clone(),
             updated_at,

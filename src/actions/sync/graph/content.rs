@@ -33,17 +33,29 @@ struct Row<'a> {
     created: Timestamp,
 }
 
+/// Validate historical clocks before signing a preview and again for direct
+/// projection. A worklog has two independently persisted source times.
+pub(super) fn history_time(raw: &Value) -> laravel::Result<Timestamp> {
+    let clock = |field: &str| {
+        raw[field]
+            .as_str()
+            .and_then(|s| s.parse::<Timestamp>().ok())
+            .filter(|t| integration_sync::exact_microseconds(*t))
+            .or_abort(422)
+    };
+    if raw["kind"] == "time_entry" {
+        clock("started_at")?;
+    }
+    clock("created_on")
+}
+
 impl<'a> Row<'a> {
     fn read(raw: &'a Value) -> laravel::Result<Self> {
         let integer = |key: &str| raw[key].as_i64().filter(|id| *id > 0).or_abort(422);
         let id = integer("id")?;
         let author = integer("author_id")?;
         let kind = raw["kind"].as_str().or_abort(422)?;
-        let created = raw["created_on"]
-            .as_str()
-            .or_abort(422)?
-            .parse::<Timestamp>()
-            .map_err(|_| laravel::abort(422))?;
+        let created = history_time(raw)?;
         let fields = raw
             .as_object()
             .or_abort(422)?

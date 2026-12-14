@@ -312,3 +312,17 @@ async fn stable_ids_survive_renames_archive_metadata_and_linked_asset_gaps() {
     row["data"]["team"]["issues"]["nodes"][0]["description"] = json!("![file](https://uploads.linear.app/sample)");
     assert_eq!(read(row).await, Err(Failure::Unsupported));
 }
+
+#[tokio::test]
+async fn only_exact_microsecond_clocks_reach_issue_and_team_nodes() {
+    for path in ["/data/team/issues/nodes/0/updatedAt", "/data/team/updatedAt"] {
+        let mut response = wire();
+        *response.pointer_mut(path).unwrap() = json!("2026-12-13T09:00:00.123456001Z");
+        assert_eq!(read(response.clone()).await, Err(Failure::Invalid), "{path}");
+        let exact = "2026-12-13T09:00:00.123456Z";
+        *response.pointer_mut(path).unwrap() = json!(exact);
+        let page = read(response).await.unwrap();
+        let stamp = Some(exact.parse().unwrap());
+        assert_eq!(page.nodes.iter().filter(|n| n.updated_at == stamp).count(), 1);
+    }
+}

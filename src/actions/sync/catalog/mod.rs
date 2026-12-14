@@ -280,7 +280,14 @@ impl Catalog<'_> {
             self.validate(node).await?;
             let plan = super::item::plan(&self, &self.request, node).await?;
             versions.push(plan.record.map(|r| (r.target.kind, r.target.id, r.version)));
-            decisions.push(plan.decision);
+            // Generic sync can skip saving a stale, identical record. Catalog
+            // reconciliation requires a receipt in this run for every node.
+            // Show the conflict before approval; never regress the ledger.
+            decisions.push(if plan.older && plan.decision == Decision::Unchanged {
+                Decision::Conflict
+            } else {
+                plan.decision
+            });
         }
         let relinks = self.adoptions.values().collect::<Vec<_>>();
         let targets = relinks.iter().map(|r| &r.version).collect::<Vec<_>>();

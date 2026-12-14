@@ -296,6 +296,98 @@ async fn snapshot_rest_history_recovery_after_interruption_and_sealed_replay() -
         .await
 }
 
+#[laravel::test]
+async fn snapshot_rejects_prior_exchange_even_after_downgrade_to_mirror() -> laravel::Result<()> {
+    use app::actions::sync::exchange;
+    use sync_redmine::bridge::{Note, Remote, Sandbox};
+
+    let s = super::redmine::Server::isolated(None, true).await;
+    s.app
+        .scope(async || {
+            let (owner, connection) = s.approved_graph().await?;
+            let (actor, map) = super::graph::setup(owner.id as i64).await?;
+            Box::pin(mirror(actor, connection, &map, Input::Rest(super::graph::catalog()))).await?;
+            let pin = db::query!("SELECT instance_fingerprint FROM sync_connections WHERE id={connection}")
+                .scalar::<String>()
+                .await?
+                .unwrap();
+            let now = Timestamp::now();
+            let freeze = Timestamp::new(now.as_second(), now.subsec_nanosecond() / 1000 * 1000).unwrap();
+            let mut graph = complete();
+            graph
+                .content
+                .push(json!({"kind":"journal","id":101,"author_id":9,"issue_id":71,
+                "position":3,"created_on":UPDATED,"private_notes":false,"notes":"Supplement","details":[]}));
+            let source = || archive(graph.clone(), pin.clone(), freeze);
+            let p = Box::pin(snapshot::stage(actor, connection, source(), map.clone(), 1000)).await?;
+            assert!(p.ready);
+            let id = p.operation_id;
+
+            // A staged export is not an exclusive reservation. The exchange can
+            // receive the same journal before an operator approves the cutover.
+            let remote = Sandbox::register(
+                &s.url,
+                "compasify-m12-bridge-sandbox-v1",
+                (71..=72)
+                    .map(|key| Remote::fixture(key, 7, format!("Restored {key}"), 3, [9].into(), 9))
+                    .collect(),
+            )
+            .unwrap();
+            Box::pin(exchange::configure(actor, connection, 0, "bidirectional", "queue")).await?;
+            remote
+                .edit(71, |r| {
+                    r.revision += 1;
+                    r.notes.push(Note {
+                        id: 101,
+                        author_id: 9,
+                        private: false,
+                        created_at: UPDATED.parse().unwrap(),
+                        body: "Supplement".into(),
+                        origin: None,
+                    });
+                })
+                .unwrap();
+            Box::pin(exchange::execute(connection, 1)).await?;
+            Box::pin(exchange::configure(actor, connection, 1, "mirror", "queue")).await?;
+            assert_eq!(
+                db::query!(
+                    "SELECT count(*) FROM sync_exchange_notes n JOIN comments c ON c.id=n.comment_id
+                    WHERE n.connection_id={connection} AND n.source_id=101 AND c.body_text='Supplement'"
+                )
+                .scalar::<i64>()
+                .await?,
+                Some(1)
+            );
+            assert!(
+                Box::pin(snapshot::stage(actor, connection, source(), map, 1000))
+                    .await
+                    .is_err()
+            );
+            assert!(Box::pin(snapshot::dispatch(actor, id, &p.seal)).await.is_err());
+            assert_eq!(state(id).await?, "ready");
+
+            // An older release may already have queued this operation.
+            db::query!("UPDATE sync_snapshot_runs SET state='queued' WHERE id={id}")
+                .update()
+                .await?;
+            assert!(Box::pin(snapshot::dispatch(actor, id, &p.seal)).await.is_err());
+            assert!(Box::pin(snapshot::execute(id)).await.is_err());
+            assert_eq!(state(id).await?, "queued");
+            Box::pin(snapshot::withdraw(actor, id, &p.seal)).await?;
+            assert_eq!(
+                db::query!(
+                    "SELECT count(*) FROM comments c JOIN sync_issue_origins o ON o.issue_id=c.issue_id
+                    WHERE o.connection_id={connection} AND c.body_text='Supplement'"
+                )
+                .scalar::<i64>()
+                .await?,
+                Some(1)
+            );
+            Ok(())
+        })
+        .await
+}
+
 pub(super) fn fingerprint() -> String {
     hex::encode(Sha256::digest(BASE.as_bytes()))
 }
@@ -482,6 +574,79 @@ async fn snapshot_revoked_actor_is_recoverable_but_not_replaced() -> laravel::Re
             Box::pin(snapshot::withdraw(owner, id, &p.seal)).await?;
             assert_eq!(state(id).await?, "ready");
             assert!(Box::pin(snapshot::dispatch(owner, id, &p.seal)).await.is_err());
+            Ok(())
+        })
+        .await
+}
+
+#[laravel::test(app = app::testing::create)]
+async fn snapshot_concurrent_resumes_share_one_staged_upload(_app: Application) -> laravel::Result<()> {
+    // The outer test normally binds a single connection. Run the two
+    // resumptions in the same leased test slot with independent transactions.
+    let (slot, url) = super::snapshot_fence::leased_database().await?;
+    let server = super::redmine::Server::isolated(Some(url.as_str()), false).await;
+    server.app.boot().await?;
+    server
+        .app
+        .scope(async || {
+            assert_eq!(
+                db::query!("SELECT current_database()::text").scalar::<String>().await?,
+                Some(slot)
+            );
+            let (actor, connection, map) = offline().await?;
+            let stage = |limit| {
+                Box::pin(snapshot::stage(
+                    actor,
+                    connection,
+                    archive(complete(), fingerprint(), FREEZE.parse().unwrap()),
+                    map.clone(),
+                    limit,
+                ))
+            };
+            let first = stage(1).await?;
+            let id = first.operation_id;
+            assert!(!first.ready && first.staged == 1);
+            let (a, b) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                tokio::join!(stage(1), stage(1))
+            })
+            .await
+            .expect("bounded stage resumes must finish");
+            for progress in [a?, b?] {
+                assert_eq!(progress.operation_id, id);
+                assert_eq!(progress.seal, first.seal);
+                assert!(!progress.ready && (2..=3).contains(&progress.staged));
+            }
+            let ready = stage(usize::MAX).await?;
+            assert_eq!(ready.operation_id, id);
+            assert_eq!(ready.seal, first.seal);
+            assert!(ready.ready && ready.staged == ready.rows);
+            assert_eq!(state(id).await?, "ready");
+            assert_eq!(
+                db::query!("SELECT count(*) FROM sync_snapshot_runs WHERE connection_id={connection}")
+                    .scalar::<i64>()
+                    .await?,
+                Some(1)
+            );
+            assert_eq!(
+                db::query!("SELECT count(*) FROM sync_snapshot_rows WHERE operation_id={id}")
+                    .scalar::<i64>()
+                    .await?,
+                Some(ready.rows)
+            );
+            // Leave no committed fixture rows in the reusable test slot.
+            let org = actor.org;
+            let user = actor.user;
+            db::query!("DELETE FROM sync_connections WHERE organization_id={org}")
+                .delete()
+                .await?;
+            db::query!("DELETE FROM projects WHERE organization_id={org}")
+                .delete()
+                .await?;
+            db::query!("DELETE FROM workflow_schemes WHERE organization_id={org}")
+                .delete()
+                .await?;
+            db::query!("DELETE FROM organizations WHERE id={org}").delete().await?;
+            db::query!("DELETE FROM users WHERE id={user}").delete().await?;
             Ok(())
         })
         .await

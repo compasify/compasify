@@ -45,7 +45,7 @@ pub(super) struct Plan {
     pub(super) decision: Decision,
     pub(super) mapped: Option<Target>,
     pub(super) record: Option<Record>,
-    older: bool,
+    pub(super) older: bool,
 }
 
 fn check_record(request: &Request, expected: Option<&Target>, record: &Record) -> laravel::Result<()> {

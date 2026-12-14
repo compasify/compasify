@@ -186,6 +186,13 @@ async fn exercise(app: &Application, provider: Provider, raw: &str, reference: &
             Some(pilot.other_status)
         );
     }
+    // A stale but otherwise identical record cannot become a clean
+    // preview that fails only at post-apply reconciliation.
+    let mut stale = changed.clone();
+    stale.0.nodes[index].updated_at = data.0.nodes[index].updated_at;
+    let conflict = pilot.run(&stale, None).await?;
+    assert_eq!(conflict["conflict"], 1);
+    assert!(pilot.run(&stale, Some(&conflict)).await.is_err());
     let replay = pilot.run(&changed, None).await?;
     assert_eq!(replay["unchanged"], nodes);
     let final_report = pilot.run(&changed, Some(&replay)).await?;

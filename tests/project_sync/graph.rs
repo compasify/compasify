@@ -455,6 +455,12 @@ async fn graph_rejects_changed_approval_and_revoked_bindings_before_domain_write
             let (user, connection) = s.approved_graph().await?;
             let (actor, bindings) = setup(user.id as i64).await?;
             let source = Input::Snapshot(snapshot());
+            let mut imprecise = snapshot();
+            imprecise.content[1]["created_on"] = json!("2025-09-30T12:30:00.000000001Z");
+            let error = graph::preview(actor, connection, Input::Snapshot(imprecise), bindings.clone())
+                .await
+                .unwrap_err();
+            assert_eq!(error.status().as_u16(), 422);
             let mut oversized = snapshot();
             oversized.content[0]["size"] = json!(16 * 1024 * 1024 + 1);
             assert!(

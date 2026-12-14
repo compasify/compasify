@@ -135,15 +135,18 @@ async fn drain(op: &Operation) -> laravel::Result<()> {
     .scalar::<i64>()
     .await?
     .or_abort(409)?;
-    super::exchange::inactive(connection).await?;
-    let active = db::query!(
-        "SELECT EXISTS(SELECT 1 FROM sync_checkpoints WHERE connection_id={connection}
+    // A downgrade leaves exchange journal receipts outside the graph ledger.
+    // Like REST enrichment, reject any prior enrollment, not just active sends.
+    // Enrollment takes the same connection locks before inserting its mode row.
+    let blocked = db::query!(
+        "SELECT EXISTS(SELECT 1 FROM sync_exchange_modes WHERE connection_id={connection})
+        OR EXISTS(SELECT 1 FROM sync_checkpoints WHERE connection_id={connection}
         AND lease_until>clock_timestamp())"
     )
     .scalar::<bool>()
     .await?
     .or_abort(409)?;
-    abort_unless(!active, 409)
+    abort_unless(!blocked, 409)
 }
 
 async fn verify_origin(op: &Operation, b: &Bundle) -> laravel::Result<()> {
@@ -219,7 +222,10 @@ pub async fn dispatch(actor: Actor, id: i64, seal: &str) -> laravel::Result<()> 
         )?;
         match op.state.as_str() {
             "completed" => return Ok(false),
-            "queued" | "running" => return Ok(true),
+            "queued" | "running" => {
+                drain(&op).await?;
+                return Ok(true);
+            }
             "ready" | "restored" => {}
             _ => return Err(laravel::abort(409)),
         }

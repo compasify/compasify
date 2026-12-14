@@ -356,3 +356,35 @@ async fn missing_scope_unknown_privacy_and_file_budgets_fail_closed() -> laravel
     })
     .await
 }
+
+#[laravel::test]
+async fn historical_times_are_preserved_without_rounding() -> laravel::Result<()> {
+    let app = application();
+    app.scope(async || {
+        let (ctx, _) = fixture().await?;
+        let issue = ctx.issues[&71];
+        let mut work = time();
+        let start = "2020-05-02T00:00:00.000001Z";
+        let created = "2020-05-02T01:30:45.123456Z";
+        work["started_at"] = json!(start);
+        work["created_on"] = json!(created);
+        for field in ["created_on", "started_at"] {
+            let mut bad = work.clone();
+            bad[field] = json!("2020-05-02T01:00:00.123456001Z");
+            let error = Box::pin(content::apply(&ctx, &[bad])).await.unwrap_err();
+            assert_eq!(error.status().as_u16(), 422);
+        }
+        app.assert_database_empty("sync_graph_content").await;
+        app.assert_database_empty("worklogs").await;
+        Box::pin(content::apply(&ctx, &[work])).await?;
+        let saved = db::query!(
+            "SELECT count(*) FROM worklogs WHERE issue_id={issue}
+                AND started_at={start}::text::timestamptz AND created_at={created}::text::timestamptz"
+        )
+        .scalar::<i64>()
+        .await?;
+        assert_eq!(saved, Some(1));
+        Ok(())
+    })
+    .await
+}

@@ -71,16 +71,23 @@ fn positive(v: &Value) -> Result<i64> {
     v.as_i64().filter(|n| *n > 0).ok_or(Failure::InvalidResponse)
 }
 
+fn source_clock(value: &Value) -> Result<Timestamp> {
+    value
+        .as_str()
+        .and_then(|raw| raw.parse::<Timestamp>().ok())
+        .filter(|at| integration_sync::exact_microseconds(*at))
+        .ok_or(Failure::InvalidResponse)
+}
+
 fn issue(body: Value, project: i64) -> Result<SourceRow> {
     if positive(&body["project"]["id"])? != project {
         return Err(Failure::Inconsistent);
     }
     let id = positive(&body["id"])?;
-    let updated_at = body["updated_on"]
-        .as_str()
-        .ok_or(Failure::InvalidResponse)?
-        .parse::<Timestamp>()
-        .map_err(|_| Failure::InvalidResponse)?;
+    let updated_at = source_clock(&body["updated_on"])?;
+    if let Some(created) = body.get("created_on") {
+        source_clock(created)?;
+    }
     Ok(SourceRow { id, updated_at, body })
 }
 
@@ -242,5 +249,20 @@ impl Client {
                 return Ok(rows);
             }
         }
+    }
+}
+
+#[test]
+fn list_and_detail_parser_requires_exact_microsecond_clocks() {
+    let exact = "2026-12-13T09:00:00.123456Z";
+    let row = serde_json::json!({"project":{"id":7},"id":81,"created_on":exact,"updated_on":exact});
+    assert_eq!(
+        issue(row.clone(), 7).unwrap().updated_at,
+        exact.parse::<Timestamp>().unwrap()
+    );
+    for field in ["created_on", "updated_on"] {
+        let mut bad = row.clone();
+        bad[field] = serde_json::json!("2026-12-13T09:00:00.123456001Z");
+        assert!(matches!(issue(bad, 7), Err(Failure::InvalidResponse)));
     }
 }

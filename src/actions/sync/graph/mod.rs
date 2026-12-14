@@ -128,6 +128,9 @@ async fn prepare(actor: Actor, connection: i64, source: Input, map: Bindings) ->
         manifest = manifest.with_rest(bodies).map_err(|_| laravel::abort(422))?;
     }
     manifest.validate().map_err(|_| laravel::abort(422))?;
+    for row in &manifest.content {
+        content::history_time(row)?;
+    }
     manifest.canonicalize_objects();
     let context = Context {
         actor: user,

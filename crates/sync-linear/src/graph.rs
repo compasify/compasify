@@ -65,6 +65,9 @@ impl Inventory {
         archived: Option<Timestamp>,
         values: [(&str, Field); N],
     ) -> Result<()> {
+        if !integration_sync::exact_microseconds(updated) {
+            return Err(Failure::Invalid);
+        }
         let mut fields = BTreeMap::from(values.map(|(k, v)| (k.to_owned(), v)));
         fields.insert("archived_at".into(), archived.map_or(Field::Null, Field::Time));
         let node = Node {

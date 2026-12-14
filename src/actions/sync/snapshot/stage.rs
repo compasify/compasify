@@ -238,22 +238,40 @@ pub async fn stage(
         let total = rows.len() as i64;
         let graph_seal = &op.graph_seal;
         let seal = &op.seal;
-        db::query!(
+        // Preview already holds the connection lock. Never wait for an
+        // existing operation here: chunks, approval and execution lock the
+        // operation first. Its approval fields are immutable (migration 26).
+        let existing = db::query!(
+            "SELECT id,organization_id,connection_id,actor_id,snapshot_hash,instance_fingerprint,
+             frozen_at,seal,graph_seal,expected_rows,state FROM sync_snapshot_runs
+             WHERE connection_id={connection} AND snapshot_hash={hash} AND seal={seal}"
+        )
+        .select_one_as::<Operation>()
+        .await?;
+        if let Some(saved) = existing {
+            abort_unless(
+                matches!(saved.state.as_str(), "staging" | "ready")
+                    && saved.organization_id == org
+                    && saved.actor_id == user
+                    && saved.instance_fingerprint == fingerprint
+                    && saved.frozen_at == frozen
+                    && saved.graph_seal == op.graph_seal
+                    && saved.expected_rows == total,
+                409,
+            )?;
+            return Ok((saved, rows));
+        }
+        op.id = db::query!(
             "INSERT INTO sync_snapshot_runs(organization_id,connection_id,actor_id,snapshot_hash,instance_fingerprint,
                 frozen_at,seal,graph_seal,expected_rows,state)
             VALUES({org},{connection},{user},{hash},{fingerprint},{frozen},{seal},{graph_seal},{total},'staging')
-            ON CONFLICT (connection_id,snapshot_hash,seal) DO NOTHING"
-        )
-        .statement()
-        .await?;
-        let id = db::query!(
-            "SELECT id FROM sync_snapshot_runs WHERE connection_id={connection} AND snapshot_hash={hash}
-            AND seal={seal} AND expected_rows={total} AND state IN ('staging','ready')"
+            ON CONFLICT (connection_id,snapshot_hash,seal) DO NOTHING RETURNING id"
         )
         .scalar::<i64>()
         .await?
         .or_abort(409)?;
-        Ok((lock(id).await?, rows))
+        op.expected_rows = total;
+        Ok((op, rows))
     })
     .await?;
     let id = op.id;
@@ -268,9 +286,9 @@ pub async fn stage(
     for batch in rows[start..end].chunks(32) {
         let initial = staged;
         db::transaction(async |_|{
-            SyncPolicy::authorize(user,org).await?;
             let current=lock(id).await?;
             abort_unless(current.state=="staging",409)?;
+            drain(&current).await?;
             available(connection).await?;
             for (index,row) in batch.iter().enumerate(){
                 let ordinal=initial+index as i64;
@@ -286,12 +304,22 @@ pub async fn stage(
         staged += batch.len() as i64;
     }
     drop(rows);
-    let ready = db::transaction(async |_| {
-        SyncPolicy::authorize(user, org).await?;
+    let (staged, ready) = db::transaction(async |_| {
         let current = lock(id).await?;
+        SyncPolicy::authorize(user, org).await?;
         abort_unless(matches!(current.state.as_str(), "staging" | "ready"), 409)?;
-        if staged < op.expected_rows {
-            return Ok(false);
+        // Another resume can have committed more chunks since our initial
+        // count. Report only the durable prefix under the operation lock.
+        let count = db::query!("SELECT count(*) FROM sync_snapshot_rows WHERE operation_id={id}")
+            .scalar::<i64>()
+            .await?
+            .or_abort(409)?;
+        abort_unless(staged <= count && count <= current.expected_rows, 409)?;
+        if count < current.expected_rows {
+            abort_unless(current.state == "staging", 409)?;
+            drain(&current).await?;
+            available(connection).await?;
+            return Ok((count, false));
         }
         let bundle = load(&current).await?;
         verify_origin(&current, &bundle).await?;
@@ -299,7 +327,7 @@ pub async fn stage(
         db::query!("UPDATE sync_snapshot_runs SET state='ready' WHERE id={id}")
             .update()
             .await?;
-        Ok(true)
+        Ok((count, true))
     })
     .await?;
     Ok(Preview {
