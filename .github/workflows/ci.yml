@@ -84,7 +84,7 @@ jobs:
 
             - name: Check native app inventory and deterministic registry
               run: |
-                  node --test scripts/native-apps-sync.test.mjs
+                  node --test scripts/native-apps-sync.test.mjs scripts/app-profile-bytes.test.mjs
                   node scripts/native-apps-sync.mjs --check
                   cargo test --locked --target-dir target-tests -p compasify-app-sdk -p native-apps
                   cargo build --locked --target-dir target-tests -p compasify-cli --features wasm-tests
@@ -165,6 +165,9 @@ jobs:
                   export DATABASE_URL="postgres://$PGUSER:$PGPASSWORD@$PGHOST:$PGPORT/laravel"
                   export APP_KEY="base64:$(openssl rand -base64 32)"
                   export COMPASIFY_TEST_COMPONENT="$PWD/target-tests/wasm32-wasip2/release/test_cases.wasm"
+                  # These scenarios are outside the wasm / egress / development name filters.
+                  cargo test --locked --target-dir target-tests -p compasify --features wasm-apps --test app_platform lifecycle::acceptance -- --test-threads=1
+                  cargo test --locked --target-dir target-tests -p compasify --features wasm-apps --test project_sync sync_apps -- --test-threads=1
                   cargo test --locked --target-dir target-tests -p compasify --features wasm-apps --lib wasm_database_postgres -- --test-threads=1
                   cargo test --locked --target-dir target-tests -p compasify --features wasm-apps --test app_platform wasm -- --test-threads=1
                   export COMPASIFY_TEST_HTTP_COMPONENT="$PWD/target-tests/wasm32-wasip2/release/examples/http_probe.wasm"
@@ -255,6 +258,11 @@ jobs:
 
             - name: Typecheck
               run: npm run types:check
+
+            - name: Verify canonical package bytes and the panel protocol
+              run: |
+                  node --test scripts/app-profile-bytes.test.mjs
+                  npx --no-install vp test run resources/js/lib/__tests__/appAcceptance.test.ts resources/js/lib/__tests__/syncWizard.test.ts
 
             - name: Lint and format
               run: npm run check

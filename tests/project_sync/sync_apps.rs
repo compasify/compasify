@@ -534,3 +534,145 @@ async fn configured_profiles_obey_installation_scope_and_direct_routes(_app: App
     })
     .await
 }
+
+/// M13 acceptance: revoke each source without disturbing its remaining siblings.
+/// No provider profile, outbound request, stored credential or migration is
+/// needed for this test of the managed-app authority itself.
+#[laravel::test]
+async fn project_opt_ins_leave_sibling_generations_and_other_scopes_untouched(app: Application) -> laravel::Result<()> {
+    let (_, actor) = fresh("Concurrent opt-ins").await?;
+    let (_, other) = fresh("Separate tenant").await?;
+    let sample = wizard::connection(actor, "sample").await?["connection_id"]
+        .as_i64()
+        .unwrap();
+    let dest = wizard::provision(actor, sample, "DEST", "Destination").await?["id"]
+        .as_i64()
+        .unwrap();
+    let sibling = wizard::provision(actor, sample, "SIDE", "Sibling").await?["id"]
+        .as_i64()
+        .unwrap();
+    let org = actor.org;
+    for name in SYNC_IDS {
+        change(actor, &name[5..], Some(dest), json!({"action":"install"})).await?;
+    }
+    assert_eq!(apps::options(actor).await?["sources"], json!([]));
+    for name in SYNC_IDS {
+        configure(actor, &name[5..], Some(dest)).await?;
+    }
+    let initial = apps::options(actor).await?;
+    let mut expected = initial["sources"].as_array().unwrap().clone();
+    assert_eq!(expected.len(), 12);
+    assert_eq!(apps::options(other).await?["sources"], json!([]));
+    let off_target = db::query!(
+        "SELECT count(*) FROM sync_app_products p
+         CROSS JOIN LATERAL sync_app_effective({org},p.app,{sibling})"
+    )
+    .scalar::<i64>()
+    .await?;
+    assert_eq!(off_target, Some(0));
+    let credentials = db::query!(
+        "SELECT count(*) FROM app_credentials c JOIN app_bindings b USING(installation)
+         JOIN sync_app_products p USING(app) WHERE b.org={org}"
+    )
+    .scalar::<i64>()
+    .await?;
+    assert_eq!(credentials, Some(0));
+    for name in SYNC_IDS {
+        let provider = &name[5..];
+        let index = expected.iter().position(|r| r["provider"] == provider).unwrap();
+        let removed = expected.remove(index);
+        assert_eq!(removed["project_id"], dest);
+        let id = removed["installation"].as_i64().unwrap();
+        change(actor, provider, Some(dest), json!({"action":"disable"})).await?;
+        assert_eq!(apps::options(actor).await?["sources"], json!(expected), "{provider}");
+        change(
+            actor,
+            provider,
+            Some(dest),
+            json!({"action":"uninstall","confirm_installation":id,
+                "confirm_records":0,"confirm_projects":[]}),
+        )
+        .await?;
+        assert_eq!(apps::options(actor).await?["sources"], json!(expected), "{provider}");
+    }
+    app.assert_database_count("sync_connections", 1).await; // sample only
+    app.assert_database_empty("sync_app_links").await;
+    app.assert_database_empty("sync_runs").await;
+    Ok(())
+}
+
+/// Relinking preserves the ledger, not authority to finish an old lease.
+/// The other project keeps its original installation and connection.
+#[laravel::test]
+async fn reinstall_requires_relink_and_rejects_old_jobs_without_affecting_sibling(
+    app: Application,
+) -> laravel::Result<()> {
+    use app::actions::sync::{Request, checkpoint, revise, start, stop};
+    let (_, actor) = fresh("Reinstall isolation").await?;
+    let sample = wizard::connection(actor, "sample").await?["connection_id"]
+        .as_i64()
+        .unwrap();
+    let first = wizard::provision(actor, sample, "ALPHA", "Alpha").await?["id"]
+        .as_i64()
+        .unwrap();
+    let second = wizard::provision(actor, sample, "BETA", "Beta").await?["id"]
+        .as_i64()
+        .unwrap();
+    let scope = Some(first);
+    let original = grant(actor, "redmine", scope).await?;
+    let sibling = grant(actor, "redmine", Some(second)).await?;
+    let fingerprint = "a".repeat(64);
+    let connection = snapshot::register(actor, &fingerprint, original, None).await?;
+    let neighbor = snapshot::register(actor, &"b".repeat(64), sibling, None).await?;
+    let request = Request {
+        actor_id: actor.user,
+        organization_id: actor.org,
+        connection_id: connection,
+        revision_id: revise(actor.user, actor.org, connection, &json!({})).await?,
+        scope: "first".into(),
+        mode: integration_sync::Mode::Mirror,
+    };
+    let lease = start(&request).await?;
+    let side = start(&Request {
+        connection_id: neighbor,
+        revision_id: revise(actor.user, actor.org, neighbor, &json!({})).await?,
+        ..request.clone()
+    })
+    .await?;
+    change(actor, "redmine", scope, json!({"action":"disable"})).await?;
+    change(
+        actor,
+        "redmine",
+        scope,
+        json!({"action":"uninstall","confirm_installation":original,
+            "confirm_records":0,"confirm_projects":[]}),
+    )
+    .await?;
+    let replacement = grant(actor, "redmine", scope).await?;
+    assert_ne!(original, replacement);
+    assert_eq!(checkpoint(&lease).await.map(|_| ()).unwrap_err().status().as_u16(), 403);
+    assert!(
+        snapshot::register(actor, &fingerprint, sibling, Some(connection))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        snapshot::register(actor, &fingerprint, replacement, Some(connection)).await?,
+        connection
+    );
+    // Use a fresh scope so a busy checkpoint cannot explain the refusal.
+    let mut retry = Request {
+        scope: "retry".into(),
+        ..request
+    };
+    assert_eq!(start(&retry).await.unwrap_err().status().as_u16(), 409);
+    assert_eq!(stop(&lease, 0, true).await.unwrap_err().status().as_u16(), 409);
+    retry.revision_id = revise(actor.user, actor.org, connection, &json!({})).await?;
+    let fresh_lease = start(&retry).await?;
+    stop(&fresh_lease, 0, true).await?;
+    stop(&side, 0, true).await?;
+    app.assert_database_count("sync_connections", 3).await; // sample and two original Redmine connections
+    app.assert_database_count("sync_app_links", 2).await;
+    app.assert_database_count("sync_runs", 3).await;
+    Ok(())
+}

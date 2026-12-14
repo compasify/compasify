@@ -26,6 +26,42 @@ fn guarded_app() -> laravel::Application {
     crate::testing::create()
 }
 
+// laravel-rust-database 0.3.0 uses the migration macro's cfg!(test)
+// to reserve <base>_unit_<n> for --lib. Integration slots (<base>_<n>)
+// belong to a different executable and must not be admitted here.
+fn is_unit_slot(base: &str, slot: &str) -> bool {
+    // Longer names may use a hashed prefix or PostgreSQL truncation.
+    // Fail closed rather than guessing which database the fixture owns.
+    if base.is_empty() || base.len() > 53 || slot.len() > 63 {
+        return false;
+    }
+    let Some(number) = slot.strip_prefix(base).and_then(|s| s.strip_prefix("_unit_")) else {
+        return false;
+    };
+    number.parse::<u32>().is_ok_and(|n| n > 0 && number == n.to_string())
+}
+
+#[test]
+fn wasm_database_postgres_requires_an_exact_unit_slot() {
+    assert!(is_unit_slot("laravel", "laravel_unit_1"));
+    assert!(is_unit_slot("app_test", "app_test_unit_12"));
+    for other in [
+        "laravel",
+        "laravel_1",
+        "other_unit_1",
+        "laravel_unit_",
+        "laravel_unit_0",
+        "laravel_unit_01",
+        "laravel_unit_+1",
+        "laravel_unit_1_extra",
+        "laravel_unit_seed_1",
+    ] {
+        assert!(!is_unit_slot("laravel", other));
+    }
+    assert!(!is_unit_slot("", "_unit_1"));
+    assert!(!is_unit_slot(&"x".repeat(54), &format!("{}_unit_1", "x".repeat(54))));
+}
+
 async fn prepare(s: &str) -> laravel::Result<()> {
     // The framework leases an isolated, migrated slot rather than the base DB.
     let slot = db::query!("SELECT current_database()::text")
@@ -33,8 +69,7 @@ async fn prepare(s: &str) -> laravel::Result<()> {
         .await?
         .unwrap();
     let base = url::Url::parse(&std::env::var("DATABASE_URL").unwrap()).unwrap();
-    let prefix = format!("{}_", base.path().trim_start_matches('/'));
-    assert!(slot.strip_prefix(&prefix).is_some_and(|n| n.parse::<u32>().is_ok()));
+    assert!(is_unit_slot(base.path().trim_start_matches('/'), &slot));
     assert_eq!(db::query!("SELECT rolsuper AND inet_server_addr() IN ('127.0.0.1'::inet,'::1'::inet) FROM pg_roles WHERE rolname=current_user").scalar::<bool>().await?,Some(true));
     assert_eq!(
         db::query!("SELECT count(*) FROM organizations").scalar::<i64>().await?,

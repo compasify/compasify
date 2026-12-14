@@ -59,3 +59,46 @@ it('consumes a successful relink once and keeps preview identity without changin
     expect(profile.relink).toBe(true);
     expect(afterPreview(next.profiles, next.review).review).toBe(next.review);
 });
+
+it('keeps the remaining eleven source previews intact when one installation is revoked and replaced', async () => {
+    const providers = [
+        'redmine',
+        'jira',
+        'linear',
+        'github',
+        'gitlab',
+        'trello',
+        'asana',
+        'clickup',
+        'monday',
+        'youtrack',
+        'openproject',
+        'plane',
+    ];
+    const sources = providers.map((provider, index) => ({
+        ...grant,
+        provider,
+        installation: index + 1,
+        generation: String(index + 101),
+    }));
+    api.mockResolvedValueOnce({ sources });
+    const all = await loadGrants();
+    expect(all).toEqual(sources);
+    for (const removed of sources) {
+        const remaining = sources.filter((source) => source.provider !== removed.provider);
+        api.mockResolvedValueOnce({ sources: remaining });
+        const disabled = await loadGrants();
+        expect(selectedGrant(disabled, removed.provider)).toBe('sample');
+        const replacement = { ...removed, installation: removed.installation + 100, generation: '200' };
+        api.mockResolvedValueOnce({ sources: [...remaining, replacement] });
+        const restored = await loadGrants();
+        expect(selectedGrant(restored, removed.provider)).toBe(removed.provider);
+        expect(grantKey(restored, removed.provider)).not.toBe(grantKey(all, removed.provider));
+        for (const { provider } of remaining) {
+            expect(selectedGrant(disabled, provider)).toBe(provider);
+            expect(grantKey(disabled, provider)).toBe(grantKey(all, provider));
+            expect(grantKey(restored, provider)).toBe(grantKey(all, provider));
+        }
+    }
+    expect(api.mock.calls).toEqual(Array.from({ length: 25 }, () => ['sources']));
+});

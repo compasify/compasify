@@ -3,6 +3,9 @@ use app::actions::apps::catalog::{self, Deployment, Reservation};
 use laravel::db;
 use serde_json::Value;
 
+#[path = "acceptance.rs"]
+mod acceptance;
+
 struct Fixture {
     admin: User,
     owner: User,

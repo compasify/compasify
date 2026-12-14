@@ -571,6 +571,48 @@ Use the [walkthrough](app-development.md) for native registration, tests,
 signing and sharing. The earlier HTTP and production execution blocks
 still apply.
 
+## Acceptance and recovery (Phase 09)
+
+**Development validation only.** Use the
+[17 acceptance checks](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-09-acceptance-rollout.md)
+and [operator checklist](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-09-handoff.md).
+In particular, a signed Test Cases transition is not evidence that a live
+sync connector has been converted. There is no production execution or HTTP
+release approval in this procedure.
+
+1. Before changing storage or bindings, quiesce writes and capture one
+   recovery point for the database, object store and required operator-held
+   encryption keys. Preserve trust/revocation records, audit, scoped IDs,
+   ledger, KV and migration checksums. Rehearse on an isolated clone with
+   distinct storage, no outbound delivery, disposable credentials, and an
+   independently checked inventory. Never let the clone share a live bucket
+   or author delivery receipts for another instance.
+2. For a release incident, stop new intake and distribution. Disable affected
+   scopes; withdrawal alone does not stop existing installations. Revoke
+   compromised credentials and signing trust, invalidate old work and
+   reconcile any in-flight request by its original receipt. Preserve unknown
+   outcomes instead of replaying a write. No automatic rollback to workers
+   that ignore current authorization or generation.
+3. Compare the last compatible, trusted release and each binding with the
+   recovery point. Verify the target with `app:rollback`, then explicitly
+   switch one installation in System Apps. Check region, permissions,
+   retained rows and history before and after; old frame sessions and jobs
+   must be invalid. Do not downgrade DDL, replace a signed file, delete
+   a schema or mark a fresh package approved to restore service. If no
+   compatible approved target exists, keep execution stopped.
+4. Before even a selected-tenant trial, obtain an independent decision
+   on the unresolved gates and pre-agreed service thresholds. Compare
+   error rate, latency percentiles, quota refusals, queue lag, missing
+   receipts and restore time by release and tenant. Stop on any rights,
+   duplicate-write, data-loss or recovery failure. Keep incident records
+   redacted and never export private panel tokens, keys or headers.
+
+The compact Test Cases and HTTP profile inputs are pinned by byte and
+mirrored in the host, not pretty-printed. Run
+`node --test scripts/app-profile-bytes.test.mjs` after checkout. A digest
+mismatch requires review of both source and shipped profiles, not a blind
+hash update. This integrity check cannot attest publisher identity.
+
 ## Later public distribution
 
 A future SaaS Portal must authenticate developers and independently verify

@@ -30,7 +30,12 @@ services:
             context: .
             dockerfile: Dockerfile.dev
         init: true
-        command: ['sh', '-c', 'npm ci && node scripts/native-apps-sync.mjs && cargo run -- migrate --force && exec npm run dev:docker']
+        command:
+            [
+                'sh',
+                '-c',
+                'npm ci && node scripts/native-apps-sync.mjs && cargo run -- migrate --force && exec npm run dev:docker',
+            ]
         environment:
             DOCKER_DEV: 'true'
             CHOKIDAR_INTERVAL: '1000'
