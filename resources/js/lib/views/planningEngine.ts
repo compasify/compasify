@@ -18,7 +18,7 @@ async function load() {
     if (!response.ok) return null;
     const { hash } = (await response.json()) as { hash?: unknown };
     if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) return null;
-    const url = `/build/wasm/${hash}/pm_wasm.js`;
+    const url = `/build/wasm/${hash}/compasify_wasm.js`;
     const wasm = (await import(/* @vite-ignore */ url)) as Wasm;
     await wasm.default();
     return wasm;

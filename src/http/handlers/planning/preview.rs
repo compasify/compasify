@@ -1,8 +1,8 @@
-use laravel::prelude::*;
-use laravel::validation::{ValidRequest, invalid};
-use pm_sched::core::{
+use compasify_sched::core::{
     Assignment, AssignmentUid, Link, Moment, ProjectInit, Resource, ResourceUid, ScheduleAnchor, Task, TaskUid,
 };
+use laravel::prelude::*;
+use laravel::validation::{ValidRequest, invalid};
 use serde_json::{Value, json};
 
 use crate::models::{Project, ProjectPolicy, User};
@@ -14,7 +14,7 @@ pub(super) fn template() -> laravel::Result<Value> {
     let today: Moment = format!("{}T08:00", laravel::now().date())
         .parse()
         .map_err(|_| laravel::abort(500))?;
-    let project = pm_sched::Project::new(ProjectInit {
+    let project = compasify_sched::Project::new(ProjectInit {
         name: "Compasify".into(),
         anchor: ScheduleAnchor::FromStart(today),
         current_date: today,
@@ -67,8 +67,8 @@ pub async fn store(
 
 // Stateless: IDs refer only to rows of the supplied document, never to database records.
 fn calculate(input: Preview) -> Result<Value, String> {
-    let parse = |raw: &str| -> Result<pm_sched::Project, String> {
-        let project: pm_sched::Project = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let parse = |raw: &str| -> Result<compasify_sched::Project, String> {
+        let project: compasify_sched::Project = serde_json::from_str(raw).map_err(|e| e.to_string())?;
         if project.tasks.len() > 2000
             || project.tasks.iter().map(|task| task.predecessors.len()).sum::<usize>() > 8000
             || project.assignments.len() > 2000
@@ -81,13 +81,13 @@ fn calculate(input: Preview) -> Result<Value, String> {
     };
     let project = parse(&input.document)?;
     match input.operation.as_str() {
-        "schedule" => Ok(json!(pm_sched::schedule(&project)?)),
-        "what_if" => Ok(json!(pm_sched::what_if(
+        "schedule" => Ok(json!(compasify_sched::schedule(&project)?)),
+        "what_if" => Ok(json!(compasify_sched::what_if(
             &project,
             &parse(input.candidate.as_deref().ok_or("Missing scenario")?)?
         )?)),
-        "level_resources" if project.tasks.len() <= 500 => Ok(json!(pm_sched::level_resources(&project)?)),
-        "explain_date" => Ok(json!(pm_sched::explain_date(
+        "level_resources" if project.tasks.len() <= 500 => Ok(json!(compasify_sched::level_resources(&project)?)),
+        "explain_date" => Ok(json!(compasify_sched::explain_date(
             &project,
             TaskUid::new(input.task.ok_or("Missing task")?)
         )?)),

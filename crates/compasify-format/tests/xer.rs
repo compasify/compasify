@@ -1,4 +1,4 @@
-use pm_format::{XerWarning, core::*, read_xer, read_xer_with_warnings, write_xer};
+use compasify_format::{XerWarning, core::*, read_xer, read_xer_with_warnings, write_xer};
 
 fn now() -> Moment {
     "2026-03-02T08:00".parse().unwrap()
@@ -78,8 +78,8 @@ fn mspdi_outline_round_trip_does_not_inflate_the_activity_count() {
     project.assignments = Arena::new();
     project.tasks.remove(TaskUid::new(6));
     project.tasks.remove(TaskUid::new(5));
-    let xml = pm_format::write_mspdi(&project);
-    let parsed = pm_format::read_mspdi(&xml.xml, now()).unwrap().project;
+    let xml = compasify_format::write_mspdi(&project);
+    let parsed = compasify_format::read_mspdi(&xml.xml, now()).unwrap().project;
     let xer = write_xer(&parsed).unwrap();
     let copy = read_xer(xer.as_bytes(), now()).unwrap();
     assert_eq!(copy.tasks.len(), 2);
@@ -109,7 +109,7 @@ const HEADER: &str = "ERMHDR\t20.12\n%T\tPROJECT\n%F\tproj_id\tproj_short_name\t
 
 #[test]
 fn caller_limits_reject_excess_input_before_parsing_the_next_activity_or_resolving_links() {
-    use pm_format::{XerLimits, read_xer_with_limits};
+    use compasify_format::{XerLimits, read_xer_with_limits};
 
     let limits = XerLimits {
         max_tasks: 1,

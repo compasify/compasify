@@ -197,7 +197,7 @@ impl AgentDelivery {
 
         #[cfg(feature = "agent-runtime")]
         if let Some(origin) = &lineage
-            && (!pm_agent_runtime::handoff_allowed(origin.hop, origin.handoffs))
+            && (!compasify_agent_runtime::handoff_allowed(origin.hop, origin.handoffs))
         {
             let root = origin.root;
             let rows = db::query!(

@@ -15,12 +15,12 @@ members = [
     "crates/integration-gitlab",
     "crates/integration-chat",
     "crates/integration-mail-ingest",
-    "crates/pm-format",
-    "crates/pm-sched",
-    "crates/pm-wasm",
-    "crates/pm-mcp",
-    "crates/pm-agent-runtime",
-    "apps/pm-cli",
+    "crates/compasify-format",
+    "crates/compasify-sched",
+    "crates/compasify-wasm",
+    "crates/compasify-mcp",
+    "crates/compasify-agent-runtime",
+    "apps/compasify-cli",
 ]
 
 [package]
@@ -36,10 +36,10 @@ name = "app"
 
 [features]
 default = ["agent-runtime"]
-agent-runtime = ["dep:pm-agent-runtime", "dep:reqwest", "dep:rustls"]
+agent-runtime = ["dep:compasify-agent-runtime", "dep:reqwest", "dep:rustls"]
 
 [dependencies]
-pm-agent-runtime = { path = "crates/pm-agent-runtime", optional = true }
+compasify-agent-runtime = { path = "crates/compasify-agent-runtime", optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 async-trait = "0.1"
@@ -60,8 +60,8 @@ jsonwebtoken = { version = "12", features = ["rust_crypto"] }
 krilla = "0.8.2"
 laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
 mimalloc = "0.1"
-pm-format = { path = "crates/pm-format" }
-pm-sched = { path = "crates/pm-sched" }
+compasify-format = { path = "crates/compasify-format" }
+compasify-sched = { path = "crates/compasify-sched" }
 rand = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

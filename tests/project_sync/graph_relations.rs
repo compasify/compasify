@@ -175,7 +175,7 @@ async fn graph_second_pass_replays_direction_lag_cross_project_hierarchy_and_rep
     assert_eq!(edges.len(), 2);
     let delayed = edges.iter().find(|link| link["kind"] == "precedes").unwrap();
     assert_eq!(delayed["delayDays"], 2);
-    assert_eq!(delayed["lag"], json!(pm_sched::working_day_lag(2).unwrap()));
+    assert_eq!(delayed["lag"], json!(compasify_sched::working_day_lag(2).unwrap()));
     app.post(format!("/issues/{}/links", id(20)))
         .acting_as(&owner)
         .json(json!({"link_type":"precedes","target_issue_id":id(10)}))

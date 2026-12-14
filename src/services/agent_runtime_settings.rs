@@ -91,8 +91,8 @@ pub(crate) async fn set_user(user_id: u64, enabled: bool) -> laravel::Result<()>
 pub(crate) async fn lock_admission(
     project_id: u64,
     sponsor_id: u64,
-) -> laravel::Result<pm_agent_runtime::SettingsFence> {
-    use pm_agent_runtime::{Setting, admit};
+) -> laravel::Result<compasify_agent_runtime::SettingsFence> {
+    use compasify_agent_runtime::{Setting, admit};
 
     let project = project_id as i64;
     let sponsor = sponsor_id as i64;
@@ -132,8 +132,8 @@ pub(crate) async fn lock_admission(
 pub(crate) async fn current_admission(
     project_id: u64,
     user_id: u64,
-) -> laravel::Result<Option<pm_agent_runtime::SettingsFence>> {
-    use pm_agent_runtime::{Setting, admit};
+) -> laravel::Result<Option<compasify_agent_runtime::SettingsFence>> {
+    use compasify_agent_runtime::{Setting, admit};
 
     #[derive(db::FromRow)]
     struct Settings {
