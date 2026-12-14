@@ -4,14 +4,18 @@ mod cleanup;
 
 /// The caller verifies this deployment and holds the app/signer locks.
 pub(super) async fn material(digest: &str) -> laravel::Result<cpk::Verified> {
+    material_for("test-cases", digest).await
+}
+
+pub(super) async fn material_for(app: &str, digest: &str) -> laravel::Result<cpk::Verified> {
     let version = db::query!(
-        "SELECT version FROM app_packages WHERE app='test-cases' AND digest={digest}
+        "SELECT version FROM app_packages WHERE app={app} AND digest={digest}
         AND state='approved' AND channel='private' AND reviewer IS NOT NULL"
     )
     .scalar::<String>()
     .await?
     .or_abort(404)?;
-    let entry = store::find("test-cases", &version).await?.or_abort(404)?;
+    let entry = store::find(app, &version).await?.or_abort(404)?;
     abort_unless(entry.digest == digest, 409)?;
     review::check(&entry).await?.or_abort(409)
 }

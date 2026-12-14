@@ -1,4 +1,8 @@
+import { httpAvailable, requestsHttp } from '@/lib/appHttp';
+import type { HttpDestination } from '@/types/integrations';
+
 type Manifest = {
+    outbound?: HttpDestination[];
     capabilities: string[];
     database: {
         sdk_version: number;
@@ -11,6 +15,7 @@ type Manifest = {
 
 export type SigningKey = { publisher: string; public_key: string; revoked: boolean };
 export type PackageEntry = {
+    http_supported?: boolean;
     app: string;
     version: string;
     publisher: string;
@@ -75,11 +80,28 @@ export function decisions(entry: PackageEntry, keys: SigningKey[]) {
     return {
         rescan: pinned && (open || entry.state === 'approved'),
         reject: pinned && open,
-        approve: pinned && trusted && entry.state === 'scanned' && Boolean(entry.scanner && entry.policy),
+        approve:
+            pinned &&
+            trusted &&
+            entry.state === 'scanned' &&
+            Boolean(entry.scanner && entry.policy) &&
+            packageHttpAvailable(entry),
     };
 }
 
+export function packageHttpAvailable({ manifest, http_supported, app, publisher, scanner }: PackageEntry) {
+    const http = requestsHttp(manifest.capabilities, manifest.outbound);
+    if (!http) return app !== 'http-probe' && scanner !== 'cpk1-http-v1';
+    return (
+        app === 'http-probe' &&
+        publisher === 'compasify' &&
+        scanner === 'cpk1-http-v1' &&
+        httpAvailable(manifest.capabilities, manifest.outbound, http_supported)
+    );
+}
+
 export function isRunnableScan(entry: PackageEntry) {
+    if (requestsHttp(entry.manifest.capabilities, entry.manifest.outbound)) return packageHttpAvailable(entry);
     return entry.app === 'test-cases' && entry.scanner === 'cpk1-component-v2';
 }
 

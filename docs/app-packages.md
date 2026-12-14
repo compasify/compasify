@@ -213,7 +213,7 @@ For v2 repeat in another fresh directory. Use
 `compasify-app-v2.json` **as** `compasify-app.json`, both numbered migration
 files, and the same panel and Component. Verify `test-cases-2.0.0.cpk`.
 The reviewed manifest profile is specific to `compasify/test-cases`.
-The only accepted Component import is `compasify:app/database@1.0.0`;
+For Test Cases the only accepted Component import is `compasify:app/database@1.0.0`;
 the exported panel must implement `compasify:app/panel@1.0.0.run`.
 The target triple does not confer WASI access. Neither the guest nor the
 browser panel receives DB credentials, arbitrary SQL, or direct host I/O.
@@ -311,6 +311,111 @@ release decision.
 
 For the exact runtime, SDK example, PostgreSQL and browser checks see the
 [Phase 05 verification record](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-05-wasm-runtime.md).
+
+## HTTP status example (Phase 06, quarantined)
+
+**This revision cannot send an application HTTP request.** `http:outbound`
+is unsupported at approval. An isolated test key bound to the `compasify` publisher ID may sign
+an `http-probe` package. That fixture can enter the private review inbox, show its destination and secret
+**name**, and be rejected or rescanned. It stays `pending / http_unsupported`.
+No approval, distribution, installation, secret configuration or invocation
+is available for this profile. There is no environment-only override.
+Existing non-network packages keep their separate admission path.
+
+### Authoring and isolated verification
+
+The supplied [manifest](../crates/test-cases/examples/http-probe/compasify-app.json)
+requests one origin from an installation field. Declare the permission,
+field and secret reference together; never put values or user tokens in a
+manifest, package, command line, log or source tree. Its relevant fields are:
+
+```json
+{
+  "capabilities": ["http:outbound"],
+  "config": [{"key":"endpoint","kind":"https_origin","required":true}],
+  "secrets": [{"key":"token","required":true}],
+  "outbound": [{"destination":{"config":{"key":"endpoint"}},"secret_ref":"token"}]
+}
+```
+
+The manifest format also supports a fixed
+`{"https":{"host":"api.example.org","port":443}}` **instead of** the config
+selector. This describes an exact host and port; it does not authorize a
+different profile. Use a canonical HTTPS origin such as
+`https://api.example.org` or `https://api.example.org:8443` (lowercase DNS
+name, no default port, wildcard, literal IP, slash, path, query or credentials).
+A secret reference belongs to one declared destination.
+
+Build the example with the existing toolchain and matching
+`wasm32-wasip2` target. In a new private staging directory put just that
+manifest as `compasify-app.json` and
+`target-tests/wasm32-wasip2/release/examples/http_probe.wasm` as
+`component.wasm`. Follow the signing and verification steps above for
+`dist/http-probe-1.0.0.cpk` with an isolated key outside the directory.
+Do not trust a test publisher on a shared instance.
+
+```sh
+cargo build --locked --target-dir target-tests -p test-cases --example http_probe --features sdk-examples --target wasm32-wasip2 --release
+```
+
+The guest uses the versioned SDK interface
+`compasify:app/outbound@1.0.0` from
+[egress.wit](../crates/app-runtime-wasm/wit/egress.wit). Direct socket
+libraries and WASI networking do not work. This is a separate Component
+world from the Database SDK: there is no database handle or transaction in
+this world and no outbound import on the panel. The example has a single
+read-only operation, destination index 0, `GET /status`, no body. The guest
+can name `token` but cannot provide headers, a raw URL or a credential.
+Only the authenticated status code returns to it. This is **not** a general
+Jira/Trello data connector, nor an enabled write API.
+
+### Host contract for later, separately accepted builds
+
+These are constraints for operators reviewing the implementation, not a
+procedure for enabling this build. The Phase 05 compiler and production
+gates still apply. A subsequent release must separately verify the exact
+reviewed Component digest, tenant isolation, DNS, TLS and the credentialed
+request path before supporting this permission.
+
+* The host verifies the package, publisher, review scanner
+  `cpk1-http-v1`, release and granted installation on the current scope.
+  The Org Admin would configure the HTTPS origin in Managed Apps. New
+  installations remain disabled. Changing the origin clears the previous
+  credential and trust exception. Enter the integration-specific bearer in
+  the write-only secret field, not the origin field. It is encrypted against
+  organization, scope, app, installation, name and exact HTTPS origin.
+  Omit a key to retain it at an unchanged origin; clear it explicitly to
+  remove. Never supply a Compasify token.
+* Private network access defaults off. Only the authenticated System Admin
+  control at `POST /admin/system-apps` can set `change.action=http_policy`
+  for the current product revision and an exact disabled installation and
+  generation with no saved token. Its additional fields are `origin`,
+  `private_ranges` (at most 32 canonical private CIDRs), and
+  `custom_ca_pem` (optional certificate-only bundle, at most 64 KiB).
+  This is a server control, not an extra UI button. The origin must match
+  the tenant selection. Any change advances generation; the tenant then
+  needs to configure its own credential. HTTPS verification is mandatory.
+* The host validates all DNS answers under `SsrfPolicy`, pins one approved
+  address for a single request and rechecks authorization and configuration
+  before dispatch and delivery. No redirects (even to another declared
+  origin), automatic retries, proxy inheritance, cookies, user headers or
+  compressed responses. The sender's 1,200 ms deadline covers resolution,
+  recheck and transport; the host call has a 1,500 ms outer budget and
+  the guest has a 2 s execution budget. At most four calls per invocation,
+  16 KiB request / 64 KiB response limits in the generic boundary; the
+  example itself only permits an empty GET. The shared budget is 60 calls
+  per organization and app in a rolling minute, across installations, in
+  addition to the ordinary app runtime limits.
+* The host stores a run ID, ordinal, destination index, origin hash,
+  method, disposition, measured byte counts, status and elapsed time where
+  available. No body, raw error, token, header or caller-supplied URL is
+  recorded. Check `app_http_audit`: a quota refusal is `limited`, with
+  zero bytes and `budgeted=false`. Do not count it as a successful send.
+  A future mutating profile would require a separate review. The ledger
+  reserves a non-replayable operation and records uncertainty before a
+  mutating send; no in-place retry or automatic reconciliation is enabled.
+
+See [verification and remaining manual checks](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-06-wasm-http-egress.md).
 
 ## Later public distribution
 

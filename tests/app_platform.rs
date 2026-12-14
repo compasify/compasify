@@ -1,5 +1,7 @@
 #![recursion_limit = "256"]
 //! The platform uses synthetic host attestations and the isolated test database.
+#[path = "app_platform/egress.rs"]
+mod egress;
 #[path = "app_platform/lifecycle.rs"]
 mod lifecycle;
 #[path = "app_platform/package.rs"]

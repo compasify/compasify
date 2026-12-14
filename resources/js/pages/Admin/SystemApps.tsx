@@ -1,5 +1,8 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
+import { OutboundAccess } from '@/components/integrations/OutboundAccess';
+import { httpAvailable, requestsHttp } from '@/lib/appHttp';
+import type { HttpDestination } from '@/types/integrations';
 import { TestCasesRetention } from '@/components/integrations/TestCasesRetention';
 import { SystemPackages } from '@/components/integrations/SystemPackages';
 import { Button } from '@/components/ui/button';
@@ -18,7 +21,8 @@ type Release = {
     origin: string;
     reconciled: boolean;
     approved_by: number;
-    manifest: { version: string; capabilities: string[] };
+    manifest: { version: string; capabilities: string[]; outbound?: HttpDestination[] };
+    http_supported?: boolean;
 };
 export type SystemProduct = {
     product: {
@@ -56,7 +60,11 @@ export type SystemProduct = {
     regions: number;
 };
 function ready(r: Release) {
-    return r.state === 'ready' && r.reconciled;
+    return (
+        r.state === 'ready' &&
+        r.reconciled &&
+        httpAvailable(r.manifest.capabilities, r.manifest.outbound, r.http_supported)
+    );
 }
 
 export function SystemCard({ item, vi }: { item: SystemProduct; vi: boolean }) {
@@ -68,6 +76,7 @@ export function SystemCard({ item, vi }: { item: SystemProduct; vi: boolean }) {
     const [target, setTarget] = useState(String(p.target_org ?? ''));
     const [defaults, setDefaults] = useState(JSON.stringify(policy?.defaults ?? {}));
     const [auto, setAuto] = useState(Boolean(policy?.auto_enable));
+    const autoAllowed = offer && !requestsHttp(offer.manifest.capabilities, offer.manifest.outbound);
     const [required, setRequired] = useState(policy?.mode === 'required');
     const conflicts = progress.filter((x) => ['blocked', 'independent'].includes(x.outcome));
     const removable = policy && ['default', 'required'].includes(policy.mode);
@@ -95,9 +104,9 @@ export function SystemCard({ item, vi }: { item: SystemProduct; vi: boolean }) {
             void send({
                 action: 'policy',
                 required,
-                auto_enable: auto,
+                auto_enable: auto && autoAllowed,
                 defaults: JSON.parse(defaults),
-                grants: auto ? offer.manifest.capabilities : [],
+                grants: auto && autoAllowed ? offer.manifest.capabilities : [],
             });
         } catch {
             setFailed(true);
@@ -133,6 +142,13 @@ export function SystemCard({ item, vi }: { item: SystemProduct; vi: boolean }) {
                     <p>
                         {t('Approved by', 'Duyệt bởi')} #{r.approved_by} · {r.manifest.capabilities.join(', ')}
                     </p>
+                    <OutboundAccess
+                        label={'#' + r.id}
+                        vi={vi}
+                        rights={r.manifest.capabilities}
+                        rules={r.manifest.outbound}
+                        available={httpAvailable(r.manifest.capabilities, r.manifest.outbound, r.http_supported)}
+                    />
                     <code className="block break-all text-xs">{r.digest}</code>
                     <Button
                         type="button"
@@ -289,7 +305,12 @@ export function SystemCard({ item, vi }: { item: SystemProduct; vi: boolean }) {
                         {t('Required (configuration only)', 'Bắt buộc (chỉ cấu hình)')}
                     </label>
                     <label className="block">
-                        <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />{' '}
+                        <input
+                            type="checkbox"
+                            disabled={!autoAllowed}
+                            checked={auto && autoAllowed}
+                            onChange={(e) => setAuto(e.target.checked)}
+                        />{' '}
                         {t(
                             'Approve requested rights. Only app-local data can auto-enable; other rights require tenant consent.',
                             'Duyệt quyền yêu cầu. Chỉ tự bật với dữ liệu riêng của app; quyền rộng hơn cần tổ chức duyệt.',

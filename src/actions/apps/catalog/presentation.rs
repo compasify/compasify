@@ -19,7 +19,10 @@ pub async fn system_catalog(user: &User) -> laravel::Result<Value> {
                 .select_as::<Key>()
                 .await?
             {
-                releases.push(version(app, row.id).await?);
+                let v = version(app, row.id).await?;
+                let mut release = json!(v);
+                release["http_supported"] = json!(super::super::egress::available(&v.manifest));
+                releases.push(release);
             }
             let rule = policies::rule(app).await?;
             // No tenant config, credentials, record contents or secret names
@@ -70,6 +73,7 @@ pub async fn system_catalog(user: &User) -> laravel::Result<Value> {
 fn descriptor(v: &Version) -> Value {
     let m = &v.manifest;
     json!({"runtime":v.runtime,"version":m.version,"state":v.state,"ready":v.ready(),
+        "outbound":m.outbound,"http_supported":super::super::egress::available(m),
         "grants":m.capabilities,"config":m.config,"secrets":m.secrets,"schema":v.schema(),"kv":v.kv_version})
 }
 

@@ -307,7 +307,13 @@ export interface IntegrationDeliveryLogDto {
 }
 
 export type AppField = { key: string; kind: 'text' | 'boolean' | 'int64' | 'https_origin'; required: boolean };
+export type HttpDestination = {
+    destination: { https: { host: string; port: number } } | { config: { key: string } };
+    secret_ref: string | null;
+};
 export type AppVersion = {
+    outbound?: HttpDestination[];
+    http_supported?: boolean;
     runtime: 'native' | 'wasm';
     version: string;
     state: 'approved' | 'deploying' | 'ready' | 'failed' | 'revoked';

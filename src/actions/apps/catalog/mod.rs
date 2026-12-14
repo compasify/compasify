@@ -1,6 +1,9 @@
 //! All writes, including dispatch and tenant setup, share the per-app lock.
 //! No cached grant decisions: every read rebuilds from committed DB state.
 mod configuration;
+mod network;
+#[cfg(feature = "wasm-apps")]
+pub(super) use network::network_config;
 mod deployments;
 mod lifecycle;
 mod policies;
@@ -59,7 +62,9 @@ pub async fn legacy_only(app: &str) -> laravel::Result<()> {
             .scalar::<i64>()
             .await?;
         abort_unless(
-            !namespace::SYNC_IDS.contains(&name.as_str()) && name != "test-cases" && used == Some(0),
+            !namespace::SYNC_IDS.contains(&name.as_str())
+                && !matches!(name.as_str(), "test-cases" | "http-probe")
+                && used == Some(0),
             403,
         )?;
     }
@@ -235,7 +240,8 @@ impl Version {
     }
 
     fn ready(&self) -> bool {
-        self.state == "ready"
+        (self.manifest.outbound.is_empty() || super::egress::available(&self.manifest))
+            && self.state == "ready"
             && self.reconciled
             && self.schema_version == Some(self.schema())
             && self.kv_version.is_some_and(|v| v > 0)

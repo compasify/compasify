@@ -9,6 +9,11 @@ pub async fn admit(user: &User, release: &Release, support: &HostSupport) -> lar
         let actor = user.id as i64;
         lock(app).await?;
         authorize_system(user, Source::Cli, SystemAction::Approve).await?;
+        // No host-built registration bypasses the signed HTTP review gate.
+        abort_unless(
+            release.manifest.outbound.is_empty() && app != super::super::egress::APP,
+            422,
+        )?;
         namespace::validate_release(release, support, None).map_err(|_| laravel::abort(422))?;
         namespace::check_new_name(app, &namespace::legacy_names().await?).map_err(|_| laravel::abort(409))?;
         let publisher = &release.publisher_id;
@@ -144,6 +149,13 @@ pub enum Control {
         target_org: Option<i64>,
     },
     Withdraw {},
+    HttpPolicy {
+        installation: i64,
+        generation: i64,
+        origin: String,
+        private_ranges: Vec<String>,
+        custom_ca_pem: Option<String>,
+    },
     Switch {
         installation: i64,
         generation: i64,
@@ -205,6 +217,9 @@ async fn control(user: &User, input: SystemCommand) -> laravel::Result<Option<(i
     match input.change {
         Distribute { release, target_org } => {
             abort_unless(version(app, release).await?.ready(), 409)?;
+            if app == super::super::egress::APP {
+                super::super::egress::ready(release).await?;
+            }
             if app == "test-cases" {
                 super::super::wasm::ready(release).await?;
             }
@@ -224,6 +239,17 @@ async fn control(user: &User, input: SystemCommand) -> laravel::Result<Option<(i
             .statement()
             .await?;
             record(app, actor, "distribute").await?;
+        }
+        HttpPolicy {
+            installation,
+            generation,
+            origin,
+            private_ranges,
+            custom_ca_pem,
+        } => {
+            abort_unless(app == super::super::egress::APP, 422)?;
+            network::set_policy(actor, installation, generation, origin, private_ranges, custom_ca_pem).await?;
+            record(app, actor, "http_policy").await?;
         }
         Withdraw {} => {
             abort_unless(p.distributing, 409)?;
@@ -339,6 +365,9 @@ pub(super) async fn drop_ready(app: &str) -> laravel::Result<bool> {
 
 pub(super) async fn switch(t: Target<'_>, b: &mut Binding, v: &Version) -> laravel::Result<()> {
     let old = version(t.app, b.release).await?;
+    if !v.manifest.outbound.is_empty() {
+        super::super::egress::ready(v.id).await?;
+    }
     if t.app == "test-cases" {
         // Both supported revisions are independently deployable over the
         // additive physical schema. Switching changes only the logical view.

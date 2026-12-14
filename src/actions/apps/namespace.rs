@@ -23,7 +23,7 @@ pub const SYNC_IDS: [&str; 12] = [
 ];
 
 fn reserved(id: &str) -> bool {
-    id == "test-cases" || SYNC_IDS.contains(&id) || global_registry().get(id).is_some()
+    matches!(id, "test-cases" | "http-probe") || SYNC_IDS.contains(&id) || global_registry().get(id).is_some()
 }
 
 /// Channel and digest have already been authenticated by the host.

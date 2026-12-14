@@ -98,7 +98,11 @@ impl Audit {
         let actor = *actor;
         let source = self.source;
         let channel = CHANNEL;
-        let scanner = SCANNER;
+        let scanner = if self.app.as_deref() == Some(super::super::egress::APP) {
+            super::super::egress::SCANNER
+        } else {
+            SCANNER
+        };
         let policy = POLICY;
         db::query!(
             "INSERT INTO app_package_audit(actor,source,host,action,outcome,app,version,digest,publisher,
@@ -154,6 +158,7 @@ pub(super) async fn show(app: &str, version: &str) -> laravel::Result<Value> {
     .scalar::<String>()
     .await?;
     let mut view = json!(entry);
+    view["http_supported"] = json!(super::super::egress::available(&entry.manifest));
     view["prior"] = prior
         .map(|s| serde_json::from_str::<Value>(&s))
         .transpose()

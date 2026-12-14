@@ -1,7 +1,7 @@
 //! Bounded per-node compilation cache. Never trust a digest stored beside a
 //! native image: only an image produced by THIS process's Engine is reusable.
 //! On a cold restart the first verified call recompiles from signed Wasm.
-use crate::{Fault, engine::Prepared};
+use crate::{Fault, engine::Artifact};
 use cap_std::{
     ambient_authority,
     fs::{Dir, OpenOptions},
@@ -22,14 +22,14 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Default)]
 struct Cache {
-    hot: VecDeque<(String, Prepared)>,
+    hot: VecDeque<(String, Artifact)>,
     // SHA-256 of the exact Wasmtime-generated native image, held in private
     // process memory only. Losing this proof is always a cache miss.
     proofs: VecDeque<(String, String)>,
 }
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
 
-pub(crate) fn hit(key: &str) -> Option<Prepared> {
+pub(crate) fn hit(key: &str) -> Option<Artifact> {
     CACHE
         .lock()
         .ok()?
@@ -99,7 +99,7 @@ pub(crate) fn restore(key: &str, engine: &Engine) -> Option<Component> {
     unsafe { Component::deserialize(engine, &buf) }.ok()
 }
 
-pub(crate) fn remember(key: String, component: &Component, prepared: &Prepared) -> Result<(), Fault> {
+pub(crate) fn remember(key: String, component: &Component, prepared: &Artifact) -> Result<(), Fault> {
     let image = component.serialize().map_err(|_| Fault::Internal)?;
     if image.len() > MAX_BYTES {
         return Err(Fault::Limit);

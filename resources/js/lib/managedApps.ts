@@ -1,8 +1,14 @@
+import { canonicalOrigin } from '@/lib/appHttp';
 import { buildJsonHeaders } from '@/lib/http';
 import type { AppCatalog, AppField, AppRegion, ManagedApp } from '@/types/integrations';
 
 export async function sendAppCommand(path: string, body: unknown) {
-    const response = await fetch(path, { method: 'POST', headers: buildJsonHeaders(), body: JSON.stringify(body) });
+    const response = await fetch(path, {
+        method: 'POST',
+        redirect: 'error',
+        headers: buildJsonHeaders(),
+        body: JSON.stringify(body),
+    });
     if (!response.ok || (await response.json()).ok !== true) throw new Error('app-command');
 }
 
@@ -24,11 +30,25 @@ export function regionClaim({ id, revision, records }: AppRegion) {
 
 export function fieldValue(field: AppField, raw: string) {
     if (raw === '') return undefined;
+    if (field.kind === 'https_origin' && !canonicalOrigin(raw)) throw new Error('invalid-origin');
     if (field.kind === 'boolean') return raw === 'true';
     if (field.kind !== 'int64') return raw;
     const value = Number(raw);
     if (!Number.isSafeInteger(value) || !/^[-]?\d+$/.test(raw)) throw new Error('invalid-int');
     return value;
+}
+
+// Omission keeps an existing binding. Never read secrets from server data, even as defaults.
+export function credentialChanges(fields: { key: string }[], values: FormData) {
+    const changes: Record<string, string | null> = {};
+    for (const { key } of fields) {
+        const value = values.get('secret:' + key);
+        if (values.has('clear:' + key)) {
+            if (value) throw new Error('conflicting-secret');
+            changes[key] = null;
+        } else if (typeof value === 'string' && value) changes[key] = value;
+    }
+    return changes;
 }
 
 export const local = (vi: boolean) => (en: string, vn: string) => (vi ? vn : en);

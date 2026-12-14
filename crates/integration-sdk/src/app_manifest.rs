@@ -85,7 +85,7 @@ pub struct SecretRef {
     pub required: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum Destination {
     Https { host: String, port: u16 },
@@ -163,8 +163,12 @@ fn version(s: &str) -> bool {
         })
 }
 
-fn valid_host(s: &str) -> bool {
+pub(crate) fn valid_host(s: &str) -> bool {
     s.len() <= 253
+        && s.contains('.')
+        && crate::SsrfPolicy::strict()
+            .validate_http_url(&format!("https://{s}"))
+            .is_ok()
         && s.split('.').all(|label| {
             (1..=63).contains(&label.len())
                 && !label.starts_with('-')
@@ -226,6 +230,10 @@ impl AppManifest {
         {
             return Err(InvalidConfiguration);
         }
+        // One template per index and one declared audience per secret. Never
+        // let a caller choose between several targets for the same credential.
+        let mut destinations = BTreeSet::new();
+        let mut bound_keys = BTreeSet::new();
         for endpoint in &self.outbound {
             let valid = match &endpoint.destination {
                 Destination::Https { host, port } => *port > 0 && valid_host(host),
@@ -235,10 +243,11 @@ impl AppManifest {
                     .any(|f| &f.key == key && f.kind == FieldType::HttpsOrigin),
             };
             if !valid
+                || !destinations.insert(&endpoint.destination)
                 || endpoint
                     .secret_ref
                     .as_ref()
-                    .is_some_and(|k| !self.secrets.iter().any(|s| &s.key == k))
+                    .is_some_and(|k| !bound_keys.insert(k) || !self.secrets.iter().any(|s| &s.key == k))
             {
                 return Err(InvalidConfiguration);
             }

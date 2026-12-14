@@ -7,6 +7,17 @@ use wasmtime::{StoreLimits, StoreLimitsBuilder};
 const MAX_DB_CALLS: u8 = 24;
 const CALL_LIMIT: Duration = Duration::from_millis(500);
 
+pub(crate) fn limits() -> StoreLimits {
+    StoreLimitsBuilder::new()
+        .memory_size(16 * 1024 * 1024)
+        .memories(1)
+        .tables(4)
+        .instances(8)
+        .table_elements(4096)
+        .trap_on_grow_failure(true)
+        .build()
+}
+
 pub(crate) struct State {
     pub(crate) limits: StoreLimits,
     pub(crate) failure: Option<Fault>,
@@ -20,14 +31,7 @@ pub(crate) struct State {
 impl State {
     pub(crate) fn new(sender: mpsc::Sender<Request>, deadline: Instant) -> Self {
         Self {
-            limits: StoreLimitsBuilder::new()
-                .memory_size(16 * 1024 * 1024)
-                .memories(1)
-                .tables(4)
-                .instances(8)
-                .table_elements(4096)
-                .trap_on_grow_failure(true)
-                .build(),
+            limits: limits(),
             failure: None,
             sender,
             deadline,

@@ -238,3 +238,72 @@ it('separates runnable Test Cases from the review-only fixture and pins deployme
     }
     expect(page(ready, true, 'en', [{ ...key, revoked: true }])).not.toContain('>Deploy<');
 });
+
+const probeKey = { ...key, publisher: 'compasify' };
+const probe: PackageEntry = {
+    ...entry,
+    app: 'http-probe',
+    publisher: 'compasify',
+    scanner: 'cpk1-http-v1',
+    http_supported: true,
+    manifest: {
+        ...manifest,
+        capabilities: ['http:outbound'],
+        database: null,
+        outbound: [{ destination: { config: { key: 'endpoint' } }, secret_ref: 'token' }],
+    },
+    prior: {
+        ...manifest,
+        capabilities: ['http:outbound'],
+        database: null,
+        outbound: [{ destination: { https: { host: 'earlier.example.com', port: 443 } }, secret_ref: null }],
+    },
+};
+
+it('shows prior and submitted HTTPS rules at system review, without tenant values', () => {
+    const html = page(probe, true, 'en', [probeKey]);
+    expect(html).toContain('https://earlier.example.com:443');
+    expect(html).toContain('Per-installation HTTPS origin');
+    expect(html).toContain('Host credential key');
+    expect(html).toContain('>endpoint<');
+    expect(html).toContain('>token<');
+    expect(html).not.toMatch(/name="secret:|never-show|do-not-render/);
+    expect(html.indexOf('Per-installation HTTPS origin')).toBeLessThan(html.indexOf('Approve Component'));
+    expect(page(probe, true, 'vi', [probeKey])).toContain('Đích HTTPS gửi ra ngoài');
+    expect(page(probe, false, 'vi', [probeKey])).not.toContain('earlier.example.com');
+    expect(canDeploy({ ...probe, state: 'approved', reviewer: 8, reason: 'ready_to_deploy' }, [probeKey])).toBe(true);
+});
+
+it('keeps unsupported HTTP packages out of approval and deployment while preserving rejection and rescan', () => {
+    const pending = page(
+        { ...probe, http_supported: false, reason: 'http_unsupported', state: 'pending' },
+        true,
+        'vi',
+        [probeKey],
+    );
+    expect(pending).toContain('Chưa hỗ trợ HTTP');
+    expect(pending).toContain('Quét lại');
+    expect(pending).toContain('Từ chối gói này');
+    for (const change of [
+        { http_supported: false },
+        { http_supported: undefined },
+        { app: 'other' },
+        { scanner: 'cpk1-component-v2' },
+        { manifest: { ...probe.manifest, outbound: [] } },
+        { manifest: { ...probe.manifest, capabilities: [] } },
+        {
+            manifest: {
+                ...probe.manifest,
+                outbound: [{ destination: { https: { host: '*.example.com', port: 443 } }, secret_ref: null }],
+            },
+        },
+    ]) {
+        const item = { ...probe, ...change };
+        expect(decisions(item, [probeKey])).toEqual({ approve: false, rescan: true, reject: true });
+        expect(() => reviewCommand(item, [probeKey], 'approve')).toThrow('invalid-decision');
+        expect(canDeploy({ ...item, state: 'approved', reason: 'ready_to_deploy', reviewer: 9 }, [probeKey])).toBe(
+            false,
+        );
+    }
+    expect(decisions({ ...probe, publisher: key.publisher }, [key]).approve).toBe(false);
+});

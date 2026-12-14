@@ -78,6 +78,8 @@ jobs:
                   export COMPASIFY_TEST_COMPONENT="$PWD/target-tests/wasm32-wasip2/release/test_cases.wasm"
                   cargo build --locked -p test-cases --example sdk_probe --features sdk-examples --target wasm32-wasip2 --release --target-dir target-tests
                   export COMPASIFY_TEST_SDK_COMPONENT="$PWD/target-tests/wasm32-wasip2/release/examples/sdk_probe.wasm"
+                  cargo build --locked -p test-cases --example http_probe --features sdk-examples --target wasm32-wasip2 --release --target-dir target-tests
+                  export COMPASIFY_TEST_HTTP_COMPONENT="$PWD/target-tests/wasm32-wasip2/release/examples/http_probe.wasm"
                   cargo test --locked --target-dir target-tests -p app-runtime-wasm --lib --features sdk-examples
 
             - name: Exercise the isolated PostgreSQL host and guest
@@ -101,6 +103,8 @@ jobs:
                   export COMPASIFY_TEST_COMPONENT="$PWD/target-tests/wasm32-wasip2/release/test_cases.wasm"
                   cargo test --locked --target-dir target-tests -p compasify --features wasm-apps --lib wasm_database_postgres -- --test-threads=1
                   cargo test --locked --target-dir target-tests -p compasify --features wasm-apps --test app_platform wasm -- --test-threads=1
+                  export COMPASIFY_TEST_HTTP_COMPONENT="$PWD/target-tests/wasm32-wasip2/release/examples/http_probe.wasm"
+                  cargo test --locked --target-dir target-tests -p compasify --features wasm-apps --test app_platform egress -- --test-threads=1
 
     frontend:
         name: Frontend

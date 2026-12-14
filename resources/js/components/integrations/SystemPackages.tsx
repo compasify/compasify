@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/react';
 import { useRef, useState } from 'react';
+import { OutboundAccess } from './OutboundAccess';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { local, sendAppCommand } from '@/lib/managedApps';
@@ -9,6 +10,7 @@ import {
     isRunnableScan,
     decisions,
     packageDelta,
+    packageHttpAvailable,
     reviewCommand,
     uploadCommand,
     validReason,
@@ -142,14 +144,19 @@ function Review({ entry, keys, vi, send }: { entry: PackageEntry; keys: SigningK
     const t = local(vi);
     const { app, version, state, manifest, prior, reason } = entry;
     const runnable = isRunnableScan(entry);
+    const supported = packageHttpAvailable(entry);
     const states = {
         pending: t('Pending checks', 'Chờ kiểm tra'),
-        scanned: runnable
-            ? t('Runtime checks complete; review required', 'Đã kiểm tra Component, cần xét duyệt')
-            : t('Scanned for workflow testing only', 'Đã quét để thử quy trình'),
-        approved: runnable
-            ? t('Approved digest', 'Đã duyệt mã băm')
-            : t('Approved for testing only, cannot be deployed', 'Chỉ duyệt mẫu thử, không thể triển khai'),
+        scanned: !supported
+            ? t('Scanned; outbound approval blocked', 'Đã quét; chưa cho phép duyệt kết nối')
+            : runnable
+              ? t('Runtime checks complete; review required', 'Đã kiểm tra Component, cần xét duyệt')
+              : t('Scanned for workflow testing only', 'Đã quét để thử quy trình'),
+        approved: !supported
+            ? t('Previously approved; deployment blocked', 'Đã duyệt trước đây; đang chặn triển khai')
+            : runnable
+              ? t('Approved digest', 'Đã duyệt mã băm')
+              : t('Approved for testing only, cannot be deployed', 'Chỉ duyệt mẫu thử, không thể triển khai'),
         rejected: t('Rejected', 'Đã từ chối'),
         revoked: t('Revoked', 'Đã thu hồi'),
     };
@@ -159,6 +166,13 @@ function Review({ entry, keys, vi, send }: { entry: PackageEntry; keys: SigningK
             t(
                 'A required check is unavailable. Rescan when it is ready.',
                 'Thiếu bộ kiểm tra bắt buộc. Quét lại khi sẵn sàng.',
+            ),
+        ],
+        [
+            'http_unsupported',
+            t(
+                'Outbound HTTP is not supported. Rescan after verification.',
+                'Chưa hỗ trợ HTTP gửi ra ngoài. Quét lại sau khi xác minh.',
             ),
         ],
         ['awaiting_review', t('Awaiting review', 'Chờ xét duyệt')],
@@ -218,6 +232,21 @@ function Review({ entry, keys, vi, send }: { entry: PackageEntry; keys: SigningK
                 <p>
                     {t('Removed permissions', 'Quyền bỏ')}: {list(rights.removed)}
                 </p>
+                {prior && (
+                    <OutboundAccess
+                        vi={vi}
+                        label={t('Previous', 'Bản trước')}
+                        rights={prior.capabilities}
+                        rules={prior.outbound}
+                    />
+                )}
+                <OutboundAccess
+                    vi={vi}
+                    label={t('Submitted', 'Bản gửi duyệt')}
+                    rights={manifest.capabilities}
+                    rules={manifest.outbound}
+                    available={supported}
+                />
                 <p>
                     {t('UI slot', 'Vị trí giao diện')}: {prior?.slot ?? '—'} → {manifest.slot ?? '—'}
                 </p>

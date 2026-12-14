@@ -127,6 +127,12 @@ async fn change(user: &User, org: u64, input: TenantCommand) -> laravel::Result<
                 t.scope != 0 && !required && b.is_none() && state.blocked != blocked && (!blocked || root.is_some()),
                 403,
             )?;
+            if !blocked
+                && app == super::super::egress::APP
+                && let Some(parent) = root.as_ref()
+            {
+                super::super::egress::ready(parent.release).await?;
+            }
             t.mark(blocked, actor, None, if blocked { "block" } else { "inherit" })
                 .await?;
         }
@@ -200,6 +206,9 @@ pub(super) async fn create(
     restore: Option<Region>,
 ) -> laravel::Result<()> {
     abort_unless(v.ready(), 409)?;
+    if !v.manifest.outbound.is_empty() {
+        super::super::egress::ready(v.id).await?;
+    }
     if t.app == "test-cases" {
         super::super::wasm::ready(v.id).await?;
     }
@@ -307,6 +316,9 @@ pub(super) async fn persist(t: Target<'_>, b: &Binding, actor: i64, kind: &str) 
         required,
         ..
     } = b;
+    if t.app == super::super::egress::APP && *enabled {
+        super::super::egress::ready(*release).await?;
+    }
     if t.app == "test-cases" && *enabled {
         abort_unless(super::super::wasm::enabled(), 409)?;
         super::super::wasm::ready(*release).await?;

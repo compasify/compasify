@@ -1,0 +1,28 @@
+package compasify:app@1.0.0;
+
+/// Destination and secret are manifest references only. No URL, authority,
+/// credentials or arbitrary headers can be supplied. The v1 status profile
+/// never exposes provider response data, including reflected credentials.
+interface outbound {
+    enum method { get, post }
+    enum error-code { denied, limit, timeout }
+    record request {
+        destination: u16,
+        verb: method,
+        path: string,
+        secret-ref: option<string>,
+        body: list<u8>,
+    }
+    send: func(message: request) -> result<u16, error-code>;
+}
+
+interface status {
+    use outbound.{error-code};
+    probe: func() -> result<u16, error-code>;
+}
+
+/// Independent world: no database handles, WASI, environment or sockets.
+world http-probe {
+    import outbound;
+    export status;
+}

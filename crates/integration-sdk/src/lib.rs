@@ -1,4 +1,5 @@
 pub mod app_database;
+pub mod app_egress;
 pub mod app_grants;
 pub mod app_manifest;
 pub mod app_package;

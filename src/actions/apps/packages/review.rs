@@ -1,3 +1,4 @@
+use super::super::egress;
 use super::*;
 use store::{Audit, Entry};
 
@@ -28,7 +29,7 @@ async fn policy(package: &cpk::Verified, publisher: &str) -> laravel::Result<()>
     let app = &m.id;
     let version = &m.version;
     let digest = &package.digest;
-    let declared = HostSupport {
+    let mut declared = HostSupport {
         runtimes: [Runtime::Wasm].into(),
         capabilities: [
             Capability::IssueRead,
@@ -39,6 +40,19 @@ async fn policy(package: &cpk::Verified, publisher: &str) -> laravel::Result<()>
         .into(),
         issue_panel: true,
     };
+    if !m.outbound.is_empty() || app == egress::APP {
+        // Quarantine is intentionally weaker than approval. Let the system
+        // reviewer inspect the requested HTTPS destinations while disabled.
+        abort_unless(
+            publisher == "compasify"
+                && app == egress::APP
+                && !m.outbound.is_empty()
+                && m.capabilities.as_slice() == [Capability::HttpOutbound]
+                && m.slot.is_none(),
+            422,
+        )?;
+        declared.capabilities.insert(Capability::HttpOutbound);
+    }
     let release = Release {
         manifest: m.clone(),
         digest: package.digest.clone(),
@@ -162,7 +176,7 @@ pub(super) async fn intake(
     let manifest = json!(verified.manifest).to_string();
     let channel = CHANNEL;
     let policy = POLICY;
-    let scanner = SCANNER;
+    let scanner = egress::scanner(&verified.manifest);
     db::query!(
         "INSERT INTO app_packages(app,version,digest,publisher,public_key,manifest,uploader,
         state,reason,scanner,policy,channel,storage_key,disk,requested_by)
@@ -203,12 +217,17 @@ pub(super) async fn scan_locked(job: &ScanPackage, audit: &mut Audit) -> laravel
     audit.publisher = Some(row.publisher.clone());
     audit.public_key = Some(row.public_key.clone());
     let verified = check(&row).await?.or_abort(409)?;
-    let (state, reason) = if verified.empty_component || super::super::wasm::scannable(&verified).await {
+    let (state, reason) = if !verified.manifest.outbound.is_empty() && !egress::scannable(&verified).await {
+        ("pending", "http_unsupported")
+    } else if !verified.manifest.outbound.is_empty()
+        || verified.empty_component
+        || super::super::wasm::scannable(&verified).await
+    {
         ("scanned", "awaiting_review")
     } else {
         ("pending", "validator_unavailable")
     };
-    let scanner = SCANNER;
+    let scanner = egress::scanner(&verified.manifest);
     let policy = POLICY;
     db::query!(
         "UPDATE app_packages SET state={state},reason={reason},scanner={scanner},policy={policy},
@@ -264,8 +283,11 @@ pub(super) async fn decide(
         return run(actor, app, version, digest, log).await;
     }
     abort_unless(
-        (checked.empty_component || super::super::wasm::scannable(&checked).await)
-            && row.scanner == SCANNER
+        (if !checked.manifest.outbound.is_empty() {
+            egress::scannable(&checked).await
+        } else {
+            checked.empty_component || super::super::wasm::scannable(&checked).await
+        }) && row.scanner == egress::scanner(&checked.manifest)
             && row.policy == POLICY,
         409,
     )?;

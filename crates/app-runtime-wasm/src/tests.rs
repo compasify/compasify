@@ -8,7 +8,7 @@ use wit::compasify::app::database as w;
 
 // The compile gate is intentionally non-queuing. Keep cold tests deterministic
 // even when Cargo runs the unit tests in parallel.
-static COLD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static COLD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn guest() -> Vec<u8> {
     let path = std::env::var_os("COMPASIFY_TEST_COMPONENT")

@@ -1,8 +1,9 @@
-//! Test Cases Component v1. The caller identifies the signed, approved
+//! Isolated Test Cases and HTTP probe Components, v1. The caller identifies the signed, approved
 //! component and keeps its ambient database transaction until this call AND
 //! the final ACL/generation check succeed. A guest commit is not a DB commit.
 mod bridge;
 mod cache;
+pub mod egress;
 mod engine;
 mod wire;
 
@@ -25,6 +26,7 @@ pub enum Fault {
     Timeout,
     Trap,
     Database(DatabaseError),
+    Denied,
     Internal,
 }
 

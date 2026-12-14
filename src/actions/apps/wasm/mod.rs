@@ -84,10 +84,16 @@ pub(super) async fn deploy(
     pkg: &cpk::Verified,
     rollback: bool,
 ) -> laravel::Result<i64> {
-    let app = APP;
+    // These are disjoint, measured profiles. No network permission can
+    // accidentally fall through to Test Cases (or run a migration).
+    let (app, expected) = if pkg.manifest.outbound.is_empty() {
+        (APP, profile(pkg).or_abort(409)?)
+    } else {
+        abort_unless(super::egress::scannable(pkg).await, 409)?;
+        (super::egress::APP, 0i64)
+    };
     let version = &pkg.manifest.version;
     let digest = &pkg.digest;
-    let expected = profile(pkg).or_abort(409)?;
     abort_unless(publisher == OWNER, 409)?;
     db::query!("SET LOCAL lock_timeout='2s'").statement().await?;
     db::query!("SET LOCAL statement_timeout='15s'").statement().await?;
@@ -108,7 +114,9 @@ pub(super) async fn deploy(
     .scalar::<i64>()
     .await?
     .or_abort(409)?;
-    schema::migrate(pkg, actor, expected, rollback).await?;
+    if app == APP {
+        schema::migrate(pkg, actor, expected, rollback).await?;
+    }
     let release = if let Some(id) = existing {
         id
     } else {

@@ -66,6 +66,10 @@ pub fn routes(route: &mut Router) {
         {
             use crate::http::handlers::wasm_apps;
             use laravel::http::middleware::LimitBody;
+            route.post("/apps/http-probe/invoke", wasm_apps::probe).middleware((
+                LimitBody::bytes(1024),
+                Throttle::per_minute(10).bucket("app-http-probe"),
+            ));
             route
                 .post("/apps/test-cases/session", wasm_apps::open)
                 .middleware((LimitBody::bytes(1024), Throttle::per_minute(30).bucket("app-frame")));

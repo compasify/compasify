@@ -31,6 +31,7 @@ pub(super) fn valid(v: &Version, config: &Value, secrets: &[String], complete: b
     }
     fields.len() <= m.config.len()
         && fields.keys().all(|k| m.config.iter().any(|f| f.key == *k))
+        && (m.outbound.is_empty() || !complete || integration_sdk::app_egress::origin(m, config, 0).is_ok())
         && secrets.iter().all(|k| m.secrets.iter().any(|s| s.key == *k))
         && m.secrets
             .iter()
@@ -57,8 +58,15 @@ pub(super) fn safe_defaults(v: &Version, config: &Value) -> bool {
             .is_some_and(|o| o.values().all(|x| x.is_boolean() || x.is_i64()))
 }
 
-fn aad(t: Target<'_>, id: i64, name: &str) -> String {
-    format!("app:v1:{}:{}:{}:{id}:{name}", t.org, t.scope, t.app)
+fn aad(t: Target<'_>, id: i64, name: &str, config: &Value) -> laravel::Result<String> {
+    // Preserve all established, non-HTTP envelopes byte-for-byte. For this
+    // profile an origin change makes even a copied ciphertext unusable.
+    if t.app == super::super::egress::APP {
+        let endpoint = config["endpoint"].as_str().filter(|s| valid_origin(s)).or_abort(409)?;
+        return integration_sdk::app_egress::credential_aad(t.org, t.scope, t.app, id, name, endpoint)
+            .map_err(|_| laravel::abort(409));
+    }
+    Ok(format!("app:v1:{}:{}:{}:{id}:{name}", t.org, t.scope, t.app))
 }
 
 #[derive(db::FromRow)]
@@ -67,7 +75,7 @@ struct Ciphertext {
     ciphertext: String,
 }
 
-async fn open(t: Target<'_>, id: i64) -> laravel::Result<BTreeMap<String, String>> {
+pub(super) async fn open(t: Target<'_>, id: i64, config: &Value) -> laravel::Result<BTreeMap<String, String>> {
     let mut result = BTreeMap::new();
     for row in db::query!("SELECT name,ciphertext FROM app_credentials WHERE installation={id}")
         .select_as::<Ciphertext>()
@@ -75,7 +83,7 @@ async fn open(t: Target<'_>, id: i64) -> laravel::Result<BTreeMap<String, String
     {
         let cipher = app_secret_cipher().map_err(|_| laravel::abort(503))?;
         let value: String = cipher
-            .decrypt_json(&row.ciphertext, aad(t, id, &row.name).as_bytes())
+            .decrypt_json(&row.ciphertext, aad(t, id, &row.name, config)?.as_bytes())
             .map_err(|_| laravel::abort(409))?;
         result.insert(row.name, value);
     }
@@ -83,11 +91,14 @@ async fn open(t: Target<'_>, id: i64) -> laravel::Result<BTreeMap<String, String
 }
 
 pub(super) async fn verify(t: Target<'_>, b: &Binding) -> laravel::Result<()> {
-    let secrets = open(t, b.installation).await?;
+    let secrets = open(t, b.installation, &b.config).await?;
     abort_unless(
         secrets.len() == b.secrets.len()
             && b.secrets.iter().all(|k| secrets.contains_key(k))
-            && secrets.values().all(|s| !s.trim().is_empty()),
+            && secrets.values().all(|s| {
+                !s.trim().is_empty()
+                    && (t.app != super::super::egress::APP || integration_sdk::app_egress::valid_bearer(s))
+            }),
         409,
     )
 }
@@ -109,7 +120,9 @@ pub(super) async fn save(
         .config
         .iter()
         .any(|f| f.kind == FieldType::HttpsOrigin && b.config.get(&f.key) != input.config.get(&f.key));
-    let old = open(t, id).await?;
+    let http = !v.manifest.outbound.is_empty();
+    abort_unless(!http || super::super::egress::available(&v.manifest), 409)?;
+    let old = open(t, id, &b.config).await?;
     let mut next = if changed_origin { BTreeMap::new() } else { old.clone() };
     for (name, value) in input.secrets {
         abort_unless(v.manifest.secrets.iter().any(|s| s.key == name), 422)?;
@@ -127,14 +140,25 @@ pub(super) async fn save(
     }
     let before = b.enabled;
     let changed = b.config != input.config || b.grants != input.grants || old != next;
-    if old != next {
+    if http {
+        if !next.is_empty() || input.config.get("endpoint").is_some() {
+            integration_sdk::app_egress::origin(&v.manifest, &input.config, 0).map_err(|_| laravel::abort(422))?;
+        }
+        abort_unless(next.values().all(|v| integration_sdk::app_egress::valid_bearer(v)), 422)?;
+        if changed_origin {
+            db::query!("DELETE FROM app_http_policies WHERE installation={id}")
+                .statement()
+                .await?;
+        }
+    }
+    if old != next || (http && changed_origin) {
         db::query!("DELETE FROM app_credentials WHERE installation={id}")
             .statement()
             .await?;
         for (name, value) in &next {
             let cipher = app_secret_cipher().map_err(|_| laravel::abort(503))?;
             let envelope = cipher
-                .encrypt_json(value, aad(t, id, name).as_bytes())
+                .encrypt_json(value, aad(t, id, name, &input.config)?.as_bytes())
                 .map_err(|_| laravel::abort(503))?;
             db::query!("INSERT INTO app_credentials(installation,name,ciphertext) VALUES({id},{name},{envelope})")
                 .statement()

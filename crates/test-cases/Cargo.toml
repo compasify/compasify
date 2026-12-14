@@ -18,3 +18,8 @@ sdk-examples = []
 name = "sdk_probe"
 crate-type = ["cdylib"]
 required-features = ["sdk-examples"]
+
+[[example]]
+name = "http_probe"
+crate-type = ["cdylib"]
+required-features = ["sdk-examples"]

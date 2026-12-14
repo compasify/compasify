@@ -3,8 +3,18 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
-import { fieldValue, local, regionClaim, releaseState, sendAppCommand, tenantPayload } from '@/lib/managedApps';
+import { requestsHttp, tenantHttpAvailable } from '@/lib/appHttp';
+import {
+    credentialChanges,
+    fieldValue,
+    local,
+    regionClaim,
+    releaseState,
+    sendAppCommand,
+    tenantPayload,
+} from '@/lib/managedApps';
 import type { AppCatalog, AppVersion, ManagedApp, Registration } from '@/types/integrations';
+import { OutboundAccess } from './OutboundAccess';
 import { TestCasesRetention } from './TestCasesRetention';
 import type { Project } from '@/types/org';
 
@@ -38,9 +48,25 @@ function useCatalog(org: number, project: number | null, epoch: number) {
     return { data: data?.organization_id === org && data.project_id === project ? data : undefined, failed };
 }
 
-function Settings({ v, b, send, vi }: { v: AppVersion; b: Registration; send: Submit; vi: boolean }) {
+function Settings({
+    v,
+    b,
+    send,
+    vi,
+    scope,
+}: {
+    scope: string;
+    v: AppVersion;
+    b: Registration;
+    send: Submit;
+    vi: boolean;
+}) {
     const t = local(vi);
-    const [invalid, setInvalid] = useState(false);
+    const [invalid, setInvalid] = useState('');
+    const http = requestsHttp(v.grants, v.outbound);
+    function forgetInputs(form: HTMLFormElement | null) {
+        for (const field of form?.querySelectorAll<HTMLInputElement>('input[type=password]') ?? []) field.value = '';
+    }
     function submit(e: FormEvent<HTMLFormElement>) {
         e.preventDefault();
         const values = new FormData(e.currentTarget);
@@ -48,19 +74,44 @@ function Settings({ v, b, send, vi }: { v: AppVersion; b: Registration; send: Su
             const value = values.get(key);
             return typeof value === 'string' ? value : '';
         };
-        const config: Record<string, unknown> = {};
-        const secrets: Record<string, string | null> = {};
+        const config: Record<string, ReturnType<typeof fieldValue>> = {};
+        let secrets: Record<string, string | null>;
         try {
             for (const f of v.config) config[f.key] = fieldValue(f, read('field:' + f.key));
-        } catch {
-            setInvalid(true);
+            secrets = credentialChanges(v.secrets, values);
+        } catch (error) {
+            setInvalid(error instanceof Error ? error.message : 'invalid');
             return;
         }
-        for (const f of v.secrets) {
-            const value = read('secret:' + f.key);
-            if (values.has('clear:' + f.key)) secrets[f.key] = null;
-            else if (value) secrets[f.key] = value;
+        setInvalid('');
+        if (http) {
+            if (!tenantHttpAvailable(v)) return;
+            const origins = v.config.filter((f) => f.kind === 'https_origin');
+            const changed = origins.some((f) => b.config[f.key] !== config[f.key]);
+            const summary = origins.map((f) => f.key + ': ' + String(config[f.key] ?? '—'));
+            if (
+                !window.confirm(
+                    [
+                        t(
+                            'Save permissions and destination settings for this installation?',
+                            'Lưu quyền và cấu hình đích cho bản cài này?',
+                        ),
+                        scope,
+                        ...summary,
+                        ...(changed
+                            ? [
+                                  t(
+                                      'Changing the origin clears existing credentials. Re-enter them for the new origin.',
+                                      'Đổi địa chỉ sẽ xóa thông tin xác thực cũ. Hãy nhập lại cho địa chỉ mới.',
+                                  ),
+                              ]
+                            : []),
+                    ].join('\n'),
+                )
+            )
+                return;
         }
+        forgetInputs(e.currentTarget);
         send({
             action: 'configure',
             settings: { config, secrets, grants: values.getAll('grant'), activate_required: values.has('activate') },
@@ -71,13 +122,21 @@ function Settings({ v, b, send, vi }: { v: AppVersion; b: Registration; send: Su
             <summary className="cursor-pointer font-medium">
                 {t('Configuration and consent', 'Cấu hình và chấp thuận quyền')}
             </summary>
-            <form onSubmit={submit} className="mt-3 space-y-3">
+            <form method="post" autoComplete="off" onSubmit={submit} className="mt-3 space-y-3">
                 <p>
                     {t(
                         'Review each grant. Changing a destination clears old credentials.',
                         'Xem kỹ từng quyền. Thay đích kết nối sẽ xóa thông tin xác thực cũ.',
                     )}
                 </p>
+                {http && (
+                    <p className="text-muted-foreground">
+                        {t(
+                            'Enter an HTTPS origin without a path or trailing slash. Enter credentials after the destination. Leave blank to keep a saved credential at the same origin, or select Clear to remove it.',
+                            'Nhập địa chỉ HTTPS không có đường dẫn hay dấu / cuối. Nhập thông tin xác thực sau khi chọn đích. Để trống để giữ giá trị đã lưu ở cùng địa chỉ, hoặc chọn Xóa giá trị để gỡ.',
+                        )}
+                    </p>
+                )}
                 {v.grants.map((g) => (
                     <label key={g} className="mr-4 inline-flex items-center gap-2">
                         <input type="checkbox" name="grant" value={g} defaultChecked={b.grants.includes(g)} />
@@ -102,6 +161,12 @@ function Settings({ v, b, send, vi }: { v: AppVersion; b: Registration; send: Su
                                 name={'field:' + f.key}
                                 defaultValue={String(b.config[f.key] ?? '')}
                                 type={f.kind === 'https_origin' ? 'url' : 'text'}
+                                onChange={
+                                    f.kind === 'https_origin'
+                                        ? (event) => forgetInputs(event.currentTarget.form)
+                                        : undefined
+                                }
+                                placeholder={f.kind === 'https_origin' ? 'https://api.example.com' : undefined}
                             />
                         )}
                     </label>
@@ -126,7 +191,21 @@ function Settings({ v, b, send, vi }: { v: AppVersion; b: Registration; send: Su
                         {t('Activate after configuration', 'Kích hoạt khi đủ cấu hình')}
                     </label>
                 )}
-                {invalid && <p role="alert">{t('Enter a safe integer.', 'Nhập số nguyên trong giới hạn an toàn.')}</p>}
+                {invalid && (
+                    <p role="alert">
+                        {invalid === 'invalid-origin'
+                            ? t(
+                                  'Use an HTTPS domain without a path, query, credentials, trailing slash or default port :443.',
+                                  'Dùng tên miền HTTPS, không kèm đường dẫn, truy vấn, thông tin xác thực, dấu / cuối hoặc cổng mặc định :443.',
+                              )
+                            : invalid === 'conflicting-secret'
+                              ? t(
+                                    'Either enter a new credential or choose Clear, not both.',
+                                    'Chỉ nhập giá trị mới hoặc chọn xóa, không chọn cả hai.',
+                                )
+                              : t('Enter a safe integer.', 'Nhập số nguyên trong giới hạn an toàn.')}
+                    </p>
+                )}
                 <Button type="submit" size="sm">
                     {t('Save', 'Lưu')}
                 </Button>
@@ -157,6 +236,8 @@ export function RegistrationCard({
     const label = a.app + ' / ' + org + (project ? ' / ' + project : '');
     const install = t('Install disabled', 'Cài ở trạng thái tắt');
     const editable = b && v && !a.inherited;
+    const canInstall = offered?.ready && tenantHttpAvailable(offered);
+    const canConfigure = v && tenantHttpAvailable(v);
     function uninstall() {
         if (!b) return;
         const warning = [
@@ -223,6 +304,25 @@ export function RegistrationCard({
                     {t('Requested rights', 'Quyền yêu cầu')}: {(v ?? offered)?.grants.join(', ')}
                 </p>
             )}
+            {offered && (!b || a.inherited) && (
+                <OutboundAccess
+                    label={t('Offered release', 'Bản phân phối') + ' ' + offered.version}
+                    vi={vi}
+                    rights={offered.grants}
+                    rules={offered.outbound}
+                    available={tenantHttpAvailable(offered)}
+                />
+            )}
+            {v && b && (
+                <OutboundAccess
+                    label={t('Installed release', 'Bản đã cài') + ' ' + v.version}
+                    vi={vi}
+                    rights={v.grants}
+                    rules={v.outbound}
+                    available={tenantHttpAvailable(v)}
+                    config={a.inherited ? undefined : b.config}
+                />
+            )}
             {b && (
                 <p>
                     {t('Approved', 'Đã cấp')}: {b.grants.join(', ') || '—'} · {t('By', 'Người duyệt')}:{' '}
@@ -238,13 +338,15 @@ export function RegistrationCard({
                     )}
                 </p>
             )}
-            {editable && <Settings v={v} b={b} send={send} vi={vi} />}
+            {editable && canConfigure && (
+                <Settings key={b.installation + ':' + b.generation} v={v} b={b} send={send} vi={vi} scope={label} />
+            )}
             <div className="flex flex-wrap gap-2">
                 {(!b || a.inherited) && !a.required && (
                     <Button
                         type="button"
                         size="sm"
-                        disabled={!offered?.ready}
+                        disabled={!canInstall}
                         onClick={() => send({ action: 'install', restore: null })}
                     >
                         {install}
@@ -255,7 +357,7 @@ export function RegistrationCard({
                         <Button
                             type="button"
                             size="sm"
-                            disabled={!b.enabled && (!a.complete || !v.ready)}
+                            disabled={!b.enabled && (!a.complete || !v.ready || !canConfigure)}
                             onClick={() => send({ action: b.enabled ? 'disable' : 'enable' })}
                         >
                             {b.enabled ? t('Disable', 'Tắt') : t('Enable', 'Bật')}
@@ -271,7 +373,12 @@ export function RegistrationCard({
                     </Button>
                 )}
                 {project && a.blocked && !a.required && (
-                    <Button type="button" size="sm" onClick={() => send({ action: 'inherit' })}>
+                    <Button
+                        type="button"
+                        size="sm"
+
+                        onClick={() => send({ action: 'inherit' })}
+                    >
                         {t('Restore inheritance', 'Kế thừa lại')}
                     </Button>
                 )}
@@ -343,7 +450,7 @@ export function RegistrationCard({
                                                 type="button"
                                                 size="sm"
                                                 disabled={
-                                                    !offered?.ready ||
+                                                    !canInstall ||
                                                     (!additive && offered.schema !== r.schema_version) ||
                                                     offered.kv !== r.kv_version
                                                 }

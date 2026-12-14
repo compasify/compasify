@@ -148,6 +148,24 @@ pub async fn invoke(Authenticated(user): Authenticated<User>, request: Request) 
     Ok(Json(Box::pin(wasm::invoke(&user, request.json::<Value>()?)).await?))
 }
 
+pub async fn probe(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
+    let parent = std::env::var("APP_URL").unwrap_or_default();
+    abort_unless(
+        canonical(&parent).is_some()
+            && request.origin() == parent
+            && request.header("origin") == Some(parent.as_str())
+            && request.headers().get_all("origin").iter().count() == 1
+            && request.header("content-type").is_some_and(|v| {
+                v.split(';')
+                    .next()
+                    .is_some_and(|s| s.trim().eq_ignore_ascii_case("application/json"))
+            }),
+        403,
+    )?;
+    let result = Box::pin(crate::actions::apps::egress::probe(&user, request.json::<Value>()?)).await?;
+    Ok(secured(Json(result).into_response()))
+}
+
 pub async fn retention(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let selected = serde_json::from_value::<RequestId>(request.json::<Value>()?).map_err(|_| laravel::abort(422))?;
     let value = Box::pin(wasm::retention(&user, selected.request_id)).await?;
