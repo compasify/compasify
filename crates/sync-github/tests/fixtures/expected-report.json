@@ -1,0 +1,22 @@
+{
+  "scope": "synthetic_fixture_only",
+  "provider": "github",
+  "write": false,
+  "full_fidelity": false,
+  "manifest": "7fffcfbba8d9ee17f7ae198bbe2a0717fdd40a5bb1f8b7fd7ff183767a1c69a6",
+  "edges": 9,
+  "expected": 10,
+  "matched": 10,
+  "missing": 0,
+  "extra": 0,
+  "duplicates": 0,
+  "replay_unchanged": 10,
+  "by_kind": {
+    "repository": 2,
+    "issue": 2,
+    "label": 1,
+    "comment": 1,
+    "source_project": 2,
+    "project_item": 2
+  }
+}

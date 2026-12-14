@@ -1,0 +1,10 @@
+query GroupEpics($key: ID!) {
+  currentUser { id }
+  row: group(fullPath: $key) {
+    id fullPath visibility userPermissions { read: readGroup }
+    workItems(first: 20, types: [EPIC], includeAncestors: false, includeDescendants: false, excludeProjects: true) {
+      count pageInfo { hasNextPage hasPreviousPage }
+      nodes { id iid updatedAt }
+    }
+  }
+}

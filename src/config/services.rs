@@ -110,3 +110,25 @@ impl std::fmt::Debug for JiraSources {
         f.write_str("JiraSources(<redacted>)")
     }
 }
+
+/// Independent lists: a broken profile for one provider must not prevent a
+/// different provider's operator from previewing an import.
+#[derive(Clone, Section)]
+pub struct CollaborationSources {
+    #[env("SYNC_LINEAR_SOURCES")]
+    pub linear: Option<String>,
+    #[env("SYNC_GITHUB_SOURCES")]
+    pub github: Option<String>,
+    #[env("SYNC_GITLAB_SOURCES")]
+    pub gitlab: Option<String>,
+    #[env("APP_ENV")]
+    pub environment: Option<String>,
+    #[env("SYNC_COLLABORATION_REHEARSAL")]
+    pub rehearsal: Option<String>,
+}
+
+impl std::fmt::Debug for CollaborationSources {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CollaborationSources(<redacted>)")
+    }
+}

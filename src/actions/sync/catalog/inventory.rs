@@ -129,6 +129,7 @@ impl Catalog<'_> {
         Ok(json!({"run_id":run,"expected":totals.expected,"matched":totals.matched,
             "missing":totals.missing,"extra":totals.extra,"duplicates":totals.duplicate_actual,
             "incremental":incremental,"by_kind":comparison.by_kind,
-            "coverage":"project_visible_metadata","write":false}))
+            "coverage":"project_visible_metadata","write":false,"full_fidelity":false,
+            "provider":self.source.provider,"manifest":super::digest(&source)}))
     }
 }

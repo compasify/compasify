@@ -1,6 +1,40 @@
 import type { TranslationDict } from './en';
 
 export const vi: TranslationDict = {
+    collaboration: {
+        sources: {
+            linear: 'Linear · nhập một chiều',
+            github: 'GitHub Issues và Projects · nhập một chiều',
+            gitlab: 'GitLab Issues và Epics · nhập một chiều',
+        },
+        scope: {
+            linear: 'Chỉ đọc các nhóm không riêng tư đã chọn trong một không gian làm việc Linear. Chỉ đếm dữ liệu thành viên xem được. Tệp đính kèm chỉ có siêu dữ liệu.',
+            github: 'Đọc các kho mã và dự án công khai đã chọn trên GitHub.com. Mỗi mục trong dự án vẫn liên kết với công việc tương ứng. Không nhập pull request.',
+            gitlab: 'Đọc công việc và epic công khai trong một nhóm GitLab.com và các dự án đã chọn. Không nhập sự kiện phát triển phần mềm.',
+        },
+        kinds: {
+            attachment: 'Siêu dữ liệu tệp đính kèm',
+            comment: 'Bình luận',
+            issue: 'Công việc và epic',
+            label: 'Nhãn',
+            link: 'Liên kết',
+            source_project: 'Dự án nguồn',
+            state: 'Trạng thái quy trình',
+            team: 'Đội',
+            user: 'Người dùng',
+            repository: 'Kho mã',
+            project_item: 'Mục trong dự án',
+            source_group: 'Nhóm',
+        },
+        limits: 'Bản thử nghiệm này đưa tiêu đề, loại và trạng thái công việc vào Compasify. Chi tiết khác được hỗ trợ chỉ lưu trong danh mục mã hóa. Không nhập nội dung tệp và trường chưa hỗ trợ. Số liệu khớp không chứng minh đã chuyển toàn bộ dữ liệu.',
+        locked: 'Đang khóa ghi ngược trạng thái, nhãn và bình luận. Không gửi thay đổi về nguồn.',
+        target: 'Dự án Compasify #{id}',
+        preview: 'Đọc và xem trước dữ liệu nhập',
+        mirror: 'Quét lại và xem trước thay đổi',
+        warning: 'Khi áp dụng, hệ thống đọc lại cùng phạm vi và chỉ ghi vào dự án Compasify #{id}.',
+        none: 'Tài khoản của bạn chưa có cấu hình nguồn. Nhờ quản trị viên máy chủ kiểm tra phạm vi và dự án đích đã duyệt.',
+        unavailable: 'Không thể truy cập nguồn. Kiểm tra lần chạy gần nhất trước khi thử lại.',
+    },
     jiraLive: {
         breakdown: 'Bản ghi khớp / dự kiến theo loại trong danh mục',
         mapped: 'Dự án hiện có',

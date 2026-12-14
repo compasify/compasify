@@ -43,6 +43,12 @@ pub(super) struct State {
     pub high_water: Option<Timestamp>,
 }
 
+impl State {
+    pub(super) fn committed(self) -> bool {
+        self.revision > 0
+    }
+}
+
 #[derive(Serialize, Clone)]
 pub(super) struct Adoption {
     pub job_id: i64,
@@ -261,6 +267,13 @@ impl Catalog<'_> {
     ) -> laravel::Result<Value> {
         let prior = self.known().await?;
         let nodes = inventory::canonical(page, self.source.kinds, &prior, incremental)?;
+        let mut kinds = BTreeMap::new();
+        for kind in self.source.kinds {
+            kinds.insert(*kind, 0usize);
+        }
+        for node in &nodes {
+            *kinds.get_mut(node.key.kind.as_str()).or_abort(422)? += 1;
+        }
         let mut versions = Vec::with_capacity(nodes.len());
         let mut decisions = Vec::with_capacity(nodes.len());
         for node in &nodes {
@@ -286,7 +299,7 @@ impl Catalog<'_> {
             let seal = hex::encode(signed.finalize().into_bytes());
             let count = |d| decisions.iter().filter(|v| **v == d).count();
             return Ok(json!({
-                "seal":seal,"create":count(Decision::Create),"update":count(Decision::Update),
+                "seal":seal,"kinds":kinds,"provider":self.source.provider,"write":false,"full_fidelity":false,"create":count(Decision::Create),"update":count(Decision::Update),
                 "unchanged":count(Decision::Unchanged),"conflict":count(Decision::Conflict),
                 "error":count(Decision::Error),"total":nodes.len(),"relinks":relinks,
                 "incremental":incremental,"coverage":"project_visible_metadata",

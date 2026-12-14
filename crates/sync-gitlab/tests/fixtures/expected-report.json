@@ -1,0 +1,21 @@
+{
+  "scope": "synthetic_fixture_only",
+  "provider": "gitlab",
+  "write": false,
+  "full_fidelity": false,
+  "manifest": "a11730205e3d4bf35a95d7c4e1dde2df1b8f6b8eb7e71398027b997db514f2f2",
+  "edges": 13,
+  "expected": 8,
+  "matched": 8,
+  "missing": 0,
+  "extra": 0,
+  "duplicates": 0,
+  "replay_unchanged": 8,
+  "by_kind": {
+    "source_group": 1,
+    "source_project": 2,
+    "issue": 3,
+    "label": 1,
+    "comment": 1
+  }
+}

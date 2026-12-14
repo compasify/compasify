@@ -1,0 +1,429 @@
+{
+  "settings": {
+    "token": "synthetic-read-only",
+    "user_id": 111,
+    "group": {
+      "id": 7,
+      "full_path": "compasify-fixture"
+    },
+    "projects": [
+      {
+        "id": 8,
+        "full_path": "compasify-fixture/b"
+      },
+      {
+        "id": 7,
+        "full_path": "compasify-fixture/a"
+      }
+    ]
+  },
+  "page": {
+    "nodes": [
+      {
+        "key": {
+          "kind": "comment",
+          "id": "gid://gitlab/Note/401",
+          "parents": []
+        },
+        "version": "2026-12-12T10:15:00Z",
+        "updated_at": "2026-12-12T10:15:00Z",
+        "fields": {
+          "issue": {
+            "text": "gid://gitlab/WorkItem/101"
+          },
+          "author": {
+            "text": "gid://gitlab/User/111"
+          },
+          "body": {
+            "text": "Ready"
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "issue",
+          "id": "gid://gitlab/WorkItem/100",
+          "parents": []
+        },
+        "version": "2026-12-12T10:15:00Z",
+        "updated_at": "2026-12-12T10:15:00Z",
+        "fields": {
+          "summary": {
+            "text": "Milestone"
+          },
+          "description": {
+            "text": "Shared epic"
+          },
+          "status": {
+            "text": "OPEN"
+          },
+          "epic": {
+            "bool": true
+          },
+          "iid": {
+            "text": "1"
+          },
+          "owner": {
+            "text": "gid://gitlab/Group/7"
+          },
+          "labels": {
+            "set": [
+              {
+                "text": "gid://gitlab/GroupLabel/31"
+              }
+            ]
+          },
+          "parent": "null"
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "issue",
+          "id": "gid://gitlab/WorkItem/101",
+          "parents": []
+        },
+        "version": "2026-12-12T10:15:00Z",
+        "updated_at": "2026-12-12T10:15:00Z",
+        "fields": {
+          "summary": {
+            "text": "First"
+          },
+          "description": "null",
+          "status": {
+            "text": "OPEN"
+          },
+          "epic": {
+            "bool": false
+          },
+          "iid": {
+            "text": "1"
+          },
+          "owner": {
+            "text": "gid://gitlab/Project/7"
+          },
+          "labels": {
+            "set": [
+              {
+                "text": "gid://gitlab/GroupLabel/31"
+              }
+            ]
+          },
+          "parent": {
+            "text": "gid://gitlab/WorkItem/100"
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "issue",
+          "id": "gid://gitlab/WorkItem/102",
+          "parents": []
+        },
+        "version": "2026-12-12T10:15:00Z",
+        "updated_at": "2026-12-12T10:15:00Z",
+        "fields": {
+          "summary": {
+            "text": "Second"
+          },
+          "description": "null",
+          "status": {
+            "text": "OPEN"
+          },
+          "epic": {
+            "bool": false
+          },
+          "iid": {
+            "text": "1"
+          },
+          "owner": {
+            "text": "gid://gitlab/Project/8"
+          },
+          "labels": {
+            "set": [
+              {
+                "text": "gid://gitlab/GroupLabel/31"
+              }
+            ]
+          },
+          "parent": {
+            "text": "gid://gitlab/WorkItem/100"
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "label",
+          "id": "gid://gitlab/GroupLabel/31",
+          "parents": []
+        },
+        "version": "2026-12-12T10:15:00Z",
+        "updated_at": "2026-12-12T10:15:00Z",
+        "fields": {
+          "name": {
+            "text": "Roadmap"
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "source_group",
+          "id": "gid://gitlab/Group/7",
+          "parents": []
+        },
+        "version": "da422ff18b6d99e5a4cde3b78971576316d58697417bd9e616ea8ff2c2648958",
+        "updated_at": null,
+        "fields": {
+          "full_path": {
+            "text": "compasify-fixture"
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "source_project",
+          "id": "gid://gitlab/Project/7",
+          "parents": []
+        },
+        "version": "391e655175136189ba3863229d90d8a65b5f237fc653bf0050debf85db25074d",
+        "updated_at": null,
+        "fields": {
+          "full_path": {
+            "text": "compasify-fixture/a"
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "source_project",
+          "id": "gid://gitlab/Project/8",
+          "parents": []
+        },
+        "version": "cd2f1dab618ed6bc9b212e08978023c329f4763a23c975c9e198c03602956787",
+        "updated_at": null,
+        "fields": {
+          "full_path": {
+            "text": "compasify-fixture/b"
+          }
+        },
+        "visibility": "public"
+      }
+    ],
+    "edges": [
+      {
+        "from": {
+          "kind": "comment",
+          "id": "gid://gitlab/Note/401",
+          "parents": []
+        },
+        "relation": "issue",
+        "to": {
+          "kind": "issue",
+          "id": "gid://gitlab/WorkItem/101",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "gid://gitlab/WorkItem/100",
+          "parents": []
+        },
+        "relation": "group",
+        "to": {
+          "kind": "source_group",
+          "id": "gid://gitlab/Group/7",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "gid://gitlab/WorkItem/100",
+          "parents": []
+        },
+        "relation": "label",
+        "to": {
+          "kind": "label",
+          "id": "gid://gitlab/GroupLabel/31",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "gid://gitlab/WorkItem/101",
+          "parents": []
+        },
+        "relation": "label",
+        "to": {
+          "kind": "label",
+          "id": "gid://gitlab/GroupLabel/31",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "gid://gitlab/WorkItem/101",
+          "parents": []
+        },
+        "relation": "linked_item",
+        "to": {
+          "kind": "issue",
+          "id": "gid://gitlab/WorkItem/102",
+          "parents": []
+        },
+        "attributes": {
+          "link_id": {
+            "text": "gid://gitlab/WorkItems::RelatedWorkItemLink/5"
+          },
+          "link_type": {
+            "text": "relates_to"
+          },
+          "link_updated_at": {
+            "time": "2026-12-12T10:15:00Z"
+          }
+        }
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "gid://gitlab/WorkItem/101",
+          "parents": []
+        },
+        "relation": "parent",
+        "to": {
+          "kind": "issue",
+          "id": "gid://gitlab/WorkItem/100",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "gid://gitlab/WorkItem/101",
+          "parents": []
+        },
+        "relation": "project",
+        "to": {
+          "kind": "source_project",
+          "id": "gid://gitlab/Project/7",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "gid://gitlab/WorkItem/102",
+          "parents": []
+        },
+        "relation": "label",
+        "to": {
+          "kind": "label",
+          "id": "gid://gitlab/GroupLabel/31",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "gid://gitlab/WorkItem/102",
+          "parents": []
+        },
+        "relation": "linked_item",
+        "to": {
+          "kind": "issue",
+          "id": "gid://gitlab/WorkItem/101",
+          "parents": []
+        },
+        "attributes": {
+          "link_id": {
+            "text": "gid://gitlab/WorkItems::RelatedWorkItemLink/5"
+          },
+          "link_type": {
+            "text": "relates_to"
+          },
+          "link_updated_at": {
+            "time": "2026-12-12T10:15:00Z"
+          }
+        }
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "gid://gitlab/WorkItem/102",
+          "parents": []
+        },
+        "relation": "parent",
+        "to": {
+          "kind": "issue",
+          "id": "gid://gitlab/WorkItem/100",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "gid://gitlab/WorkItem/102",
+          "parents": []
+        },
+        "relation": "project",
+        "to": {
+          "kind": "source_project",
+          "id": "gid://gitlab/Project/8",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "source_project",
+          "id": "gid://gitlab/Project/7",
+          "parents": []
+        },
+        "relation": "group",
+        "to": {
+          "kind": "source_group",
+          "id": "gid://gitlab/Group/7",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "source_project",
+          "id": "gid://gitlab/Project/8",
+          "parents": []
+        },
+        "relation": "group",
+        "to": {
+          "kind": "source_group",
+          "id": "gid://gitlab/Group/7",
+          "parents": []
+        },
+        "attributes": {}
+      }
+    ],
+    "unresolved": [],
+    "next_cursor": null,
+    "complete": true
+  },
+  "known_issue": "gid://gitlab/WorkItem/101",
+  "status": "OPEN",
+  "expected": 8
+}

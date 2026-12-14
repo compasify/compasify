@@ -4,7 +4,9 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
+import { isProvider, providers } from '@/lib/collaborationSync';
 import { request } from '@/lib/sync';
+import CollaborationSetup from './CollaborationSetup';
 import JiraSetup from './JiraSetup';
 import RedmineSetup from './RedmineSetup';
 
@@ -195,6 +197,11 @@ export default function SyncWizard() {
                                 <option value="sample">{t('syncWizard.sample')}</option>
                                 <option value="redmine">{t('redmine.source')}</option>
                                 <option value="jira">{t('jiraLive.source')}</option>
+                                {providers.map((key) => (
+                                    <option value={key} key={key}>
+                                        {t(`collaboration.sources.${key}`)}
+                                    </option>
+                                ))}
                             </select>
                         </label>
                         {provider === 'sample' && !source && (
@@ -207,6 +214,8 @@ export default function SyncWizard() {
                         <RedmineSetup busy={busy} setBusy={setBusy} />
                     ) : provider === 'jira' ? (
                         <JiraSetup busy={busy} setBusy={setBusy} />
+                    ) : isProvider(provider) ? (
+                        <CollaborationSetup key={provider} provider={provider} busy={busy} setBusy={setBusy} />
                     ) : (
                         <p className="text-sm text-[var(--text-muted)]">{t('syncWizard.note')}</p>
                     )}

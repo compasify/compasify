@@ -1,0 +1,8 @@
+query Scope($ids: [ID!]!) {
+  viewer { id }
+  node: nodes(ids: $ids) {
+    __typename
+    ... on Repository { id visibility isPrivate isDisabled isLocked hasIssuesEnabled viewerPermission }
+    ... on ProjectV2 { id public }
+  }
+}

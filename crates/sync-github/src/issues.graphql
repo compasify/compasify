@@ -1,0 +1,23 @@
+query Issues($id: ID!, $after: String) {
+  viewer { id }
+  node(id: $id) {
+    ... on Repository {
+      id nameWithOwner visibility isPrivate updatedAt
+      labels(first: 100) {
+        totalCount pageInfo { hasNextPage endCursor }
+        nodes { id repository { id } name color updatedAt }
+      }
+      issues(first: 25, after: $after, states: [OPEN, CLOSED], orderBy: {field: CREATED_AT, direction: ASC}) {
+        totalCount pageInfo { hasNextPage endCursor }
+        nodes {
+          id repository { id } number title body updatedAt state
+          labels(first: 100) { totalCount pageInfo { hasNextPage endCursor } nodes { id } }
+          comments(first: 100) {
+            totalCount pageInfo { hasNextPage endCursor }
+            nodes { id issue { id } repository { id } isMinimized body updatedAt }
+          }
+        }
+      }
+    }
+  }
+}

@@ -434,6 +434,8 @@ flowchart TD
   - **Legacy Link Preservation:** Lưu `external_key` (`#1234`) và bảng chuyển hướng link cũ sang Issue key mới của Compasify để không gãy tham chiếu trong Git commit, tài liệu và email cũ.
 > **2026-12-14:** [Pha 08](../plans/261213-1134-m12-redmine-sync-migration-hub/phase-08-jira-live.md) đã triển khai [Jira chỉ đọc](jira-sync.md), dùng chung đồ thị, ledger, checkpoint và đối soát. Issue/epic vào miền ứng dụng; dữ liệu bổ sung ở đồ thị mã hóa, tệp chỉ có metadata. Review độc lập đạt, 82 ca kiểm thử đạt và 3 ca không chạy. Chưa nghiệm thu Cloud/Data Center/Server thật, trình duyệt, tệp nhị phân hoặc ghi ngược; chưa rollout. EQQ cho phép viết mã 08–10 trong khi pha 07 vẫn mở.
 
+> **2026-12-14:** [Pha 09](../plans/261213-1134-m12-redmine-sync-migration-hub/phase-09-linear-github-gitlab.md) triển khai [Linear, GitHub và GitLab](collaboration-sync.md) theo phạm vi giới hạn, chỉ đọc. Dữ liệu chính của issue/epic vào Compasify; phần còn lại được hỗ trợ ở danh mục mã hóa. Review độc lập đạt; 108 ca đạt và 2 ca cấu hình riêng không chạy. Ghi ngược ba nhóm trường chỉ diễn tập trên bản sao; chưa nghiệm thu nguồn thật hoặc rollout. Không đánh dấu hoàn tất M12.
+
 - [ ] **M12.2 — Multi-Competitor Import & Sync Connectors (mở rộng trên cùng `crates/integration-sync`):**
   - **Jira Cloud / Data Center / Server Live Sync:** Nâng cấp từ JSON/CSV Importer (M4) lên đồng bộ API trực tiếp (Projects, Epics, Sprints, Issues, Attachments, Comments, Worklogs, Links, Custom Fields).
   - **Linear, GitHub Issues/Projects & GitLab Issues/Epics:** Import đầy đủ kèm tùy chọn đồng bộ 2 chiều trạng thái/nhãn/comment.

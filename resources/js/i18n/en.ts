@@ -1,4 +1,38 @@
 export const en = {
+    collaboration: {
+        sources: {
+            linear: 'Linear · one-way import',
+            github: 'GitHub Issues and Projects · one-way import',
+            gitlab: 'GitLab Issues and Epics · one-way import',
+        },
+        scope: {
+            linear: 'Reads selected non-private teams in one Linear workspace. Only member-visible records are counted. Files include metadata only.',
+            github: 'Reads selected public GitHub.com repositories and Projects. Each project item remains linked to its issue. Pull requests are outside this import.',
+            gitlab: 'Reads public issues and epics in one GitLab.com group and selected projects. Development events are not imported.',
+        },
+        kinds: {
+            attachment: 'Attachment metadata',
+            comment: 'Comments',
+            issue: 'Issues and epics',
+            label: 'Labels',
+            link: 'Links',
+            source_project: 'Source projects',
+            state: 'Workflow states',
+            team: 'Teams',
+            user: 'Users',
+            repository: 'Repositories',
+            project_item: 'Project items',
+            source_group: 'Groups',
+        },
+        limits: 'This pilot maps issue titles, types and statuses to Compasify. Other supported details stay in the encrypted catalog. Binary files and unsupported fields are excluded. Counts cannot certify a complete migration.',
+        locked: 'Return sync for statuses, labels and comments is off. No changes are sent to the source.',
+        target: 'Compasify project #{id}',
+        preview: 'Read and preview import',
+        mirror: 'Rescan and preview changes',
+        warning: 'Applying reads the same scope again and writes only to Compasify project #{id}.',
+        none: 'No profile is configured for your account. Ask the server operator to check the approved scope and destination.',
+        unavailable: 'The source is unavailable. Check the latest run before retrying.',
+    },
     jiraLive: {
         breakdown: 'Matched / expected catalog records by type',
         mapped: 'Existing project',

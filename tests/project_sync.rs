@@ -31,3 +31,6 @@ mod redmine_acceptance;
 mod jira_live;
 #[path = "project_sync/jira_relink.rs"]
 mod jira_live_relink;
+
+#[path = "project_sync/collaboration_sync.rs"]
+mod collaboration_sync;

@@ -1,0 +1,26 @@
+# GitLab Issues / Epics: phạm vi kiểm kê thử nghiệm
+
+**Chỉ đọc, chưa rollout.** Hồ sơ này nhắm đến GitLab.com có nhóm Premium/Ultimate hỗ trợ [Epic dưới dạng Work Item](https://docs.gitlab.com/api/graphql/epic_work_items_api_migration_guide/) và có đủ trường `features` trong [schema GraphQL](https://docs.gitlab.com/api/graphql/reference/objects/#workitem). Không dùng [Epics REST đã deprecated](https://docs.gitlab.com/api/epics/), không trộn ID Epic cũ với ID WorkItem. Chưa xác nhận trên tài khoản GitLab thật, Self-Managed, Dedicated, các phiên bản thiếu trường hoặc cấu hình widget khác. Không suy ra hỗ trợ từ số phiên bản.
+
+## Phạm vi và quyền
+
+- Cấu hình thử nghiệm gồm `user_id`, `group: {id, full_path}`, `projects: [{id, full_path}]` và token chỉ đọc do bên vận hành quản lý. Chỉ dùng [Bearer cho truy vấn](https://docs.gitlab.com/api/graphql/#authentication) ở `https://gitlab.com/api/graphql`. Không dán token vào tài liệu, fixture, URL hoặc nhật ký. Không cho chọn máy chủ, sao chép thông tin đăng nhập từ tích hợp SCM, mở proxy, theo redirect hoặc đọc URL do bản ghi cung cấp.
+- Từ `crates/integration-gitlab`, dùng lại chính sách mạng `integration-sdk` (TLS, kiểm tra và ghim địa chỉ DNS). Không gọi client ghi issue/note theo IID, webhook, smart commit, plugin hay event bus của tích hợp ấy. DTO hiển thị và hàm chỉ lấy một trang không đủ chứng minh tính đầy đủ, quyền và định danh của Work Item. Ba tài liệu GraphQL cố định đều là `query`, không có mutation; HTTP POST chỉ chở truy vấn đọc.
+- Định danh nguồn là site; phạm vi gắn người đọc, một group và 1–4 project trực thuộc, sắp theo ID. Không tự phát hiện subgroup hoặc theo link ra ngoài phạm vi. Đối chiếu `fullPath` và Global ID của từng group/project (hai loại có thể trùng số). Mọi request đều qua quyền cục bộ. Mỗi lượt có token kiểm tra `currentUser.id`; không chấp nhận tự chuyển sang truy cập ẩn danh.
+- Chỉ nhận namespace công khai mà người đọc được xem, Issue feature mở cho tất cả người đọc project, Work Item có quyền đọc, không ẩn, không confidential. Bình luận nội bộ, hệ thống hoặc không chứng minh được chủ thể bị từ chối. Giữa hai lượt có token, đọc lại không token và yêu cầu `currentUser: null`. Ba đồ thị chuẩn hóa phải giống nhau, kể cả nhãn, nội dung bình luận và quan hệ. Mất quyền ở bất cứ bước nào đều không trả trang để ghi. Không lấy việc token đọc được làm bằng chứng cho phép mở rộng người xem ở đích.
+- Mỗi lần mirror đều kiểm kê lại toàn bộ. Chỉ đọc chi tiết Global ID thuộc danh sách đã duyệt. Đối chiếu IID, thời gian sửa, loại và namespace. Lượt đọc không phải snapshot giao dịch; dữ liệu mà GitLab ẩn hoàn toàn cả ba lượt không thể được chứng nhận. Cần manifest độc lập có thẩm quyền trước khi xác nhận đủ. Không suy diễn lệnh xóa.
+
+## Dữ liệu và giới hạn
+
+| Dữ liệu | Kiểm tra và lưu |
+|---|---|
+| Group và project | Hai loại node riêng, giữ đường dẫn, cạnh project → group. |
+| Epic / Issue | Khóa `gid://gitlab/WorkItem/…` trong site, không dùng IID làm khóa. Loại `issue`, cờ `epic`, IID trong namespace, tiêu đề, mô tả Markdown thô, state `OPEN`/`CLOSED`, thời gian sửa. Không suy ra workflow tùy chỉnh. |
+| Cây và liên kết | Con → Epic phải khớp danh sách con ở phía Epic, không vòng, cả hai đầu đều được kiểm kê. Một Epic có thể có con ở nhiều project. Liên kết khác lưu ID, kiểu, mốc sửa; phải có đầu đối ứng. Chỉ chấp nhận cặp `relates_to` hoặc `blocks`/`is_blocked_by` theo [quy ước liên kết](https://docs.gitlab.com/api/issue_links/); cần xác minh lại chuỗi trên GraphQL thật. |
+| Nhãn / bình luận | Chỉ nhãn đã gắn, ID thay vì tên; cùng ID phải có cùng tên và mốc sửa. Chỉ user comment gắn đúng Work Item qua `noteableId` và kiểu `Issue`/`WorkItem`. ID tác giả không cấp tài khoản. Không hiển thị HTML hoặc tải URL trong văn bản. |
+
+Giới hạn: tối đa 20 Work Item toàn phạm vi; group phải trả ít nhất một Epic và mỗi project ít nhất một Issue để không nhầm tính năng bị tắt với danh sách rỗng. Mỗi item tối đa 8 con, 8 nhãn, 6 bình luận, 8 liên kết. Đối chiếu `count` nếu connection cung cấp, bắt buộc cả hai cờ phân trang đều false. Tối đa 75 request/lượt (ba lần kiểm kê), 256 KiB/phản hồi, 15 giây/request, 120 giây/lượt. Không tiếp tục với trang bị cắt, dữ liệu trùng hoặc thiếu, lỗi GraphQL/HTTP, timeout hay thay đổi giữa chừng. Dừng và quét lại từ đầu, không tự retry 429/5xx.
+
+Không kiểm kê người dùng đầy đủ, assignee, tài liệu đính kèm, widget tùy chỉnh, lịch sử hệ thống, thread, đối tượng ngoài phạm vi hoặc mọi loại Work Item khác. Không coi các mục này là đã di chuyển. `tests/fixtures/wire.json` và `catalog.json` là dữ liệu giả: group và project cùng số, Epic cùng IID với hai Issue khác project, một nhãn chung, một bình luận, liên kết hai đầu. Kết quả mong đợi: 8 node và 13 cạnh. Fixture không thay thế thử nghiệm API thực tế, kiểm chứng schema/quyền và đối soát độc lập.
+
+**Chưa mở ghi ngược** status/label/comment. `lockVersion` của Work Item liên quan tiêu đề/mô tả, không đủ chứng minh ghi ba nhóm trường một cách có điều kiện và xử lý khi mất phản hồi. Cần chứng minh kiểm soát cạnh tranh, idempotency, mapping ngược, không echo và không phát trùng với cầu nối GitLab trên sandbox được phép trước khi bật. Không dùng kiểm thử giả để đóng Phase 9 hay nghiệm thu Phase 7.

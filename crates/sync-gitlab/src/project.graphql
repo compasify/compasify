@@ -1,0 +1,12 @@
+query ProjectIssues($key: ID!) {
+  currentUser { id }
+  row: project(fullPath: $key) {
+    id fullPath visibility userPermissions { read: readProject }
+    group { id }
+    issuesEnabled issuesAccessLevel { stringValue }
+    workItems(first: 20, types: [ISSUE]) {
+      count pageInfo { hasNextPage hasPreviousPage }
+      nodes { id iid updatedAt }
+    }
+  }
+}

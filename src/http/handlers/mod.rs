@@ -18,6 +18,7 @@ pub mod board_columns;
 pub mod board_settings;
 pub mod boards;
 pub mod bulk_issues;
+pub mod collaboration_sync;
 pub mod comment_reactions;
 pub mod components;
 pub mod custom_fields;

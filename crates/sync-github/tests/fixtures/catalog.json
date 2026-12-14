@@ -1,0 +1,410 @@
+{
+  "settings": {
+    "token": "synthetic-fixture-only",
+    "viewer_id": "U_reader",
+    "repository_ids": [
+      "R_beta",
+      "R_alpha"
+    ],
+    "project_ids": [
+      "P_sprint",
+      "P_backlog"
+    ]
+  },
+  "known_issue": "I_alpha",
+  "status": "OPEN",
+  "expected": 10,
+  "page": {
+    "nodes": [
+      {
+        "key": {
+          "kind": "comment",
+          "id": "C_1",
+          "parents": []
+        },
+        "version": "2026-12-13T10:30:00Z",
+        "updated_at": "2026-12-13T10:30:00Z",
+        "fields": {
+          "body": {
+            "text": "Reproduced."
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "issue",
+          "id": "I_alpha",
+          "parents": []
+        },
+        "version": "2026-12-13T10:30:00Z",
+        "updated_at": "2026-12-13T10:30:00Z",
+        "fields": {
+          "repository_id": {
+            "text": "R_alpha"
+          },
+          "number": {
+            "integer": 7
+          },
+          "summary": {
+            "text": "Correct totals"
+          },
+          "body": {
+            "text": "Wrong count."
+          },
+          "status": {
+            "text": "OPEN"
+          },
+          "epic": {
+            "bool": false
+          },
+          "labels": {
+            "set": [
+              {
+                "text": "L_bug"
+              }
+            ]
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "issue",
+          "id": "I_beta",
+          "parents": []
+        },
+        "version": "2026-12-13T10:30:00Z",
+        "updated_at": "2026-12-13T10:30:00Z",
+        "fields": {
+          "repository_id": {
+            "text": "R_beta"
+          },
+          "number": {
+            "integer": 7
+          },
+          "summary": {
+            "text": "Adjust colors"
+          },
+          "body": {
+            "text": ""
+          },
+          "status": {
+            "text": "OPEN"
+          },
+          "epic": {
+            "bool": false
+          },
+          "labels": {
+            "set": []
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "label",
+          "id": "L_bug",
+          "parents": []
+        },
+        "version": "2026-12-13T10:30:00Z",
+        "updated_at": "2026-12-13T10:30:00Z",
+        "fields": {
+          "name": {
+            "text": "bug"
+          },
+          "color": {
+            "text": "ff0000"
+          },
+          "repository_id": {
+            "text": "R_alpha"
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "project_item",
+          "id": "PI_old",
+          "parents": []
+        },
+        "version": "2026-12-13T10:30:00Z",
+        "updated_at": "2026-12-13T10:30:00Z",
+        "fields": {
+          "archived": {
+            "bool": true
+          },
+          "values": {
+            "object": {
+              "F_backlog": {
+                "text": "ready"
+              }
+            }
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "project_item",
+          "id": "PI_work",
+          "parents": []
+        },
+        "version": "2026-12-13T10:30:00Z",
+        "updated_at": "2026-12-13T10:30:00Z",
+        "fields": {
+          "archived": {
+            "bool": false
+          },
+          "values": {
+            "object": {
+              "F_sprint": {
+                "text": "doing"
+              }
+            }
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "repository",
+          "id": "R_alpha",
+          "parents": []
+        },
+        "version": "2026-12-13T10:30:00Z",
+        "updated_at": "2026-12-13T10:30:00Z",
+        "fields": {
+          "name": {
+            "text": "example/alpha"
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "repository",
+          "id": "R_beta",
+          "parents": []
+        },
+        "version": "2026-12-13T10:30:00Z",
+        "updated_at": "2026-12-13T10:30:00Z",
+        "fields": {
+          "name": {
+            "text": "example/beta"
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "source_project",
+          "id": "P_backlog",
+          "parents": []
+        },
+        "version": "2026-12-13T10:30:00Z",
+        "updated_at": "2026-12-13T10:30:00Z",
+        "fields": {
+          "title": {
+            "text": "Planning"
+          },
+          "closed": {
+            "bool": false
+          },
+          "fields": {
+            "object": {
+              "F_backlog": {
+                "object": {
+                  "name": {
+                    "text": "Status"
+                  },
+                  "type": {
+                    "text": "SINGLE_SELECT"
+                  },
+                  "options": {
+                    "object": {
+                      "ready": {
+                        "text": "Ready"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "source_project",
+          "id": "P_sprint",
+          "parents": []
+        },
+        "version": "2026-12-13T10:30:00Z",
+        "updated_at": "2026-12-13T10:30:00Z",
+        "fields": {
+          "title": {
+            "text": "Iteration"
+          },
+          "closed": {
+            "bool": false
+          },
+          "fields": {
+            "object": {
+              "F_sprint": {
+                "object": {
+                  "name": {
+                    "text": "Status"
+                  },
+                  "type": {
+                    "text": "SINGLE_SELECT"
+                  },
+                  "options": {
+                    "object": {
+                      "doing": {
+                        "text": "In progress"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "visibility": "public"
+      }
+    ],
+    "edges": [
+      {
+        "from": {
+          "kind": "comment",
+          "id": "C_1",
+          "parents": []
+        },
+        "relation": "issue",
+        "to": {
+          "kind": "issue",
+          "id": "I_alpha",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "I_alpha",
+          "parents": []
+        },
+        "relation": "label",
+        "to": {
+          "kind": "label",
+          "id": "L_bug",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "I_alpha",
+          "parents": []
+        },
+        "relation": "repository",
+        "to": {
+          "kind": "repository",
+          "id": "R_alpha",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "I_beta",
+          "parents": []
+        },
+        "relation": "repository",
+        "to": {
+          "kind": "repository",
+          "id": "R_beta",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "label",
+          "id": "L_bug",
+          "parents": []
+        },
+        "relation": "repository",
+        "to": {
+          "kind": "repository",
+          "id": "R_alpha",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "project_item",
+          "id": "PI_old",
+          "parents": []
+        },
+        "relation": "content",
+        "to": {
+          "kind": "issue",
+          "id": "I_alpha",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "project_item",
+          "id": "PI_old",
+          "parents": []
+        },
+        "relation": "project",
+        "to": {
+          "kind": "source_project",
+          "id": "P_backlog",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "project_item",
+          "id": "PI_work",
+          "parents": []
+        },
+        "relation": "content",
+        "to": {
+          "kind": "issue",
+          "id": "I_alpha",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "project_item",
+          "id": "PI_work",
+          "parents": []
+        },
+        "relation": "project",
+        "to": {
+          "kind": "source_project",
+          "id": "P_sprint",
+          "parents": []
+        },
+        "attributes": {}
+      }
+    ],
+    "unresolved": [],
+    "next_cursor": null,
+    "complete": true
+  }
+}
