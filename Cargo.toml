@@ -4,6 +4,7 @@ members = [
     "crates/jql",
     "crates/integration-sdk",
     "crates/integration-sync",
+    "crates/sync-catalog",
     "crates/sync-github",
     "crates/sync-gitlab",
     "crates/sync-jira",
@@ -65,6 +66,7 @@ rand = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
+sync-catalog = { path = "crates/sync-catalog" }
 sync-github = { path = "crates/sync-github" }
 sync-gitlab = { path = "crates/sync-gitlab" }
 sync-jira = { path = "crates/sync-jira" }

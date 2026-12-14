@@ -1,0 +1,153 @@
+{
+  "settings": {
+    "tenant": "compasify-fixture",
+    "token": "synthetic-read-only",
+    "viewer_id": 9,
+    "project_id": 7
+  },
+  "page": {
+    "nodes": [
+      {
+        "key": {
+          "kind": "issue",
+          "id": "42",
+          "parents": []
+        },
+        "fields": {
+          "summary": {
+            "text": "Pilot root"
+          },
+          "epic": {
+            "bool": false
+          },
+          "status": {
+            "text": "1"
+          },
+          "type": {
+            "integer": 4
+          },
+          "parent": "null"
+        },
+        "version": "2026-12-12T10:15:00Z",
+        "updated_at": "2026-12-12T10:15:00Z",
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "issue",
+          "id": "43",
+          "parents": []
+        },
+        "fields": {
+          "summary": {
+            "text": "Pilot child"
+          },
+          "epic": {
+            "bool": false
+          },
+          "status": {
+            "text": "1"
+          },
+          "type": {
+            "integer": 4
+          },
+          "parent": {
+            "integer": 42
+          }
+        },
+        "version": "2026-12-12T10:15:00Z",
+        "updated_at": "2026-12-12T10:15:00Z",
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "source_project",
+          "id": "7",
+          "parents": []
+        },
+        "fields": {
+          "identifier": {
+            "text": "demo"
+          },
+          "name": {
+            "text": "Pilot"
+          }
+        },
+        "version": "2026-12-12T10:15:00Z",
+        "updated_at": "2026-12-12T10:15:00Z",
+        "visibility": "public"
+      }
+    ],
+    "edges": [
+      {
+        "from": {
+          "kind": "issue",
+          "id": "42",
+          "parents": []
+        },
+        "relation": "precedes",
+        "to": {
+          "kind": "issue",
+          "id": "43",
+          "parents": []
+        },
+        "attributes": {
+          "id": {
+            "integer": 10
+          },
+          "lag": {
+            "integer": 3
+          }
+        }
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "42",
+          "parents": []
+        },
+        "relation": "project",
+        "to": {
+          "kind": "source_project",
+          "id": "7",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "43",
+          "parents": []
+        },
+        "relation": "parent",
+        "to": {
+          "kind": "issue",
+          "id": "42",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "43",
+          "parents": []
+        },
+        "relation": "project",
+        "to": {
+          "kind": "source_project",
+          "id": "7",
+          "parents": []
+        },
+        "attributes": {}
+      }
+    ],
+    "unresolved": [],
+    "next_cursor": null,
+    "complete": true
+  },
+  "known_issue": "43",
+  "status": "1",
+  "expected": 3
+}

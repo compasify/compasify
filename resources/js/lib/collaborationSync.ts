@@ -1,11 +1,29 @@
 import { request } from '@/lib/sync';
 
-export const providers = ['linear', 'github', 'gitlab'] as const;
+export const providers = [
+    'linear',
+    'github',
+    'gitlab',
+    'trello',
+    'asana',
+    'clickup',
+    'monday',
+    'youtrack',
+    'openproject',
+    'plane',
+] as const;
 export type Provider = (typeof providers)[number];
 export const catalogs = {
     linear: ['attachment', 'comment', 'issue', 'label', 'link', 'source_project', 'state', 'team', 'user'],
     github: ['repository', 'issue', 'label', 'comment', 'source_project', 'project_item'],
     gitlab: ['source_group', 'source_project', 'issue', 'label', 'comment'],
+    trello: ['source_project', 'list', 'issue'],
+    asana: ['source_project', 'issue'],
+    clickup: ['workspace', 'source_project', 'folder', 'list', 'custom_field', 'issue'],
+    monday: ['source_project', 'group', 'status_column', 'issue'],
+    youtrack: ['source_project', 'issue'],
+    openproject: ['source_project', 'issue'],
+    plane: ['source_project', 'cycle', 'module', 'issue'],
 } as const;
 type Kind = (typeof catalogs)[Provider][number];
 

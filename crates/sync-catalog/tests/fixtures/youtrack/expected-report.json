@@ -1,0 +1,18 @@
+{
+  "scope": "synthetic_fixture_only",
+  "provider": "youtrack",
+  "write": false,
+  "full_fidelity": false,
+  "manifest": "5f5b69cf90fb55ab9512af83aec2ccf72ff25d6534363c9ea60deaecf038f5fc",
+  "edges": 3,
+  "expected": 3,
+  "matched": 3,
+  "missing": 0,
+  "extra": 0,
+  "duplicates": 0,
+  "replay_unchanged": 3,
+  "by_kind": {
+    "source_project": 1,
+    "issue": 2
+  }
+}

@@ -1,0 +1,94 @@
+[
+  {
+    "path": "/1/members/me",
+    "query": {
+      "fields": "confirmed"
+    },
+    "body": {
+      "id": "a1b2c3d4e5f6000000000001",
+      "confirmed": true
+    }
+  },
+  {
+    "path": "/1/boards/a1b2c3d4e5f6000000000003",
+    "query": {
+      "fields": "name,idOrganization,closed,prefs"
+    },
+    "body": {
+      "id": "a1b2c3d4e5f6000000000003",
+      "idOrganization": "a1b2c3d4e5f6000000000002",
+      "name": "Release",
+      "closed": false,
+      "prefs": {
+        "permissionLevel": "org"
+      }
+    }
+  },
+  {
+    "path": "/1/boards/a1b2c3d4e5f6000000000003/memberships",
+    "query": {
+      "filter": "all"
+    },
+    "body": [
+      {
+        "id": "a1b2c3d4e5f6000000000007",
+        "idMember": "a1b2c3d4e5f6000000000001",
+        "memberType": "normal",
+        "unconfirmed": false,
+        "deactivated": false
+      }
+    ]
+  },
+  {
+    "path": "/1/boards/a1b2c3d4e5f6000000000003/lists",
+    "query": {
+      "fields": "idBoard,name,closed",
+      "filter": "all",
+      "cards": "all",
+      "card_fields": "idBoard,idList,name,closed,dateLastActivity"
+    },
+    "body": [
+      {
+        "id": "a1b2c3d4e5f6000000000004",
+        "idBoard": "a1b2c3d4e5f6000000000003",
+        "name": "Backlog",
+        "closed": false,
+        "cards": [
+          {
+            "id": "a1b2c3d4e5f6000000000006",
+            "idList": "a1b2c3d4e5f6000000000004",
+            "idBoard": "a1b2c3d4e5f6000000000003",
+            "name": "Prepare handover",
+            "closed": false,
+            "dateLastActivity": "2026-12-13T09:00:00Z"
+          }
+        ]
+      },
+      {
+        "id": "a1b2c3d4e5f6000000000005",
+        "idBoard": "a1b2c3d4e5f6000000000003",
+        "name": "Done",
+        "closed": false,
+        "cards": []
+      }
+    ]
+  },
+  {
+    "path": "/1/boards/a1b2c3d4e5f6000000000003/cards",
+    "query": {
+      "fields": "idBoard,idList,name,closed,dateLastActivity",
+      "filter": "all",
+      "limit": "1000"
+    },
+    "body": [
+      {
+        "id": "a1b2c3d4e5f6000000000006",
+        "idList": "a1b2c3d4e5f6000000000004",
+        "idBoard": "a1b2c3d4e5f6000000000003",
+        "name": "Prepare handover",
+        "closed": false,
+        "dateLastActivity": "2026-12-13T09:00:00Z"
+      }
+    ]
+  }
+]

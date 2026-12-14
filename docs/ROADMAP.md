@@ -436,6 +436,8 @@ flowchart TD
 
 > **2026-12-14:** [Pha 09](../plans/261213-1134-m12-redmine-sync-migration-hub/phase-09-linear-github-gitlab.md) triển khai [Linear, GitHub và GitLab](collaboration-sync.md) theo phạm vi giới hạn, chỉ đọc. Dữ liệu chính của issue/epic vào Compasify; phần còn lại được hỗ trợ ở danh mục mã hóa. Review độc lập đạt; 108 ca đạt và 2 ca cấu hình riêng không chạy. Ghi ngược ba nhóm trường chỉ diễn tập trên bản sao; chưa nghiệm thu nguồn thật hoặc rollout. Không đánh dấu hoàn tất M12.
 
+> **2026-12-14:** [Pha 10](../plans/261213-1134-m12-redmine-sync-migration-hub/phase-10-connector-catalog.md) đã thêm bảy bộ đọc giới hạn, cùng wizard, mốc phục hồi theo lượt và [ma trận bằng chứng](connector-catalog.md). Review phần thử nghiệm đạt; 134 ca đạt, 2 ca cấu hình riêng không chạy. Đối soát khớp bảy bộ dữ liệu giả, chưa nghiệm thu trên trình duyệt hay sandbox thật, chưa rollout. Giữ mở Redmine pha 07 và cả M12.
+
 - [ ] **M12.2 — Multi-Competitor Import & Sync Connectors (mở rộng trên cùng `crates/integration-sync`):**
   - **Jira Cloud / Data Center / Server Live Sync:** Nâng cấp từ JSON/CSV Importer (M4) lên đồng bộ API trực tiếp (Projects, Epics, Sprints, Issues, Attachments, Comments, Worklogs, Links, Custom Fields).
   - **Linear, GitHub Issues/Projects & GitLab Issues/Epics:** Import đầy đủ kèm tùy chọn đồng bộ 2 chiều trạng thái/nhãn/comment.

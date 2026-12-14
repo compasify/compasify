@@ -1,0 +1,20 @@
+{
+  "scope": "synthetic_fixture_only",
+  "provider": "plane",
+  "write": false,
+  "full_fidelity": false,
+  "manifest": "0cec5955da2e9b6f08646ecc3ed17f1154395e1137401178da43cf9d3cf57ad2",
+  "edges": 10,
+  "expected": 6,
+  "matched": 6,
+  "missing": 0,
+  "extra": 0,
+  "duplicates": 0,
+  "replay_unchanged": 6,
+  "by_kind": {
+    "source_project": 1,
+    "cycle": 1,
+    "module": 2,
+    "issue": 2
+  }
+}

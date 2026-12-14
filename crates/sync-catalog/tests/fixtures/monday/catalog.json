@@ -1,0 +1,144 @@
+{
+  "settings": {
+    "board_id": "91011",
+    "viewer_id": "12",
+    "account_id": "321",
+    "status_column_id": "status_test",
+    "token": "not-a-real-key-monday-catalog"
+  },
+  "known_issue": "1010",
+  "status": "91011:status_test:7",
+  "expected": 6,
+  "page": {
+    "nodes": [
+      {
+        "key": {"kind":"group","id":"new","parents":[["source_project","91011"]]},
+        "version": "~[[[\"source_project\",\"91011\"]],\"new\"]",
+        "updated_at": null,
+        "fields": {
+          "name": {"text":"Triage"}
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind":"group","id":"qa","parents":[["source_project","91011"]]},
+        "version": "~[[[\"source_project\",\"91011\"]],\"qa\"]",
+        "updated_at": null,
+        "fields": {
+          "name": {"text":"Check"}
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind":"issue","id":"1010","parents":[]},
+        "version": "2026-12-13T07:00:00Z",
+        "updated_at": "2026-12-13T07:00:00Z",
+        "fields": {
+          "summary": {"text":"Book lab"},
+          "epic": {"bool":false},
+          "status": {"text":"91011:status_test:7"},
+          "group": {"text":"new"}
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind":"issue","id":"1011","parents":[]},
+        "version": "2026-12-13T07:01:00Z",
+        "updated_at": "2026-12-13T07:01:00Z",
+        "fields": {
+          "summary": {"text":"Pick slot"},
+          "epic": {"bool":false},
+          "status": {"text":"91011:status_test:7"},
+          "group": {"text":"qa"}
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind":"source_project","id":"91011","parents":[]},
+        "version": "91011",
+        "updated_at": null,
+        "fields": {
+          "name": {"text":"Training board"},
+          "account": {"text":"321"},
+          "read_principal_id": {"text":"12"},
+          "status_column": {"text":"status_test"}
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind":"status_column","id":"status_test","parents":[["source_project","91011"]]},
+        "version": "~[[[\"source_project\",\"91011\"]],\"status_test\"]",
+        "updated_at": null,
+        "fields": {
+          "name": {"text":"Progress"},
+          "labels": {
+            "object": {
+              "0": {
+                "object": {
+                  "label": {"text":"Resolved"},
+                  "done": {"bool":true},
+                  "deactivated": {"bool":false}
+                }
+              },
+              "7": {
+                "object": {
+                  "label": {"text":"Open"},
+                  "done": {"bool":false},
+                  "deactivated": {"bool":false}
+                }
+              }
+            }
+          }
+        },
+        "visibility": "public"
+      }
+    ],
+    "edges": [
+      {
+        "from": {"kind":"group","id":"new","parents":[["source_project","91011"]]},
+        "relation": "board",
+        "to": {"kind":"source_project","id":"91011","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"group","id":"qa","parents":[["source_project","91011"]]},
+        "relation": "board",
+        "to": {"kind":"source_project","id":"91011","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"issue","id":"1010","parents":[]},
+        "relation": "group",
+        "to": {"kind":"group","id":"new","parents":[["source_project","91011"]]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"issue","id":"1010","parents":[]},
+        "relation": "status_column",
+        "to": {"kind":"status_column","id":"status_test","parents":[["source_project","91011"]]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"issue","id":"1011","parents":[]},
+        "relation": "group",
+        "to": {"kind":"group","id":"qa","parents":[["source_project","91011"]]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"issue","id":"1011","parents":[]},
+        "relation": "status_column",
+        "to": {"kind":"status_column","id":"status_test","parents":[["source_project","91011"]]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"status_column","id":"status_test","parents":[["source_project","91011"]]},
+        "relation": "board",
+        "to": {"kind":"source_project","id":"91011","parents":[]},
+        "attributes": {}
+      }
+    ],
+    "unresolved": [],
+    "next_cursor": null,
+    "complete": true
+  }
+}

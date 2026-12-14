@@ -188,6 +188,7 @@ fn isolated() -> laravel::Result<()> {
 /// edit cannot inherit a successful enrollment.
 async fn baseline(c: &Connection, key: &Key) -> laravel::Result<(State, i64, Remote, Remote)> {
     isolated()?;
+    abort_unless(c.provider.supports_rehearsal(), 403)?;
     abort_unless(key.kind == "issue" && key.valid(), 422)?;
     db::transaction(async |_| {
         let catalog = c.source.open(c.actor, false).await?.or_abort(409)?;

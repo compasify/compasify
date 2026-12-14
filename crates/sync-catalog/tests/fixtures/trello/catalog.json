@@ -1,0 +1,129 @@
+{
+  "settings": {
+    "member_id": "a1b2c3d4e5f6000000000001",
+    "workspace_id": "a1b2c3d4e5f6000000000002",
+    "board_id": "a1b2c3d4e5f6000000000003",
+    "key": "not-a-real-key-trello-catalog",
+    "token": "not-a-real-token-trello-catalog"
+  },
+  "known_issue": "a1b2c3d4e5f6000000000006",
+  "status": "a1b2c3d4e5f6000000000004",
+  "expected": 4,
+  "page": {
+    "nodes": [
+      {
+        "key": {
+          "kind": "issue",
+          "id": "a1b2c3d4e5f6000000000006",
+          "parents": []
+        },
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "summary": {
+            "text": "Prepare handover"
+          },
+          "status": {
+            "text": "a1b2c3d4e5f6000000000004"
+          },
+          "epic": {
+            "bool": false
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "list",
+          "id": "a1b2c3d4e5f6000000000004",
+          "parents": []
+        },
+        "version": "b4ae6c4d404ad011bc503ad3d16ea111cdfaf336cfc492ea1e2b15d78605179e",
+        "updated_at": null,
+        "fields": {
+          "name": {
+            "text": "Backlog"
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "list",
+          "id": "a1b2c3d4e5f6000000000005",
+          "parents": []
+        },
+        "version": "45fc8190ecfb15b01af93424a06bbd93a3df0b716e6d77aea73af78a042d1de3",
+        "updated_at": null,
+        "fields": {
+          "name": {
+            "text": "Done"
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "source_project",
+          "id": "a1b2c3d4e5f6000000000003",
+          "parents": []
+        },
+        "version": "a380b85ec521aea465e35895fcc6cf8171b5b5cd45d3719e4a69eb3ed281ef1d",
+        "updated_at": null,
+        "fields": {
+          "name": {
+            "text": "Release"
+          }
+        },
+        "visibility": "public"
+      }
+    ],
+    "edges": [
+      {
+        "from": {
+          "kind": "issue",
+          "id": "a1b2c3d4e5f6000000000006",
+          "parents": []
+        },
+        "relation": "list",
+        "to": {
+          "kind": "list",
+          "id": "a1b2c3d4e5f6000000000004",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "list",
+          "id": "a1b2c3d4e5f6000000000004",
+          "parents": []
+        },
+        "relation": "project",
+        "to": {
+          "kind": "source_project",
+          "id": "a1b2c3d4e5f6000000000003",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "list",
+          "id": "a1b2c3d4e5f6000000000005",
+          "parents": []
+        },
+        "relation": "project",
+        "to": {
+          "kind": "source_project",
+          "id": "a1b2c3d4e5f6000000000003",
+          "parents": []
+        },
+        "attributes": {}
+      }
+    ],
+    "unresolved": [],
+    "next_cursor": null,
+    "complete": true
+  }
+}

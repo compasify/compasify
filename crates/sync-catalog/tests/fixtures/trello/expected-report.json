@@ -1,0 +1,19 @@
+{
+  "scope": "synthetic_fixture_only",
+  "provider": "trello",
+  "write": false,
+  "full_fidelity": false,
+  "manifest": "35de146b6ae70c1703ce76839b8d119aad83918a3425eb6ff06c15d2d8ec2cf6",
+  "edges": 3,
+  "expected": 4,
+  "matched": 4,
+  "missing": 0,
+  "extra": 0,
+  "duplicates": 0,
+  "replay_unchanged": 4,
+  "by_kind": {
+    "source_project": 1,
+    "list": 2,
+    "issue": 1
+  }
+}

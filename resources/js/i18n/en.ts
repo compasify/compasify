@@ -1,16 +1,40 @@
 export const en = {
     collaboration: {
         sources: {
+            trello: 'Trello · one-way import',
+            asana: 'Asana · one-way import',
+            clickup: 'ClickUp · one-way import',
+            monday: 'monday.com · one-way import',
+            youtrack: 'YouTrack · one-way import',
+            openproject: 'OpenProject · one-way import',
+            plane: 'Plane · one-way import',
             linear: 'Linear · one-way import',
             github: 'GitHub Issues and Projects · one-way import',
             gitlab: 'GitLab Issues and Epics · one-way import',
         },
         scope: {
+            trello: 'Imports cards as issues from one approved board. List changes update the mapped status without creating another card.',
+            asana: 'Imports tasks and subtasks from approved projects. A shared task becomes one issue; project memberships stay in the encrypted catalog.',
+            clickup:
+                'Reads one approved ClickUp list. Supported custom field values and the space hierarchy stay in the encrypted catalog.',
+            monday: 'Reads one approved board. The selected status column maps to issue statuses; group membership stays in the encrypted catalog.',
+            youtrack:
+                'Reads one approved project. The selected state maps to status. Typed fields and issue links stay in the encrypted catalog.',
+            openproject: 'Reads work packages in one project. Parent and relation links stay in the encrypted catalog.',
+            plane: 'Reads work items in one approved project. Cycle and module membership stays in the encrypted catalog.',
             linear: 'Reads selected non-private teams in one Linear workspace. Only member-visible records are counted. Files include metadata only.',
             github: 'Reads selected public GitHub.com repositories and Projects. Each project item remains linked to its issue. Pull requests are outside this import.',
             gitlab: 'Reads public issues and epics in one GitLab.com group and selected projects. Development events are not imported.',
         },
         kinds: {
+            list: 'Lists',
+            workspace: 'Workspaces',
+            folder: 'Folders',
+            custom_field: 'Custom fields',
+            group: 'Board groups',
+            status_column: 'Status columns',
+            cycle: 'Cycles',
+            module: 'Modules',
             attachment: 'Attachment metadata',
             comment: 'Comments',
             issue: 'Issues and epics',
@@ -25,6 +49,7 @@ export const en = {
             source_group: 'Groups',
         },
         limits: 'This pilot maps issue titles, types and statuses to Compasify. Other supported details stay in the encrypted catalog. Binary files and unsupported fields are excluded. Counts cannot certify a complete migration.',
+        rescan: 'Each run scans the full approved scope. After an interruption, preview again. Only committed batches are kept, not individual pages.',
         locked: 'Return sync for statuses, labels and comments is off. No changes are sent to the source.',
         target: 'Compasify project #{id}',
         preview: 'Read and preview import',

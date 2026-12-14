@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
-fn test_app() -> Application {
+pub(super) fn test_app() -> Application {
     app::testing::configure()
         .with_env("APP_KEY", "0123456789abcdef0123456789abcdef")
         .with_env("APP_ENV", "testing")
@@ -34,16 +34,16 @@ fn test_app() -> Application {
 }
 
 #[derive(Deserialize)]
-struct Fixture {
-    page: Page,
+pub(super) struct Fixture {
+    pub(super) page: Page,
     settings: Value,
-    known_issue: String,
+    pub(super) known_issue: String,
     status: String,
-    expected: usize,
+    pub(super) expected: usize,
 }
 
 #[derive(Clone)]
-struct Snapshot(Page);
+pub(super) struct Snapshot(pub(super) Page);
 #[async_trait]
 impl Reader for Snapshot {
     async fn read(&self, gate: &Fence<'_>) -> laravel::Result<Page> {
@@ -54,7 +54,7 @@ impl Reader for Snapshot {
 
 // Build evidence from the independent fixture, not the execution stream,
 // replay ledger or stored rows. Direction and attributes of every edge matter.
-fn manifest(page: &Page, provider: Provider) -> String {
+pub(super) fn manifest(page: &Page, provider: Provider) -> String {
     let mut nodes = page.nodes.clone();
     nodes.sort_by_key(|n| n.key.clone());
     let records = nodes
@@ -83,16 +83,16 @@ fn manifest(page: &Page, provider: Provider) -> String {
     hex::encode(Sha256::digest(serde_json::to_vec(&expected).unwrap()))
 }
 
-struct Pilot {
+pub(super) struct Pilot {
     profile: Profile,
     actor: Actor,
-    connection: Connection,
+    pub(super) connection: Connection,
     binding: String,
-    other_status: i64,
+    pub(super) other_status: i64,
 }
 
 impl Pilot {
-    async fn new(provider: Provider, fixture: &Fixture) -> laravel::Result<Self> {
+    pub(super) async fn new(provider: Provider, fixture: &Fixture) -> laravel::Result<Self> {
         let owner = User::factory().create().await?;
         let org = create_organization_with_defaults(&owner, "Collaboration fixtures", None)
             .await?
@@ -112,6 +112,20 @@ impl Pilot {
             .unwrap();
         let pick = |key: &str| options[key][0]["id"].as_i64().unwrap();
         let other_status = options["statuses"][1]["id"].as_i64().unwrap();
+        // The Trello fixture binds both list IDs before signing its preview.
+        let second_key = if provider == Provider::Trello {
+            fixture
+                .page
+                .nodes
+                .iter()
+                .find(|n| n.key.kind == "list" && n.key.id != fixture.status)
+                .unwrap()
+                .key
+                .id
+                .clone()
+        } else {
+            "fixture-done".into()
+        };
         let profile = Profile {
             alias: "report".into(),
             actor_id: actor.user,
@@ -121,11 +135,7 @@ impl Pilot {
                 tracker_id: pick("trackers"),
                 epic_tracker_id: epic,
                 priority_id: pick("priorities"),
-                statuses: [
-                    (fixture.status.clone(), pick("statuses")),
-                    ("fixture-done".into(), other_status),
-                ]
-                .into(),
+                statuses: [(fixture.status.clone(), pick("statuses")), (second_key, other_status)].into(),
                 readers: [actor.user].into(),
             },
             settings: fixture.settings.clone(),
@@ -145,7 +155,7 @@ impl Pilot {
             other_status,
         })
     }
-    async fn run(&self, data: &Snapshot, preview: Option<&Value>) -> laravel::Result<Value> {
+    pub(super) async fn run(&self, data: &Snapshot, preview: Option<&Value>) -> laravel::Result<Value> {
         Box::pin(
             self.connection
                 .run(data, &self.binding, preview.map(|p| p["seal"].as_str().unwrap())),
@@ -282,6 +292,7 @@ async fn exercise(app: &Application, provider: Provider, raw: &str) -> laravel::
         Provider::Linear => include_str!("../../crates/sync-linear/tests/fixtures/expected-report.json"),
         Provider::GitHub => include_str!("../../crates/sync-github/tests/fixtures/expected-report.json"),
         Provider::GitLab => include_str!("../../crates/sync-gitlab/tests/fixtures/expected-report.json"),
+        _ => unreachable!("separate catalog_sync suite for read-only adapters"),
     })
     .unwrap();
     assert_eq!(expected["scope"], "synthetic_fixture_only");

@@ -121,6 +121,20 @@ pub struct CollaborationSources {
     pub github: Option<String>,
     #[env("SYNC_GITLAB_SOURCES")]
     pub gitlab: Option<String>,
+    #[env("SYNC_TRELLO_SOURCES")]
+    pub trello: Option<String>,
+    #[env("SYNC_ASANA_SOURCES")]
+    pub asana: Option<String>,
+    #[env("SYNC_CLICKUP_SOURCES")]
+    pub clickup: Option<String>,
+    #[env("SYNC_MONDAY_SOURCES")]
+    pub monday: Option<String>,
+    #[env("SYNC_YOUTRACK_SOURCES")]
+    pub youtrack: Option<String>,
+    #[env("SYNC_OPENPROJECT_SOURCES")]
+    pub openproject: Option<String>,
+    #[env("SYNC_PLANE_SOURCES")]
+    pub plane: Option<String>,
     #[env("APP_ENV")]
     pub environment: Option<String>,
     #[env("SYNC_COLLABORATION_REHEARSAL")]

@@ -1,0 +1,18 @@
+{
+  "scope": "synthetic_fixture_only",
+  "provider": "openproject",
+  "write": false,
+  "full_fidelity": false,
+  "manifest": "7baad07abd481319949dbf1222441d7539353110ce70427a1b51b84d36e0729a",
+  "edges": 4,
+  "expected": 3,
+  "matched": 3,
+  "missing": 0,
+  "extra": 0,
+  "duplicates": 0,
+  "replay_unchanged": 3,
+  "by_kind": {
+    "source_project": 1,
+    "issue": 2
+  }
+}

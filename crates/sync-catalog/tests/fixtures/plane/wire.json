@@ -1,0 +1,173 @@
+[
+  {
+    "path": "/api/v2/users/me/",
+    "query": {},
+    "body": {
+      "id": "10000000-0000-4000-8000-000000000001",
+      "principal_kind": "oauth",
+      "on_behalf_of_user": true,
+      "application": {
+        "id": "10000000-0000-4000-8000-000000000002",
+        "slug": "catalog",
+        "name": "Sync pilot"
+      },
+      "scopes": [
+        "profile:read",
+        "projects:read",
+        "projects.cycles:read",
+        "projects.modules:read",
+        "projects.work_items:read",
+        "workspaces:read",
+        "workspaces.permissions:read"
+      ]
+    }
+  },
+  {
+    "path": "/api/v2/workspaces/demo-space/",
+    "query": {
+      "fields": "id,slug"
+    },
+    "body": {
+      "id": "10000000-0000-4000-8000-000000000003",
+      "slug": "demo-space"
+    }
+  },
+  {
+    "path": "/api/v2/workspaces/demo-space/projects/10000000-0000-4000-8000-000000000004/",
+    "query": {
+      "fields": "id,name,updated_at,archived_at,network,cycle_view,module_view"
+    },
+    "body": {
+      "id": "10000000-0000-4000-8000-000000000004",
+      "name": "Handbook",
+      "updated_at": "2026-12-13T09:00:00Z",
+      "archived_at": null,
+      "network": 2,
+      "cycle_view": true,
+      "module_view": true
+    }
+  },
+  {
+    "path": "/api/v2/workspaces/demo-space/projects/10000000-0000-4000-8000-000000000004/permissions/me/",
+    "query": {},
+    "body": {
+      "relation": "commenter",
+      "permission_grants": [
+        "cycle:view",
+        "module:view",
+        "project:view",
+        "workitem:view"
+      ]
+    }
+  },
+  {
+    "path": "/api/v2/workspaces/demo-space/projects/10000000-0000-4000-8000-000000000004/cycles/",
+    "query": {
+      "per_page": "50",
+      "offset": "0",
+      "order_by": "id",
+      "include_archived": "true",
+      "fields": "id,name,updated_at,archived_at,total_issues"
+    },
+    "body": {
+      "data": [
+        {
+          "id": "10000000-0000-4000-8000-000000000005",
+          "name": "December",
+          "total_issues": 1,
+          "updated_at": "2026-12-13T09:00:00Z",
+          "archived_at": null
+        }
+      ],
+      "previous": null,
+      "next": null,
+      "total_count": 1,
+      "pagination": {
+        "style": "offset"
+      }
+    }
+  },
+  {
+    "path": "/api/v2/workspaces/demo-space/projects/10000000-0000-4000-8000-000000000004/modules/",
+    "query": {
+      "per_page": "50",
+      "offset": "0",
+      "order_by": "id",
+      "include_archived": "true",
+      "fields": "id,name,updated_at,archived_at,total_issues"
+    },
+    "body": {
+      "data": [
+        {
+          "id": "10000000-0000-4000-8000-000000000006",
+          "name": "Site",
+          "total_issues": 1,
+          "updated_at": "2026-12-13T09:00:00Z",
+          "archived_at": null
+        },
+        {
+          "id": "10000000-0000-4000-8000-000000000007",
+          "name": "Docs",
+          "total_issues": 2,
+          "updated_at": "2026-12-13T09:00:00Z",
+          "archived_at": null
+        }
+      ],
+      "previous": null,
+      "next": null,
+      "total_count": 2,
+      "pagination": {
+        "style": "offset"
+      }
+    }
+  },
+  {
+    "path": "/api/v2/workspaces/demo-space/projects/10000000-0000-4000-8000-000000000004/work-items/",
+    "query": {
+      "per_page": "50",
+      "offset": "0",
+      "order_by": "id",
+      "archived": "true",
+      "fields": "id,name,project_id,state_id,cycle_id,module_ids,parent_id,updated_at,is_draft,archived_at"
+    },
+    "body": {
+      "data": [
+        {
+          "id": "10000000-0000-4000-8000-000000000008",
+          "name": "Refresh docs",
+          "project_id": "10000000-0000-4000-8000-000000000004",
+          "cycle_id": "10000000-0000-4000-8000-000000000005",
+          "module_ids": [
+            "10000000-0000-4000-8000-000000000006",
+            "10000000-0000-4000-8000-000000000007"
+          ],
+          "parent_id": null,
+          "state_id": "10000000-0000-4000-8000-000000000010",
+          "updated_at": "2026-12-13T09:00:00Z",
+          "archived_at": null,
+          "is_draft": false
+        },
+        {
+          "id": "10000000-0000-4000-8000-000000000009",
+          "name": "Fix captions",
+          "project_id": "10000000-0000-4000-8000-000000000004",
+          "cycle_id": null,
+          "module_ids": [
+            "10000000-0000-4000-8000-000000000007"
+          ],
+          "parent_id": "10000000-0000-4000-8000-000000000008",
+          "state_id": "10000000-0000-4000-8000-000000000010",
+          "updated_at": "2026-12-13T09:00:00Z",
+          "archived_at": null,
+          "is_draft": false
+        }
+      ],
+      "previous": null,
+      "next": null,
+      "total_count": 2,
+      "pagination": {
+        "style": "offset"
+      }
+    }
+  }
+]

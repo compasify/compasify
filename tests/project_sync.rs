@@ -34,3 +34,6 @@ mod jira_live_relink;
 
 #[path = "project_sync/collaboration_sync.rs"]
 mod collaboration_sync;
+
+#[path = "project_sync/catalog_sync.rs"]
+mod catalog_sync;

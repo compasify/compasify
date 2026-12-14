@@ -14,6 +14,7 @@ use laravel::{abort_unless, db, prelude::*};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use sync_catalog::{Adapter as _, asana, clickup, monday, openproject, plane, trello, youtrack};
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -95,15 +96,6 @@ macro_rules! providers {
             }
         }
 
-        $(
-            #[async_trait]
-            impl $adapter::Gate for Fence<'_> {
-                async fn allowed(&self) -> bool {
-                    self.current().await
-                }
-            }
-        )+
-
         #[async_trait]
         impl Reader for Driver {
             async fn read(&self, gate: &Fence<'_>) -> laravel::Result<Page> {
@@ -119,6 +111,33 @@ providers! {
     Linear => linear: sync_linear,
     GitHub => github: sync_github,
     GitLab => gitlab: sync_gitlab,
+    Trello => trello: trello,
+    Asana => asana: asana,
+    ClickUp => clickup: clickup,
+    Monday => monday: monday,
+    YouTrack => youtrack: youtrack,
+    OpenProject => openproject: openproject,
+    Plane => plane: plane,
+}
+
+macro_rules! gates {
+    ($($adapter:ident),+) => {
+        $(
+            #[async_trait]
+            impl $adapter::Gate for Fence<'_> {
+                async fn allowed(&self) -> bool {
+                    self.current().await
+                }
+            }
+        )+
+    }
+}
+gates!(sync_linear, sync_github, sync_gitlab, sync_catalog);
+
+impl Provider {
+    fn supports_rehearsal(self) -> bool {
+        matches!(self, Self::Linear | Self::GitHub | Self::GitLab)
+    }
 }
 
 fn failure(code: &str) -> laravel::Error {
@@ -234,7 +253,8 @@ fn validate_inventory(provider: Provider, page: &Page) -> laravel::Result<()> {
             (provider != Provider::Linear || matches!(issue.fields.get("archived_at"), Some(Field::Null)))
                 && issue.updated_at.is_some()
                 && matches!(issue.fields.get("status"),Some(Field::Text(s)) if !s.trim().is_empty())
-                && matches!(issue.fields.get("labels"),Some(Field::Set(labels)) if labels.iter().all(|v|matches!(v,Field::Text(s) if !s.trim().is_empty()))),
+                && (!provider.supports_rehearsal()
+                    || matches!(issue.fields.get("labels"),Some(Field::Set(labels)) if labels.iter().all(|v|matches!(v,Field::Text(s) if !s.trim().is_empty())))),
             422,
         )?;
     }

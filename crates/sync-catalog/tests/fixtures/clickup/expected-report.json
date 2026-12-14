@@ -1,0 +1,22 @@
+{
+  "scope": "synthetic_fixture_only",
+  "provider": "clickup",
+  "write": false,
+  "full_fidelity": false,
+  "manifest": "351125e796ab819aaf70730e5c9b2f641a8bbe013f0e1177d5b06b24cfa799b7",
+  "edges": 18,
+  "expected": 10,
+  "matched": 10,
+  "missing": 0,
+  "extra": 0,
+  "duplicates": 0,
+  "replay_unchanged": 10,
+  "by_kind": {
+    "workspace": 1,
+    "source_project": 1,
+    "folder": 1,
+    "list": 1,
+    "custom_field": 4,
+    "issue": 2
+  }
+}

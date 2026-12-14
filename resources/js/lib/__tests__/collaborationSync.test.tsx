@@ -88,6 +88,8 @@ for (const provider of providers) {
         const { profile, preview, report } = sample(provider);
         const html = renderToStaticMarkup(<CollaborationSetup provider={provider} busy={false} setBusy={vi.fn()} />);
         expect(html).toContain('Đang khóa ghi ngược');
+        expect(html).toContain('không lưu từng trang');
+        expect(html).not.toContain('collaboration.scope.');
         expect(html).toContain('Không nhập nội dung tệp');
         api.mockResolvedValueOnce({ sources: [{ ...profile, token: 'omit' }] })
             .mockResolvedValueOnce(preview)
@@ -169,4 +171,22 @@ it('does not display a partial, mismatched, write-enabled, or wrong-provider rep
         api.mockResolvedValueOnce({ ...report, ...patch });
         await expect(applySync(review)).rejects.toThrow();
     }
+});
+
+it('a broken source does not pollute another source or its export', async () => {
+    const { profile, preview, report } = sample('plane');
+    api.mockRejectedValueOnce(503)
+        .mockResolvedValueOnce({ sources: [profile] })
+        .mockResolvedValueOnce(preview)
+        .mockResolvedValueOnce(report);
+    await expect(listProfiles('clickup')).rejects.toBe(503);
+    const [selected] = await listProfiles('plane');
+    const result = await applySync(await previewSync(selected));
+    expect(result.provider).toBe('plane');
+    expect(api).toHaveBeenLastCalledWith('catalog/plane/profile-x/apply', {
+        binding: profile.binding,
+        seal: preview.seal,
+    });
+    expect(result.write).toBe(false);
+    expect(result.full_fidelity).toBe(false);
 });

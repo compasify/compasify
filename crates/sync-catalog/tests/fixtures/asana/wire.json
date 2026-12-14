@@ -1,0 +1,261 @@
+[
+  {
+    "path": "/api/1.0/users/me",
+    "query": {
+      "opt_fields": "workspaces.gid"
+    },
+    "body": {
+      "data": {
+        "gid": "123000000000001",
+        "workspaces": [
+          {
+            "gid": "123000000000002"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "path": "/api/1.0/projects/123000000000003",
+    "query": {
+      "opt_fields": "name,archived,privacy_setting,workspace.gid,members.gid,modified_at"
+    },
+    "body": {
+      "data": {
+        "gid": "123000000000003",
+        "name": "Design",
+        "archived": false,
+        "privacy_setting": "public_to_workspace",
+        "workspace": {
+          "gid": "123000000000002"
+        },
+        "members": [
+          {
+            "gid": "123000000000001"
+          }
+        ],
+        "modified_at": "2026-12-13T09:00:00Z"
+      }
+    }
+  },
+  {
+    "path": "/api/1.0/projects/123000000000003/task_counts",
+    "query": {
+      "opt_fields": "num_tasks"
+    },
+    "body": {
+      "data": {
+        "num_tasks": 2
+      }
+    }
+  },
+  {
+    "path": "/api/1.0/projects/123000000000004",
+    "query": {
+      "opt_fields": "name,archived,privacy_setting,workspace.gid,members.gid,modified_at"
+    },
+    "body": {
+      "data": {
+        "gid": "123000000000004",
+        "name": "Marketing",
+        "archived": false,
+        "privacy_setting": "public_to_workspace",
+        "workspace": {
+          "gid": "123000000000002"
+        },
+        "members": [
+          {
+            "gid": "123000000000001"
+          }
+        ],
+        "modified_at": "2026-12-13T09:00:00Z"
+      }
+    }
+  },
+  {
+    "path": "/api/1.0/projects/123000000000004/task_counts",
+    "query": {
+      "opt_fields": "num_tasks"
+    },
+    "body": {
+      "data": {
+        "num_tasks": 1
+      }
+    }
+  },
+  {
+    "path": "/api/1.0/projects/123000000000003/tasks",
+    "query": {
+      "limit": "50",
+      "opt_fields": "name,completed,modified_at,resource_subtype,workspace.gid,parent.gid,num_subtasks,projects.gid,effective_memberships.project.gid,effective_memberships.is_inherited"
+    },
+    "body": {
+      "data": [
+        {
+          "gid": "123000000000005",
+          "name": "Launch page",
+          "completed": false,
+          "modified_at": "2026-12-13T09:00:00Z",
+          "resource_subtype": "default_task",
+          "workspace": {
+            "gid": "123000000000002"
+          },
+          "parent": null,
+          "num_subtasks": 1,
+          "projects": [
+            {
+              "gid": "123000000000003"
+            },
+            {
+              "gid": "123000000000004"
+            }
+          ],
+          "effective_memberships": [
+            {
+              "project": {
+                "gid": "123000000000003"
+              },
+              "is_inherited": false
+            },
+            {
+              "project": {
+                "gid": "123000000000004"
+              },
+              "is_inherited": false
+            }
+          ]
+        }
+      ],
+      "next_page": {
+        "offset": "next-design-opaque",
+        "path": "/projects/123000000000003/tasks?offset=next-design-opaque",
+        "uri": "https://app.asana.com/api/1.0/projects/123000000000003/tasks?offset=next-design-opaque"
+      }
+    }
+  },
+  {
+    "path": "/api/1.0/projects/123000000000003/tasks",
+    "query": {
+      "limit": "50",
+      "opt_fields": "name,completed,modified_at,resource_subtype,workspace.gid,parent.gid,num_subtasks,projects.gid,effective_memberships.project.gid,effective_memberships.is_inherited",
+      "offset": "next-design-opaque"
+    },
+    "body": {
+      "data": [
+        {
+          "gid": "123000000000006",
+          "name": "Prepare screenshots",
+          "completed": false,
+          "modified_at": "2026-12-13T09:00:00Z",
+          "resource_subtype": "default_task",
+          "workspace": {
+            "gid": "123000000000002"
+          },
+          "parent": null,
+          "num_subtasks": 0,
+          "projects": [
+            {
+              "gid": "123000000000003"
+            }
+          ],
+          "effective_memberships": [
+            {
+              "project": {
+                "gid": "123000000000003"
+              },
+              "is_inherited": false
+            }
+          ]
+        }
+      ],
+      "next_page": null
+    }
+  },
+  {
+    "path": "/api/1.0/projects/123000000000004/tasks",
+    "query": {
+      "limit": "50",
+      "opt_fields": "name,completed,modified_at,resource_subtype,workspace.gid,parent.gid,num_subtasks,projects.gid,effective_memberships.project.gid,effective_memberships.is_inherited"
+    },
+    "body": {
+      "data": [
+        {
+          "gid": "123000000000005",
+          "name": "Launch page",
+          "completed": false,
+          "modified_at": "2026-12-13T09:00:00Z",
+          "resource_subtype": "default_task",
+          "workspace": {
+            "gid": "123000000000002"
+          },
+          "parent": null,
+          "num_subtasks": 1,
+          "projects": [
+            {
+              "gid": "123000000000003"
+            },
+            {
+              "gid": "123000000000004"
+            }
+          ],
+          "effective_memberships": [
+            {
+              "project": {
+                "gid": "123000000000003"
+              },
+              "is_inherited": false
+            },
+            {
+              "project": {
+                "gid": "123000000000004"
+              },
+              "is_inherited": false
+            }
+          ]
+        }
+      ],
+      "next_page": null
+    }
+  },
+  {
+    "path": "/api/1.0/tasks/123000000000005/subtasks",
+    "query": {
+      "limit": "50",
+      "opt_fields": "name,completed,modified_at,resource_subtype,workspace.gid,parent.gid,num_subtasks,projects.gid,effective_memberships.project.gid,effective_memberships.is_inherited"
+    },
+    "body": {
+      "data": [
+        {
+          "gid": "123000000000007",
+          "name": "Check title",
+          "completed": false,
+          "modified_at": "2026-12-13T09:00:00Z",
+          "resource_subtype": "default_task",
+          "workspace": {
+            "gid": "123000000000002"
+          },
+          "parent": {
+            "gid": "123000000000005"
+          },
+          "num_subtasks": 0,
+          "projects": [],
+          "effective_memberships": [
+            {
+              "project": {
+                "gid": "123000000000003"
+              },
+              "is_inherited": true
+            },
+            {
+              "project": {
+                "gid": "123000000000004"
+              },
+              "is_inherited": true
+            }
+          ]
+        }
+      ],
+      "next_page": null
+    }
+  }
+]

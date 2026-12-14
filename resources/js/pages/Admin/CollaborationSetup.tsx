@@ -159,6 +159,7 @@ export default function CollaborationSetup({ provider, busy, setBusy }: Props) {
             <p>{t(`collaboration.scope.${provider}`)}</p>
             <p className={muted}>{t('collaboration.limits')}</p>
             <p className={muted}>{t('collaboration.locked')}</p>
+            <p className={muted}>{t('collaboration.rescan')}</p>
             {(busy || loading) && <p role="status">{t(loading ? 'jiraLive.loading' : 'syncWizard.running')}</p>}
             {error && (
                 <p role="alert" className="text-red-600">
