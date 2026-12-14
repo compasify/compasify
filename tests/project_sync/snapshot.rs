@@ -75,8 +75,13 @@ pub(super) async fn offline() -> laravel::Result<(Actor, i64, Bindings)> {
     let name = laravel::str::random(16);
     create_organization_with_defaults(&owner, &name, None).await?;
     let (actor, map) = super::graph::setup(owner.id as i64).await?;
-    let id = snapshot::register(actor, &fingerprint()).await?;
-    assert!(snapshot::register(actor, &fingerprint()).await.is_err());
+    let installation = super::sync_apps::grant(actor, "redmine", None).await?;
+    let id = snapshot::register(actor, &fingerprint(), installation, None).await?;
+    assert!(
+        snapshot::register(actor, &fingerprint(), installation, None)
+            .await
+            .is_err()
+    );
     Ok((actor, id, map))
 }
 
@@ -633,20 +638,77 @@ async fn snapshot_concurrent_resumes_share_one_staged_upload(_app: Application) 
                     .await?,
                 Some(ready.rows)
             );
-            // Leave no committed fixture rows in the reusable test slot.
+            // Keep immutable tenant history until slot disposal. Remove only this fixture’s active resources.
             let org = actor.org;
-            let user = actor.user;
+            super::sync_apps::uninstall(actor).await?;
+            db::query!("DELETE FROM sync_app_links WHERE connection_id={connection}")
+                .delete()
+                .await?;
             db::query!("DELETE FROM sync_connections WHERE organization_id={org}")
                 .delete()
                 .await?;
             db::query!("DELETE FROM projects WHERE organization_id={org}")
                 .delete()
                 .await?;
-            db::query!("DELETE FROM workflow_schemes WHERE organization_id={org}")
-                .delete()
+            Ok(())
+        })
+        .await
+}
+
+#[laravel::test]
+async fn sync_apps_stale_cutover_denied_but_status_and_withdraw_retained() -> laravel::Result<()> {
+    local_app()
+        .scope(async || {
+            let (actor, id, map) = offline().await?;
+            let target = map.projects[&8];
+            assert_eq!(map.projects.len(), 2);
+            assert_ne!(target, map.projects[&7]);
+            super::sync_apps::change(actor, "redmine", Some(target), json!({"action":"block"})).await?;
+            assert!(snapshot::preflight(actor, id, &map).await.is_err());
+            assert!(
+                Box::pin(snapshot::stage(
+                    actor,
+                    id,
+                    archive(complete(), fingerprint(), FREEZE.parse().unwrap()),
+                    map.clone(),
+                    1000
+                ))
+                .await
+                .is_err()
+            );
+            assert_eq!(
+                db::query!("SELECT count(*) FROM sync_snapshot_runs WHERE connection_id={id}")
+                    .scalar::<i64>()
+                    .await?,
+                Some(0)
+            );
+            assert_eq!(
+                db::query!("SELECT count(*) FROM sync_issue_origins WHERE connection_id={id}")
+                    .scalar::<i64>()
+                    .await?,
+                Some(0)
+            );
+            super::sync_apps::change(actor, "redmine", Some(target), json!({"action":"inherit"})).await?;
+            let preview = Box::pin(snapshot::stage(
+                actor,
+                id,
+                archive(complete(), fingerprint(), FREEZE.parse().unwrap()),
+                map.clone(),
+                1000,
+            ))
+            .await?;
+            let op = preview.operation_id;
+            db::query!("UPDATE sync_snapshot_runs SET state='queued' WHERE id={op}")
+                .update()
                 .await?;
-            db::query!("DELETE FROM organizations WHERE id={org}").delete().await?;
-            db::query!("DELETE FROM users WHERE id={user}").delete().await?;
+            super::sync_apps::change(actor, "redmine", None, json!({"action":"disable"})).await?;
+            assert!(snapshot::execute(op).await.is_err());
+            assert_eq!(snapshot::status(actor, op).await?["state"], "queued");
+            snapshot::withdraw(actor, op, &preview.seal).await?;
+            assert_eq!(snapshot::status(actor, op).await?["state"], "ready");
+            assert!(snapshot::preflight(actor, id, &map).await.is_err());
+            super::sync_apps::change(actor, "redmine", None, json!({"action":"enable"})).await?;
+            assert!(snapshot::dispatch(actor, op, &preview.seal).await.is_err());
             Ok(())
         })
         .await

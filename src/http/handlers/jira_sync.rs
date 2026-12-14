@@ -13,6 +13,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 #[laravel::input]
 #[validate(authenticated)]
 pub struct Preview {
+    pub relink: Option<bool>,
     #[validate(max_length(64))]
     pub binding: String,
     pub incremental: bool,
@@ -30,6 +31,7 @@ pub async fn preview(
             &input.binding,
             input.incremental,
             None,
+            input.relink.unwrap_or(false),
         ))
         .await?,
     ))
@@ -62,6 +64,7 @@ pub async fn apply(
             &input.binding,
             input.incremental,
             Some(approval),
+            false,
         ))
         .await?,
     ))

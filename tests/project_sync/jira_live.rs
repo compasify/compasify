@@ -201,6 +201,7 @@ impl Fixture {
                 token: "synthetic".into(),
             },
         };
+        super::sync_apps::grant(actor, "jira", Some(pid)).await?;
         let metadata = profile.describe(actor).await?;
         assert_eq!(metadata["incremental"], false);
         assert!(!metadata.to_string().contains("synthetic"));
@@ -474,5 +475,64 @@ async fn changed_audience_requires_operator_review_and_new_full_approval(app: Ap
     delta.page.nodes.remove(1);
     assert!(f.run(&delta, None, false).await.is_err());
     app.assert_database_count("sync_catalog_reports", 2).await;
+    Ok(())
+}
+
+struct RevokingReader {
+    actor: Actor,
+    target: i64,
+}
+#[async_trait]
+impl Reader for RevokingReader {
+    async fn read(&self, gate: &Fence<'_>, _: Option<Timestamp>) -> laravel::Result<Page> {
+        assert!(gate.allowed().await);
+        for action in ["disable", "enable"] {
+            super::sync_apps::change(self.actor, "jira", Some(self.target), json!({"action":action})).await?;
+        }
+        // A late response cannot become a complete authenticated inventory.
+        assert!(!gate.allowed().await);
+        Ok(sample("OLD").page)
+    }
+}
+#[laravel::test(app=test_app)]
+async fn sync_apps_late_response_stale_seal_and_verified_profile_relink(app: Application) -> laravel::Result<()> {
+    let mut f = Fixture::setup(Variant::Cloud).await?;
+    let data = sample("OLD");
+    let preview = f.run(&data, None, false).await?;
+    let changed = RevokingReader {
+        actor: f.actor,
+        target: f.profile.mapping.project_id,
+    };
+    assert!(
+        Box::pin(f.profile.run(f.actor, &changed, &f.binding, false, None))
+            .await
+            .is_err()
+    );
+    assert!(f.run(&data, Some(&preview), false).await.is_err());
+    let state = f.profile.describe(f.actor).await?;
+    assert_eq!(state["relink"], true);
+    assert_ne!(state["binding"], f.binding);
+    f.binding = state["binding"].as_str().unwrap().into();
+    assert!(f.run(&data, None, false).await.is_err());
+    let mut broken = sample("OLD");
+    broken.page.complete = false;
+    assert!(
+        Box::pin(f.profile.run_selection(f.actor, &broken, &f.binding, false, None, true))
+            .await
+            .is_err()
+    );
+    assert_eq!(f.profile.describe(f.actor).await?["relink"], true);
+    app.assert_database_empty("sync_runs").await;
+    let renewed = Box::pin(f.profile.run_selection(f.actor, &data, &f.binding, false, None, true)).await?;
+    assert_ne!(renewed["seal"], preview["seal"]);
+    assert_eq!(f.profile.describe(f.actor).await?["relink"], false);
+    assert!(f.run(&data, Some(&preview), false).await.is_err());
+    assert_eq!(f.run(&data, Some(&renewed), false).await?["duplicates"], 0);
+    let replay = f.run(&data, None, false).await?;
+    assert_eq!(f.run(&data, Some(&replay), false).await?["duplicates"], 0);
+    assert_eq!(
+        db::query!("SELECT count(*) FROM issues").scalar::<i64>().await?,
+        Some(2)
+    );
     Ok(())
 }

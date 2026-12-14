@@ -79,7 +79,9 @@ async fn revision(admin: &User) -> laravel::Result<i64> {
 async fn exercise() -> laravel::Result<()> {
     // Refuse to exercise a populated slot. Never truncate data for this test.
     assert_eq!(
-        db::query!("SELECT count(*) FROM app_products").scalar::<i64>().await?,
+        db::query!("SELECT count(*) FROM app_products WHERE app NOT IN (SELECT app FROM sync_app_products)")
+            .scalar::<i64>()
+            .await?,
         Some(0)
     );
     assert_eq!(

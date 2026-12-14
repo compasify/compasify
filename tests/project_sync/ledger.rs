@@ -29,8 +29,8 @@ async fn fixture(mode: Mode) -> laravel::Result<Request> {
     let connection_id = sync::connect(
         actor_id,
         organization_id,
-        "fixture",
         "sample",
+        "ledger-unit",
         Capabilities {
             read: true,
             write: mode == Mode::Bidirectional,

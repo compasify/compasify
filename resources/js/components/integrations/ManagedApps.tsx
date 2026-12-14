@@ -357,7 +357,7 @@ export function RegistrationCard({
     );
 }
 
-export function ManagedApps({ projects, org }: { projects: Project[]; org: number }) {
+export function ManagedApps({ projects, org, sync = false }: { projects: Project[]; org: number; sync?: boolean }) {
     const { locale } = useTranslation();
     const vi = locale === 'vi';
     const t = local(vi);
@@ -367,6 +367,7 @@ export function ManagedApps({ projects, org }: { projects: Project[]; org: numbe
     const [failed, setFailed] = useState(false);
     const catalog = useCatalog(org, project, epoch);
     const data = catalog.data;
+    const apps = data?.apps.filter((a) => !!a.sync === sync);
     async function send(a: ManagedApp, change: Record<string, unknown>) {
         if (!data || busy) return;
         setBusy(true);
@@ -382,7 +383,24 @@ export function ManagedApps({ projects, org }: { projects: Project[]; org: numbe
     }
     return (
         <fieldset className="space-y-3" disabled={busy}>
-            <legend className="text-lg font-semibold">{t('Private apps and Sync', 'Ứng dụng riêng và Sync')}</legend>
+            <legend className="text-lg font-semibold">{sync ? 'Sync' : t('Private apps', 'Ứng dụng riêng')}</legend>
+            {sync && (
+                <p className="text-sm">
+                    {t(
+                        'Check the source and local destination. Install, approve sync:read, set source_verified to Yes, then enable. Reconnect and preview again after access changes.',
+                        'Kiểm tra nguồn và đích nội bộ. Cài, cấp sync:read, chọn Có cho source_verified rồi bật. Khi đổi quyền hãy kết nối lại và xem trước lần nữa.',
+                    )}
+                </p>
+            )}
+            {sync && !!data?.unlinked_sync && (
+                <p role="alert">
+                    {t(
+                        'Unlinked connections retained. Reconcile before use:',
+                        'Kết nối cũ chưa liên kết, cần đối soát trước khi dùng:',
+                    )}{' '}
+                    {data.unlinked_sync}
+                </p>
+            )}
             <label>
                 {t('Manage scope', 'Phạm vi quản lý')}
                 <select
@@ -409,21 +427,27 @@ export function ManagedApps({ projects, org }: { projects: Project[]; org: numbe
                     )}
                 </p>
             )}
-            {data?.apps.length === 0 && (
+            {apps?.length === 0 && (
                 <p>{t('No releases are available in this scope.', 'Chưa có phiên bản cho phạm vi này.')}</p>
             )}
-            {data?.apps.map((a) => (
-                <RegistrationCard
-                    key={[data.organization_id, project, a.app, a.revision, a.org_revision, a.catalog_revision].join(
-                        ':',
-                    )}
-                    a={a}
-                    send={(change) => void send(a, change)}
-                    project={project}
-                    org={data.organization_id}
-                    vi={vi}
-                />
-            ))}
+            {data &&
+                apps?.map((a) => (
+                    <RegistrationCard
+                        key={[
+                            data.organization_id,
+                            project,
+                            a.app,
+                            a.revision,
+                            a.org_revision,
+                            a.catalog_revision,
+                        ].join(':')}
+                        a={a}
+                        send={(change) => void send(a, change)}
+                        project={project}
+                        org={data.organization_id}
+                        vi={vi}
+                    />
+                ))}
         </fieldset>
     );
 }

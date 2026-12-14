@@ -3,12 +3,10 @@ use std::collections::BTreeSet;
 
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::actions::sync::{
-    self,
     jira::relink::{Relink, candidates},
     wizard::Actor,
 };
 use app::models::{ImportJob, ImportJobStatus, IssueSecurityLevel, IssueSecurityScheme, Project, User};
-use integration_sync::Capabilities;
 use laravel::{db, model::create, testing::prelude::*};
 
 const SITE: &str = "https://jira.example.test/context/";
@@ -28,17 +26,7 @@ impl Fixture {
             user: owner.id as i64,
             org: org.id as i64,
         };
-        let connection = sync::connect(
-            actor.user,
-            actor.org,
-            "jira",
-            SITE,
-            Capabilities {
-                read: true,
-                write: false,
-            },
-        )
-        .await?;
+
         app.post("/projects")
             .acting_as(&owner)
             .json(json!({"key":"IMP","name":"File destination","template":"scrum"}))
@@ -48,6 +36,24 @@ impl Fixture {
             .await?
             .or_abort(404)?
             .id as i64;
+        let installation = super::sync_apps::grant(actor, "jira", Some(project)).await?;
+        let org = actor.org;
+        let user = actor.user;
+        let site = SITE;
+        let connection = db::query!(
+            "INSERT INTO sync_connections(organization_id,provider,instance_fingerprint,can_read,can_write,created_by)
+            VALUES({org},'jira',encode(sha256(convert_to({site},'UTF8')),'hex'),true,false,{user}) RETURNING id"
+        )
+        .scalar::<i64>()
+        .await?
+        .or_abort(409)?;
+        db::query!(
+            "INSERT INTO sync_app_links(connection_id,installation,generation,scope,targets)
+            SELECT {connection},installation,generation,scope,jsonb_build_object(scope::text,revision)
+            FROM sync_app_effective({org},'sync-jira',{project}) WHERE installation={installation}"
+        )
+        .statement()
+        .await?;
         Ok(Self {
             owner,
             actor,

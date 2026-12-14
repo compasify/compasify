@@ -565,6 +565,7 @@ pub fn routes(route: &mut Router) {
         route.get("/admin/sync/jira", jira_sync::index);
         route.post("/admin/sync/jira/{alias}/preview", jira_sync::preview);
         route.post("/admin/sync/jira/{alias}/apply", jira_sync::apply);
+        route.get("/admin/sync/sources", sync_wizard::sources);
         route.get("/admin/sync/redmine", redmine_sync::list);
         route.get("/admin/sync/redmine/{id}/conflicts", redmine_sync::conflicts);
         route.post("/admin/sync/redmine/{id}/mode", redmine_sync::mode);

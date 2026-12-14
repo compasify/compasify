@@ -124,8 +124,35 @@ fn approval(preview: &Value) -> Value {
 
 #[laravel::test(app = wizard_app)]
 async fn preview_no_writes_apply_exact_then_pause_resume_and_replay(app: Application) -> laravel::Result<()> {
+    // Other committed two-session fixtures retain immutable app history
+    // in the leased slot. Compare the exact user and membership sets instead
+    // of assuming this slot has never had an unrelated tenant.
+    async fn identities() -> laravel::Result<Value> {
+        db::query!(
+            "SELECT jsonb_build_array(
+            (SELECT jsonb_agg(id ORDER BY id) FROM users),
+            (SELECT jsonb_agg(jsonb_build_array(id,organization_id,user_id) ORDER BY id) FROM organization_members))"
+        )
+        .scalar::<Value>()
+        .await?
+        .or_abort(500)
+    }
     let f = Fixture::new(&app).await?;
     let org = f.org;
+    let actor = f.actor.id as i64;
+    let before = identities().await?;
+    assert_eq!(
+        db::query!("SELECT count(*) FROM organization_members WHERE organization_id={org}")
+            .scalar::<i64>()
+            .await?,
+        Some(1)
+    );
+    assert_eq!(
+        db::query!("SELECT user_id FROM organization_members WHERE organization_id={org}")
+            .scalar::<i64>()
+            .await?,
+        Some(actor)
+    );
     db::query!("UPDATE projects SET default_assignee = 'project_lead' WHERE organization_id = {org}")
         .update()
         .await?;
@@ -157,8 +184,7 @@ async fn preview_no_writes_apply_exact_then_pause_resume_and_replay(app: Applica
     assert_eq!(complete["operations"], preview["items"]);
     assert_eq!(complete["reconciled"], true);
     assert_eq!(complete["matched"], 3);
-    app.assert_database_count("users", 1).await;
-    app.assert_database_count("organization_members", 1).await;
+    assert_eq!(identities().await?, before);
     app.assert_database_count("issues", 2).await;
     app.assert_database_empty("issue_watchers").await;
     app.assert_database_empty("agent_deliveries").await;

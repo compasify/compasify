@@ -139,6 +139,7 @@ pub(super) async fn inspect(s: &Session, b: &Baseline, op: &str, field: &str) ->
     let source = b.source_id;
     let key = source.to_string();
     let scope = b.source_project;
+    let receipt_only = s.receipt_only;
     abort_unless(s.map.projects.get(&scope) == Some(&project), 409)?;
     db::query!(
         "SELECT i.id FROM issues i JOIN projects p ON p.id=i.project_id
@@ -151,7 +152,7 @@ pub(super) async fn inspect(s: &Session, b: &Baseline, op: &str, field: &str) ->
         WHERE i.id={target} AND p.id={project} AND p.archived_at IS NULL AND i.organization_id={org}
         AND p.organization_id={org} AND i.deleted_at IS NULL AND i.archived_at IS NULL AND i.security_level_id IS NULL
         AND o.connection_id={id} AND o.source_id={key} AND gp.source_id={scope} AND v.source_id={source}
-        AND v.verified AND NOT v.pending_detail AND e.organization_id={org} AND e.compasify_entity_id=i.id
+        AND ({receipt_only} OR v.verified) AND NOT v.pending_detail AND e.organization_id={org} AND e.compasify_entity_id=i.id
         AND e.source_entity_type='issue' AND e.compasify_entity_type='issue'
         FOR UPDATE OF i FOR SHARE OF p,o,e,g,gp,rp,v"
     )
@@ -174,6 +175,9 @@ pub(super) async fn inspect(s: &Session, b: &Baseline, op: &str, field: &str) ->
         .map(|(k, _)| k)
         .or_abort(409)?;
     let remote = s.bridge.read(source, op).map_err(|_| laravel::abort(403))?;
+    // A renewed principal must never trust the old scan. For readback
+    // only, require a fresh receipt and the same exact ACL/instance proof.
+    abort_unless(!receipt_only || remote.receipt.is_some(), 403)?;
     let viewers = remote.viewers.as_ref().or_abort(403)?;
     abort_unless(
         remote.id == source
@@ -193,7 +197,7 @@ pub(super) async fn inspect(s: &Session, b: &Baseline, op: &str, field: &str) ->
         if matches!(field, "subject" | "all") {
             user.authorize(IssuePolicy::update, &issue).await?;
             abort_unless(
-                remote.can_subject
+                (receipt_only || remote.can_subject)
                     && remote.subject == remote.subject.trim()
                     && !remote.subject.is_empty()
                     && remote.subject.chars().count() <= 255
@@ -203,7 +207,7 @@ pub(super) async fn inspect(s: &Session, b: &Baseline, op: &str, field: &str) ->
         }
         if matches!(field, "status" | "all") {
             user.authorize(IssuePolicy::transition, &issue).await?;
-            abort_unless(remote.can_status, 403)?;
+            abort_unless(receipt_only || remote.can_status, 403)?;
             for code in [status, remote.status_id] {
                 let native = *s.map.statuses.get(&code).or_abort(409)?;
                 let source = code.to_string();
@@ -221,7 +225,7 @@ pub(super) async fn inspect(s: &Session, b: &Baseline, op: &str, field: &str) ->
         }
         if matches!(field, "note" | "journals" | "all") {
             user.authorize(IssuePolicy::comment, &issue).await?;
-            abort_unless(remote.can_note, 403)?;
+            abort_unless(receipt_only || remote.can_note, 403)?;
         }
     }
     Ok(Live {

@@ -34,6 +34,7 @@ export function isProvider(value: string): value is Provider {
 type ReadOnly = { provider: Provider; write: false; full_fidelity: false };
 type Coverage = ReadOnly & { incremental: false; coverage: 'project_visible_metadata' };
 export type Profile = ReadOnly & {
+    relink?: boolean;
     alias: string;
     target_project_id: number;
     binding: string;
@@ -99,6 +100,7 @@ export async function listProfiles(provider: Provider): Promise<Profile[]> {
         check(!seen.has(alias));
         seen.add(alias);
         return {
+            ...(p.relink === true ? { relink: true } : {}),
             alias,
             binding,
             provider,
@@ -114,7 +116,10 @@ export async function listProfiles(provider: Provider): Promise<Profile[]> {
 export async function previewSync(profile: Profile): Promise<Review> {
     const { provider, alias, binding } = profile;
     checkProfile(profile, provider);
-    const row = await request<Preview>('catalog/' + provider + '/' + alias + '/preview', { binding });
+    const row = await request<Preview>('catalog/' + provider + '/' + alias + '/preview', {
+        binding,
+        ...(profile.relink === true ? { relink: true } : {}),
+    });
     checkCoverage(row, provider);
     const { total, seal, create, update, unchanged, conflict, error } = row;
     check(hex(seal) && Array.isArray(row.relinks) && !row.relinks.length);

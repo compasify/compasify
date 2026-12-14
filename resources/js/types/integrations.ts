@@ -341,6 +341,7 @@ export type Registration = {
     records: number;
 };
 export type ManagedApp = {
+    sync?: boolean;
     app: string;
     publisher: string;
     catalog_revision: number;
@@ -358,6 +359,7 @@ export type ManagedApp = {
     regions: AppRegion[];
 };
 export type AppCatalog = {
+    unlinked_sync?: number;
     organization_id: number;
     project_id: number | null;
     apps: ManagedApp[];

@@ -1,6 +1,7 @@
 //! Read-only inventory. Unlike file imports, no request body is ever queued,
 //! and the application does not trust a remotely supplied list as approval.
 mod scan;
+pub(crate) use scan::execute_pinned;
 pub use scan::{dispatch_due, execute, request_scan};
 
 use integration_sdk::SecretCipher;
@@ -97,6 +98,12 @@ fn fingerprint(client: &Client) -> String {
 }
 
 async fn lock(actor: Actor, id: i64) -> laravel::Result<Connection> {
+    let conn = owned(actor, id).await?;
+    super::apps::current(actor, id, "redmine").await?;
+    Ok(conn)
+}
+
+async fn owned(actor: Actor, id: i64) -> laravel::Result<Connection> {
     let Actor { user, org } = actor;
     SyncPolicy::authorize(user, org).await?;
     db::query!(
@@ -152,9 +159,17 @@ pub async fn list(actor: Actor) -> laravel::Result<Value> {
             "SELECT c.id,CASE WHEN d.reauth_required AND (d.lease_until IS NULL OR d.lease_until <= clock_timestamp())
                 THEN 'denied' ELSE d.state END AS state FROM sync_redmine_connections d JOIN sync_connections c ON c.id=d.connection_id
              WHERE c.created_by={user} AND c.organization_id={org} AND c.can_read AND NOT c.can_write
-               AND d.discovery_cipher IS NOT NULL ORDER BY c.id DESC"
+               AND d.discovery_cipher IS NOT NULL AND sync_app_eligible(c.id) ORDER BY c.id DESC"
         ).select_as::<Item>().await?;
-        Ok(json!({"connections":items}))
+        let mut visible=vec![];
+        for item in items{
+            match db::transaction(async |_|super::apps::current(actor,item.id,"redmine").await).await{
+                Ok(_)=>visible.push(item),
+                Err(e) if matches!(e.status().as_u16(),403|404)=>continue,
+                Err(e)=>return Err(e),
+            }
+        }
+        Ok(json!({"connections":visible}))
     }).await
 }
 
@@ -189,12 +204,25 @@ pub async fn discovery(actor: Actor, id: i64) -> laravel::Result<Value> {
     .await
 }
 
-pub async fn connect(actor: Actor, settings: Settings, reauthenticate_id: Option<i64>) -> laravel::Result<Value> {
+mod relink;
+pub async fn connect(
+    actor: Actor,
+    settings: Settings,
+    reauthenticate_id: Option<i64>,
+    installation: i64,
+) -> laravel::Result<Value> {
+    let approved = db::transaction(async |_| super::apps::selected(actor, installation).await).await?;
     let client = Client::new(settings, &operator()).map_err(|_| laravel::abort(422))?;
+    if let Some(id) = reauthenticate_id
+        && !super::apps::live(id).await?
+    {
+        return Box::pin(relink::replace(actor, id, approved, client)).await;
+    }
     let hash = fingerprint(&client);
     let Actor { user, org } = actor;
     let (id, generation, encrypted_settings) = db::transaction(async |_| {
         SyncPolicy::authorize(user, org).await?;
+        abort_unless(super::apps::selected(actor, installation).await? == approved, 409)?;
         let existing = db::query!(
             "SELECT id FROM sync_connections WHERE organization_id={org}
             AND provider='redmine' AND instance_fingerprint={hash}"
@@ -203,6 +231,12 @@ pub async fn connect(actor: Actor, settings: Settings, reauthenticate_id: Option
         .await?;
         let id = if let Some(id) = existing {
             let conn = lock(actor, id).await?;
+            db::query!(
+                "SELECT connection_id FROM sync_app_links WHERE connection_id={id} AND installation={installation}"
+            )
+            .scalar::<i64>()
+            .await?
+            .or_abort(403)?;
             super::snapshot::available(id).await?;
             super::exchange::inactive(id).await?;
             let allowed = match reauthenticate_id {
@@ -213,7 +247,7 @@ pub async fn connect(actor: Actor, settings: Settings, reauthenticate_id: Option
             id
         } else {
             abort_unless(reauthenticate_id.is_none(), 409)?;
-            super::connect(
+            let id = super::insert(
                 user,
                 org,
                 "redmine",
@@ -223,7 +257,9 @@ pub async fn connect(actor: Actor, settings: Settings, reauthenticate_id: Option
                     write: false,
                 },
             )
-            .await?
+            .await?;
+            super::apps::attach(actor, id, "redmine", approved, None, false).await?;
+            id
         };
         let sealed = vault()?
             .encrypt_json(client.settings(), binding(org, id, &hash, "settings").as_bytes())
@@ -273,13 +309,54 @@ pub async fn connect(actor: Actor, settings: Settings, reauthenticate_id: Option
     }
 }
 
-pub async fn approve(actor: Actor, id: i64, project_ids: &[i64], scheduled: bool) -> laravel::Result<Value> {
+// A schedule restart is a separate consent, not a side effect of renewing
+// credentials. Only the owner can preview the frozen scope after a fresh
+// complete scan, and only the same verified generation can consume it.
+async fn schedule_preview(actor: Actor, conn: &Connection, projects: &[i64]) -> laravel::Result<Option<String>> {
+    if conn.scheduled || conn.state != "complete" || conn.live || conn.reauth_required || projects.is_empty() {
+        return Ok(None);
+    }
+    let id = conn.connection_id;
+    let verified = db::query!("SELECT connection_id FROM sync_redmine_connections WHERE connection_id={id}
+        AND last_full_at IS NOT NULL AND graph_generation=generation AND graph_checked_at>clock_timestamp()-interval '10 minutes'")
+        .scalar::<i64>().await?;
+    let Some(_) = verified else { return Ok(None) };
+    let epoch = super::apps::current(actor, id, "redmine").await?;
+    Ok(Some(super::graph::digest(&(
+        "redmine-schedule-v1",
+        actor.org,
+        actor.user,
+        id,
+        epoch,
+        conn.generation,
+        projects,
+    ))))
+}
+
+pub async fn approve(
+    actor: Actor,
+    id: i64,
+    project_ids: &[i64],
+    scheduled: bool,
+    schedule_seal: Option<&str>,
+) -> laravel::Result<Value> {
     let user = actor.user;
     db::transaction(async |_| {
         let conn = lock(actor, id).await?;
         super::snapshot::available(id).await?;
         super::exchange::inactive(id).await?;
-        abort_unless(!conn.live && !conn.reauth_required && ids(id).await?.is_empty(), 409)?;
+        abort_unless(!conn.live && !conn.reauth_required, 409)?;
+        let approved = ids(id).await?;
+        if !approved.is_empty() {
+            abort_unless(scheduled && project_ids == approved.as_slice(), 409)?;
+            let expected = schedule_preview(actor, &conn, &approved).await?.or_abort(409)?;
+            abort_unless(schedule_seal == Some(expected.as_str()), 409)?;
+            db::query!("UPDATE sync_redmine_connections SET scheduled=true WHERE connection_id={id}")
+                .update()
+                .await?;
+            return Ok(());
+        }
+        abort_unless(schedule_seal.is_none(), 409)?;
         let selected = conn
             .discovery()?
             .approve(project_ids)
@@ -380,7 +457,9 @@ pub async fn status(actor: Actor, id: i64) -> laravel::Result<Value> {
         ).select_as::<Stream>().await?;
         let expired = !conn.live && matches!(conn.state.as_str(),"running"|"queued");
         let state = if expired && conn.reauth_required { "denied" } else if expired { "failed" } else { &conn.state };
-        Ok(json!({"connection_id":id,"project_ids":ids(id).await?,"scheduled":conn.scheduled,
+        let projects=ids(id).await?;
+        let schedule_seal=schedule_preview(actor,&conn,&projects).await?;
+        Ok(json!({"connection_id":id,"project_ids":projects,"scheduled":conn.scheduled,"schedule_seal":schedule_seal,
             "state":state,"error":if expired {Some("lease_expired")} else {conn.error_code.as_deref()},
             "streams":streams}))
     }).await
@@ -470,14 +549,18 @@ pub(super) async fn graph_rows(
 
 /// Never infer conditional write support from an administrator's API key.
 /// The rehearsal bridge is process-local; the Client is only an identity proof.
-pub(super) async fn sandbox(actor: Actor, id: i64) -> laravel::Result<sync_redmine::bridge::Sandbox> {
+pub(super) async fn sandbox(
+    actor: Actor,
+    id: i64,
+    receipt_only: bool,
+) -> laravel::Result<sync_redmine::bridge::Sandbox> {
     let conn = lock(actor, id).await?;
     super::snapshot::available(id).await?;
     let config = laravel::config();
     let opt = config.section::<RedmineOrigins>();
     abort_unless(
         opt.environment.as_deref() == Some("testing")
-            && conn.state == "complete"
+            && (conn.state == "complete" || receipt_only && matches!(conn.state.as_str(), "ready" | "paused"))
             && !conn.live
             && !conn.deferred
             && !conn.reauth_required

@@ -18,6 +18,7 @@ pub async fn index(
 #[laravel::input]
 #[validate(authenticated)]
 pub struct Preview {
+    pub relink: Option<bool>,
     #[validate(max_length(64))]
     pub binding: String,
 }
@@ -34,6 +35,7 @@ pub async fn preview(
             &alias,
             &input.binding,
             None,
+            input.relink.unwrap_or(false),
         ))
         .await?,
     ))
@@ -60,6 +62,7 @@ pub async fn apply(
             &alias,
             &input.binding,
             Some(&input.seal),
+            false,
         ))
         .await?,
     ))

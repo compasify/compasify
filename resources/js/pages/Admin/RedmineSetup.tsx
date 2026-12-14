@@ -4,6 +4,7 @@ import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { addProjectTree, redmineProtocol, type RedmineProject } from '@/lib/redmine';
 import { request } from '@/lib/sync';
+import type { SourceGrant } from '@/lib/syncApps';
 import RedmineConflicts from './RedmineConflicts';
 
 type Resource =
@@ -26,6 +27,7 @@ type Scan = {
     connection_id: number;
     project_ids: number[];
     scheduled: boolean;
+    schedule_seal?: string | null;
     state: 'ready' | 'queued' | 'running' | 'paused' | 'denied' | 'failed' | 'complete';
     error: string | null;
     streams: { project_id: number; resource: Resource; entities: number; watermark: string | null }[];
@@ -38,15 +40,17 @@ const panel = 'space-y-3 rounded-md border border-[var(--border-default)] p-4';
 const muted = 'text-sm text-[var(--text-muted)]';
 
 function ConnectionForm({
+    scopes,
     perform,
     connected,
     reauthenticateId,
 }: {
+    scopes: SourceGrant[];
     reauthenticateId?: number;
     perform: Perform;
     connected: (source: Discovery, scan?: Scan) => void;
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const [url, setUrl] = useState('');
     const [basic, setBasic] = useState(false);
     const [acknowledged, setAcknowledged] = useState(false);
@@ -88,13 +92,19 @@ function ConnectionForm({
         event.preventDefault();
         if (!password.current || !protocol || (http && !acknowledged)) return;
         const form = new FormData(event.currentTarget);
+        const installation = Number(form.get('installation'));
+        if (!scopes.some((x) => x.installation === installation)) return;
+        const existing = String(form.get('relink') ?? '').trim();
+        const renew = reauthenticateId ?? (existing ? Number(existing) : undefined);
+        if (renew !== undefined && (!Number.isSafeInteger(renew) || renew <= 0)) return;
         // Never put credentials in React state, Inertia props or storage.
         const secret = password.current.value;
         password.current.value = '';
         if (!secret) return;
         void perform(async () => {
             const source = await request<Discovery>('redmine/connections', {
-                reauthenticate_id: reauthenticateId,
+                installation,
+                reauthenticate_id: renew,
                 base_url: url.trim(),
                 auth_type: basic ? 'basic' : 'api_key',
                 username: basic ? form.get('username') : undefined,
@@ -102,8 +112,8 @@ function ConnectionForm({
                 acknowledge_http: http && acknowledged,
                 custom_ca_pem: http ? undefined : form.get('ca') || undefined,
             });
-            if (reauthenticateId && source.connection_id !== reauthenticateId) throw new Error('Unexpected connection');
-            const status = reauthenticateId ? await request<Scan>(`redmine/${reauthenticateId}/status`) : undefined;
+            if (renew && source.connection_id !== renew) throw new Error('Unexpected connection');
+            const status = renew ? await request<Scan>(`redmine/${renew}/status`) : undefined;
             connected(source, status);
         });
     }
@@ -155,6 +165,40 @@ function ConnectionForm({
                     <h3 className="font-medium">{t('redmine.new')}</h3>
                 )}
                 <div className="grid gap-3 text-sm sm:grid-cols-2">
+                    <label className="space-y-1">
+                        {locale === 'vi' ? 'Bản cài tại Compasify' : 'Compasify installation'}
+                        <select
+                            className={control}
+                            required
+                            name="installation"
+                            defaultValue=""
+                            onChange={() => {
+                                if (password.current) password.current.value = '';
+                            }}
+                        >
+                            <option value="">
+                                {locale === 'vi' ? 'Chọn phạm vi trước khi kết nối' : 'Select a scope before discovery'}
+                            </option>
+                            {scopes.map((scope) => (
+                                <option key={scope.installation} value={scope.installation}>
+                                    #{scope.installation} ·{' '}
+                                    {scope.project_id
+                                        ? (locale === 'vi' ? 'Dự án #' : 'Project #') + scope.project_id
+                                        : locale === 'vi'
+                                          ? 'Tổ chức'
+                                          : 'Organization'}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                    {!reauthenticateId && (
+                        <label className="space-y-1">
+                            {locale === 'vi'
+                                ? 'Liên kết lại sau khi bật hoặc cài lại: ID kết nối cũ (để trống nếu tạo mới)'
+                                : 'Relink after enabling or reinstalling: existing connection ID (blank for new)'}
+                            <Input name="relink" inputMode="numeric" pattern="[1-9][0-9]*" />
+                        </label>
+                    )}
                     <label className="space-y-1">
                         {t('redmine.url')}
                         <Input
@@ -359,8 +403,16 @@ function ProjectScope({
     );
 }
 
-function ScanStatus({ scan, command }: { scan: Scan; command: (action: 'scan' | 'pause') => void }) {
-    const { t } = useTranslation();
+function ScanStatus({
+    scan,
+    command,
+    schedule,
+}: {
+    scan: Scan;
+    command: (action: 'scan' | 'pause') => void;
+    schedule: () => void;
+}) {
+    const { t, locale } = useTranslation();
     const active = scan.state === 'running' || scan.state === 'queued';
     const resume = scan.state === 'paused' || scan.state === 'failed';
     return (
@@ -388,6 +440,13 @@ function ScanStatus({ scan, command }: { scan: Scan; command: (action: 'scan' | 
                 {!active && scan.state !== 'denied' && (
                     <Button type="button" data-testid="redmine-scan" onClick={() => command('scan')}>
                         {resume ? t('syncWizard.resume') : t('redmine.scan')}
+                    </Button>
+                )}
+                {!scan.scheduled && scan.state === 'complete' && scan.schedule_seal && (
+                    <Button type="button" data-testid="redmine-reschedule" variant="outline" onClick={schedule}>
+                        {locale === 'vi'
+                            ? 'Duyệt lịch quét cho các dự án trên'
+                            : 'Approve scheduled scans for the projects above'}
                     </Button>
                 )}
                 {scan.state !== 'denied' && (active || scan.scheduled) && (
@@ -438,7 +497,15 @@ function withoutAccess(source: Discovery): Discovery {
     return { ...source, version: null, projects: [], capabilities: {} };
 }
 
-export default function RedmineSetup({ busy, setBusy }: { busy: boolean; setBusy: (busy: boolean) => void }) {
+export default function RedmineSetup({
+    busy,
+    setBusy,
+    scopes,
+}: {
+    busy: boolean;
+    setBusy: (busy: boolean) => void;
+    scopes: SourceGrant[];
+}) {
     const { t } = useTranslation();
     const [source, setSource] = useState<Discovery>();
     const [renewing, setRenewing] = useState(false);
@@ -528,7 +595,7 @@ export default function RedmineSetup({ busy, setBusy }: { busy: boolean; setBusy
                 </p>
             )}
             {!source ? (
-                <ConnectionForm perform={perform} connected={connected} />
+                <ConnectionForm scopes={scopes} perform={perform} connected={connected} />
             ) : renewing ? (
                 <>
                     <h3 className="font-medium">
@@ -537,7 +604,12 @@ export default function RedmineSetup({ busy, setBusy }: { busy: boolean; setBusy
                     <p className="text-sm">
                         {t('redmine.frozen')}: {scan?.project_ids.map((id) => '#' + id).join(', ')}
                     </p>
-                    <ConnectionForm perform={perform} connected={connected} reauthenticateId={source.connection_id} />
+                    <ConnectionForm
+                        scopes={scopes}
+                        perform={perform}
+                        connected={connected}
+                        reauthenticateId={source.connection_id}
+                    />
                     <Button
                         type="button"
                         variant="outline"
@@ -604,7 +676,17 @@ export default function RedmineSetup({ busy, setBusy }: { busy: boolean; setBusy
                         />
                     )}
                     {scan?.project_ids.length ? (
-                        <ScanStatus scan={scan} command={(action) => updateStatus(action, {})} />
+                        <ScanStatus
+                            scan={scan}
+                            command={(action) => updateStatus(action, {})}
+                            schedule={() =>
+                                updateStatus('approve', {
+                                    project_ids: scan.project_ids,
+                                    scheduled: true,
+                                    schedule_seal: scan.schedule_seal,
+                                })
+                            }
+                        />
                     ) : (
                         <ProjectScope
                             key={source.connection_id}

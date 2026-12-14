@@ -2,6 +2,12 @@
 
 **Not enabled by default.** This is an operator-provisioned import into one pre-existing project. It is not a migration sign-off, cutover, background scheduler, replacement for the archive importer, or permission to write upstream. No Cloud, Data Center or Server site has been accepted. See [adapter contracts and version matrix](jira-sync-adapter.md).
 
+## Installation and recovery (M13)
+
+Follow the [opt-in and preflight steps](connector-catalog.md#m13-opt-in-before-using-a-connector) for **one** `sync-jira` app across Cloud, Data Center and Server. Install, verify, grant `sync:read` and explicitly enable in Apps & Integrations → Sync. The local `mapping.project_id`, not Jira's `settings.project_id`, determines access. A configured profile alone does not appear in the wizard. An unrelated user, organization, alias or blocked destination cannot select that profile by URL. Jira CSV/JSON file import is separate.
+
+Disable to invalidate old approvals. After re-enabling or reinstalling in the same scope, the original authorized operator must validate the profile, credentials, site and mapping and choose **Verify, relink and preview**. A new full read must succeed before the replacement link is recorded; a failed verification leaves it inactive. Review and apply the new full preview before incremental reads. Keep the prior ledger and IDs. This installation relink does not approve any adoption of imported issues described below.
+
 ## Scope and provisioning
 
 Use an isolated target with a reviewed membership list. Before enabling a profile, the operator must independently confirm that **every** listed local account may receive project-visible data from this specific Jira project. The application requires an exact match against the locked organization membership, not just the operator's ability to browse the project. Use an otherwise empty organization if necessary. Never add a reader merely to make an error disappear. Restrict subsequent membership changes: imported native issues remain governed by local access controls after a run. A person who can browse the destination may see a native summary.

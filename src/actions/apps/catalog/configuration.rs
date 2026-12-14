@@ -26,6 +26,9 @@ fn valid_origin(raw: &str) -> bool {
 pub(super) fn valid(v: &Version, config: &Value, secrets: &[String], complete: bool) -> bool {
     let Some(fields) = config.as_object() else { return false };
     let m = &v.manifest;
+    if super::super::namespace::SYNC_IDS.contains(&m.id.as_str()) && complete && config["source_verified"] != true {
+        return false;
+    }
     fields.len() <= m.config.len()
         && fields.keys().all(|k| m.config.iter().any(|f| f.key == *k))
         && secrets.iter().all(|k| m.secrets.iter().any(|s| s.key == *k))

@@ -200,6 +200,14 @@ pub(super) async fn create(
     restore: Option<Region>,
 ) -> laravel::Result<()> {
     abort_unless(v.ready(), 409)?;
+    if namespace::SYNC_IDS.contains(&t.app) {
+        let app = t.app;
+        let id = v.id;
+        db::query!("SELECT release FROM sync_app_products WHERE app={app} AND release={id}")
+            .scalar::<i64>()
+            .await?
+            .or_abort(409)?;
+    }
     let Target { org, scope, app } = t;
     let publisher = &v.publisher;
     let schema = v.schema();

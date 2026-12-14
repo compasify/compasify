@@ -147,7 +147,7 @@ fn installation_wire_cannot_select_code_or_secret_transport() {
         "ssrf_allowlist",
         "allow_insecure_tls",
     ] {
-        let cmd = json!({"organization_id":1,"app":"sync-redmine","catalog_revision":1,"revision":0,"org_revision":0,
+        let cmd = json!({"organization_id":1,"app":"fixture-sync","catalog_revision":1,"revision":0,"org_revision":0,
             "change":{"action":"install",key:"unexpected"}});
         assert!(serde_json::from_value::<catalog::TenantCommand>(cmd).is_err(), "{key}");
     }
@@ -162,8 +162,8 @@ async fn managed_endpoints_never_use_the_legacy_plugin_path(app: Application) ->
         .await
         .assert_forbidden();
     for raw in [
-        json!({"plugin_id":"sync-redmine"}),
-        json!({"plugin_id":"sync-redmine","enabled":true,
+        json!({"plugin_id":"fixture-sync"}),
+        json!({"plugin_id":"fixture-sync","enabled":true,
         "allow_insecure_tls":true,"ssrf_allowlist":["localhost"]}),
     ] {
         app.post("/admin/apps/install")
@@ -362,13 +362,13 @@ async fn retention_does_not_reuse_authority_or_unblock_projects(_app: Applicatio
     f.change(p, json!({"action":"enable"})).await?;
     f.change(p, json!({"action":"disable"})).await?;
     assert!(
-        f.system(json!({"action":"drop_schema","confirm_app":"sync-redmine"}))
+        f.system(json!({"action":"drop_schema","confirm_app":"fixture-sync"}))
             .await
             .is_err()
     );
     f.remove(p).await?;
     assert!(
-        f.system(json!({"action":"drop_schema","confirm_app":"sync-redmine"}))
+        f.system(json!({"action":"drop_schema","confirm_app":"fixture-sync"}))
             .await
             .is_err()
     );

@@ -1,5 +1,6 @@
 //! Transaction boundary for connector work. Only an application-owned adapter may
 //! interpret remote data as domain changes. No network or event dispatch in this module.
+pub mod apps;
 pub mod catalog;
 pub mod collaboration;
 pub mod exchange;
@@ -45,6 +46,17 @@ pub async fn connect(
     instance: &str,
     capabilities: Capabilities,
 ) -> laravel::Result<i64> {
+    abort_unless(provider == "sample", 403)?;
+    insert(actor, org, provider, instance, capabilities).await
+}
+
+async fn insert(
+    actor: i64,
+    org: i64,
+    provider: &str,
+    instance: &str,
+    capabilities: Capabilities,
+) -> laravel::Result<i64> {
     abort_unless(
         !instance.trim().is_empty()
             && !provider.is_empty()
@@ -81,9 +93,10 @@ pub async fn revise(actor: i64, org: i64, connection: i64, rules: &Value) -> lar
             .scalar::<i64>()
             .await?
             .or_abort(404)?;
+        let epoch = apps::ledger(wizard::Actor { user: actor, org }, connection).await?;
         db::query!(
-            "INSERT INTO sync_mapping_revisions (connection_id, rules, created_by)
-             VALUES ({connection}, {rules}::text::jsonb, {actor}) RETURNING id"
+            "INSERT INTO sync_mapping_revisions (connection_id, rules, created_by,app_epoch)
+             VALUES ({connection}, {rules}::text::jsonb, {actor},{epoch}) RETURNING id"
         )
         .scalar::<i64>()
         .await?
@@ -112,8 +125,16 @@ async fn authorize(request: &Request) -> laravel::Result<SyncConnection> {
         write: source.can_write,
     };
     abort_unless(request.mode.allowed(capabilities), 403)?;
+    let epoch = apps::ledger(
+        wizard::Actor {
+            user: request.actor_id,
+            org,
+        },
+        connection,
+    )
+    .await?;
     let latest =
-        db::query!("SELECT id FROM sync_mapping_revisions WHERE connection_id = {connection} ORDER BY id DESC LIMIT 1")
+        db::query!("SELECT id FROM sync_mapping_revisions WHERE connection_id = {connection} AND app_epoch IS NOT DISTINCT FROM {epoch}::bigint ORDER BY id DESC LIMIT 1")
             .scalar::<i64>()
             .await?;
     abort_unless(latest == Some(request.revision_id), 409)?;
@@ -149,8 +170,8 @@ pub async fn start(request: &Request) -> laravel::Result<Lease> {
         .update()
         .await?;
         let run_id = db::query!(
-            "INSERT INTO sync_runs (connection_id, scope, generation, revision_id, actor_id, mode, state)
-             VALUES ({connection}, {scope}, {generation}, {revision}, {actor}, {mode}, 'running') RETURNING id"
+            "INSERT INTO sync_runs (connection_id, scope, generation, revision_id, actor_id, mode, state,app_epoch)
+             SELECT {connection}, {scope}, {generation}, {revision}, {actor}, {mode}, 'running', app_epoch FROM sync_mapping_revisions WHERE id={revision} RETURNING id"
         )
         .scalar::<i64>()
         .await?
@@ -194,7 +215,7 @@ async fn lock(lease: &Lease) -> laravel::Result<SyncCheckpoint> {
          ON (c.connection_id, c.scope, c.generation) = (r.connection_id, r.scope, r.generation)
          WHERE c.connection_id = {connection} AND c.scope = {scope} AND c.generation = {generation}
            AND r.id = {run} AND r.actor_id = {actor} AND r.mode = {mode} AND r.revision_id = {revision}
-           AND r.state = 'running' AND NOT c.sealed AND c.lease_until > clock_timestamp()
+           AND (r.app_epoch IS NULL OR r.app_epoch=(SELECT epoch FROM sync_app_links WHERE connection_id={connection})) AND r.state = 'running' AND NOT c.sealed AND c.lease_until > clock_timestamp()
          FOR UPDATE OF c, r"
     )
     .select_one_as::<SyncCheckpoint>()

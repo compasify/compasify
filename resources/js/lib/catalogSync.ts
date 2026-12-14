@@ -25,6 +25,7 @@ type Counts = {
 };
 export type Variant = (typeof variants)[number];
 export type Profile = {
+    relink?: boolean;
     alias: string;
     variant: Variant;
     project_id: number;
@@ -69,18 +70,30 @@ export async function listProfiles(): Promise<Profile[]> {
     const { sources } = await request<{ sources: Profile[] }>('jira');
     check(Array.isArray(sources));
     const seen = new Set<string>();
-    return sources.map(({ alias, variant, project_id, target_project_id, incremental, binding }) => {
+    return sources.map(({ alias, variant, project_id, target_project_id, incremental, binding, relink }) => {
         check(aliasValid(alias) && !seen.has(alias));
         check(variants.includes(variant) && id(project_id) && id(target_project_id));
         check(typeof incremental === 'boolean' && digest(binding));
         seen.add(alias);
-        return { alias, variant, project_id, target_project_id, incremental, binding };
+        return {
+            alias,
+            variant,
+            project_id,
+            target_project_id,
+            incremental,
+            binding,
+            ...(relink === true ? { relink: true } : {}),
+        };
     });
 }
 
 export async function previewSync(profile: Profile, incremental: boolean): Promise<Review> {
     check(aliasValid(profile.alias) && digest(profile.binding) && (!incremental || profile.incremental));
-    const data = await request<Preview>(`jira/${profile.alias}/preview`, { binding: profile.binding, incremental });
+    const data = await request<Preview>(`jira/${profile.alias}/preview`, {
+        binding: profile.binding,
+        incremental,
+        ...(profile.relink === true ? { relink: true } : {}),
+    });
     const { seal, coverage, total, create, update, unchanged, conflict, error } = data;
     check(data.incremental === incremental && coverage === 'project_visible_metadata' && digest(seal));
     check([total, create, update, unchanged, conflict, error].every(count));

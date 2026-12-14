@@ -14,6 +14,7 @@ import {
     type Variant,
     variants,
 } from '@/lib/catalogSync';
+import { afterPreview } from '@/lib/syncApps';
 
 const control = 'block w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 py-2 text-sm';
 const panel = 'space-y-3 rounded-md border border-[var(--border-default)] p-4';
@@ -148,7 +149,7 @@ export function ReportPanel({ report }: { report: Report }) {
 }
 
 export default function JiraSetup({ busy, setBusy }: { busy: boolean; setBusy: (busy: boolean) => void }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const [version, setVersion] = useState(0);
     const [profiles, setProfiles] = useState<Profile[]>();
     const [variant, setVariant] = useState<Variant>('cloud');
@@ -200,6 +201,7 @@ export default function JiraSetup({ busy, setBusy }: { busy: boolean; setBusy: (
         } catch (status) {
             select('');
             setProfiles(undefined);
+            setReport(undefined);
             setError(problem(status));
         } finally {
             setBusy(false);
@@ -224,6 +226,7 @@ export default function JiraSetup({ busy, setBusy }: { busy: boolean; setBusy: (
             {report ? (
                 <ReportPanel report={report} />
             ) : (
+                profiles &&
                 options && (
                     <>
                         <div className="grid gap-3 text-sm sm:grid-cols-2">
@@ -301,10 +304,21 @@ export default function JiraSetup({ busy, setBusy }: { busy: boolean; setBusy: (
                                         type="button"
                                         data-testid="jira-preview"
                                         onClick={() =>
-                                            void perform(async () => setReview(await previewSync(profile, incremental)))
+                                            void perform(async () => {
+                                                const next = afterPreview(
+                                                    profiles,
+                                                    await previewSync(profile, incremental),
+                                                );
+                                                setProfiles(next.profiles);
+                                                setReview(next.review);
+                                            })
                                         }
                                     >
-                                        {t('jiraLive.preview')}
+                                        {profile.relink
+                                            ? locale === 'vi'
+                                                ? 'Xác thực, liên kết lại và xem trước'
+                                                : 'Verify, relink and preview'
+                                            : t('jiraLive.preview')}
                                     </Button>
                                 </div>
                                 {!profile.incremental && <p className={muted}>{t('jiraLive.first')}</p>}

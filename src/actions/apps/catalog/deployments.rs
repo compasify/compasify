@@ -192,6 +192,12 @@ async fn control(user: &User, input: SystemCommand) -> laravel::Result<Option<(i
     match input.change {
         Distribute { release, target_org } => {
             abort_unless(version(app, release).await?.ready(), 409)?;
+            if namespace::SYNC_IDS.contains(&app) {
+                db::query!("SELECT release FROM sync_app_products WHERE app={app} AND release={release}")
+                    .scalar::<i64>()
+                    .await?
+                    .or_abort(409)?;
+            }
             if let Some(org) = target_org {
                 abort_unless(org > 0 && policies::rule(app).await?.is_none(), 409)?;
                 Organization::find_or_fail(org as u64).await?;
@@ -321,6 +327,23 @@ pub(super) async fn switch(t: Target<'_>, b: &mut Binding, v: &Version) -> larav
     v.release()?
         .replaces(&old.release()?)
         .map_err(|_| laravel::abort(409))?;
+    // A ready package row alone is not a compatible host entry point. Until
+    // the dual runtime is bound, preserve the prior executable and its grants.
+    if namespace::SYNC_IDS.contains(&t.app) {
+        let app = t.app;
+        let id = v.id;
+        db::query!("SELECT release FROM sync_app_products WHERE app={app} AND release={id}")
+            .scalar::<i64>()
+            .await?
+            .or_abort(409)?;
+        abort_unless(
+            old.manifest.outbound == v.manifest.outbound
+                && old.manifest.secrets == v.manifest.secrets
+                && old.manifest.config == v.manifest.config
+                && v.grants().is_subset(&b.grants),
+            409,
+        )?;
+    }
     // Don't redirect existing credentials, or expand an outbound grant on
     // the basis of a matching capability name alone.
     if old.manifest.outbound != v.manifest.outbound || old.manifest.secrets != v.manifest.secrets {

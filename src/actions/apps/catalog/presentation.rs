@@ -107,7 +107,7 @@ pub async fn tenant_catalog(user: &User, scope: Scope) -> laravel::Result<Value>
                 FROM app_regions r LEFT JOIN app_retention_requests q ON q.region=r.id AND q.status IN ('pending','running')
                 WHERE r.org={org} AND r.scope={key} AND r.app={app} AND r.state<>'purged' ORDER BY r.id) x")
                 .scalar::<String>().await?.or_abort(409)?;
-            apps.push(json!({"app":app,"publisher":p.publisher,"catalog_revision":p.revision,"offered":offered,
+            apps.push(json!({"app":app,"sync":namespace::SYNC_IDS.contains(&app),"publisher":p.publisher,"catalog_revision":p.revision,"offered":offered,
                 "current":current,"health":health,"revision":state.revision,"org_revision":root.revision,"blocked":state.blocked,
                 "required":required,"inherited":inherited,"binding":selected,"complete":complete,"projects":affected,
                 "regions":parse::<Value>(&regions)?}));
@@ -115,6 +115,9 @@ pub async fn tenant_catalog(user: &User, scope: Scope) -> laravel::Result<Value>
         let runs=db::query!("SELECT COALESCE(json_agg(x),'[]')::text FROM (
             SELECT a.id,a.scope,a.app,r.version,a.status,a.elapsed_ms,a.consumed_bytes FROM app_runs a
             JOIN app_releases r ON a.release=r.id WHERE org={org} ORDER BY a.id DESC LIMIT 50) x").scalar::<String>().await?.or_abort(409)?;
-        Ok(json!({"organization_id":org,"project_id":scope.project_id,"apps":apps,"runs":parse::<Value>(&runs)?}))
+        let unlinked = db::query!("SELECT count(*) FROM sync_connections c WHERE c.organization_id={org}
+            AND c.provider<>'sample' AND NOT EXISTS(SELECT FROM sync_app_links l WHERE l.connection_id=c.id)")
+            .scalar::<i64>().await?.or_abort(409)?;
+        Ok(json!({"unlinked_sync":unlinked,"organization_id":org,"project_id":scope.project_id,"apps":apps,"runs":parse::<Value>(&runs)?}))
     }).await
 }

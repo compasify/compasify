@@ -2,6 +2,12 @@
 
 These are operator-provisioned, bounded catalog imports. No profile is installed by default. They do **not** attest full migration, live availability, bidirectional support, browser acceptance or rollout. Phase 7 Redmine and Phase 8 Jira acceptance are separate and still open.
 
+## Installation and recovery (M13)
+
+Use [Apps & Integrations → Sync](connector-catalog.md#m13-opt-in-before-using-a-connector) to install, configure and enable the specific app: `sync-linear`, `sync-github` or `sync-gitlab`. The same procedure applies independently to each of the seven other catalog sources. Grant `sync:read` only after checking the operator profile and local target. Enabling Trello does not grant Asana or Plane; disabling GitLab Sync does not disable GitLab SCM. A profile is selected by actor, organization, provider, alias and local `mapping.project_id` before a driver can run.
+
+Disabling invalidates the old preview even if access is restored immediately. Removal preserves operator-managed profiles, imported work and evidence. After a same-scope reinstall or re-enable, verify the same source identity, audience and target. The original authorized operator chooses **Verify, relink and preview**. Only a successful full read and fresh preview can replace a stale link. Review the preview before applying; previously saved approvals cannot be replayed. This is not a return-write grant or proof of live provider acceptance.
+
 ## Approved scope
 
 Provision an isolated destination organization and existing project, an application encryption key and the catalog migrations before configuring a pilot. The server operator must separately verify that **every** target reader is entitled to the selected source data. The application checks the exact organization membership list as a conservative upper bound, plus current sync, project administration, browse and create policies. It cannot infer a cross-site identity or prove that a local person should see a Linear team. Do not broaden access to satisfy a check. Control future membership too: imported titles and statuses become native data.

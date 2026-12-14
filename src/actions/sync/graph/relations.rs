@@ -240,6 +240,14 @@ async fn aliases(ctx: &Context) -> laravel::Result<()> {
 pub async fn apply(ctx: &Context, input: &[Value]) -> laravel::Result<()> {
     let (org, connection) = (ctx.org, ctx.connection);
     SyncPolicy::authorize(ctx.actor, org).await?;
+    let actor = super::super::wizard::Actor { user: ctx.actor, org };
+    super::super::apps::redmine_targets(
+        actor,
+        connection,
+        &ctx.projects.values().copied().collect::<Vec<_>>(),
+        false,
+    )
+    .await?;
     db::query!(
         "SELECT c.id FROM sync_connections c JOIN organizations o ON o.id=c.organization_id
          WHERE c.id={connection} AND o.id={org} AND c.provider='redmine' AND c.can_read

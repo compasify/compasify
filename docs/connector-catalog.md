@@ -2,6 +2,24 @@
 
 **Status: read-only pilots, not a release.** No live provider, sandbox, cutover or production rollout has been accepted. Redmine remains the required migration milestone. Permission to develop phases 8–10 does not waive any acceptance gate.
 
+## M13: opt in before using a connector
+
+Migration `2026_12_14_000032` registers twelve approved native releases, **no installations**. Each source is a separate app. Jira editions share an app; the seven adapters in `sync-catalog` do not share a grant.
+
+| Operator path | App IDs |
+|---|---|
+| [Redmine](REDMINE_ACCEPTANCE.md) | `sync-redmine` |
+| [Jira](jira-sync.md) | `sync-jira` |
+| [Collaboration](collaboration-sync.md) | `sync-linear`, `sync-github`, `sync-gitlab` |
+| Catalog below | `sync-trello`, `sync-asana`, `sync-clickup`, `sync-monday`, `sync-youtrack`, `sync-openproject`, `sync-plane` |
+
+1. Before deploying, stop old workers and run `SELECT count(*) FROM sync_connections WHERE provider <> 'sample';`. Expected: zero on the first upgrade. If nonzero, **do not enable**. Keep credentials, ledgers, mappings and receipts intact and have the Org Admin reconcile unlinked connections. There is no automatic claim, backfill or job resumption.
+2. The Org Admin chooses **Apps & Integrations → Sync** (`/admin/integrations?tab=sync`), the app and the destination organization or **local** project. **Install** is inert. Verify the source, destination and audience before confirming `source_verified=true`, granting `sync:read` and choosing **Enable**. This confirmation is not a live acceptance test. Operator profiles and environment variables do not confer permission. Project blocks or dedicated installs override inheritance unless a required system policy applies.
+3. Reopen the wizard. A profile-backed source requires the matching actor, organization, alias and authorized destination. Redmine requires an explicit installation before discovery. File imports, the sample wizard and GitLab SCM are separate. Sync grants do not permit upstream writes, exporting secrets through tools or bypassing a provider's acceptance gates.
+4. Disable before revocation or removal. Queued work, prior previews and leases lose authority even after re-enabling. Uninstall does not purge imported records, operators' profiles, checkpoints or receipts. Reinstall in the same scope if needed, reconfigure, grant and enable; the original authorized owner must verify and relink the same source and destination, then review a fresh preview. Do not delete a connection to clear a pending receipt. Never roll back to a worker that ignores installation state.
+
+The host owns storage, approvals, scheduling and the ledger. The bundled native adapters still ship in the binary. The stable `scan-v1` → `report-v1` contract prepares for later package work; this phase does not ship a WASM connector or authorize changing to an unready release.
+
 ## Scope and evidence
 
 A fixture is not an authoritative provider inventory. The report links below refer to independent **synthetic expectations**: a typed SHA-256 manifest, directed-edge count, totals and replay baseline. They contain no real tenant, user, access token or issue body. The application suite checks the reports saved in a disposable PostgreSQL database against those expectations, not the reverse. An implementation status is not a passing test.

@@ -16,6 +16,12 @@ pub(super) async fn actor(user: &User) -> laravel::Result<Actor> {
     })
 }
 
+pub async fn sources(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Value>> {
+    Ok(Json(
+        crate::actions::sync::apps::wizard_sources(actor(&user).await?).await?,
+    ))
+}
+
 #[laravel::input]
 #[validate(authenticated)]
 pub struct ConnectionInput {

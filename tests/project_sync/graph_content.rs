@@ -2,13 +2,9 @@
 //! project authorization, historical attribution and attachment retrieval.
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::actions::projects::create::{CreateProjectParams, create_project};
-use app::actions::sync::{
-    self,
-    graph::{Context, content},
-};
+use app::actions::sync::graph::{Context, content};
 use app::models::{DefaultAssignee, ProjectTemplate, User};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use integration_sync::Capabilities;
 use laravel::{db, testing::prelude::*};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -43,17 +39,7 @@ async fn fixture() -> laravel::Result<(Context, User)> {
     })
     .await?
     .id as i64;
-    let connection = sync::connect(
-        user,
-        org,
-        "redmine",
-        "synthetic-docs",
-        Capabilities {
-            read: true,
-            write: false,
-        },
-    )
-    .await?;
+    let connection = super::sync_apps::offline(user, org, "synthetic-docs").await?;
     db::query!("INSERT INTO sync_graph_projects(connection_id,source_id,project_id) VALUES ({connection},7,{project})")
         .statement()
         .await?;

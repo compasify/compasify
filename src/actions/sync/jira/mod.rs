@@ -7,8 +7,6 @@ use super::{
     graph::digest,
     wizard::Actor,
 };
-use crate::config::services::JiraSources;
-use crate::models::SyncPolicy;
 use async_trait::async_trait;
 use integration_sync::{Field, Key, Node, Page, Timestamp, Visibility};
 use laravel::{abort_unless, db, prelude::*};
@@ -49,7 +47,8 @@ impl Profile {
                     .alias
                     .bytes()
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
-                && self.settings.project_id > 0,
+                && self.settings.project_id > 0
+                && self.mapping.project_id > 0,
             422,
         )?;
         let site = sync_jira::normalize_site(&self.settings.base_url).map_err(|_| laravel::abort(422))?;
@@ -80,11 +79,11 @@ impl Profile {
     pub async fn describe(&self, actor: Actor) -> laravel::Result<Value> {
         let source = self.source(actor)?;
         db::transaction(async |_| {
-            let previous = source.open(actor, false).await?.and_then(|c| c.state.high_water);
+            let previous = source.open(actor, false).await?.map(|c| c.state);
             Ok(
                 json!({"alias":self.alias,"variant":self.settings.variant,"project_id":self.settings.project_id,
-                "target_project_id":self.mapping.project_id,"binding":source.binding,
-                "incremental":previous.is_some()}),
+                "target_project_id":self.mapping.project_id,"binding":source.token(actor).await?,
+                "relink":previous.is_some_and(|p|p.relink),"incremental":previous.and_then(|p|p.high_water).is_some()}),
             )
         })
         .await
@@ -100,10 +99,21 @@ impl Profile {
         incremental: bool,
         approval: Option<Approval<'_>>,
     ) -> laravel::Result<Value> {
+        self.run_selection(actor, reader, binding, incremental, approval, false)
+            .await
+    }
+
+    pub async fn run_selection(
+        &self,
+        actor: Actor,
+        reader: &impl Reader,
+        binding: &str,
+        incremental: bool,
+        approval: Option<Approval<'_>>,
+        relink: bool,
+    ) -> laravel::Result<Value> {
         let source = self.source(actor)?;
-        abort_unless(source.binding == binding, 409)?;
-        let state =
-            db::transaction(async |_| Ok(source.open(actor, approval.is_none()).await?.or_abort(409)?.state)).await?;
+        let state = source.begin(actor, binding, approval.is_none(), relink).await?;
         let since = if incremental {
             Some(state.high_water.or_abort(409)?)
         } else {
@@ -121,6 +131,7 @@ impl Profile {
             let prior = catalog.known().await?;
             let ids = check_scope(&mut page, self.settings.project_id, &prior, incremental)?;
             Box::pin(check_history(&catalog, &mut page, &prior, incremental)).await?;
+            catalog.relink(actor).await?;
             if !ids.is_empty() {
                 let relinks = relink::candidates(
                     actor,
@@ -182,27 +193,17 @@ impl Reader for Client {
     }
 }
 
-async fn profiles(actor: Actor) -> laravel::Result<Vec<Profile>> {
-    db::transaction(async |_| SyncPolicy::authorize(actor.user, actor.org).await).await?;
-    let config = laravel::config();
-    let raw = config.section::<JiraSources>();
-    let mut profiles: Vec<Profile> =
-        serde_json::from_str(raw.profiles.as_deref().unwrap_or("[]")).map_err(|_| laravel::abort(503))?;
-    profiles.retain(|p| p.organization_id == actor.org && p.actor_id == actor.user);
-    let mut aliases = BTreeSet::new();
-    let mut instances = BTreeSet::new();
-    for p in &profiles {
-        abort_unless(
-            aliases.insert(&p.alias) && instances.insert(p.source(actor)?.instance),
-            409,
-        )?;
-    }
-    Ok(profiles)
+async fn profiles(actor: Actor, alias: Option<&str>) -> laravel::Result<Vec<Profile>> {
+    super::apps::profiles(actor, "jira", alias)
+        .await?
+        .into_iter()
+        .map(|(v, _)| serde_json::from_value(v).map_err(|_| laravel::abort(503)))
+        .collect()
 }
 
 pub async fn list(actor: Actor) -> laravel::Result<Value> {
     let mut sources = Vec::new();
-    for p in profiles(actor).await? {
+    for p in profiles(actor, None).await? {
         Client::new(p.settings.clone()).map_err(|_| laravel::abort(503))?;
         sources.push(p.describe(actor).await?);
     }
@@ -215,14 +216,15 @@ pub async fn execute(
     binding: &str,
     incremental: bool,
     approval: Option<Approval<'_>>,
+    relink: bool,
 ) -> laravel::Result<Value> {
-    let profile = profiles(actor)
+    let profile = profiles(actor, Some(alias))
         .await?
         .into_iter()
         .find(|p| p.alias == alias)
         .or_abort(404)?;
     let client = Client::new(profile.settings.clone()).map_err(|_| laravel::abort(503))?;
-    Box::pin(profile.run(actor, &client, binding, incremental, approval)).await
+    Box::pin(profile.run_selection(actor, &client, binding, incremental, approval, relink)).await
 }
 
 fn numeric(id: &str) -> bool {

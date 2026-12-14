@@ -164,6 +164,7 @@ impl Operation {
         // No persisted plaintext diffs. Freshly reconstruct the proposal under
         // policy on every display, decision, dispatch and retry.
         let seal = super::super::graph::digest(&(
+            s.app_epoch,
             self.key(s),
             s.bridge.instance(),
             s.revision,
@@ -285,25 +286,25 @@ pub async fn execute(id: i64, generation: i64) -> laravel::Result<()> {
     for Id { id: operation } in work {
         // TX1 is committed before any conditional operation can leave the DB.
         // A lost worker or response always resumes on the receipt path.
-        let send = db::transaction(async |_| {
+        let dispatch = db::transaction(async |_| {
             let s = Session::open(actor, id).await?;
             s.check(generation)?;
             // Do not interpret later edits against a baseline whose previous
             // conditional result is still unknown, even for stale worklists.
             if super::uncertain(id).await?.is_some_and(|first| first != operation) {
-                return Ok(false);
+                return Ok(None);
             }
             let Some(op) = Operation::load(&s, operation).await? else {
-                return Ok(false);
+                return Ok(None);
             };
             if op.state == "uncertain" {
-                return Ok(true);
+                return Ok(Some(false));
             }
             db::query!("UPDATE sync_exchange_intents SET last_checked=clock_timestamp() WHERE id={operation}")
                 .update()
                 .await?;
             match db::transaction(async |_| Box::pin(prepare(&s, &op)).await).await {
-                Ok(send) => Ok(send),
+                Ok(send) => Ok(send.then_some(true)),
                 Err(_) => {
                     db::query!(
                         "UPDATE sync_exchange_intents SET state='blocked',seal=NULL,choice=NULL,
@@ -311,12 +312,12 @@ pub async fn execute(id: i64, generation: i64) -> laravel::Result<()> {
                     )
                     .update()
                     .await?;
-                    Ok(false)
+                    Ok(None)
                 }
             }
         })
         .await?;
-        if send {
+        if let Some(first_attempt) = dispatch {
             // Deliberately synchronous fixture CAS under local locks. This is
             // *not* permission to add network I/O inside a DB transaction.
             let still_uncertain = db::transaction(async |_| {
@@ -326,7 +327,7 @@ pub async fn execute(id: i64, generation: i64) -> laravel::Result<()> {
                     && let Some(op) = Operation::load(&s, operation).await?
                     && op.state == "uncertain"
                 {
-                    Box::pin(receipt::deliver(&s, &op)).await?;
+                    Box::pin(receipt::deliver(&s, &op, first_attempt)).await?;
                 }
                 Ok(super::uncertain(id).await?.is_some())
             })
@@ -385,10 +386,28 @@ pub async fn resolve(
     .await
 }
 
+/// The owner can request readback on the same sandbox after reauthentication.
+/// Never enter poll/prepare; missing proof stays uncertain and blocks mode changes.
+pub async fn reconcile(actor: Actor, id: i64, operation: i64) -> laravel::Result<()> {
+    db::transaction(async |_| {
+        let s = Session::build(actor, id, true).await?;
+        abort_unless(
+            actor.user == s.owner.user && s.active && super::uncertain(id).await? == Some(operation),
+            403,
+        )?;
+        let op = Operation::load(&s, operation).await?.or_abort(409)?;
+        abort_unless(op.state == "uncertain", 409)?;
+        Box::pin(receipt::deliver(&s, &op, false)).await?;
+        abort_unless(super::uncertain(id).await? != Some(operation), 409)
+    })
+    .await
+}
+
 pub async fn status(actor: Actor, id: i64) -> laravel::Result<Value> {
     db::transaction(async |_| {
         SyncPolicy::authorize(actor.user, actor.org).await?;
         abort_unless(owner(id).await?.org == actor.org, 404)?;
+        super::super::apps::current(owner(id).await?, id, "redmine").await?;
         let unavailable = || {
             json!({"available":false,"mode":"mirror","strategy":"queue",
             "generation":"0","pending":0,"uncertain":0,"blocked":0,"conflicts":[]})

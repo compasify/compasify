@@ -23,7 +23,7 @@ use serde_json::json;
 fn sync_release() -> (Release, HostSupport) {
     let manifest = AppManifest::parse(
         &serde_json::to_vec(&json!({
-            "manifest_version":1,"id":"sync-redmine","version":"1.0.0","targets":["native","wasm"],
+            "manifest_version":1,"id":"fixture-sync","version":"1.0.0","targets":["native","wasm"],
             "contract":{"entry":"scan","input":"scan-v1","output":"report-v1"},"capabilities":["sync:read"]
         }))
         .unwrap(),
