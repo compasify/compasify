@@ -698,6 +698,7 @@ fn configured_assistant() -> Application {
         .create()
 }
 
+#[cfg(feature = "agent-runtime")]
 #[laravel::test(app = configured_assistant)]
 async fn assistant_only_sends_the_description_on_explicit_ai_request(app: Application) -> laravel::Result<()> {
     let (owner, member, project) = workspace(&app).await?;
@@ -734,5 +735,81 @@ async fn assistant_only_sends_the_description_on_explicit_ai_request(app: Applic
     });
     app.post(&path).acting_as(&member).json(input).await.assert_status(503);
     app.assert_database_count("issues", 1).await;
+    Ok(())
+}
+
+#[laravel::test(app = configured_assistant)]
+async fn ai_drafting_requires_runtime_and_both_preferences_while_manual_drafts_stay_open(
+    app: Application,
+) -> laravel::Result<()> {
+    let (owner, member, project) = workspace(&app).await?;
+    let http = client::fake();
+    let memory = format!("/projects/{}/memory", project.id);
+    let draft = format!("{memory}/issue-draft");
+    let input = json!({"description":"Manual work","use_ai":true});
+    let manual = json!({"description":"Manual work","use_ai":false});
+    #[cfg(feature = "agent-runtime")]
+    {
+        app.get(&memory)
+            .acting_as(&member)
+            .await
+            .assert_inertia()
+            .equals("aiEnabled", true);
+        let settings = format!("/projects/{}/settings/agent-runtime", project.id);
+        app.patch(&settings)
+            .acting_as(&owner)
+            .json(json!({"enabled":false}))
+            .await
+            .assert_redirect();
+        app.get(&memory)
+            .acting_as(&member)
+            .await
+            .assert_inertia()
+            .equals("aiEnabled", false);
+        app.post(&draft)
+            .acting_as(&member)
+            .json(input.clone())
+            .await
+            .assert_status(403);
+        app.post(&draft)
+            .acting_as(&member)
+            .json(manual.clone())
+            .await
+            .assert_ok();
+        app.patch(&settings)
+            .acting_as(&owner)
+            .json(json!({"enabled":true}))
+            .await
+            .assert_redirect();
+        app.patch("/profile/agent-runtime")
+            .acting_as(&member)
+            .json(json!({"enabled":false}))
+            .await
+            .assert_redirect();
+        app.get(&memory)
+            .acting_as(&owner)
+            .await
+            .assert_inertia()
+            .equals("aiEnabled", true);
+    }
+    #[cfg(not(feature = "agent-runtime"))]
+    let _ = owner;
+    app.get(&memory)
+        .acting_as(&member)
+        .await
+        .assert_inertia()
+        .equals("aiEnabled", false);
+    app.post(&draft).acting_as(&member).json(input).await.assert_status(403);
+    let preview: Value = app
+        .post(&draft)
+        .acting_as(&member)
+        .json(manual)
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(preview["summary"], "Manual work");
+    assert_eq!(preview["generated_by_ai"], false);
+    http.assert_nothing_sent();
+    app.assert_database_count("issues", 0).await;
     Ok(())
 }

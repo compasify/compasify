@@ -161,10 +161,7 @@ pub async fn destroy(
     if let Some(mut tracked) =
         UserSession::first_where(UserSession::session_id.eq(&session_id) & UserSession::user_id.eq(user.id)).await?
     {
-        update!(tracked {
-            revoked_at: Some(now),
-        })
-        .await?;
+        update!(tracked { revoked_at: Some(now) }).await?;
     }
 
     if request.wants_json() {

@@ -28,6 +28,7 @@ pub async fn run_jira_json_import(job: &mut ImportJob, raw_bytes: &[u8]) -> lara
     let root: Value = serde_json::from_slice(raw_bytes)
         .map_err(|e| laravel::Error::msg(format!("Invalid Jira JSON payload: {e}")))?;
 
+    let unique_fields = super::jira_provenance::unique_fields(raw_bytes);
     let org_id = job.organization_id;
     let starter = User::find_or_fail(job.started_by).await?;
     let mut summary = ImportSummary::default();
@@ -60,7 +61,7 @@ pub async fn run_jira_json_import(job: &mut ImportJob, raw_bytes: &[u8]) -> lara
     update_import_progress(job, 15, &summary, &errors).await?;
 
     // 2. Collect projects and issues (supporting both Jira Backup JSON & Jira REST Search JSON)
-    let mut issue_records: Vec<(Option<String>, Value)> = Vec::new();
+    let mut issue_records: Vec<(Option<&Value>, &Value)> = Vec::new();
     if let Some(projects) = root.get("projects").and_then(Value::as_array) {
         for proj in projects {
             let pkey = proj.get("key").and_then(Value::as_str).unwrap_or("IMP");
@@ -91,7 +92,7 @@ pub async fn run_jira_json_import(job: &mut ImportJob, raw_bytes: &[u8]) -> lara
 
             if let Some(nested_issues) = proj.get("issues").and_then(Value::as_array) {
                 for iss in nested_issues {
-                    issue_records.push((Some(pkey.to_owned()), iss.clone()));
+                    issue_records.push((Some(proj), iss));
                 }
             }
         }
@@ -99,11 +100,11 @@ pub async fn run_jira_json_import(job: &mut ImportJob, raw_bytes: &[u8]) -> lara
 
     if let Some(top_issues) = root.get("issues").and_then(Value::as_array) {
         for iss in top_issues {
-            issue_records.push((None, iss.clone()));
+            issue_records.push((None, iss));
         }
     } else if let Some(arr) = root.as_array() {
         for iss in arr {
-            issue_records.push((None, iss.clone()));
+            issue_records.push((None, iss));
         }
     }
 
@@ -122,8 +123,9 @@ pub async fn run_jira_json_import(job: &mut ImportJob, raw_bytes: &[u8]) -> lara
         .map(str::to_owned);
 
     let total = issue_records.len().max(1);
-    for (idx, (fallback_pkey, raw_issue)) in issue_records.into_iter().enumerate() {
-        let fields = raw_issue.get("fields").unwrap_or(&raw_issue);
+    for (idx, (parent, raw_issue)) in issue_records.into_iter().enumerate() {
+        let fallback_pkey = parent.map(|proj| proj.get("key").and_then(Value::as_str).unwrap_or("IMP"));
+        let fields = raw_issue.get("fields").unwrap_or(raw_issue);
         let old_key = raw_issue
             .get("key")
             .and_then(Value::as_str)
@@ -134,7 +136,7 @@ pub async fn run_jira_json_import(job: &mut ImportJob, raw_bytes: &[u8]) -> lara
             .pointer("/project/key")
             .and_then(Value::as_str)
             .or_else(|| fields.get("project").and_then(Value::as_str))
-            .or(fallback_pkey.as_deref())
+            .or(fallback_pkey)
             .or_else(|| old_key.split('-').next())
             .unwrap_or(&default_proj_key);
 
@@ -289,6 +291,12 @@ pub async fn run_jira_json_import(job: &mut ImportJob, raw_bytes: &[u8]) -> lara
                 automation_depth: 1,
             },
             &starter,
+            job.id,
+            if unique_fields {
+                super::jira_provenance::json(raw_issue, parent)
+            } else {
+                None
+            },
             &old_key,
             status_name,
             &mut errors,
@@ -390,7 +398,11 @@ pub async fn run_jira_json_import(job: &mut ImportJob, raw_bytes: &[u8]) -> lara
                     summary.attachments_imported + 1,
                     filename
                 );
-                if storage::disk("local")?.put(&path, &content_bytes).await.is_ok() {
+                let stored = laravel::db::transaction(async |_| {
+                    crate::actions::sync::snapshot::fence::issue_file(&created).await?;
+                    if storage::disk("local")?.put(&path, &content_bytes).await.is_err() {
+                        return Ok(false);
+                    }
                     create!(Attachment {
                         issue_id: created.id,
                         uploader_id: reporter.id,
@@ -402,6 +414,10 @@ pub async fn run_jira_json_import(job: &mut ImportJob, raw_bytes: &[u8]) -> lara
                         created_at: laravel::now(),
                     })
                     .await?;
+                    Ok(true)
+                })
+                .await?;
+                if stored {
                     summary.attachments_imported += 1;
                 }
             }

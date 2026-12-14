@@ -1,11 +1,18 @@
 import { expect, it } from 'vite-plus/test';
-import { isSelectionConfirmed, reconcileIssueDrafts, setIssueFieldFailure, toggleIssueSelection } from '../issuePreviewDrafts';
+import {
+    isSelectionConfirmed,
+    reconcileIssueDrafts,
+    setIssueFieldFailure,
+    toggleIssueSelection,
+} from '../issuePreviewDrafts';
 
 it('clears only acknowledged drafts when another field refreshes the preview', () => {
     const drafts = { summary: 'Unsaved text', storyPoints: '8', dueDate: '' };
     const afterDateSave = reconcileIssueDrafts(drafts, { summary: 'Server summary', storyPoints: '3', dueDate: '' });
     expect(afterDateSave).toEqual({ summary: 'Unsaved text', storyPoints: '8' });
-    expect(reconcileIssueDrafts(afterDateSave, { summary: 'Server summary', storyPoints: '8', dueDate: '' })).toEqual({ summary: 'Unsaved text' });
+    expect(reconcileIssueDrafts(afterDateSave, { summary: 'Server summary', storyPoints: '8', dueDate: '' })).toEqual({
+        summary: 'Unsaved text',
+    });
 });
 
 it('composes consecutive multi-select clicks while the preview still has the old list', () => {

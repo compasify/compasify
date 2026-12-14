@@ -774,11 +774,7 @@ export function KanbanBoard({
         reloadBoard();
     };
 
-    const updateColumn = async (
-        column: BoardColumnDto,
-        payload: Record<string, unknown>,
-        snapshot: string,
-    ) => {
+    const updateColumn = async (column: BoardColumnDto, payload: Record<string, unknown>, snapshot: string) => {
         const err = await sendJson(`/projects/${projectId}/board/columns/${column.id}`, 'PATCH', payload, snapshot);
         if (err) {
             onError?.(err);
@@ -1189,7 +1185,9 @@ export function KanbanBoard({
                         onSubmit={(e) => {
                             e.preventDefault();
                             if (!limitColumn || !limits) return;
-                            void updateColumn(limitColumn, limits, columnDialogSnapshot).then((ok) => ok && setLimitColumn(null));
+                            void updateColumn(limitColumn, limits, columnDialogSnapshot).then(
+                                (ok) => ok && setLimitColumn(null),
+                            );
                         }}
                     >
                         <div className="grid grid-cols-2 gap-3">

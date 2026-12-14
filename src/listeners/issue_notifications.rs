@@ -276,13 +276,14 @@ pub async fn dispatch_notifications(
             continue;
         }
         let pref = NotificationPreference::first_where(
-            NotificationPreference::user_id.eq(uid)
-                & NotificationPreference::organization_id.eq(issue.organization_id),
+            NotificationPreference::user_id.eq(uid) & NotificationPreference::organization_id.eq(issue.organization_id),
         )
         .await?;
         let allow_in_app = in_app && pref.as_ref().is_none_or(|p| p.channel_in_app);
-        let allow_instant_email =
-            email && pref.as_ref().is_none_or(|p| p.email_mode == NotificationEmailMode::Instant);
+        let allow_instant_email = email
+            && pref
+                .as_ref()
+                .is_none_or(|p| p.email_mode == NotificationEmailMode::Instant);
         if !allow_in_app && !allow_instant_email {
             continue;
         }

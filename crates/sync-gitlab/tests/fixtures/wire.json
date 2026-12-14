@@ -1,0 +1,347 @@
+{
+  "compasify-fixture": {
+    "id": "gid://gitlab/Group/7",
+    "fullPath": "compasify-fixture",
+    "visibility": "public",
+    "userPermissions": {
+      "read": true
+    },
+    "workItems": {
+      "pageInfo": {
+        "hasNextPage": false,
+        "hasPreviousPage": false
+      },
+      "count": 1,
+      "nodes": [
+        {
+          "id": "gid://gitlab/WorkItem/100",
+          "iid": "1",
+          "updatedAt": "2026-12-12T10:15:00Z"
+        }
+      ]
+    }
+  },
+  "gid://gitlab/WorkItem/100": {
+    "id": "gid://gitlab/WorkItem/100",
+    "iid": "1",
+    "title": "Milestone",
+    "state": "OPEN",
+    "updatedAt": "2026-12-12T10:15:00Z",
+    "confidential": false,
+    "hidden": false,
+    "movedToId": null,
+    "userPermissions": {
+      "read": true
+    },
+    "workItemType": {
+      "name": "Epic"
+    },
+    "project": null,
+    "namespace": {
+      "fullPath": "compasify-fixture"
+    },
+    "features": {
+      "description": {
+        "description": "Shared epic"
+      },
+      "hierarchy": {
+        "hasParent": false,
+        "parent": null,
+        "hasChildren": true,
+        "children": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "hasPreviousPage": false
+          },
+          "count": 2,
+          "nodes": [
+            {
+              "id": "gid://gitlab/WorkItem/101"
+            },
+            {
+              "id": "gid://gitlab/WorkItem/102"
+            }
+          ]
+        }
+      },
+      "labels": {
+        "labels": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "hasPreviousPage": false
+          },
+          "count": 1,
+          "nodes": [
+            {
+              "id": "gid://gitlab/GroupLabel/31",
+              "title": "Roadmap",
+              "updatedAt": "2026-12-12T10:15:00Z"
+            }
+          ]
+        }
+      },
+      "notes": {
+        "notes": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "hasPreviousPage": false
+          },
+          "count": 0,
+          "nodes": []
+        }
+      },
+      "linkedItems": {
+        "linkedItems": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "hasPreviousPage": false
+          },
+          "nodes": []
+        }
+      }
+    }
+  },
+  "compasify-fixture/a": {
+    "id": "gid://gitlab/Project/7",
+    "fullPath": "compasify-fixture/a",
+    "visibility": "public",
+    "userPermissions": {
+      "read": true
+    },
+    "group": {
+      "id": "gid://gitlab/Group/7"
+    },
+    "issuesEnabled": true,
+    "issuesAccessLevel": {
+      "stringValue": "ENABLED"
+    },
+    "workItems": {
+      "pageInfo": {
+        "hasNextPage": false,
+        "hasPreviousPage": false
+      },
+      "count": 1,
+      "nodes": [
+        {
+          "id": "gid://gitlab/WorkItem/101",
+          "iid": "1",
+          "updatedAt": "2026-12-12T10:15:00Z"
+        }
+      ]
+    }
+  },
+  "gid://gitlab/WorkItem/101": {
+    "id": "gid://gitlab/WorkItem/101",
+    "iid": "1",
+    "title": "First",
+    "state": "OPEN",
+    "updatedAt": "2026-12-12T10:15:00Z",
+    "confidential": false,
+    "hidden": false,
+    "movedToId": null,
+    "userPermissions": {
+      "read": true
+    },
+    "workItemType": {
+      "name": "Issue"
+    },
+    "project": {
+      "id": "gid://gitlab/Project/7"
+    },
+    "namespace": {
+      "fullPath": "compasify-fixture/a"
+    },
+    "features": {
+      "description": {
+        "description": null
+      },
+      "hierarchy": {
+        "hasParent": true,
+        "parent": {
+          "id": "gid://gitlab/WorkItem/100"
+        },
+        "hasChildren": false,
+        "children": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "hasPreviousPage": false
+          },
+          "count": 0,
+          "nodes": []
+        }
+      },
+      "labels": {
+        "labels": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "hasPreviousPage": false
+          },
+          "count": 1,
+          "nodes": [
+            {
+              "id": "gid://gitlab/GroupLabel/31",
+              "title": "Roadmap",
+              "updatedAt": "2026-12-12T10:15:00Z"
+            }
+          ]
+        }
+      },
+      "notes": {
+        "notes": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "hasPreviousPage": false
+          },
+          "count": 1,
+          "nodes": [
+            {
+              "id": "gid://gitlab/Note/401",
+              "noteableId": 101,
+              "noteableType": "Issue",
+              "internal": false,
+              "system": false,
+              "body": "Ready",
+              "updatedAt": "2026-12-12T10:15:00Z",
+              "author": {
+                "id": "gid://gitlab/User/111"
+              }
+            }
+          ]
+        }
+      },
+      "linkedItems": {
+        "linkedItems": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "hasPreviousPage": false
+          },
+          "nodes": [
+            {
+              "linkId": "gid://gitlab/WorkItems::RelatedWorkItemLink/5",
+              "linkType": "relates_to",
+              "linkUpdatedAt": "2026-12-12T10:15:00Z",
+              "workItem": {
+                "id": "gid://gitlab/WorkItem/102"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "compasify-fixture/b": {
+    "id": "gid://gitlab/Project/8",
+    "fullPath": "compasify-fixture/b",
+    "visibility": "public",
+    "userPermissions": {
+      "read": true
+    },
+    "group": {
+      "id": "gid://gitlab/Group/7"
+    },
+    "issuesEnabled": true,
+    "issuesAccessLevel": {
+      "stringValue": "ENABLED"
+    },
+    "workItems": {
+      "pageInfo": {
+        "hasNextPage": false,
+        "hasPreviousPage": false
+      },
+      "count": 1,
+      "nodes": [
+        {
+          "id": "gid://gitlab/WorkItem/102",
+          "iid": "1",
+          "updatedAt": "2026-12-12T10:15:00Z"
+        }
+      ]
+    }
+  },
+  "gid://gitlab/WorkItem/102": {
+    "id": "gid://gitlab/WorkItem/102",
+    "iid": "1",
+    "title": "Second",
+    "state": "OPEN",
+    "updatedAt": "2026-12-12T10:15:00Z",
+    "confidential": false,
+    "hidden": false,
+    "movedToId": null,
+    "userPermissions": {
+      "read": true
+    },
+    "workItemType": {
+      "name": "Issue"
+    },
+    "project": {
+      "id": "gid://gitlab/Project/8"
+    },
+    "namespace": {
+      "fullPath": "compasify-fixture/b"
+    },
+    "features": {
+      "description": {
+        "description": null
+      },
+      "hierarchy": {
+        "hasParent": true,
+        "parent": {
+          "id": "gid://gitlab/WorkItem/100"
+        },
+        "hasChildren": false,
+        "children": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "hasPreviousPage": false
+          },
+          "count": 0,
+          "nodes": []
+        }
+      },
+      "labels": {
+        "labels": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "hasPreviousPage": false
+          },
+          "count": 1,
+          "nodes": [
+            {
+              "id": "gid://gitlab/GroupLabel/31",
+              "title": "Roadmap",
+              "updatedAt": "2026-12-12T10:15:00Z"
+            }
+          ]
+        }
+      },
+      "notes": {
+        "notes": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "hasPreviousPage": false
+          },
+          "count": 0,
+          "nodes": []
+        }
+      },
+      "linkedItems": {
+        "linkedItems": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "hasPreviousPage": false
+          },
+          "nodes": [
+            {
+              "linkId": "gid://gitlab/WorkItems::RelatedWorkItemLink/5",
+              "linkType": "relates_to",
+              "linkUpdatedAt": "2026-12-12T10:15:00Z",
+              "workItem": {
+                "id": "gid://gitlab/WorkItem/101"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

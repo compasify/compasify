@@ -6,7 +6,14 @@ import type { UserSummary } from '@/types/auth';
 import type { CustomFieldDto } from '@/types/search';
 import { CustomFieldInput } from './CustomFieldRenderer';
 
-export function IssueCustomFields({ issueId, fields, values, users, canEdit, onSaved }: {
+export function IssueCustomFields({
+    issueId,
+    fields,
+    values,
+    users,
+    canEdit,
+    onSaved,
+}: {
     issueId: number;
     fields: CustomFieldDto[];
     values?: Record<string, unknown> | null;
@@ -66,11 +73,28 @@ export function IssueCustomFields({ issueId, fields, values, users, canEdit, onS
                     </div>
                 );
             })}
-            {error && <p role="alert" className="text-xs text-[var(--danger-fg)]">{error}</p>}
+            {error && (
+                <p role="alert" className="text-xs text-[var(--danger-fg)]">
+                    {error}
+                </p>
+            )}
             {canEdit && !!entries.length && (
                 <div className="flex justify-end gap-2">
-                    <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => { setDraft({}); setError(''); }}>{t('common.cancel')}</Button>
-                    <Button type="button" size="sm" disabled={busy} onClick={() => void save()}>{t(busy ? 'common.saving' : 'common.save')}</Button>
+                    <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => {
+                            setDraft({});
+                            setError('');
+                        }}
+                    >
+                        {t('common.cancel')}
+                    </Button>
+                    <Button type="button" size="sm" disabled={busy} onClick={() => void save()}>
+                        {t(busy ? 'common.saving' : 'common.save')}
+                    </Button>
                 </div>
             )}
         </div>

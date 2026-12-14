@@ -36,7 +36,10 @@ pub struct ScreenFieldEntryDto {
 pub struct CustomFieldService;
 
 pub fn is_people_field(field_type: CustomFieldType) -> bool {
-    matches!(field_type, CustomFieldType::UserPicker | CustomFieldType::MultiUserPicker)
+    matches!(
+        field_type,
+        CustomFieldType::UserPicker | CustomFieldType::MultiUserPicker
+    )
 }
 
 pub(crate) fn is_usable_non_people_default(field: &ResolvedCustomFieldDto, value: &Value) -> bool {
@@ -122,13 +125,21 @@ impl CustomFieldService {
         None
     }
 
-    pub async fn issue_fields(project: &Project, issue_type_id: u64, screen: &str) -> laravel::Result<Vec<ResolvedCustomFieldDto>> {
+    pub async fn issue_fields(
+        project: &Project,
+        issue_type_id: u64,
+        screen: &str,
+    ) -> laravel::Result<Vec<ResolvedCustomFieldDto>> {
         let mut fields = Self::applicable_fields(project.organization_id, project.id, issue_type_id).await?;
         let screen_fields = Self::resolve_project_screen_fields(project, screen).await?;
         let required_ids: HashSet<u64> = screen_fields
             .iter()
             .filter(|field| field.required)
-            .filter_map(|field| field.custom_field_id.or_else(|| Self::parse_custom_field_id_from_key(&field.field)))
+            .filter_map(|field| {
+                field
+                    .custom_field_id
+                    .or_else(|| Self::parse_custom_field_id_from_key(&field.field))
+            })
             .collect();
         for field in &mut fields {
             field.is_required |= required_ids.contains(&field.id);

@@ -1,6 +1,6 @@
 pub mod rollup;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use laravel::auth::Access;
 use laravel::prelude::*;
@@ -197,7 +197,7 @@ pub async fn org_member_summaries(organization_id: u64) -> laravel::Result<Vec<U
         .get()
         .await?;
     let mut users: Vec<UserSummary> = members.into_iter().map(|m| m.user.to_summary()).collect();
-    users.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    users.sort_by_key(|user| user.name.to_lowercase());
     Ok(users)
 }
 
@@ -370,9 +370,9 @@ pub async fn hydrate_goal_dtos(user: &User, organization_id: u64, goals: Vec<Goa
     let mut entity_progress_cache: HashMap<(u8, u64), f64> = HashMap::new();
     for l in &links {
         let key = entity_cache_key(l.entity_type, l.entity_id);
-        if !entity_progress_cache.contains_key(&key) {
+        if let Entry::Vacant(entry) = entity_progress_cache.entry(key) {
             let progress = rollup::compute_entity_progress(l.entity_type, l.entity_id).await?;
-            entity_progress_cache.insert(key, progress);
+            entry.insert(progress);
         }
     }
 

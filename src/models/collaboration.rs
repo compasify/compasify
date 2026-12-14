@@ -26,6 +26,8 @@ pub enum ActivityAction {
 #[serde(rename_all = "snake_case")]
 pub enum IssueLinkType {
     Blocks,
+    Precedes,
+    CopiedTo,
     Clones,
     Duplicates,
     RelatesTo,
@@ -210,6 +212,8 @@ pub struct IssueLink {
     pub source_issue_id: u64,
     pub target_issue_id: u64,
     pub link_type: IssueLinkType,
+    #[default]
+    pub delay_days: i32,
     pub created_by: u64,
     #[default]
     pub created_at: Timestamp,

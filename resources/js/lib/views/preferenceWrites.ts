@@ -23,10 +23,11 @@ export function recordSettingsWrite(snapshot: PinPreferences, previous?: Setting
 export function expectedPinRevision(baseline: PinPreferences, previous?: SettingsWrite) {
     const expected = baseline._revision ?? 0;
     if (!previous || expected < previous.from || expected >= (previous.snapshot._revision ?? 0)) return expected;
-    const pins = (snapshot: PinPreferences) => JSON.stringify([
-        snapshot.pinnedViews?.map(({ id, kind, name }) => [id, kind, name]) ?? [],
-        snapshot.pinnedLists?.map(({ id }) => id) ?? [],
-    ]);
+    const pins = (snapshot: PinPreferences) =>
+        JSON.stringify([
+            snapshot.pinnedViews?.map(({ id, kind, name }) => [id, kind, name]) ?? [],
+            snapshot.pinnedLists?.map(({ id }) => id) ?? [],
+        ]);
     return pins(baseline) === pins(previous.snapshot) ? previous.snapshot._revision : expected;
 }
 

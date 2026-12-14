@@ -26,6 +26,13 @@ export interface Dependency {
     id: number;
     from: number;
     to: number;
+    kind?: 'blocks' | 'precedes';
+    delayDays?: number;
+    lag?: Record<string, unknown>;
+}
+
+export function delayLabel(days = 0) {
+    return days ? `${days > 0 ? '+' : ''}${days}d` : '';
 }
 export interface PlanningData {
     today: string;
@@ -191,12 +198,16 @@ export function projectDocument(
 ) {
     const { engine, today, links } = data;
     const uid = new Map(rows.map((t, i) => [t.id, i + 1]));
-    const predecessors = new Map<number, number[]>();
+    // Keep every edge in Gantt and issue details. The scheduling engine needs one
+    // finish-to-start constraint per pair: the largest signed lag dominates.
+    const predecessors = new Map<number, Map<number, Dependency>>();
     for (const edge of links) {
         const source = uid.get(edge.from);
         if (!source || !uid.has(edge.to)) continue;
-        if (!predecessors.has(edge.to)) predecessors.set(edge.to, []);
-        predecessors.get(edge.to)?.push(source);
+        const incoming = predecessors.get(edge.to) ?? new Map<number, Dependency>();
+        const previous = incoming.get(source);
+        if (!previous || (edge.delayDays ?? 0) > (previous.delayDays ?? 0)) incoming.set(source, edge);
+        predecessors.set(edge.to, incoming);
     }
     const resources = new Map<string, { uid: number; name: string; max_units: number }>();
     const assignments: Record<string, unknown>[] = [];
@@ -232,7 +243,11 @@ export function projectDocument(
             priority: Math.max(1, Math.min(999, 999 - t.priority)),
             duration: { minutes: days * 480, unit: 'day', basis: 'working', estimated: !t.end },
             constraint: date ? { type: 'start_no_earlier_than', date: `${date}T08:00` } : engine.task.constraint,
-            predecessors: (predecessors.get(t.id) ?? []).map((predecessor) => ({ ...engine.link, predecessor })),
+            predecessors: [...(predecessors.get(t.id) ?? [])].map(([predecessor, edge]) => ({
+                ...engine.link,
+                predecessor,
+                ...(edge.lag && { lag: edge.lag }),
+            })),
         };
     });
     return JSON.stringify({

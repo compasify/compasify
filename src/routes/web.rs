@@ -4,20 +4,21 @@ use laravel::prelude::*;
 
 use crate::http::handlers::{
     admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_user_suspensions, agent_accounts,
-    api_tokens, audit_logs, auth, automation_rules, backlog, board_columns, board_settings, boards, bulk_issues,
-    comment_reactions, components, custom_fields, dashboard_gadgets, dashboards, dev_integrations, editor_uploads,
-    enterprise_integrations, field_screens, filter_subscriptions, goal_key_results, goal_links, goals, groups,
-    importer, invitation_accepts, invitations, issue_archives, issue_attachments, issue_checklists, issue_comments,
-    issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_previews, issue_security_schemes,
-    issue_templates, issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, jql_autocomplete,
-    mentions, my_tasks, notification_preferences, notification_schemes, notifications, oauth_server,
-    onboarding_checklists, organization_logos, organization_switches, organizations, page_assets, page_comments,
-    page_exports, page_issue_links, page_versions, pages, permission_schemes, planning, profile, profile_locales,
-    project_apps, project_archived_issues, project_archives, project_calendar, project_favorites, project_feedback,
-    project_forms, project_memories, project_roles, project_settings, project_shares, project_shortcuts, project_teams,
-    project_templates, project_view_configs, project_views, projects, public_forms, quick_search, releases, reports,
-    saved_filters, setup, sprint_completions, sprint_starts, sprints, system_settings, table_views, teams, trash,
-    webhooks, welcome, workflow_schemes, workflows, your_work,
+    agent_runtime_settings, api_tokens, audit_logs, auth, automation_rules, backlog, board_columns, board_settings,
+    boards, bulk_issues, collaboration_sync, comment_reactions, components, custom_fields, dashboard_gadgets,
+    dashboards, dev_integrations, editor_uploads, enterprise_integrations, field_screens, filter_subscriptions,
+    goal_key_results, goal_links, goals, groups, importer, invitation_accepts, invitations, issue_archives,
+    issue_attachments, issue_checklists, issue_comments, issue_descriptions, issue_flags, issue_links, issue_moves,
+    issue_navigator, issue_previews, issue_security_schemes, issue_templates, issue_transitions, issue_votes,
+    issue_watchers, issue_worklogs, issues, jira_sync, jql_autocomplete, mentions, my_tasks, notification_preferences,
+    notification_schemes, notifications, oauth_server, onboarding_checklists, organization_logos,
+    organization_switches, organizations, page_assets, page_comments, page_exports, page_issue_links, page_versions,
+    pages, permission_schemes, planning, profile, profile_locales, project_apps, project_archived_issues,
+    project_archives, project_calendar, project_favorites, project_feedback, project_forms, project_memories,
+    project_roles, project_settings, project_shares, project_shortcuts, project_teams, project_templates,
+    project_view_configs, project_views, projects, public_forms, quick_search, redmine_sync, releases, reports,
+    saved_filters, setup, sprint_completions, sprint_starts, sprints, sync_wizard, system_settings, table_views, teams,
+    trash, webhooks, welcome, workflow_schemes, workflows, your_work,
 };
 
 pub fn routes(route: &mut Router) {
@@ -83,6 +84,7 @@ pub fn routes(route: &mut Router) {
 
         route.get("/profile", profile::show);
         route.patch("/profile", profile::update);
+        route.patch("/profile/agent-runtime", agent_runtime_settings::update_user);
         route.put("/profile/password", profile::update_password);
         route.post("/profile/avatar", profile::upload_avatar);
         route.get("/profile/avatar/{user}", profile::avatar);
@@ -177,6 +179,18 @@ pub fn routes(route: &mut Router) {
         route.post("/projects", projects::store);
         route.get("/projects/{project}/settings", projects::settings);
         route.patch("/projects/{project}/settings", projects::update);
+        route.patch(
+            "/projects/{project}/settings/agent-runtime",
+            agent_runtime_settings::update_project,
+        );
+        #[cfg(feature = "agent-runtime")]
+        route
+            .patch(
+                "/projects/{project}/settings/agent-runtime/runner",
+                agent_runtime_settings::update_runner,
+            )
+            .middleware(laravel::http::middleware::LimitBody::bytes(8192));
+
         route.post("/projects/{project}/templates", project_templates::store);
         route.post("/projects/{project}/roles", project_roles::store);
         route.delete("/projects/{project}/roles", project_roles::destroy);
@@ -185,8 +199,14 @@ pub fn routes(route: &mut Router) {
 
         // M5.1-B: Project header, actions, views config & deletion
         route.delete("/projects/{project}", projects::destroy);
-        route.get("/projects/{project}/preferences", crate::http::handlers::project_preferences::show);
-        route.patch("/projects/{project}/preferences", crate::http::handlers::project_preferences::update);
+        route.get(
+            "/projects/{project}/preferences",
+            crate::http::handlers::project_preferences::show,
+        );
+        route.patch(
+            "/projects/{project}/preferences",
+            crate::http::handlers::project_preferences::update,
+        );
         route.patch("/projects/{project}/views", project_view_configs::update);
         route.get("/projects/{project}/teams", project_teams::index);
         route.post("/projects/{project}/teams", project_teams::store);
@@ -245,6 +265,10 @@ pub fn routes(route: &mut Router) {
         route.get("/projects/{project}/issue-create-fields", issues::create_fields);
         route.get("/issues/{issue}/activity", issues::activity);
         route.get("/browse/{key}", issues::show_by_key);
+        route.get(
+            "/legacy/redmine/{connection_id}/issues/{source_id}",
+            issues::legacy_redmine,
+        );
         route.get("/issues/preview/{key}", issue_previews::show);
         route.get(
             "/projects/{project}/issues/{issue}/preview",
@@ -437,7 +461,10 @@ pub fn routes(route: &mut Router) {
             automation_rules::project_create_builder,
         );
         route.post("/projects/{project}/automation", automation_rules::project_store);
-        route.post("/projects/{project}/automation/preview", automation_rules::preview::project_store);
+        route.post(
+            "/projects/{project}/automation/preview",
+            automation_rules::preview::project_store,
+        );
         route.get(
             "/projects/{project}/automation/{automation_rule}/edit",
             automation_rules::project_edit_builder,
@@ -521,6 +548,39 @@ pub fn routes(route: &mut Router) {
         route.get("/admin/importer", importer::index);
         route.post("/admin/importer", importer::store);
         route.get("/admin/importer/{import_job}", importer::show);
+
+        route.get("/admin/sync/catalog/{provider}", collaboration_sync::index);
+        route.post(
+            "/admin/sync/catalog/{provider}/{alias}/preview",
+            collaboration_sync::preview,
+        );
+        route.post(
+            "/admin/sync/catalog/{provider}/{alias}/apply",
+            collaboration_sync::apply,
+        );
+        route.get("/admin/sync/jira", jira_sync::index);
+        route.post("/admin/sync/jira/{alias}/preview", jira_sync::preview);
+        route.post("/admin/sync/jira/{alias}/apply", jira_sync::apply);
+        route.get("/admin/sync/redmine", redmine_sync::list);
+        route.get("/admin/sync/redmine/{id}/conflicts", redmine_sync::conflicts);
+        route.post("/admin/sync/redmine/{id}/mode", redmine_sync::mode);
+        route.post("/admin/sync/redmine/{id}/cycle", redmine_sync::cycle);
+        route.post("/admin/sync/redmine/{id}/resolve", redmine_sync::resolve);
+        route.post("/admin/sync/redmine/connections", redmine_sync::connect);
+        route.get("/admin/sync/redmine/{id}/discovery", redmine_sync::discovery);
+        route.post("/admin/sync/redmine/{id}/approve", redmine_sync::approve);
+        route.get("/admin/sync/redmine/{id}/status", redmine_sync::status);
+        route.post("/admin/sync/redmine/{id}/scan", redmine_sync::scan);
+        route.post("/admin/sync/redmine/{id}/pause", redmine_sync::pause);
+
+        route.post("/admin/sync/connections", sync_wizard::connection);
+        route.post("/admin/sync/projects", sync_wizard::project);
+        route.post("/admin/sync/connections/{connection}/revisions", sync_wizard::revision);
+        route.post("/admin/sync/revisions/{revision}/preview", sync_wizard::preview);
+        route.post("/admin/sync/runs", sync_wizard::confirm);
+        route.post("/admin/sync/runs/{id}/steps", sync_wizard::advance);
+        route.post("/admin/sync/runs/{id}/control/{action}", sync_wizard::control);
+        route.get("/admin/sync/runs/{id}/report", sync_wizard::report);
 
         route.get("/admin/audit-log", audit_logs::index);
 
@@ -787,15 +847,43 @@ pub fn routes(route: &mut Router) {
         route.get("/docs/{page}/print", page_exports::print_view);
         route.get("/projects/{project}/docs", pages::project_index);
         route.get("/projects/{project}/memory", project_memories::index);
-        route.get("/projects/{project}/memory/issues/{issue}", project_memories::show_source_issue);
+        route.get(
+            "/projects/{project}/memory/issues/{issue}",
+            project_memories::show_source_issue,
+        );
         route.post("/projects/{project}/memory", project_memories::store_decision);
         route
-            .post("/projects/{project}/memory/issue-draft", project_memories::assistant::draft)
+            .post(
+                "/projects/{project}/memory/issue-draft",
+                project_memories::assistant::draft,
+            )
             .middleware(Throttle::per_minute(10).bucket("project-issue-draft"));
         route.get(
             "/projects/{project}/memory/sprints/{sprint}",
             project_memories::assistant::sprint_summary,
         );
+        #[cfg(feature = "agent-runtime")]
+        {
+            use crate::http::handlers::agent_approvals;
+            route.get("/projects/{project}/agent-runs", agent_approvals::index);
+            route.post(
+                "/projects/{project}/agent-runs/dead-letters/{delivery_id}/redrive",
+                agent_approvals::redrive,
+            );
+            route.patch("/projects/{project}/agent-runs/policy", agent_approvals::policy);
+            route.post(
+                "/projects/{project}/agent-runs/approvals/{approval_id}",
+                agent_approvals::decide,
+            );
+            route.post(
+                "/projects/{project}/agent-runs/{run_id}/control",
+                agent_approvals::control,
+            );
+            route.post(
+                "/projects/{project}/agent-runs/{run_id}/rollback-summary",
+                agent_approvals::rollback,
+            );
+        }
         route.get("/projects/{project}/agents", agent_accounts::index);
         route.post("/projects/{project}/agents", agent_accounts::store);
         route.delete("/projects/{project}/agents/{agent_account}", agent_accounts::destroy);

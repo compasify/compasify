@@ -71,7 +71,11 @@ export default function WorkflowSchemesPage({
 
     const content = (
         <div className="space-y-5">
-            {assignmentError && <p role="alert" className="text-sm text-rose-500">{assignmentError}</p>}
+            {assignmentError && (
+                <p role="alert" className="text-sm text-rose-500">
+                    {assignmentError}
+                </p>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <Link
@@ -185,7 +189,11 @@ export default function WorkflowSchemesPage({
                         <DialogTitle>{t('agile.workflows.createScheme')}</DialogTitle>
                     </DialogHeader>
                     <form onSubmit={submitCreate} className="space-y-3">
-                        {createError && <p role="alert" className="text-sm text-rose-500">{createError}</p>}
+                        {createError && (
+                            <p role="alert" className="text-sm text-rose-500">
+                                {createError}
+                            </p>
+                        )}
                         <div className="space-y-1">
                             <Label>{t('common.name')}</Label>
                             <Input value={name} onChange={(e) => setName(e.target.value)} required />

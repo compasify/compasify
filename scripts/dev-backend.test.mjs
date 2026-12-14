@@ -10,7 +10,11 @@ test('backend snapshots and manual refresh', async (t) => {
     const original = process.argv[2];
     const active = new Set();
     const copies = [];
-    let builds = 0, notify, published = 0, fails = false, cached = true;
+    let builds = 0,
+        notify,
+        published = 0,
+        fails = false,
+        cached = true;
     const run = (mode, id) => {
         process.argv[2] = mode;
         return import(`./dev-backend.mjs?test=${id}`);
@@ -27,9 +31,13 @@ test('backend snapshots and manual refresh', async (t) => {
     t.mock.method(fs, 'mkdirSync', () => {});
     t.mock.method(fs, 'existsSync', () => cached);
     t.mock.method(fs, 'copyFileSync', (_, dest) => copies.push(dest));
-    t.mock.method(fs, 'watchFile', (_, options, callback) => { notify = callback; });
+    t.mock.method(fs, 'watchFile', (_, options, callback) => {
+        notify = callback;
+    });
     t.mock.method(fs, 'unwatchFile', () => {});
-    t.mock.method(fs, 'writeFileSync', () => { published++; });
+    t.mock.method(fs, 'writeFileSync', () => {
+        published++;
+    });
     t.mock.method(cp, 'execFileSync', (cmd, args) => {
         assert.equal(cmd, 'cargo');
         assert.deepEqual(args, ['build', '--target-dir', 'target', '--bin', 'compasify']);
@@ -38,15 +46,21 @@ test('backend snapshots and manual refresh', async (t) => {
     });
     t.mock.method(cp, 'spawn', (exe, args) => {
         const child = Object.assign(new EventEmitter(), { pid: 1, signalCode: null, exitCode: null, exe, args });
-        child.kill = () => { active.delete(child); child.emit('exit', 0); };
+        child.kill = () => {
+            active.delete(child);
+            child.emit('exit', 0);
+        };
         active.add(child);
         return child;
     });
     syncBuiltinESMExports();
     await run('full', 1);
     assert.equal(builds, 0);
-    assert.deepEqual([...active].map(c => c.args), [[], ['queue:work'], ['reverb:start'], ['schedule:work']]);
-    assert.ok([...active].every(c => c.exe === copies[0]));
+    assert.deepEqual(
+        [...active].map((c) => c.args),
+        [[], ['queue:work'], ['reverb:start'], ['schedule:work']],
+    );
+    assert.ok([...active].every((c) => c.exe === copies[0]));
     fails = true;
     await assert.rejects(run('refresh', 2), /compile failed/);
     assert.equal(published, 0);
@@ -58,7 +72,7 @@ test('backend snapshots and manual refresh', async (t) => {
     await setImmediate();
     assert.equal(active.size, 4);
     assert.notEqual(copies[0], copies[1]);
-    assert.ok([...active].every(c => c.exe === copies[1]));
+    assert.ok([...active].every((c) => c.exe === copies[1]));
     await process.listeners('SIGTERM').at(-1)();
     assert.equal(active.size, 0);
     cached = false;

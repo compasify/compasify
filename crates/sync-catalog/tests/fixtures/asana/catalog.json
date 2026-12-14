@@ -1,0 +1,200 @@
+{
+  "settings": {
+    "user_gid": "123000000000001",
+    "workspace_gid": "123000000000002",
+    "project_gids": [
+      "123000000000003",
+      "123000000000004"
+    ],
+    "token": "not-a-real-token-asana-catalog"
+  },
+  "known_issue": "123000000000005",
+  "status": "open",
+  "expected": 5,
+  "page": {
+    "nodes": [
+      {
+        "key": {
+          "kind": "issue",
+          "id": "123000000000005",
+          "parents": []
+        },
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "summary": {
+            "text": "Launch page"
+          },
+          "status": {
+            "text": "open"
+          },
+          "epic": {
+            "bool": false
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "issue",
+          "id": "123000000000006",
+          "parents": []
+        },
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "summary": {
+            "text": "Prepare screenshots"
+          },
+          "status": {
+            "text": "open"
+          },
+          "epic": {
+            "bool": false
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "issue",
+          "id": "123000000000007",
+          "parents": []
+        },
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "summary": {
+            "text": "Check title"
+          },
+          "status": {
+            "text": "open"
+          },
+          "epic": {
+            "bool": false
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "source_project",
+          "id": "123000000000003",
+          "parents": []
+        },
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "name": {
+            "text": "Design"
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "source_project",
+          "id": "123000000000004",
+          "parents": []
+        },
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "name": {
+            "text": "Marketing"
+          }
+        },
+        "visibility": "public"
+      }
+    ],
+    "edges": [
+      {
+        "from": {
+          "kind": "issue",
+          "id": "123000000000005",
+          "parents": []
+        },
+        "relation": "project",
+        "to": {
+          "kind": "source_project",
+          "id": "123000000000003",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "123000000000005",
+          "parents": []
+        },
+        "relation": "project",
+        "to": {
+          "kind": "source_project",
+          "id": "123000000000004",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "123000000000006",
+          "parents": []
+        },
+        "relation": "project",
+        "to": {
+          "kind": "source_project",
+          "id": "123000000000003",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "123000000000007",
+          "parents": []
+        },
+        "relation": "inherited_project",
+        "to": {
+          "kind": "source_project",
+          "id": "123000000000003",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "123000000000007",
+          "parents": []
+        },
+        "relation": "inherited_project",
+        "to": {
+          "kind": "source_project",
+          "id": "123000000000004",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "123000000000007",
+          "parents": []
+        },
+        "relation": "parent",
+        "to": {
+          "kind": "issue",
+          "id": "123000000000005",
+          "parents": []
+        },
+        "attributes": {}
+      }
+    ],
+    "unresolved": [],
+    "next_cursor": null,
+    "complete": true
+  }
+}

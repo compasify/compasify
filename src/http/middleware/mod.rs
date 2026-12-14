@@ -1,5 +1,5 @@
 mod api_provenance;
-mod api_rate_limit;
+pub(crate) mod api_rate_limit;
 pub mod ensure_active_user;
 mod handle_inertia_requests;
 mod idempotency;

@@ -1,7 +1,7 @@
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{
-    Goal, GoalLink, Issue, IssueType, KeyResult, OrgRole, Organization, OrganizationMember, Priority, Project, ProjectRole,
-    ProjectRoleAssignment, Status, StatusCategory, SubjectType, User, Workflow, WorkflowTransition,
+    Goal, GoalLink, Issue, IssueType, KeyResult, OrgRole, Organization, OrganizationMember, Priority, Project,
+    ProjectRole, ProjectRoleAssignment, Status, StatusCategory, SubjectType, User, Workflow, WorkflowTransition,
 };
 use app::services::workflow_engine::{TransitionError, TransitionInput, WorkflowEngine};
 use laravel::db;
@@ -255,7 +255,10 @@ async fn goals_hierarchy_cycle_prevention_and_authorization_work(app: Applicatio
         }))
         .await
         .assert_unprocessable();
-    assert_eq!(Goal::find_or_fail(org_goal_id).await?.title, "FY2027 Annual ARR Expansion");
+    assert_eq!(
+        Goal::find_or_fail(org_goal_id).await?.title,
+        "FY2027 Annual ARR Expansion"
+    );
 
     // 3. Cross-org isolation & GoalPolicy checks
     // Stranger cannot view, update, or delete org_goal or link to it (404)
@@ -473,7 +476,10 @@ async fn setup_epic_transition(app: &Application) -> laravel::Result<EpicTransit
     let subtask_id = subtask["id"].as_u64().unwrap();
 
     let mut goal_ids = Vec::new();
-    for (epic_id, title) in [(original_epic_id, "Original Epic goal"), (destination_epic_id, "Destination Epic goal")] {
+    for (epic_id, title) in [
+        (original_epic_id, "Original Epic goal"),
+        (destination_epic_id, "Destination Epic goal"),
+    ] {
         let goal = app
             .post(format!("/projects/{}/goals", f.project.id))
             .acting_as(&f.owner)
@@ -514,7 +520,10 @@ async fn board_transition_recalculates_goals_for_both_epics(app: Application) ->
         .assert_ok();
 
     let subtask = Issue::find_or_fail(f.subtask_id).await?;
-    assert_eq!((subtask.parent_id, subtask.epic_id), (Some(f.story_id), Some(f.destination_epic_id)));
+    assert_eq!(
+        (subtask.parent_id, subtask.epic_id),
+        (Some(f.story_id), Some(f.destination_epic_id))
+    );
     assert_eq!(Goal::find_or_fail(f.original_goal_id).await?.progress_percent, 100.0);
     assert_eq!(Goal::find_or_fail(f.destination_goal_id).await?.progress_percent, 50.0);
     Ok(())
@@ -548,7 +557,10 @@ async fn workflow_transition_recalculates_goals_only_after_outer_commit(app: App
             result?;
         } else {
             assert_eq!(result.unwrap_err().status().as_u16(), 409);
-            assert_eq!(Issue::find_or_fail(f.subtask_id).await?.epic_id, Some(f.original_epic_id));
+            assert_eq!(
+                Issue::find_or_fail(f.subtask_id).await?.epic_id,
+                Some(f.original_epic_id)
+            );
             assert_eq!(Goal::find_or_fail(f.original_goal_id).await?.progress_percent, 33.3);
             assert_eq!(Goal::find_or_fail(f.destination_goal_id).await?.progress_percent, 0.0);
         }

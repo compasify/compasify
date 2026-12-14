@@ -16,9 +16,10 @@ export function editableRules(transition: Rules): Record<string, unknown>[] {
 type Validator = Record<string, unknown>;
 
 export function requiresField(rules: Validator[], field: string): boolean {
-    return rules.some((rule) =>
-        (rule.type === 'required_field' && rule.field === field) ||
-        (rule.type === 'required_fields' && Array.isArray(rule.fields) && rule.fields.includes(field)),
+    return rules.some(
+        (rule) =>
+            (rule.type === 'required_field' && rule.field === field) ||
+            (rule.type === 'required_fields' && Array.isArray(rule.fields) && rule.fields.includes(field)),
     );
 }
 
@@ -26,7 +27,8 @@ export function toggleRequiredField(rules: Validator[], field: string): Validato
     if (!requiresField(rules, field)) return [...rules, { type: 'required_fields', fields: [field] }];
     return rules.flatMap((rule) => {
         if (rule.type === 'required_field' && rule.field === field) return [];
-        if (rule.type !== 'required_fields' || !Array.isArray(rule.fields) || !rule.fields.includes(field)) return [rule];
+        if (rule.type !== 'required_fields' || !Array.isArray(rule.fields) || !rule.fields.includes(field))
+            return [rule];
         const fields = rule.fields.filter((value) => value !== field);
         return fields.length ? [{ ...rule, fields }] : [];
     });
@@ -42,6 +44,8 @@ export function removeInvalidRule<T extends Rules>(transition: T, index: number 
         validators: transition.validators.filter((_, i) => i !== index),
         validator_errors: errors
             .filter((error) => error.index !== index)
-            .map((error) => error.index !== null && error.index > index ? { ...error, index: error.index - 1 } : error),
+            .map((error) =>
+                error.index !== null && error.index > index ? { ...error, index: error.index - 1 } : error,
+            ),
     };
 }

@@ -70,6 +70,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, session: Session) ->
         .await?;
 
     let two_factor_status = two_factor_handler::status_for_user(&user).await?;
+    let agent_runtime = crate::services::agent_runtime_settings::user_preference(user.id).await?;
 
     let org_ids: Vec<u64> = OrganizationMember::query()
         .filter(OrganizationMember::user_id.eq(user.id))
@@ -94,6 +95,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, session: Session) ->
         "Profile/Settings",
         props! {
             "profile" => user.to_summary(),
+            "agentRuntime" => agent_runtime,
             "sessions" => active_sessions,
             "apiTokens" => api_tokens,
             "twoFactor" => two_factor_status,

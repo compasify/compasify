@@ -1,0 +1,299 @@
+{
+  "proof": [
+    {
+      "__typename": "Repository",
+      "id": "R_alpha",
+      "visibility": "PUBLIC",
+      "isPrivate": false,
+      "isDisabled": false,
+      "isLocked": false,
+      "hasIssuesEnabled": true,
+      "viewerPermission": "READ"
+    },
+    {
+      "__typename": "Repository",
+      "id": "R_beta",
+      "visibility": "PUBLIC",
+      "isPrivate": false,
+      "isDisabled": false,
+      "isLocked": false,
+      "hasIssuesEnabled": true,
+      "viewerPermission": "READ"
+    },
+    {
+      "__typename": "ProjectV2",
+      "id": "P_backlog",
+      "public": true
+    },
+    {
+      "__typename": "ProjectV2",
+      "id": "P_sprint",
+      "public": true
+    }
+  ],
+  "R_alpha": {
+    "id": "R_alpha",
+    "nameWithOwner": "example/alpha",
+    "visibility": "PUBLIC",
+    "isPrivate": false,
+    "updatedAt": "2026-12-13T10:30:00Z",
+    "labels": {
+      "totalCount": 1,
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": "END"
+      },
+      "nodes": [
+        {
+          "id": "L_bug",
+          "repository": {
+            "id": "R_alpha"
+          },
+          "name": "bug",
+          "color": "ff0000",
+          "updatedAt": "2026-12-13T10:30:00Z"
+        }
+      ]
+    },
+    "issues": {
+      "totalCount": 1,
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": "END"
+      },
+      "nodes": [
+        {
+          "id": "I_alpha",
+          "repository": {
+            "id": "R_alpha"
+          },
+          "number": 7,
+          "title": "Correct totals",
+          "body": "Wrong count.",
+          "updatedAt": "2026-12-13T10:30:00Z",
+          "state": "OPEN",
+          "labels": {
+            "totalCount": 1,
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": "END"
+            },
+            "nodes": [
+              {
+                "id": "L_bug"
+              }
+            ]
+          },
+          "comments": {
+            "totalCount": 1,
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": "END"
+            },
+            "nodes": [
+              {
+                "id": "C_1",
+                "issue": {
+                  "id": "I_alpha"
+                },
+                "repository": {
+                  "id": "R_alpha"
+                },
+                "isMinimized": false,
+                "body": "Reproduced.",
+                "updatedAt": "2026-12-13T10:30:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "R_beta": {
+    "id": "R_beta",
+    "nameWithOwner": "example/beta",
+    "visibility": "PUBLIC",
+    "isPrivate": false,
+    "updatedAt": "2026-12-13T10:30:00Z",
+    "labels": {
+      "totalCount": 0,
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+      },
+      "nodes": []
+    },
+    "issues": {
+      "totalCount": 1,
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": "END"
+      },
+      "nodes": [
+        {
+          "id": "I_beta",
+          "repository": {
+            "id": "R_beta"
+          },
+          "number": 7,
+          "title": "Adjust colors",
+          "body": "",
+          "updatedAt": "2026-12-13T10:30:00Z",
+          "state": "OPEN",
+          "labels": {
+            "totalCount": 0,
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          },
+          "comments": {
+            "totalCount": 0,
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          }
+        }
+      ]
+    }
+  },
+  "P_backlog": {
+    "id": "P_backlog",
+    "public": true,
+    "closed": false,
+    "title": "Planning",
+    "updatedAt": "2026-12-13T10:30:00Z",
+    "fields": {
+      "totalCount": 1,
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": "END"
+      },
+      "nodes": [
+        {
+          "id": "F_backlog",
+          "name": "Status",
+          "dataType": "SINGLE_SELECT",
+          "options": [
+            {
+              "id": "ready",
+              "name": "Ready"
+            }
+          ]
+        }
+      ]
+    },
+    "items": {
+      "totalCount": 1,
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": "END"
+      },
+      "nodes": [
+        {
+          "id": "PI_old",
+          "type": "ISSUE",
+          "isArchived": true,
+          "updatedAt": "2026-12-13T10:30:00Z",
+          "project": {
+            "id": "P_backlog"
+          },
+          "content": {
+            "__typename": "Issue",
+            "id": "I_alpha",
+            "repository": {
+              "id": "R_alpha"
+            }
+          },
+          "fieldValues": {
+            "totalCount": 1,
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": "END"
+            },
+            "nodes": [
+              {
+                "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                "field": {
+                  "id": "F_backlog"
+                },
+                "optionId": "ready"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "P_sprint": {
+    "id": "P_sprint",
+    "public": true,
+    "closed": false,
+    "title": "Iteration",
+    "updatedAt": "2026-12-13T10:30:00Z",
+    "fields": {
+      "totalCount": 1,
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": "END"
+      },
+      "nodes": [
+        {
+          "id": "F_sprint",
+          "name": "Status",
+          "dataType": "SINGLE_SELECT",
+          "options": [
+            {
+              "id": "doing",
+              "name": "In progress"
+            }
+          ]
+        }
+      ]
+    },
+    "items": {
+      "totalCount": 1,
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": "END"
+      },
+      "nodes": [
+        {
+          "id": "PI_work",
+          "type": "ISSUE",
+          "isArchived": false,
+          "updatedAt": "2026-12-13T10:30:00Z",
+          "project": {
+            "id": "P_sprint"
+          },
+          "content": {
+            "__typename": "Issue",
+            "id": "I_alpha",
+            "repository": {
+              "id": "R_alpha"
+            }
+          },
+          "fieldValues": {
+            "totalCount": 1,
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": "END"
+            },
+            "nodes": [
+              {
+                "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                "field": {
+                  "id": "F_sprint"
+                },
+                "optionId": "doing"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

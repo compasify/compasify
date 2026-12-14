@@ -7,7 +7,11 @@ use crate::services::enterprise_integrations::{ChatOpsService, GitLabService};
 use crate::support::provenance::{self, ActorType};
 
 fn should_sync_gitlab(automation_depth: u8) -> bool {
-    automation_depth == 0 && !matches!(provenance::current_actor_type(), ActorType::Automation | ActorType::Sync)
+    automation_depth == 0
+        && !matches!(
+            provenance::current_actor_type(),
+            ActorType::Automation | ActorType::Sync
+        )
 }
 
 async fn dispatch_mention_notifications(

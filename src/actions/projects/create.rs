@@ -28,10 +28,19 @@ pub struct CreateProjectParams<'a> {
 }
 
 pub async fn create_project(params: CreateProjectParams<'_>) -> laravel::Result<Project> {
-    Box::pin(create_project_inner(params)).await
+    Box::pin(create_project_inner(params, true)).await
 }
 
-async fn create_project_inner(params: CreateProjectParams<'_>) -> laravel::Result<Project> {
+/// Sync never grants roles inferred from imported metadata, including to a project lead.
+pub(crate) async fn create_sync_project(params: CreateProjectParams<'_>) -> laravel::Result<Project> {
+    params
+        .creator
+        .authorize(crate::models::OrganizationPolicy::create_project, params.organization)
+        .await?;
+    Box::pin(create_project_inner(params, false)).await
+}
+
+async fn create_project_inner(params: CreateProjectParams<'_>, assign_admin: bool) -> laravel::Result<Project> {
     let org = params.organization;
     let key = params.key.trim().to_uppercase();
 
@@ -122,9 +131,11 @@ async fn create_project_inner(params: CreateProjectParams<'_>) -> laravel::Resul
         })
         .await?;
 
-        if let Some(admin_role) =
-            ProjectRole::first_where(ProjectRole::organization_id.eq(org.id) & ProjectRole::name.eq("Administrators"))
-                .await?
+        if assign_admin
+            && let Some(admin_role) = ProjectRole::first_where(
+                ProjectRole::organization_id.eq(org.id) & ProjectRole::name.eq("Administrators"),
+            )
+            .await?
         {
             create!(ProjectRoleAssignment {
                 project_id: project.id,

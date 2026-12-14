@@ -24,8 +24,12 @@ describe('board settings and rank moves', () => {
         };
         expect(quickFilterJqlMode(draft)).toBe('clear-default');
         expect(quickFilterJqlMode({ ...draft, preset: 'only_my_issues' })).toBe('unchanged');
-        expect(quickFilterJqlMode({ ...draft, jql: 'assignee = currentUser() AND priority = High' })).toBe('confirm-custom');
-        expect(quickFilterJqlMode({ ...draft, preset: 'custom', originalSpec: { text: 'old' }, text: 'new' })).toBe('confirm-custom');
+        expect(quickFilterJqlMode({ ...draft, jql: 'assignee = currentUser() AND priority = High' })).toBe(
+            'confirm-custom',
+        );
+        expect(quickFilterJqlMode({ ...draft, preset: 'custom', originalSpec: { text: 'old' }, text: 'new' })).toBe(
+            'confirm-custom',
+        );
     });
 
     it('requires sprint management only when a sprint is assigned, and always requires issue creation permission', () => {

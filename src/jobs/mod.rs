@@ -1,6 +1,7 @@
 pub mod deliver_webhook;
 pub mod import_jira_archive;
 pub mod poll_mail_ingest;
+pub mod scan_redmine;
 pub mod send_filter_subscription;
 pub mod sync_directory;
 
@@ -9,3 +10,8 @@ pub use import_jira_archive::ImportJiraArchive;
 pub use poll_mail_ingest::PollMailIngestJob;
 pub use send_filter_subscription::SendFilterSubscription;
 pub use sync_directory::SyncDirectoryJob;
+pub mod sync_stream;
+pub mod sync_wizard;
+
+pub mod exchange_redmine;
+pub mod snapshot_cutover;

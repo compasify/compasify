@@ -311,21 +311,26 @@ export function ProjectTabs({
     const pinnedViews = preferences.pinnedViews ?? [];
     const params = location.searchParams;
     const currentView = (['board', 'calendar', 'timeline'] as const).find((kind) => path === `${base}/${kind}`);
-    const { pin: activePin, unavailable: unavailablePin } = currentView ? resolvePinnedView(url, currentView, pinnedViews) : {};
+    const { pin: activePin, unavailable: unavailablePin } = currentView
+        ? resolvePinnedView(url, currentView, pinnedViews)
+        : {};
     const [pinDialog, setPinDialog] = useState<{ kind: PinnedViewKind; id?: string }>();
     const pinBlocked = Boolean(pinDialog?.kind === 'board' && !pinDialog.id && boardFilters?.hasUnappliedJql);
     const [pinName, setPinName] = useState('');
     const [savingPins, setSavingPins] = useState(false);
     const activeList =
-        path === `${base}/issues`
-            ? pinnedLists.find((v) => String(v.id) === params.get('list'))
-            : undefined;
+        path === `${base}/issues` ? pinnedLists.find((v) => String(v.id) === params.get('list')) : undefined;
     async function changePins(index: number, move: number) {
         const location = window.location.href;
         const ids = pinnedLists.map((v) => v.id);
         const [id] = ids.splice(index, 1);
         if (move) ids.splice(index + move, 0, id);
-        if ((await savePreferences({ pinnedLists: ids })) && window.location.href === location && !move && activeList?.id === id)
+        if (
+            (await savePreferences({ pinnedLists: ids })) &&
+            window.location.href === location &&
+            !move &&
+            activeList?.id === id
+        )
             router.visit(`${base}/issues`);
     }
 
@@ -345,7 +350,11 @@ export function ProjectTabs({
         }
         const location = window.location.href;
         const pin = {
-            id: id ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join(''),
+            id:
+                id ??
+                Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+                    byte.toString(16).padStart(2, '0'),
+                ).join(''),
             kind,
             name: pinName.trim(),
         };
@@ -354,7 +363,9 @@ export function ProjectTabs({
             kind === 'calendar' && calendarViewMode
                 ? captureCalendarPinSettings(calendarViewMode, currentSettings, activePin ? undefined : preferences)
                 : { ...currentSettings };
-        settings.filters = initialSharedFilters(`?${tabQuery}`, settings.filters ?? preferences.filters) ?? sharedFilters(EMPTY_FILTERS);
+        settings.filters =
+            initialSharedFilters(`?${tabQuery}`, settings.filters ?? preferences.filters) ??
+            sharedFilters(EMPTY_FILTERS);
         if (kind === 'board' && boardFilters) {
             const { filters, quickFilterIds, jql, search } = boardFilters;
             settings.boardFilters = { filters, quickFilterIds, jql, search };
@@ -384,7 +395,8 @@ export function ProjectTabs({
         setSavingPins(true);
         const saved = await savePreferences({ pinnedViews: next });
         setSavingPins(false);
-        if (saved && window.location.href === location && !move && activePin?.id === pin.id) router.visit(withoutPin(url), { replace: true });
+        if (saved && window.location.href === location && !move && activePin?.id === pin.id)
+            router.visit(withoutPin(url), { replace: true });
     }
 
     const isActive = (tabKey: ProjectViewKey, href: string) => {
@@ -690,7 +702,9 @@ export function ProjectTabs({
             {unavailablePin && (
                 <p role="status" className="mb-2 text-sm text-[var(--text-muted)]">
                     {t('projectUi.pinUnavailable')}{' '}
-                    <Link href={withoutPin(url)} replace className="underline">{t('projectUi.openDefaultView')}</Link>
+                    <Link href={withoutPin(url)} replace className="underline">
+                        {t('projectUi.openDefaultView')}
+                    </Link>
                 </p>
             )}
             <nav
@@ -1018,63 +1032,133 @@ export function ProjectTabs({
                     const Icon = ALL_PROJECT_VIEWS.find((definition) => definition.key === view.kind)!.icon;
                     const active = activePin?.id === view.id;
                     return (
-                        <div key={view.id} className={`group flex shrink-0 items-center border-b-2 ${active ? 'border-[var(--accent-primary)] text-[var(--accent-fg)]' : 'border-transparent text-[var(--text-secondary)]'}`}>
+                        <div
+                            key={view.id}
+                            className={`group flex shrink-0 items-center border-b-2 ${active ? 'border-[var(--accent-primary)] text-[var(--accent-fg)]' : 'border-transparent text-[var(--text-secondary)]'}`}
+                        >
                             <DropdownMenu modal={false}>
                                 <DropdownMenuTrigger asChild>
-                                    <button type="button" aria-label={`${t('projects.tabActions.more')}: ${view.name}`} className="mb-1 grid size-6 cursor-pointer place-items-center rounded hover:bg-[var(--bg-hover)]">
+                                    <button
+                                        type="button"
+                                        aria-label={`${t('projects.tabActions.more')}: ${view.name}`}
+                                        className="mb-1 grid size-6 cursor-pointer place-items-center rounded hover:bg-[var(--bg-hover)]"
+                                    >
                                         <Icon className="size-3.5 group-hover:hidden" />
                                         <MoreVertical className="hidden size-3.5 group-hover:block" />
                                     </button>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="start">
-                                    <DropdownMenuItem disabled={savingPins} onSelect={() => {
-                                        setPinName(view.name);
-                                        setPinDialog({ kind: view.kind, id: view.id });
-                                    }}>
-                                        <Pencil />{t('projects.tabActions.rename')}
+                                    <DropdownMenuItem
+                                        disabled={savingPins}
+                                        onSelect={() => {
+                                            setPinName(view.name);
+                                            setPinDialog({ kind: view.kind, id: view.id });
+                                        }}
+                                    >
+                                        <Pencil />
+                                        {t('projects.tabActions.rename')}
                                     </DropdownMenuItem>
-                                    <DropdownMenuItem disabled={savingPins || !index} onSelect={() => void changePinnedView(index, -1)}>
-                                        <ArrowLeft />{t('projects.tabActions.moveLeft')}
+                                    <DropdownMenuItem
+                                        disabled={savingPins || !index}
+                                        onSelect={() => void changePinnedView(index, -1)}
+                                    >
+                                        <ArrowLeft />
+                                        {t('projects.tabActions.moveLeft')}
                                     </DropdownMenuItem>
-                                    <DropdownMenuItem disabled={savingPins || index === pinnedViews.length - 1} onSelect={() => void changePinnedView(index, 1)}>
-                                        <ArrowRight />{t('projects.tabActions.moveRight')}
+                                    <DropdownMenuItem
+                                        disabled={savingPins || index === pinnedViews.length - 1}
+                                        onSelect={() => void changePinnedView(index, 1)}
+                                    >
+                                        <ArrowRight />
+                                        {t('projects.tabActions.moveRight')}
                                     </DropdownMenuItem>
-                                    <DropdownMenuItem disabled={savingPins} onSelect={() => void changePinnedView(index, 0)}>
-                                        <EyeOff />{t('projectUi.remove')}
+                                    <DropdownMenuItem
+                                        disabled={savingPins}
+                                        onSelect={() => void changePinnedView(index, 0)}
+                                    >
+                                        <EyeOff />
+                                        {t('projectUi.remove')}
                                     </DropdownMenuItem>
                                 </DropdownMenuContent>
                             </DropdownMenu>
-                            <Link href={pinnedHref(view)} role="tab" aria-selected={active} className="max-w-48 truncate py-2 pr-2 text-sm font-medium">
+                            <Link
+                                href={pinnedHref(view)}
+                                role="tab"
+                                aria-selected={active}
+                                className="max-w-48 truncate py-2 pr-2 text-sm font-medium"
+                            >
                                 {view.name}
                             </Link>
                         </div>
                     );
                 })}
                 {currentView && !unavailablePin && (
-                    <Button type="button" variant="ghost" size="icon" className="mb-1 size-7 shrink-0" aria-label={t('projectUi.pinView')} title={t(savingPreferences ? 'projectUi.pinSettingsSaving' : 'projectUi.pinView')} disabled={savingPreferences} onClick={() => {
-                        if (pinnedViews.length >= 12) {
-                            toast.error(t('projectUi.pinnedViewLimit'));
-                            return;
-                        }
-                        setPinName('');
-                        setPinDialog({ kind: currentView });
-                    }}>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="mb-1 size-7 shrink-0"
+                        aria-label={t('projectUi.pinView')}
+                        title={t(savingPreferences ? 'projectUi.pinSettingsSaving' : 'projectUi.pinView')}
+                        disabled={savingPreferences}
+                        onClick={() => {
+                            if (pinnedViews.length >= 12) {
+                                toast.error(t('projectUi.pinnedViewLimit'));
+                                return;
+                            }
+                            setPinName('');
+                            setPinDialog({ kind: currentView });
+                        }}
+                    >
                         <BookmarkPlus className="size-4" />
                     </Button>
                 )}
                 <Dialog open={!!pinDialog} onOpenChange={(open) => !open && setPinDialog(undefined)}>
                     <DialogContent>
                         <DialogHeader>
-                            <DialogTitle>{t(pinDialog?.id ? 'projects.tabActions.rename' : 'projectUi.pinView')}</DialogTitle>
+                            <DialogTitle>
+                                {t(pinDialog?.id ? 'projects.tabActions.rename' : 'projectUi.pinView')}
+                            </DialogTitle>
                             <DialogDescription>{t('projectUi.privateViewHint')}</DialogDescription>
                         </DialogHeader>
-                        <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void savePin(); }}>
+                        <form
+                            className="space-y-3"
+                            onSubmit={(event) => {
+                                event.preventDefault();
+                                void savePin();
+                            }}
+                        >
                             <Label htmlFor="pinned-view-name">{t('projectUi.pinnedViewName')}</Label>
-                            <Input id="pinned-view-name" value={pinName} onChange={(event) => setPinName(event.target.value)} maxLength={80} required autoFocus />
-                            {pinBlocked && <p role="status" className="text-sm text-[var(--text-muted)]">{t('projectUi.applyJqlBeforePin')}</p>}
-                            {!pinDialog?.id && savingPreferences && !savingPins && <p role="status" className="text-sm text-[var(--text-muted)]">{t('projectUi.pinSettingsSaving')}</p>}
+                            <Input
+                                id="pinned-view-name"
+                                value={pinName}
+                                onChange={(event) => setPinName(event.target.value)}
+                                maxLength={80}
+                                required
+                                autoFocus
+                            />
+                            {pinBlocked && (
+                                <p role="status" className="text-sm text-[var(--text-muted)]">
+                                    {t('projectUi.applyJqlBeforePin')}
+                                </p>
+                            )}
+                            {!pinDialog?.id && savingPreferences && !savingPins && (
+                                <p role="status" className="text-sm text-[var(--text-muted)]">
+                                    {t('projectUi.pinSettingsSaving')}
+                                </p>
+                            )}
                             <div className="flex justify-end">
-                                <Button type="submit" disabled={savingPins || pinBlocked || (!pinDialog?.id && savingPreferences) || !pinName.trim()}>{t('common.save')}</Button>
+                                <Button
+                                    type="submit"
+                                    disabled={
+                                        savingPins ||
+                                        pinBlocked ||
+                                        (!pinDialog?.id && savingPreferences) ||
+                                        !pinName.trim()
+                                    }
+                                >
+                                    {t('common.save')}
+                                </Button>
                             </div>
                         </form>
                     </DialogContent>

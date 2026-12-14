@@ -339,11 +339,7 @@ pub async fn challenge_store(
         return Ok(Redirect::to("/login").into_response());
     };
 
-    let recovery_candidate = form
-        .recovery_code
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let recovery_candidate = form.recovery_code.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let totp_candidate = form.code.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
     if let Some(recovery_code) = recovery_candidate {

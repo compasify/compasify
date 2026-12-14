@@ -535,6 +535,7 @@ pub async fn settings(Authenticated(user): Authenticated<User>, project: Project
 
     let issue_templates = crate::http::handlers::issue_templates::templates_for_project(&project, None).await?;
 
+    let agent_runtime = crate::services::agent_runtime_settings::project_preference(project.id).await?;
     Ok(inertia::render(
         "Projects/Settings",
         props! {
@@ -554,6 +555,7 @@ pub async fn settings(Authenticated(user): Authenticated<User>, project: Project
             "canAdminister" => can_administer,
             "canManageSchemes" => can_manage_schemes,
             "canManageAgents" => can_manage_agents,
+            "agentRuntime" => agent_runtime,
             "grantedPermissions" => permissions,
             "confluenceInstances" => confluence_instances,
             "confluenceSpaceMappings" => confluence_space_mappings,

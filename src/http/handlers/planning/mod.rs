@@ -110,19 +110,24 @@ async fn timeline(
     .into_response())
 }
 
-async fn links(ids: &[u64]) -> laravel::Result<Vec<Value>> {
+pub(crate) async fn links(ids: &[u64]) -> laravel::Result<Vec<Value>> {
     let mut links = Vec::new();
     if !ids.is_empty() {
         for edge in IssueLink::query()
             .filter(
                 IssueLink::source_issue_id.is_in(ids)
                     & IssueLink::target_issue_id.is_in(ids)
-                    & IssueLink::link_type.eq(IssueLinkType::Blocks),
+                    & (IssueLink::link_type.eq(IssueLinkType::Blocks)
+                        | IssueLink::link_type.eq(IssueLinkType::Precedes)),
             )
             .get()
             .await?
         {
-            links.push(json!({"id":edge.id,"from":edge.source_issue_id,"to":edge.target_issue_id}));
+            let lag = pm_sched::working_day_lag(edge.delay_days).map_err(|_| laravel::abort(409))?;
+            links.push(
+                json!({"id":edge.id,"from":edge.source_issue_id,"to":edge.target_issue_id,
+                "kind":edge.link_type,"delayDays":edge.delay_days,"lag":lag}),
+            );
         }
     }
     Ok(links)

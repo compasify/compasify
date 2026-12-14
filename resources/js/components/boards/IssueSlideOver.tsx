@@ -380,7 +380,7 @@ export function IssueSlideOver({
                                     summary: trimmed !== summary ? trimmed : undefined,
                                 }));
                                 if (trimmed !== issue.summary) {
-                                    void patchField('summary', trimmed);
+                                    patchField('summary', trimmed);
                                 }
                             }}
                             className="font-semibold"
@@ -488,9 +488,7 @@ export function IssueSlideOver({
                             <Select
                                 disabled={!permissions.canAssign}
                                 value={issue.assignee_id ? String(issue.assignee_id) : 'unassigned'}
-                                onValueChange={(v) =>
-                                    void patchField('assignee_id', v === 'unassigned' ? null : Number(v))
-                                }
+                                onValueChange={(v) => patchField('assignee_id', v === 'unassigned' ? null : Number(v))}
                             >
                                 <SelectTrigger className="h-8 text-xs">
                                     <SelectValue />
@@ -511,7 +509,7 @@ export function IssueSlideOver({
                             <Select
                                 disabled={!permissions.canEdit}
                                 value={String(issue.priority_id)}
-                                onValueChange={(v) => void patchField('priority_id', Number(v))}
+                                onValueChange={(v) => patchField('priority_id', Number(v))}
                             >
                                 <SelectTrigger className="h-8 text-xs">
                                     <SelectValue />
@@ -550,7 +548,7 @@ export function IssueSlideOver({
                                         storyPoints: next !== issue.story_points ? String(next ?? '') : undefined,
                                     }));
                                     if (next !== issue.story_points) {
-                                        void patchField('story_points', next);
+                                        patchField('story_points', next);
                                     }
                                 }}
                                 className="h-8 text-xs"
@@ -593,7 +591,7 @@ export function IssueSlideOver({
                                 <Select
                                     disabled={!permissions.canEdit}
                                     value={issue.team_id ? String(issue.team_id) : 'none'}
-                                    onValueChange={(v) => void patchField('team_id', v === 'none' ? null : Number(v))}
+                                    onValueChange={(v) => patchField('team_id', v === 'none' ? null : Number(v))}
                                 >
                                     <SelectTrigger className="h-8 text-xs">
                                         <SelectValue />
@@ -616,9 +614,7 @@ export function IssueSlideOver({
                                 <Select
                                     disabled={!permissions.canEdit}
                                     value={issue.resolution_id ? String(issue.resolution_id) : 'none'}
-                                    onValueChange={(v) =>
-                                        void patchField('resolution_id', v === 'none' ? null : Number(v))
-                                    }
+                                    onValueChange={(v) => patchField('resolution_id', v === 'none' ? null : Number(v))}
                                 >
                                     <SelectTrigger className="h-8 text-xs">
                                         <SelectValue />
@@ -643,9 +639,7 @@ export function IssueSlideOver({
                                 <Select
                                     disabled={!permissions.canManageSprints}
                                     value={issue.sprint_id ? String(issue.sprint_id) : 'backlog'}
-                                    onValueChange={(v) =>
-                                        void patchField('sprint_id', v === 'backlog' ? null : Number(v))
-                                    }
+                                    onValueChange={(v) => patchField('sprint_id', v === 'backlog' ? null : Number(v))}
                                 >
                                     <SelectTrigger className="h-8 text-xs">
                                         <SelectValue />
@@ -668,7 +662,7 @@ export function IssueSlideOver({
                                 <Select
                                     disabled={!permissions.canEdit}
                                     value={issue.epic_id ? String(issue.epic_id) : 'none'}
-                                    onValueChange={(v) => void patchField('epic_id', v === 'none' ? null : Number(v))}
+                                    onValueChange={(v) => patchField('epic_id', v === 'none' ? null : Number(v))}
                                 >
                                     <SelectTrigger className="h-8 text-xs">
                                         <SelectValue />
@@ -750,40 +744,6 @@ export function IssueSlideOver({
                                     const active =
                                         selections.component_ids?.includes(c.id) ??
                                         issue.components.some((ic) => ic.id === c.id);
-                                    function toggleLabel(labelName: string) {
-                                        if (!issue) return;
-                                        const current = issue.labels.map((l) => l.name);
-                                        const next = current.includes(labelName)
-                                            ? current.filter((n) => n !== labelName)
-                                            : [...current, labelName];
-                                        patchField('labels', next);
-                                    }
-
-                                    function addCustomLabel() {
-                                        const trimmed = newLabel.trim();
-                                        if (!trimmed || !issue) return;
-                                        const current = issue.labels.map((l) => l.name);
-                                        if (!current.includes(trimmed)) {
-                                            patchField('labels', [...current, trimmed]);
-                                        }
-                                        setNewLabel('');
-                                    }
-
-                                    async function toggleFlag() {
-                                        if (!issue || togglingFlag || !permissions.canEdit) return;
-                                        setTogglingFlag(true);
-                                        try {
-                                            const response = await fetch(`/issues/${issue.id}/flag`, {
-                                                method: 'PATCH',
-                                                headers: buildJsonHeaders(),
-                                                body: JSON.stringify({ is_flagged: !issue.is_flagged }),
-                                            });
-                                            if (response.ok) onUpdated();
-                                        } finally {
-                                            setTogglingFlag(false);
-                                        }
-                                    }
-
                                     return (
                                         <button
                                             key={c.id}
@@ -823,40 +783,6 @@ export function IssueSlideOver({
                                     const active =
                                         selections.fix_version_ids?.includes(v.id) ??
                                         issue.fix_versions.some((iv) => iv.id === v.id);
-                                    function toggleLabel(labelName: string) {
-                                        if (!issue) return;
-                                        const current = issue.labels.map((l) => l.name);
-                                        const next = current.includes(labelName)
-                                            ? current.filter((n) => n !== labelName)
-                                            : [...current, labelName];
-                                        patchField('labels', next);
-                                    }
-
-                                    function addCustomLabel() {
-                                        const trimmed = newLabel.trim();
-                                        if (!trimmed || !issue) return;
-                                        const current = issue.labels.map((l) => l.name);
-                                        if (!current.includes(trimmed)) {
-                                            patchField('labels', [...current, trimmed]);
-                                        }
-                                        setNewLabel('');
-                                    }
-
-                                    async function toggleFlag() {
-                                        if (!issue || togglingFlag || !permissions.canEdit) return;
-                                        setTogglingFlag(true);
-                                        try {
-                                            const response = await fetch(`/issues/${issue.id}/flag`, {
-                                                method: 'PATCH',
-                                                headers: buildJsonHeaders(),
-                                                body: JSON.stringify({ is_flagged: !issue.is_flagged }),
-                                            });
-                                            if (response.ok) onUpdated();
-                                        } finally {
-                                            setTogglingFlag(false);
-                                        }
-                                    }
-
                                     return (
                                         <button
                                             key={v.id}

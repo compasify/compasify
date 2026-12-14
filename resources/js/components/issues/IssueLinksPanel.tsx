@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
+import { delayLabel } from '@/lib/views/scheduling';
 import type { IssueLinkDto, IssueLinkType } from '@/types/issue';
 
 export function IssueLinksPanel({
@@ -102,7 +103,9 @@ export function IssueLinksPanel({
                     {links.map((link) => (
                         <div key={link.id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
                             <div className="flex items-center gap-2 min-w-0">
-                                <span className="text-[var(--text-muted)] shrink-0">{link.label}</span>
+                                <span className="text-[var(--text-muted)] shrink-0">
+                                    {link.label} {delayLabel(link.delay_days)}
+                                </span>
                                 <Link
                                     href={`/browse/${link.related_issue.key}`}
                                     className="font-mono font-semibold text-[var(--accent-fg)] hover:underline shrink-0"

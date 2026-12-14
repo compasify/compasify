@@ -749,7 +749,7 @@ async fn github_and_gitlab_webhooks_dev_links_smart_transitions_and_dev_panel(ap
                     "scm": {"branch": git_ref, "commit": "new-sha-no-push"}}
             }))
             .unwrap();
-            app.post(hook.to_owned())
+            app.post(hook)
                 .header("content-type", "application/json")
                 .header("x-hub-signature-256", sign_github(secret, &body))
                 .body(body)

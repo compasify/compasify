@@ -1,0 +1,18 @@
+{
+  "scope": "synthetic_fixture_only",
+  "provider": "asana",
+  "write": false,
+  "full_fidelity": false,
+  "manifest": "5f70192a230be96a1a8ecd4ffe8af49ffccc4b38964fe2b936157ba931d2d86a",
+  "edges": 6,
+  "expected": 5,
+  "matched": 5,
+  "missing": 0,
+  "extra": 0,
+  "duplicates": 0,
+  "replay_unchanged": 5,
+  "by_kind": {
+    "source_project": 2,
+    "issue": 3
+  }
+}

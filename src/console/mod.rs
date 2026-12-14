@@ -13,6 +13,20 @@ use crate::services::jql_executor::JqlExecutor;
 fn schedule(schedule: &mut Schedule) {
     schedule.command("inspire").hourly();
     schedule
+        .call(crate::actions::sync::exchange::dispatch_due)
+        .name("process-rehearsal-sync-intents")
+        .every_minute();
+    schedule
+        .call(crate::actions::sync::redmine::dispatch_due)
+        .name("process-redmine-inventories")
+        .every_minute();
+    #[cfg(feature = "agent-runtime")]
+    schedule
+        .call(crate::services::agent_runner::tick)
+        .name("agent-runner-deliveries")
+        .every_minute();
+
+    schedule
         .call(prune_agent_deliveries)
         .name("prune-agent-deliveries")
         .every_minute();
@@ -35,6 +49,13 @@ fn schedule(schedule: &mut Schedule) {
 }
 
 async fn prune_agent_deliveries() -> laravel::Result<()> {
+    crate::models::AgentDelivery::sweep_exhausted().await?;
+    crate::services::agent_limits::settle_unknown_batch().await?;
+    #[cfg(feature = "agent-runtime")]
+    {
+        crate::actions::agent_approvals::sweep_stale().await?;
+        crate::actions::agent_continuations::sweep_exhausted().await?;
+    }
     crate::models::AgentDelivery::prune_batch().await?;
     Ok(())
 }
@@ -384,3 +405,6 @@ fn field_matches(spec: &str, value: i32, min: i32, max: i32) -> bool {
     }
     false
 }
+
+mod redmine_acceptance;
+mod redmine_snapshot;

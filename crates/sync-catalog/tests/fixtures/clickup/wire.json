@@ -1,0 +1,289 @@
+[
+  {
+    "path": "/api/v2/user",
+    "body": {
+      "user": {"id":9}
+    }
+  },
+  {
+    "path": "/api/v2/team",
+    "body": {
+      "teams": [
+        {
+          "id": "700",
+          "name": "Practice",
+          "members": [
+            {
+              "user": {"id":9}
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "path": "/api/v2/team/700/space",
+    "query": {
+      "archived": "false"
+    },
+    "body": {
+      "spaces": [
+        {
+          "id": "701",
+          "name": "Studio",
+          "archived": false,
+          "private": false
+        }
+      ]
+    }
+  },
+  {
+    "path": "/api/v2/list/703",
+    "body": {
+      "id": "703",
+      "name": "Queue",
+      "archived": false,
+      "space": {
+        "id": "701",
+        "access": true
+      },
+      "folder": {
+        "id": "702",
+        "access": true,
+        "hidden": false
+      },
+      "task_count": 2,
+      "permission_level": "read"
+    }
+  },
+  {
+    "path": "/api/v2/space/701/folder",
+    "query": {
+      "archived": "false"
+    },
+    "body": {
+      "folders": [
+        {
+          "id": "702",
+          "name": "Intake",
+          "hidden": false,
+          "space": {
+            "id": "701",
+            "access": true
+          }
+        }
+      ]
+    }
+  },
+  {
+    "path": "/api/v2/list/703/field",
+    "body": {
+      "fields": [
+        {
+          "id": "eacef000-6760-41cd-8ad6-000000000001",
+          "name": "Points",
+          "type": "number",
+          "type_config": {}
+        },
+        {
+          "id": "eacef000-6760-41cd-8ad6-000000000002",
+          "name": "Size",
+          "type": "drop_down",
+          "type_config": {
+            "options": [
+              {
+                "id": "eacef000-6760-41cd-8ad6-000000000006",
+                "name": "Large",
+                "orderindex": 1
+              },
+              {
+                "id": "eacef000-6760-41cd-8ad6-000000000005",
+                "name": "Small",
+                "orderindex": 0
+              }
+            ]
+          }
+        },
+        {
+          "id": "eacef000-6760-41cd-8ad6-000000000003",
+          "name": "Memo",
+          "type": "short_text",
+          "type_config": {}
+        },
+        {
+          "id": "eacef000-6760-41cd-8ad6-000000000004",
+          "name": "Checked",
+          "type": "checkbox",
+          "type_config": {}
+        }
+      ]
+    }
+  },
+  {
+    "path": "/api/v2/list/703/task",
+    "query": {
+      "archived": "false",
+      "page": "0",
+      "order_by": "id",
+      "include_closed": "true",
+      "subtasks": "true",
+      "include_timl": "false"
+    },
+    "body": {
+      "tasks": [
+        {
+          "id": "t1",
+          "name": "Schedule workshop",
+          "parent": null,
+          "date_updated": "1797145200000",
+          "status": {
+            "id": "p701_Open",
+            "status": "Open"
+          },
+          "permission_level": "read",
+          "team_id": "700",
+          "space": {"id":"701"},
+          "folder": {
+            "id": "702",
+            "access": true,
+            "hidden": false
+          },
+          "list": {
+            "id": "703",
+            "access": true
+          },
+          "custom_item_id": 0,
+          "archived": false,
+          "locations": [],
+          "custom_fields": [
+            {
+              "id": "eacef000-6760-41cd-8ad6-000000000001",
+              "name": "Points",
+              "type": "number",
+              "type_config": {},
+              "value": "0"
+            },
+            {
+              "id": "eacef000-6760-41cd-8ad6-000000000002",
+              "name": "Size",
+              "type": "drop_down",
+              "type_config": {
+                "options": [
+                  {
+                    "id": "eacef000-6760-41cd-8ad6-000000000006",
+                    "name": "Large",
+                    "orderindex": 1
+                  },
+                  {
+                    "id": "eacef000-6760-41cd-8ad6-000000000005",
+                    "name": "Small",
+                    "orderindex": 0
+                  }
+                ]
+              },
+              "value": 1
+            },
+            {
+              "id": "eacef000-6760-41cd-8ad6-000000000003",
+              "name": "Memo",
+              "type": "short_text",
+              "type_config": {},
+              "value": ""
+            },
+            {
+              "id": "eacef000-6760-41cd-8ad6-000000000004",
+              "name": "Checked",
+              "type": "checkbox",
+              "type_config": {},
+              "value": false
+            }
+          ]
+        }
+      ],
+      "last_page": false
+    }
+  },
+  {
+    "path": "/api/v2/list/703/task",
+    "query": {
+      "archived": "false",
+      "page": "1",
+      "order_by": "id",
+      "include_closed": "true",
+      "subtasks": "true",
+      "include_timl": "false"
+    },
+    "body": {
+      "tasks": [
+        {
+          "id": "t2",
+          "name": "Draft agenda",
+          "parent": "t1",
+          "date_updated": "1797145260000",
+          "status": {
+            "id": "p701_Open",
+            "status": "Open"
+          },
+          "permission_level": "read",
+          "team_id": "700",
+          "space": {"id":"701"},
+          "folder": {
+            "id": "702",
+            "access": true,
+            "hidden": false
+          },
+          "list": {
+            "id": "703",
+            "access": true
+          },
+          "custom_item_id": 0,
+          "archived": false,
+          "locations": [],
+          "custom_fields": [
+            {
+              "id": "eacef000-6760-41cd-8ad6-000000000001",
+              "name": "Points",
+              "type": "number",
+              "type_config": {},
+              "value": 5
+            },
+            {
+              "id": "eacef000-6760-41cd-8ad6-000000000002",
+              "name": "Size",
+              "type": "drop_down",
+              "type_config": {
+                "options": [
+                  {
+                    "id": "eacef000-6760-41cd-8ad6-000000000006",
+                    "name": "Large",
+                    "orderindex": 1
+                  },
+                  {
+                    "id": "eacef000-6760-41cd-8ad6-000000000005",
+                    "name": "Small",
+                    "orderindex": 0
+                  }
+                ]
+              }
+            },
+            {
+              "id": "eacef000-6760-41cd-8ad6-000000000003",
+              "name": "Memo",
+              "type": "short_text",
+              "type_config": {},
+              "value": null
+            },
+            {
+              "id": "eacef000-6760-41cd-8ad6-000000000004",
+              "name": "Checked",
+              "type": "checkbox",
+              "type_config": {},
+              "value": true
+            }
+          ]
+        }
+      ],
+      "last_page": true
+    }
+  }
+]

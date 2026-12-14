@@ -1,4 +1,6 @@
 use laravel::auth::Authenticate;
+#[cfg(feature = "agent-runtime")]
+use laravel::http::middleware::LimitBody;
 use laravel::prelude::*;
 use serde_json::json;
 
@@ -36,6 +38,30 @@ pub fn routes(route: &mut Router) {
                 route.get("/agent-events/ready", api_v1::agent_events::index);
                 route.post("/agent-events/claim", api_v1::agent_events::claim);
                 route.post("/agent-events/settle", api_v1::agent_events::settle);
+            });
+            // Revalidate execution authority and operation receipts inside the transaction.
+            // The generic idempotency middleware must not short-circuit these requests.
+            #[cfg(feature = "agent-runtime")]
+            route.middleware(require_oauth_scope("work:runs")).group(|route| {
+                route
+                    .post("/agent-runs", api_v1::agent_runs::store)
+                    .middleware(LimitBody::bytes(4 * 1024));
+                route.get("/agent-runs/continuations", api_v1::agent_runs::continuations);
+                route
+                    .post(
+                        "/agent-runs/{run_id}/continuation",
+                        api_v1::agent_runs::claim_continuation,
+                    )
+                    .middleware(LimitBody::bytes(4 * 1024));
+                route.get("/agent-runs/{run_id}", api_v1::agent_runs::show);
+                route.get("/agent-runs/{run_id}/docs/{doc_id}", api_v1::agent_runs::read_doc);
+                route.get(
+                    "/agent-runs/{run_id}/memories/{memory_id}",
+                    api_v1::agent_runs::read_memory,
+                );
+                route
+                    .post("/agent-runs/{run_id}/commands", api_v1::agent_runs::command)
+                    .middleware(LimitBody::bytes(64 * 1024));
             });
             route
                 .middleware((

@@ -1156,17 +1156,27 @@ dependencies = [
  "integration-ldap",
  "integration-mail-ingest",
  "integration-sdk",
+ "integration-sync",
  "jql",
  "jsonwebtoken",
  "krilla",
  "laravel-rust",
  "mimalloc",
+ "pm-agent-runtime",
  "pm-format",
  "pm-sched",
  "rand 0.10.5",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
+ "sync-catalog",
+ "sync-github",
+ "sync-gitlab",
+ "sync-jira",
+ "sync-linear",
+ "sync-redmine",
  "thiserror",
  "tokio",
  "tracing",
@@ -2653,6 +2663,17 @@ dependencies = [
  "tokio-rustls",
  "url",
  "webpki-roots",
+]
+
+[[package]]
+name = "integration-sync"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "jiff 1.1.1",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -4233,6 +4254,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pm-agent-runtime"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "pm-cli"
 version = "0.1.0"
 dependencies = [
@@ -4266,6 +4297,7 @@ name = "pm-mcp"
 version = "0.1.0"
 dependencies = [
  "integration-sdk",
+ "pm-agent-runtime",
  "reqwest",
  "serde_json",
  "tokio",
@@ -5348,6 +5380,99 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "sync-catalog"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "integration-sdk",
+ "integration-sync",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "sync-github"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "integration-sdk",
+ "integration-sync",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "sync-gitlab"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "integration-sdk",
+ "integration-sync",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "sync-jira"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "integration-sdk",
+ "integration-sync",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "sync-linear"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "integration-sdk",
+ "integration-sync",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "sync-redmine"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "hex",
+ "httpdate",
+ "integration-sdk",
+ "integration-sync",
+ "jiff 1.1.1",
+ "rand 0.10.5",
+ "reqwest",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-rustls",
+ "url",
 ]
 
 [[package]]

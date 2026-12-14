@@ -36,7 +36,12 @@ export function TableCreateRow({ projectId, issueTypes, disabled }: Props) {
                 onError: (errors) => {
                     setError(Object.values(errors).join(' '));
                     if (errors.custom_fields) {
-                        openIssueCreate({ projectId, issue_type_id: type.id, summary: summary.trim(), redirect_back: true });
+                        openIssueCreate({
+                            projectId,
+                            issue_type_id: type.id,
+                            summary: summary.trim(),
+                            redirect_back: true,
+                        });
                     }
                 },
                 onFinish: () => setBusy(false),

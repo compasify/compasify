@@ -7,6 +7,10 @@
 - A draft from Project Memory opens the normal create-issue form locked to the original project. If that project is absent from the current workspace's create metadata, the form cannot submit. Creating the issue still uses the normal project permission, validation, and issue lifecycle.
 - Sprint summaries count visible, non-archived issues currently in the sprint. Open sprints report risks based on current data, including visible unfinished blockers in the same project. Closed sprints show current counts without risk warnings; the summary does not reconstruct historical membership.
 
+Project Memory source permissions also apply to agent run reads (REST and MCP) and the viewer’s run history. A missing explicit agent scope for the underlying issue or document hides the source-backed entry.
+
 ## Optional Ollama service
+
+AI drafting requires the `agent-runtime` build feature, both project and user preferences enabled, and an explicit request from a human who can create issues. Disabling either preference hides and blocks AI drafts. Manual drafts, decisions and sprint summaries remain available under their usual permissions. This preview is separate from autonomous runner bindings and never creates an issue.
 
 Set `COMPASIFY_OLLAMA_MODEL` to an installed model to offer AI drafting. Compasify submits the entered description and drafting instructions to `http://127.0.0.1:11434/api/generate` without system proxies or redirects. It does not include saved issue or document context. Compasify cannot verify what the configured Ollama service does with a prompt. For local-only processing, run Ollama with `OLLAMA_NO_CLOUD=1` and use an installed local model. Using the original text does not call Ollama.

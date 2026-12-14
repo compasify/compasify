@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 
 use crate::http::guards::token_allowed_project_ids;
 use crate::models::{
-    CapacityRate, Issue, IssueLink, IssueLinkType, OrganizationMember, PortfolioPlan, PortfolioPlanPolicy, Project,
-    ProjectPolicy, ProjectTeam, ScheduleBaseline, Sprint, StatusCategory, User, Version, VersionStatus,
+    CapacityRate, Issue, OrganizationMember, PortfolioPlan, PortfolioPlanPolicy, Project, ProjectPolicy, ProjectTeam,
+    ScheduleBaseline, Sprint, StatusCategory, User, Version, VersionStatus,
 };
 use crate::services::issue_security::IssueSecurityService;
 
@@ -146,24 +146,6 @@ fn task_data(i: &Issue, ids: &HashSet<u64>) -> Value {
     })
 }
 
-async fn blocking_links(ids: &[u64]) -> laravel::Result<Vec<Value>> {
-    let mut links = Vec::new();
-    if !ids.is_empty() {
-        for edge in IssueLink::query()
-            .filter(
-                IssueLink::source_issue_id.is_in(ids)
-                    & IssueLink::target_issue_id.is_in(ids)
-                    & IssueLink::link_type.eq(IssueLinkType::Blocks),
-            )
-            .get()
-            .await?
-        {
-            links.push(json!({ "id": edge.id, "from": edge.source_issue_id, "to": edge.target_issue_id }));
-        }
-    }
-    Ok(links)
-}
-
 async fn build_timeline_payload(
     user: &User,
     project: &Project,
@@ -221,7 +203,7 @@ async fn build_timeline_payload(
         }
     }
 
-    let links = blocking_links(&ids).await?;
+    let links = crate::http::handlers::planning::links(&ids).await?;
     let portfolio = plan.map(|p| {
         let mut filters = p.filters.clone();
         if let Some(epics) = filters.get_mut("epics").and_then(Value::as_array_mut) {
@@ -255,10 +237,7 @@ async fn build_timeline_payload(
     }))
 }
 
-pub async fn timeline_show(
-    Authenticated(user): Authenticated<User>,
-    project: Project,
-) -> laravel::Result<Json<Value>> {
+pub async fn timeline_show(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Json<Value>> {
     user.authorize(ProjectPolicy::browse, &project).await?;
     let payload = build_timeline_payload(&user, &project, std::slice::from_ref(&project), None).await?;
     Ok(Json(payload))
@@ -637,10 +616,7 @@ async fn capacity_roster(project: &Project) -> laravel::Result<BTreeMap<String, 
     Ok(resources)
 }
 
-pub async fn capacity_show(
-    Authenticated(user): Authenticated<User>,
-    project: Project,
-) -> laravel::Result<Json<Value>> {
+pub async fn capacity_show(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Json<Value>> {
     user.authorize(ProjectPolicy::browse, &project).await?;
     let admin = user.can(ProjectPolicy::administer, &project).await?;
     let issues = visible_issues(&user, &project).await?;
@@ -688,7 +664,7 @@ pub async fn capacity_show(
         "rates": rates,
         "today": laravel::now().date(),
         "admin": admin && !project.is_archived(),
-        "links": blocking_links(&ids.into_iter().collect::<Vec<_>>()).await?,
+        "links": crate::http::handlers::planning::links(&ids.into_iter().collect::<Vec<_>>()).await?,
     })))
 }
 

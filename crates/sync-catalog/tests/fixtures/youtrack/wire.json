@@ -1,0 +1,478 @@
+[
+  {
+    "path": "/api/users/me",
+    "query": {
+      "fields": "id,banned,guest,isAnonymized"
+    },
+    "body": {
+      "$type": "Me",
+      "id": "1-3",
+      "banned": false,
+      "guest": false,
+      "isAnonymized": false
+    }
+  },
+  {
+    "path": "/api/admin/projects/0-2/team/users",
+    "query": {
+      "fields": "id,banned,guest,isAnonymized",
+      "$top": "42",
+      "$skip": "0"
+    },
+    "body": [
+      {
+        "$type": "User",
+        "id": "1-3",
+        "banned": false,
+        "guest": false,
+        "isAnonymized": false
+      }
+    ]
+  },
+  {
+    "path": "/api/admin/projects/0-2/team/users",
+    "query": {
+      "fields": "id,banned,guest,isAnonymized",
+      "$top": "42",
+      "$skip": "1"
+    },
+    "body": []
+  },
+  {
+    "path": "/api/admin/projects/0-2",
+    "query": {
+      "fields": "id,name,shortName,archived"
+    },
+    "body": {
+      "$type": "Project",
+      "id": "0-2",
+      "archived": false,
+      "name": "Pilot",
+      "shortName": "DEMO"
+    }
+  },
+  {
+    "path": "/api/admin/projects/0-2/customFields",
+    "query": {
+      "fields": "id,project(id),field(id,name,fieldType(id)),isPublic,condition,canBeEmpty",
+      "$top": "42",
+      "$skip": "0"
+    },
+    "body": [
+      {
+        "id": "92-1",
+        "$type": "StateProjectCustomField",
+        "isPublic": true,
+        "condition": null,
+        "canBeEmpty": false,
+        "project": {
+          "$type": "Project",
+          "id": "0-2"
+        },
+        "field": {
+          "id": "58-1",
+          "$type": "CustomField",
+          "name": "Status",
+          "fieldType": {
+            "id": "state[1]",
+            "$type": "FieldType"
+          }
+        }
+      },
+      {
+        "id": "92-2",
+        "$type": "EnumProjectCustomField",
+        "isPublic": true,
+        "condition": null,
+        "canBeEmpty": true,
+        "project": {
+          "$type": "Project",
+          "id": "0-2"
+        },
+        "field": {
+          "id": "58-2",
+          "$type": "CustomField",
+          "name": "Scope",
+          "fieldType": {
+            "id": "enum[*]",
+            "$type": "FieldType"
+          }
+        }
+      },
+      {
+        "id": "92-3",
+        "$type": "SimpleProjectCustomField",
+        "isPublic": true,
+        "condition": null,
+        "canBeEmpty": true,
+        "project": {
+          "$type": "Project",
+          "id": "0-2"
+        },
+        "field": {
+          "id": "58-3",
+          "$type": "CustomField",
+          "name": "Points",
+          "fieldType": {
+            "id": "integer",
+            "$type": "FieldType"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "path": "/api/admin/projects/0-2/customFields",
+    "query": {
+      "fields": "id,project(id),field(id,name,fieldType(id)),isPublic,condition,canBeEmpty",
+      "$top": "42",
+      "$skip": "3"
+    },
+    "body": []
+  },
+  {
+    "path": "/api/admin/projects/0-2/issues",
+    "query": {
+      "fields": "id,project(id),isDraft,visibility($type),idReadable,summary,updated",
+      "$top": "42",
+      "$skip": "0"
+    },
+    "body": [
+      {
+        "$type": "Issue",
+        "id": "2-10",
+        "project": {
+          "$type": "Project",
+          "id": "0-2"
+        },
+        "visibility": {
+          "$type": "UnlimitedVisibility"
+        },
+        "isDraft": false,
+        "idReadable": "DEMO-1",
+        "summary": "Prerequisite",
+        "updated": 1797070500000
+      },
+      {
+        "$type": "Issue",
+        "id": "2-11",
+        "project": {
+          "$type": "Project",
+          "id": "0-2"
+        },
+        "visibility": {
+          "$type": "UnlimitedVisibility"
+        },
+        "isDraft": false,
+        "idReadable": "DEMO-2",
+        "summary": "Dependent",
+        "updated": 1797070500000
+      }
+    ]
+  },
+  {
+    "path": "/api/admin/projects/0-2/issues",
+    "query": {
+      "fields": "id,project(id),isDraft,visibility($type),idReadable,summary,updated",
+      "$top": "42",
+      "$skip": "2"
+    },
+    "body": []
+  },
+  {
+    "path": "/api/issues/2-10/customFields",
+    "query": {
+      "fields": "id,projectCustomField(id,isPublic),value(id)",
+      "$top": "42",
+      "$skip": "0"
+    },
+    "body": [
+      {
+        "id": "92-1",
+        "$type": "StateIssueCustomField",
+        "projectCustomField": {
+          "id": "92-1",
+          "$type": "StateProjectCustomField",
+          "isPublic": true
+        },
+        "value": {
+          "$type": "StateBundleElement",
+          "id": "69-0"
+        }
+      },
+      {
+        "id": "92-2",
+        "$type": "MultiEnumIssueCustomField",
+        "projectCustomField": {
+          "id": "92-2",
+          "$type": "EnumProjectCustomField",
+          "isPublic": true
+        },
+        "value": [
+          {
+            "$type": "EnumBundleElement",
+            "id": "67-2"
+          },
+          {
+            "$type": "EnumBundleElement",
+            "id": "67-1"
+          }
+        ]
+      },
+      {
+        "id": "92-3",
+        "$type": "SimpleIssueCustomField",
+        "projectCustomField": {
+          "id": "92-3",
+          "$type": "SimpleProjectCustomField",
+          "isPublic": true
+        },
+        "value": 5
+      }
+    ]
+  },
+  {
+    "path": "/api/issues/2-10/customFields",
+    "query": {
+      "fields": "id,projectCustomField(id,isPublic),value(id)",
+      "$top": "42",
+      "$skip": "3"
+    },
+    "body": []
+  },
+  {
+    "path": "/api/issues/2-10/links",
+    "query": {
+      "fields": "id,direction,linkType(id,name,directed,aggregation,sourceToTarget,targetToSource)",
+      "$top": "42",
+      "$skip": "0"
+    },
+    "body": [
+      {
+        "id": "80-1s",
+        "direction": "OUTWARD",
+        "$type": "IssueLink",
+        "linkType": {
+          "id": "80-1",
+          "$type": "IssueLinkType",
+          "name": "Depend",
+          "directed": true,
+          "aggregation": false,
+          "sourceToTarget": "required for",
+          "targetToSource": "depends on"
+        }
+      },
+      {
+        "id": "80-1t",
+        "direction": "INWARD",
+        "$type": "IssueLink",
+        "linkType": {
+          "id": "80-1",
+          "$type": "IssueLinkType",
+          "name": "Depend",
+          "directed": true,
+          "aggregation": false,
+          "sourceToTarget": "required for",
+          "targetToSource": "depends on"
+        }
+      }
+    ]
+  },
+  {
+    "path": "/api/issues/2-10/links",
+    "query": {
+      "fields": "id,direction,linkType(id,name,directed,aggregation,sourceToTarget,targetToSource)",
+      "$top": "42",
+      "$skip": "2"
+    },
+    "body": []
+  },
+  {
+    "path": "/api/issues/2-10/links/80-1s/issues",
+    "query": {
+      "fields": "id,project(id),isDraft,visibility($type)",
+      "$top": "42",
+      "$skip": "0"
+    },
+    "body": [
+      {
+        "$type": "Issue",
+        "id": "2-11",
+        "project": {
+          "$type": "Project",
+          "id": "0-2"
+        },
+        "visibility": {
+          "$type": "UnlimitedVisibility"
+        },
+        "isDraft": false
+      }
+    ]
+  },
+  {
+    "path": "/api/issues/2-10/links/80-1s/issues",
+    "query": {
+      "fields": "id,project(id),isDraft,visibility($type)",
+      "$top": "42",
+      "$skip": "1"
+    },
+    "body": []
+  },
+  {
+    "path": "/api/issues/2-10/links/80-1t/issues",
+    "query": {
+      "fields": "id,project(id),isDraft,visibility($type)",
+      "$top": "42",
+      "$skip": "0"
+    },
+    "body": []
+  },
+  {
+    "path": "/api/issues/2-11/customFields",
+    "query": {
+      "fields": "id,projectCustomField(id,isPublic),value(id)",
+      "$top": "42",
+      "$skip": "0"
+    },
+    "body": [
+      {
+        "id": "92-1",
+        "$type": "StateIssueCustomField",
+        "projectCustomField": {
+          "id": "92-1",
+          "$type": "StateProjectCustomField",
+          "isPublic": true
+        },
+        "value": {
+          "$type": "StateBundleElement",
+          "id": "69-0"
+        }
+      },
+      {
+        "id": "92-2",
+        "$type": "MultiEnumIssueCustomField",
+        "projectCustomField": {
+          "id": "92-2",
+          "$type": "EnumProjectCustomField",
+          "isPublic": true
+        },
+        "value": [
+          {
+            "$type": "EnumBundleElement",
+            "id": "67-2"
+          },
+          {
+            "$type": "EnumBundleElement",
+            "id": "67-1"
+          }
+        ]
+      },
+      {
+        "id": "92-3",
+        "$type": "SimpleIssueCustomField",
+        "projectCustomField": {
+          "id": "92-3",
+          "$type": "SimpleProjectCustomField",
+          "isPublic": true
+        },
+        "value": 5
+      }
+    ]
+  },
+  {
+    "path": "/api/issues/2-11/customFields",
+    "query": {
+      "fields": "id,projectCustomField(id,isPublic),value(id)",
+      "$top": "42",
+      "$skip": "3"
+    },
+    "body": []
+  },
+  {
+    "path": "/api/issues/2-11/links",
+    "query": {
+      "fields": "id,direction,linkType(id,name,directed,aggregation,sourceToTarget,targetToSource)",
+      "$top": "42",
+      "$skip": "0"
+    },
+    "body": [
+      {
+        "id": "80-1s",
+        "direction": "OUTWARD",
+        "$type": "IssueLink",
+        "linkType": {
+          "id": "80-1",
+          "$type": "IssueLinkType",
+          "name": "Depend",
+          "directed": true,
+          "aggregation": false,
+          "sourceToTarget": "required for",
+          "targetToSource": "depends on"
+        }
+      },
+      {
+        "id": "80-1t",
+        "direction": "INWARD",
+        "$type": "IssueLink",
+        "linkType": {
+          "id": "80-1",
+          "$type": "IssueLinkType",
+          "name": "Depend",
+          "directed": true,
+          "aggregation": false,
+          "sourceToTarget": "required for",
+          "targetToSource": "depends on"
+        }
+      }
+    ]
+  },
+  {
+    "path": "/api/issues/2-11/links",
+    "query": {
+      "fields": "id,direction,linkType(id,name,directed,aggregation,sourceToTarget,targetToSource)",
+      "$top": "42",
+      "$skip": "2"
+    },
+    "body": []
+  },
+  {
+    "path": "/api/issues/2-11/links/80-1s/issues",
+    "query": {
+      "fields": "id,project(id),isDraft,visibility($type)",
+      "$top": "42",
+      "$skip": "0"
+    },
+    "body": []
+  },
+  {
+    "path": "/api/issues/2-11/links/80-1t/issues",
+    "query": {
+      "fields": "id,project(id),isDraft,visibility($type)",
+      "$top": "42",
+      "$skip": "0"
+    },
+    "body": [
+      {
+        "$type": "Issue",
+        "id": "2-10",
+        "project": {
+          "$type": "Project",
+          "id": "0-2"
+        },
+        "visibility": {
+          "$type": "UnlimitedVisibility"
+        },
+        "isDraft": false
+      }
+    ]
+  },
+  {
+    "path": "/api/issues/2-11/links/80-1t/issues",
+    "query": {
+      "fields": "id,project(id),isDraft,visibility($type)",
+      "$top": "42",
+      "$skip": "1"
+    },
+    "body": []
+  }
+]

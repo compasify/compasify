@@ -1,0 +1,198 @@
+[
+  {
+    "path": "/v2",
+    "variables": {
+      "board": "91011",
+      "column": "status_test",
+      "cursor": null
+    },
+    "body": {
+      "data": {
+        "version": {
+          "value": "2026-10"
+        },
+        "me": {
+          "id": "12",
+          "enabled": true,
+          "is_guest": false,
+          "account": {"id":"321"}
+        },
+        "boards": [
+          {
+            "id": "91011",
+            "name": "Training board",
+            "board_kind": "public",
+            "state": "active",
+            "hierarchy_type": "classic",
+            "access_level": "view",
+            "items_count": 2,
+            "subscribers": [
+              {"id":"12"}
+            ],
+            "groups": [
+              {
+                "id": "new",
+                "title": "Triage",
+                "archived": false,
+                "deleted": false
+              },
+              {
+                "id": "qa",
+                "title": "Check",
+                "archived": false,
+                "deleted": false
+              }
+            ],
+            "columns": [
+              {
+                "id": "status_test",
+                "title": "Progress",
+                "type": "status",
+                "archived": false,
+                "settings": {
+                  "type": "status",
+                  "labels": [
+                    {
+                      "id": 7,
+                      "index": 0,
+                      "label": "Open",
+                      "color": "working_orange",
+                      "is_done": false
+                    },
+                    {
+                      "id": 0,
+                      "index": 1,
+                      "label": "Resolved",
+                      "color": "done_green",
+                      "is_done": true
+                    }
+                  ]
+                }
+              }
+            ],
+            "items_page": {
+              "cursor": "opaque-token-xyz",
+              "items": [
+                {
+                  "id": "1010",
+                  "name": "Book lab",
+                  "updated_at": "2026-12-13T07:00:00Z",
+                  "state": "active",
+                  "board": {"id":"91011"},
+                  "group": {"id":"new"},
+                  "column_values": [
+                    {
+                      "__typename": "StatusValue",
+                      "id": "status_test",
+                      "index": 7,
+                      "label": "Open",
+                      "is_done": false
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "path": "/v2",
+    "variables": {
+      "board": "91011",
+      "column": "status_test",
+      "cursor": "opaque-token-xyz"
+    },
+    "body": {
+      "data": {
+        "version": {
+          "value": "2026-10"
+        },
+        "me": {
+          "id": "12",
+          "enabled": true,
+          "is_guest": false,
+          "account": {"id":"321"}
+        },
+        "boards": [
+          {
+            "id": "91011",
+            "name": "Training board",
+            "board_kind": "public",
+            "state": "active",
+            "hierarchy_type": "classic",
+            "access_level": "view",
+            "items_count": 2,
+            "subscribers": [
+              {"id":"12"}
+            ],
+            "groups": [
+              {
+                "id": "new",
+                "title": "Triage",
+                "archived": false,
+                "deleted": false
+              },
+              {
+                "id": "qa",
+                "title": "Check",
+                "archived": false,
+                "deleted": false
+              }
+            ],
+            "columns": [
+              {
+                "id": "status_test",
+                "title": "Progress",
+                "type": "status",
+                "archived": false,
+                "settings": {
+                  "type": "status",
+                  "labels": [
+                    {
+                      "id": 7,
+                      "index": 0,
+                      "label": "Open",
+                      "color": "working_orange",
+                      "is_done": false
+                    },
+                    {
+                      "id": 0,
+                      "index": 1,
+                      "label": "Resolved",
+                      "color": "done_green",
+                      "is_done": true
+                    }
+                  ]
+                }
+              }
+            ],
+            "items_page": {
+              "cursor": null,
+              "items": [
+                {
+                  "id": "1011",
+                  "name": "Pick slot",
+                  "updated_at": "2026-12-13T07:01:00Z",
+                  "state": "active",
+                  "board": {"id":"91011"},
+                  "group": {"id":"qa"},
+                  "column_values": [
+                    {
+                      "__typename": "StatusValue",
+                      "id": "status_test",
+                      "index": 7,
+                      "label": "Open",
+                      "is_done": false
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+]

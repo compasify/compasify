@@ -17,7 +17,7 @@ pub async fn attach_correlation(mut request: Request, next: Next) -> laravel::Re
     let route = request.current_route().map(|r| r.uri().to_owned());
     let method = request.method().to_string();
     let response = next.run(request).await;
-    let status = response.status().as_u16();
+    let status = super::api_rate_limit::operation_status(&response);
     if (400..500).contains(&status)
         && let Some(agent) = verified.account()
     {
@@ -116,7 +116,11 @@ fn correlation_id(request: &Request) -> String {
     request
         .header("x-correlation-id")
         .and_then(provenance::sanitize_correlation_id)
-        .filter(|id| !["jca_", "jco_", "jc_", "jcr_"].iter().any(|prefix| id.contains(prefix)))
+        .filter(|id| {
+            !["jca_", "jco_", "jc_", "jcr_", "runline_"]
+                .iter()
+                .any(|prefix| id.contains(prefix))
+        })
         .unwrap_or_else(provenance::generate_correlation_id)
 }
 

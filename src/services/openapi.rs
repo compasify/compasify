@@ -16,13 +16,79 @@ fn agent_event_paths() -> Value {
                 "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["event_kind","enabled"],"properties":{"event_kind":{"type":"string","enum":["issue.assigned","issue.transitioned"]},"enabled":{"type":"boolean"}}}}}},
                 "responses":{"200":{"description":"Subscription state"}}}
         },
-        "/agent-events/ready":{"get":{"summary":"Pull up to 25 currently visible assigned events without claiming", "responses":{"200":{"description":"data: delivery_id, event_kind, issue_key and attempts"}}}},
-        "/agent-events/claim":{"post":{"summary":"Claim one delivery for 120 seconds using the observed attempts count",
+        "/agent-events/ready":{"get":{"summary":"Pull up to 25 visible assigned events below their attempt cap; parked and dead rows are excluded", "responses":{"200":{"description":"data: delivery_id, event_kind, issue_key and attempts"}}}},
+        "/agent-events/claim":{"post":{"summary":"Claim one delivery for 120 seconds using observed attempts; five claims by default",
             "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["delivery_id","attempts"],"properties":{"delivery_id":{"type":"integer"},"attempts":{"type":"integer","minimum":0}}}}}},
-            "responses":{"200":{"description":"Receipt and expiry; does not acquire an issue lease"},"404":{"description":"Unavailable delivery"},"409":{"description":"Already claimed, settled or stale attempt"}}}},
-        "/agent-events/settle":{"post":{"summary":"Acknowledge or defer a claimed delivery by 30 seconds", "description":"Repeat ack with the same receipt while accessible. Acknowledged deliveries are eligible for scheduled deletion after 168 hours; missing deliveries return 404.",
+            "responses":{"200":{"description":"Receipt and expiry; does not acquire an issue lease"},"404":{"description":"Unavailable delivery"},"409":{"description":"Already claimed, settled, stale, parked, or attempts exhausted"}}}},
+        "/agent-events/settle":{"post":{"summary":"Acknowledge or defer a claimed delivery; the last retry dead-letters it", "description":"Repeat ack with the same receipt while accessible. Acknowledged deliveries are eligible for scheduled deletion after 168 hours; missing deliveries return 404.",
             "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["delivery_id","receipt","outcome"],"properties":{"delivery_id":{"type":"integer"},"receipt":{"type":"string","writeOnly":true},"outcome":{"type":"string","enum":["ack","retry"]}}}}}},
-            "responses":{"200":{"description":"Settled"},"404":{"description":"Unavailable delivery"},"409":{"description":"Stale receipt"}}}}
+            "responses":{"200":{"description":"Settled"},"404":{"description":"Unavailable delivery"},"409":{"description":"Stale receipt or attempts exhausted"}}}}
+    })
+}
+
+#[cfg(feature = "agent-runtime")]
+fn agent_run_paths() -> Value {
+    let run_id = json!({"name":"run_id","in":"path","required":true,"schema":{"type":"integer","minimum":1}});
+    let doc_id = json!({"name":"doc_id","in":"path","required":true,"schema":{"type":"integer","minimum":1}});
+    let memory_id = json!({"name":"memory_id","in":"path","required":true,"schema":{"type":"integer","minimum":1}});
+    json!({
+        "/agent-runs": {"post": {
+            "summary":"Start or retrieve the run for a current issue lease",
+            "description":"Agent bearer only, with explicit work:runs and read:issues scopes. Requires an explicit current human assignment recorded after migration or a current claimed delivery with trusted lineage. A new lease on the same assignment preserves the original run root. Does not enable issue writes.",
+            "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,
+                "required":["issue_id","lease_id"],"properties":{"issue_id":{"type":"integer","minimum":1},"lease_id":{"type":"integer","minimum":1},
+                "delivery":{"type":"object","additionalProperties":false,"required":["id","receipt"],"properties":{
+                    "id":{"type":"integer","minimum":1},"receipt":{"type":"string","writeOnly":true,"minLength":52,"maxLength":52}
+                }}}
+            }}}},
+            "responses":{"200":{"description":"Redacted run, issue_revision, and up to 50 latest events"},"403":{"description":"Denied"},"409":{"description":"Assignment or lease is no longer eligible"}}
+        }},
+        "/agent-runs/continuations": {"get": {
+            "summary":"Discover scoped, available continuation claims",
+            "description":"Ready rows belong to the current agent and credential; claim and later dispatch recheck current authority and settings.",
+            "responses":{"200":{"description":"Visible run_id, issue_id and observed_claims"}}
+        }},
+        "/agent-runs/{run_id}/continuation": {"post": {
+            "summary":"Claim a continuation with a fresh issue lease without executing it",
+            "parameters":[run_id.clone()],
+            "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,
+                "required":["lease_id","observed_claims"],"properties":{"lease_id":{"type":"integer","minimum":1},
+                    "observed_claims":{"type":"integer","minimum":0,"maximum":5}}
+            }}}},
+            "responses":{"200":{"description":"Short-lived receipt; execution_enabled is false"},
+              "409":{"description":"Stale, competing, exhausted, or ineligible claim"},"429":{"description":"Budget or circuit blocks admission"}}
+        }},
+        "/agent-runs/{run_id}": {"get": {
+            "summary":"Read your run ledger", "parameters":[run_id.clone()],
+            "responses":{"200":{"description":"Redacted run and latest events"},"404":{"description":"Run or issue is not visible"}}
+        }},
+        "/agent-runs/{run_id}/docs/{doc_id}": {"get": {
+            "summary":"Read and record an authorized document reference for a current run", "parameters":[run_id.clone(),doc_id],
+            "description":"Requires explicit read:projects and read:docs in addition to work:runs and read:issues. Same-project documents only; private access policy still applies.",
+            "responses":{"200":{"description":"Redacted document"},"404":{"description":"Document or run is not visible"},"409":{"description":"Run or lease is stale"}}
+        }},
+        "/agent-runs/{run_id}/memories/{memory_id}": {"get": {
+            "summary":"Read and record an approved memory reference for a current run", "parameters":[run_id.clone(),memory_id],
+            "description":"Requires explicit read:projects in addition to work:runs and read:issues. Only approved, unexpired memory in the run project is readable.",
+            "responses":{"200":{"description":"Authorized memory content"},"404":{"description":"Memory or run is not visible"},"409":{"description":"Run or lease is stale"}}
+        }},
+        "/agent-runs/{run_id}/commands": {"post": {
+            "summary":"Preview a fenced command or request independent approval",
+            "description":"Requires explicit write:issues and, for comments, write:comments, in addition to the run scopes. Preview has no domain effect. The stricter project/agent policy may require approval; approval creates a blocked continuation. Automatic issue execution remains disabled.",
+            "parameters":[run_id],
+            "requestBody":{"required":true,"content":{"application/json":{"schema":{
+                "type":"object","additionalProperties":false,"required":["operation_key","expected_revision","action"],
+                "properties":{"operation_key":{"type":"string","pattern":"^[a-zA-Z0-9._-]{1,96}$"},
+                    "expected_revision":{"type":"string","pattern":"^[0-9a-f]{64}$"},
+                    "action":{"oneOf":[
+                        {"type":"object","additionalProperties":false,"required":["kind","summary"],"properties":{"kind":{"const":"summary"},"summary":{"type":"string","maxLength":255}}},
+                        {"type":"object","additionalProperties":false,"required":["kind","body"],"properties":{"kind":{"const":"comment"},"body":{"type":"string","maxLength":8000}}},
+                        {"type":"object","additionalProperties":false,"required":["kind","transition_id"],"properties":{"kind":{"const":"transition"},"transition_id":{"type":"integer","minimum":1}}}
+                    ]}
+                }
+            }}}},
+            "responses":{"200":{"description":"Server preview"},"202":{"description":"Review required; proposal is pending or already decided"},"423":{"description":"Execution or delivery-backed approval is disabled; no issue was changed"},"409":{"description":"Stale authority or revision, or operation key already used with different content"},"422":{"description":"Invalid command"},"429":{"description":"Run command limit reached"}}
+        }}
     })
 }
 
@@ -783,6 +849,8 @@ pub fn build_openapi_spec(server_url: &str) -> Value {
     let mut paths = Map::new();
     insert_paths(&mut paths, core_and_issue_paths());
     insert_paths(&mut paths, agent_event_paths());
+    #[cfg(feature = "agent-runtime")]
+    insert_paths(&mut paths, agent_run_paths());
     insert_paths(&mut paths, issue_extras_paths());
     insert_paths(&mut paths, docs_paths());
     insert_paths(&mut paths, goals_forms_calendar_paths());

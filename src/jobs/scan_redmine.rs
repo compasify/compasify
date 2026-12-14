@@ -1,0 +1,19 @@
+use laravel::queue::{Queueable, job};
+
+/// The queue never receives credentials, source URLs, project payloads or user input.
+#[derive(Clone, Debug, Queueable)]
+pub struct ScanRedmine {
+    pub connection_id: i64,
+    pub generation: i64,
+}
+
+#[job(tries = 1, timeout = 240.seconds())]
+impl ScanRedmine {
+    pub async fn handle(self) -> laravel::Result<()> {
+        Box::pin(crate::actions::sync::redmine::execute(
+            self.connection_id,
+            self.generation,
+        ))
+        .await
+    }
+}

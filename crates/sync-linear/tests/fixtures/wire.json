@@ -1,0 +1,296 @@
+{
+  "data": {
+    "viewer": {
+      "id": "af9507ea-bfab-412c-b50c-000000000002",
+      "guest": false,
+      "active": true,
+      "organization": {"id": "af9507ea-bfab-412c-b50c-000000000001"}
+    },
+    "team": {
+      "id": "af9507ea-bfab-412c-b50c-000000000003",
+      "updatedAt": "2026-12-13T09:00:00Z",
+      "archivedAt": null,
+      "key": "APP",
+      "name": "Applications",
+      "retiredAt": null,
+      "visibility": "public",
+      "organization": {"id": "af9507ea-bfab-412c-b50c-000000000001"},
+      "parent": null,
+      "viewerMembership": {
+        "user": {"id": "af9507ea-bfab-412c-b50c-000000000002"},
+        "archivedAt": null
+      },
+      "issueCount": 2,
+      "members": {
+        "nodes": [
+          {
+            "id": "af9507ea-bfab-412c-b50c-000000000002",
+            "updatedAt": "2026-12-13T09:00:00Z",
+            "archivedAt": null,
+            "name": "Mai",
+            "active": true,
+            "organization": {"id": "af9507ea-bfab-412c-b50c-000000000001"}
+          }
+        ],
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": "cursor_X3=="
+        }
+      },
+      "states": {
+        "nodes": [
+          {
+            "id": "af9507ea-bfab-412c-b50c-000000000004",
+            "updatedAt": "2026-12-13T09:00:00Z",
+            "archivedAt": null,
+            "name": "In progress",
+            "category": "started",
+            "team": {"id": "af9507ea-bfab-412c-b50c-000000000003"}
+          }
+        ],
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": "cursor_X3=="
+        }
+      },
+      "labels": {
+        "nodes": [
+          {
+            "id": "af9507ea-bfab-412c-b50c-000000000006",
+            "updatedAt": "2026-12-13T09:00:00Z",
+            "archivedAt": null,
+            "name": "Release",
+            "team": {"id": "af9507ea-bfab-412c-b50c-000000000003"},
+            "parent": null,
+            "isGroup": false
+          }
+        ],
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": "cursor_X3=="
+        }
+      },
+      "projects": {
+        "nodes": [
+          {
+            "id": "af9507ea-bfab-412c-b50c-000000000005",
+            "updatedAt": "2026-12-13T09:00:00Z",
+            "archivedAt": null,
+            "name": "Migration",
+            "trashed": null,
+            "teams": {
+              "nodes": [
+                {
+                  "id": "af9507ea-bfab-412c-b50c-000000000003",
+                  "visibility": "public"
+                }
+              ],
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "cursor_X3=="
+              }
+            }
+          }
+        ],
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": "cursor_X3=="
+        }
+      },
+      "issues": {
+        "nodes": [
+          {
+            "id": "af9507ea-bfab-412c-b50c-000000000007",
+            "updatedAt": "2026-12-13T09:00:00Z",
+            "archivedAt": null,
+            "createdAt": "2026-12-10T10:00:00Z",
+            "identifier": "APP-10",
+            "title": "Move backlog",
+            "description": "Compare once before import.",
+            "trashed": null,
+            "team": {"id": "af9507ea-bfab-412c-b50c-000000000003"},
+            "state": {"id": "af9507ea-bfab-412c-b50c-000000000004"},
+            "project": {"id": "af9507ea-bfab-412c-b50c-000000000005"},
+            "parent": null,
+            "sharedAccess": {
+              "viewerHasOnlySharedAccess": false
+            },
+            "creator": {"id": "af9507ea-bfab-412c-b50c-000000000002"},
+            "assignee": {"id": "af9507ea-bfab-412c-b50c-000000000002"},
+            "children": {
+              "nodes": [
+                {"id": "af9507ea-bfab-412c-b50c-000000000008"}
+              ],
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "cursor_X3=="
+              }
+            },
+            "labelIds": [
+              "af9507ea-bfab-412c-b50c-000000000006"
+            ],
+            "labels": {
+              "nodes": [
+                {
+                  "id": "af9507ea-bfab-412c-b50c-000000000006",
+                  "updatedAt": "2026-12-13T09:00:00Z",
+                  "archivedAt": null,
+                  "name": "Release",
+                  "team": {"id": "af9507ea-bfab-412c-b50c-000000000003"},
+                  "parent": null,
+                  "isGroup": false
+                }
+              ],
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "cursor_X3=="
+              }
+            },
+            "comments": {
+              "nodes": [
+                {
+                  "id": "af9507ea-bfab-412c-b50c-000000000009",
+                  "updatedAt": "2026-12-13T09:00:00Z",
+                  "archivedAt": null,
+                  "createdAt": "2026-12-10T10:00:00Z",
+                  "body": "Ready?",
+                  "issueId": "af9507ea-bfab-412c-b50c-000000000007",
+                  "parentId": null,
+                  "user": {"id": "af9507ea-bfab-412c-b50c-000000000002"}
+                },
+                {
+                  "id": "af9507ea-bfab-412c-b50c-000000000010",
+                  "updatedAt": "2026-12-13T09:00:00Z",
+                  "archivedAt": null,
+                  "createdAt": "2026-12-10T10:00:00Z",
+                  "body": "Yes.",
+                  "issueId": "af9507ea-bfab-412c-b50c-000000000007",
+                  "parentId": "af9507ea-bfab-412c-b50c-000000000009",
+                  "user": {"id": "af9507ea-bfab-412c-b50c-000000000002"}
+                }
+              ],
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "cursor_X3=="
+              }
+            },
+            "attachments": {
+              "nodes": [
+                {
+                  "id": "af9507ea-bfab-412c-b50c-000000000011",
+                  "updatedAt": "2026-12-13T09:00:00Z",
+                  "archivedAt": null,
+                  "title": "counts.txt",
+                  "sourceType": null,
+                  "issue": {"id": "af9507ea-bfab-412c-b50c-000000000007"}
+                }
+              ],
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "cursor_X3=="
+              }
+            },
+            "relations": {
+              "nodes": [
+                {
+                  "id": "af9507ea-bfab-412c-b50c-000000000012",
+                  "updatedAt": "2026-12-13T09:00:00Z",
+                  "archivedAt": null,
+                  "issue": {"id": "af9507ea-bfab-412c-b50c-000000000007"},
+                  "relatedIssue": {"id": "af9507ea-bfab-412c-b50c-000000000008"},
+                  "category": "blocks"
+                }
+              ],
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "cursor_X3=="
+              }
+            },
+            "inverseRelations": {
+              "nodes": [],
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": null
+              }
+            }
+          },
+          {
+            "id": "af9507ea-bfab-412c-b50c-000000000008",
+            "updatedAt": "2026-12-13T09:00:00Z",
+            "archivedAt": null,
+            "createdAt": "2026-12-10T10:00:00Z",
+            "identifier": "APP-11",
+            "title": "Check count",
+            "description": null,
+            "trashed": null,
+            "team": {"id": "af9507ea-bfab-412c-b50c-000000000003"},
+            "state": {"id": "af9507ea-bfab-412c-b50c-000000000004"},
+            "project": {"id": "af9507ea-bfab-412c-b50c-000000000005"},
+            "parent": {"id": "af9507ea-bfab-412c-b50c-000000000007"},
+            "sharedAccess": {
+              "viewerHasOnlySharedAccess": false
+            },
+            "creator": {"id": "af9507ea-bfab-412c-b50c-000000000002"},
+            "assignee": null,
+            "children": {
+              "nodes": [],
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": null
+              }
+            },
+            "labelIds": [],
+            "labels": {
+              "nodes": [],
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": null
+              }
+            },
+            "comments": {
+              "nodes": [],
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": null
+              }
+            },
+            "attachments": {
+              "nodes": [],
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": null
+              }
+            },
+            "relations": {
+              "nodes": [],
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": null
+              }
+            },
+            "inverseRelations": {
+              "nodes": [
+                {
+                  "id": "af9507ea-bfab-412c-b50c-000000000012",
+                  "updatedAt": "2026-12-13T09:00:00Z",
+                  "archivedAt": null,
+                  "issue": {"id": "af9507ea-bfab-412c-b50c-000000000007"},
+                  "relatedIssue": {"id": "af9507ea-bfab-412c-b50c-000000000008"},
+                  "category": "blocks"
+                }
+              ],
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "cursor_X3=="
+              }
+            }
+          }
+        ],
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": "cursor_X3=="
+        }
+      }
+    }
+  }
+}

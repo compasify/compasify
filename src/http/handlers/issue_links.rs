@@ -67,7 +67,9 @@ pub async fn store(
         if exists {
             invalid!(target_key => "This issue link already exists.");
         }
-        if form.link_type == IssueLinkType::Blocks && closes_cycle(&issue, &target).await? {
+        if matches!(form.link_type, IssueLinkType::Blocks | IssueLinkType::Precedes)
+            && crate::actions::issues::dependencies::closes_cycle(&issue, &target, false).await?
+        {
             invalid!(target_key => "This dependency would create a cycle.");
         }
 
@@ -116,25 +118,6 @@ pub async fn store(
     }
 
     Ok(Redirect::back().into_response())
-}
-
-async fn closes_cycle(source: &Issue, target: &Issue) -> laravel::Result<bool> {
-    let org_id = source.organization_id as i64;
-    let source_id = source.id as i64;
-    let target_id = target.id as i64;
-    // Traverse hidden issues too. UNION terminates even for cyclic imported data.
-    let reachable = db::query!(
-        "WITH RECURSIVE reachable(id) AS (
-             SELECT id FROM issues WHERE id = {target_id} AND organization_id = {org_id}
-             UNION
-             SELECT i.id FROM reachable r
-             JOIN issue_links l ON l.source_issue_id = r.id AND l.link_type = 'blocks'
-             JOIN issues i ON i.id = l.target_issue_id AND i.organization_id = {org_id}
-         ) SELECT id FROM reachable WHERE id = {source_id} LIMIT 1"
-    )
-    .scalar::<i64>()
-    .await?;
-    Ok(reachable.is_some())
 }
 
 pub async fn destroy(

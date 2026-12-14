@@ -36,6 +36,7 @@ import { calculate } from '@/lib/views/planningEngine';
 import { timelineDaysOff } from '@/lib/views/portfolio';
 import {
     dateChanges,
+    delayLabel,
     outline,
     previewLinks,
     projectDocument,
@@ -734,7 +735,8 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                             to = rows[index.get(e.to)! - 1];
                         return (
                             <div key={e.id}>
-                                {from.key} → {to.key} {ignored.has(e) && <span>{t('planning.cycle')}</span>}
+                                {from.key} → {to.key} {delayLabel(e.delayDays)}{' '}
+                                {ignored.has(e) && <span>{t('planning.cycle')}</span>}
                                 {from.link && !scenario && (!plan || plan.owner) && (
                                     <Button
                                         size="sm"

@@ -7,7 +7,6 @@ use laravel::http::{Created, UploadedFile};
 use laravel::model::{create, update};
 use laravel::pagination::Paginator;
 use laravel::prelude::*;
-use laravel::storage::FileResponse;
 use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use laravel::validation::{Sometimes, Valid, ValidRequest, invalid};
@@ -509,16 +508,25 @@ pub async fn transitions(
 pub async fn comments_index(
     Authenticated(mut user): Authenticated<User>,
     Params(key): Params<String>,
-) -> laravel::Result<Json<Vec<Comment>>> {
+) -> laravel::Result<Json<Vec<Value>>> {
     let issue = resolve_issue_param(&mut user, &key).await?;
     user.authorize(IssuePolicy::view, &issue).await?;
-    let comments = Comment::query()
+    let mut comments = Comment::query()
         .filter(Comment::issue_id.eq(issue.id))
         .with(Comment::author)
         .order_by(Comment::id.asc())
         .get()
         .await?;
-    Ok(Json(comments))
+    let imported = crate::actions::sync::graph::content::Authors::for_issue(&issue).await?;
+    if imported.has_journals() {
+        comments.sort_by_cached_key(|c| (c.created_at, imported.source_order("comment", c.id)));
+    }
+    Ok(Json(
+        comments
+            .into_iter()
+            .map(|item| imported.api("comment", json!(item)))
+            .collect(),
+    ))
 }
 
 pub async fn comments_store(
@@ -594,7 +602,7 @@ pub async fn comments_store(
 pub async fn worklogs_index(
     Authenticated(mut user): Authenticated<User>,
     Params(key): Params<String>,
-) -> laravel::Result<Json<Vec<Worklog>>> {
+) -> laravel::Result<Json<Vec<Value>>> {
     let issue = resolve_issue_param(&mut user, &key).await?;
     user.authorize(IssuePolicy::view, &issue).await?;
     let logs = Worklog::query()
@@ -603,7 +611,12 @@ pub async fn worklogs_index(
         .order_by(Worklog::started_at.desc())
         .get()
         .await?;
-    Ok(Json(logs))
+    let imported = crate::actions::sync::graph::content::Authors::for_issue(&issue).await?;
+    Ok(Json(
+        logs.into_iter()
+            .map(|item| imported.api("worklog", json!(item)))
+            .collect(),
+    ))
 }
 
 pub async fn worklogs_store(
@@ -667,6 +680,7 @@ pub async fn attachments_index(
         .order_by(Attachment::id.asc())
         .get()
         .await?;
+    let imported = crate::actions::sync::graph::content::Authors::for_issue(&issue).await?;
     let issue_key = issue.key.clone();
     let payload = items
         .into_iter()
@@ -683,6 +697,7 @@ pub async fn attachments_index(
                 "download_url": format!("/api/v1/issues/{issue_key}/attachments/{}?download=1", a.id),
             })
         })
+        .map(|item| imported.api("attachment", item))
         .collect();
     Ok(Json(payload))
 }
@@ -698,21 +713,22 @@ pub async fn attachments_store(
     let filename = form.file.client_name().to_owned();
     let bytes = form.file.bytes().await?;
     let dir = format!("attachments/{}", issue.id);
-    let stored = match file_storage::store_validated_bytes(
-        issue.organization_id,
-        &dir,
-        None,
-        &filename,
-        &bytes,
-        UploadPolicy::Attachment,
-    )
-    .await?
-    {
-        Ok(stored) => stored,
-        Err(rejection) => invalid!(file => rejection.message),
-    };
-
     let attachment = db::transaction(async |_| {
+        crate::actions::sync::snapshot::fence::issue_file(&issue).await?;
+        let stored = match file_storage::store_validated_bytes(
+            issue.organization_id,
+            &dir,
+            None,
+            &filename,
+            &bytes,
+            UploadPolicy::Attachment,
+        )
+        .await?
+        {
+            Ok(stored) => stored,
+            Err(rejection) => invalid!(file => rejection.message),
+        };
+
         let attachment = create!(Attachment {
             issue_id: issue.id,
             uploader_id: user.id,
@@ -771,7 +787,7 @@ pub async fn attachments_show(
     Authenticated(mut user): Authenticated<User>,
     Params((key, attachment_id)): Params<(String, u64)>,
     Query(q): Query<ApiAttachmentQuery>,
-) -> laravel::Result<FileResponse> {
+) -> laravel::Result<Response> {
     let issue = resolve_issue_param(&mut user, &key).await?;
     user.authorize(IssuePolicy::view, &issue).await?;
     let attachment = Attachment::find_or_fail(attachment_id).await?;
@@ -780,7 +796,7 @@ pub async fn attachments_show(
     }
 
     let download_name = (q.download.as_deref() == Some("1")).then_some(attachment.filename.as_str());
-    file_storage::response_for_stored(&attachment.storage_disk, &attachment.storage_path, download_name).await
+    file_storage::imported::issue_response(&attachment, download_name).await
 }
 
 pub async fn attachments_destroy(
@@ -854,6 +870,7 @@ pub async fn links_index(
                 "id": link.id,
                 "direction": "outward",
                 "link_type": link.link_type,
+                "delay_days": link.delay_days,
                 "target_issue_id": target.id,
                 "target_key": target.key,
                 "target_summary": target.summary,
@@ -873,6 +890,7 @@ pub async fn links_index(
                 "id": link.id,
                 "direction": "inward",
                 "link_type": link.link_type,
+                "delay_days": link.delay_days,
                 "source_issue_id": source.id,
                 "source_key": source.key,
                 "source_summary": source.summary,
@@ -936,7 +954,9 @@ pub async fn links_store(
             invalid!(target_key => "This issue link already exists.");
         }
 
-        if form.link_type == IssueLinkType::Blocks && blocks_closes_cycle(&issue, &target).await? {
+        if matches!(form.link_type, IssueLinkType::Blocks | IssueLinkType::Precedes)
+            && crate::actions::issues::dependencies::closes_cycle(&issue, &target, false).await?
+        {
             invalid!(target_key => "This dependency would create a cycle.");
         }
 
@@ -981,24 +1001,6 @@ pub async fn links_store(
     .await;
 
     Ok(Created(link))
-}
-
-async fn blocks_closes_cycle(source: &Issue, target: &Issue) -> laravel::Result<bool> {
-    let org_id = source.organization_id as i64;
-    let source_id = source.id as i64;
-    let target_id = target.id as i64;
-    let reachable = db::query!(
-        "WITH RECURSIVE reachable(id) AS (
-             SELECT id FROM issues WHERE id = {target_id} AND organization_id = {org_id}
-             UNION
-             SELECT i.id FROM reachable r
-             JOIN issue_links l ON l.source_issue_id = r.id AND l.link_type = 'blocks'
-             JOIN issues i ON i.id = l.target_issue_id AND i.organization_id = {org_id}
-         ) SELECT id FROM reachable WHERE id = {source_id} LIMIT 1"
-    )
-    .scalar::<i64>()
-    .await?;
-    Ok(reachable.is_some())
 }
 
 pub async fn links_destroy(

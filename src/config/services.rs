@@ -84,3 +84,65 @@ pub fn app_secret_cipher() -> SdkResult<SecretCipher> {
 
     SecretCipher::from_app_key(&key)
 }
+
+/// Deployment policy, never supplied by an organization or a connector request.
+#[derive(Debug, Clone, Section)]
+pub struct RedmineOrigins {
+    #[env("APP_ENV")]
+    pub environment: Option<String>,
+    #[env("REDMINE_TEST_SANDBOX")]
+    pub sandbox: Option<String>,
+    #[env("REDMINE_HTTP_ORIGINS")]
+    pub http: Option<String>,
+    #[env("REDMINE_PRIVATE_ORIGINS")]
+    pub private: Option<String>,
+}
+
+/// Operator-provisioned connector profiles. Never render settings in errors or Inertia props.
+#[derive(Clone, Section)]
+pub struct JiraSources {
+    #[env("SYNC_JIRA_SOURCES")]
+    pub profiles: Option<String>,
+}
+
+impl std::fmt::Debug for JiraSources {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("JiraSources(<redacted>)")
+    }
+}
+
+/// Independent lists: a broken profile for one provider must not prevent a
+/// different provider's operator from previewing an import.
+#[derive(Clone, Section)]
+pub struct CollaborationSources {
+    #[env("SYNC_LINEAR_SOURCES")]
+    pub linear: Option<String>,
+    #[env("SYNC_GITHUB_SOURCES")]
+    pub github: Option<String>,
+    #[env("SYNC_GITLAB_SOURCES")]
+    pub gitlab: Option<String>,
+    #[env("SYNC_TRELLO_SOURCES")]
+    pub trello: Option<String>,
+    #[env("SYNC_ASANA_SOURCES")]
+    pub asana: Option<String>,
+    #[env("SYNC_CLICKUP_SOURCES")]
+    pub clickup: Option<String>,
+    #[env("SYNC_MONDAY_SOURCES")]
+    pub monday: Option<String>,
+    #[env("SYNC_YOUTRACK_SOURCES")]
+    pub youtrack: Option<String>,
+    #[env("SYNC_OPENPROJECT_SOURCES")]
+    pub openproject: Option<String>,
+    #[env("SYNC_PLANE_SOURCES")]
+    pub plane: Option<String>,
+    #[env("APP_ENV")]
+    pub environment: Option<String>,
+    #[env("SYNC_COLLABORATION_REHEARSAL")]
+    pub rehearsal: Option<String>,
+}
+
+impl std::fmt::Debug for CollaborationSources {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CollaborationSources(<redacted>)")
+    }
+}

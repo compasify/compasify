@@ -48,7 +48,7 @@ pub fn tools() -> Value {
         ),
         (
             "claim_event",
-            "Claim a delivery for 120 seconds using attempts from ready_events. Keep the receipt private. This is not an issue lease.",
+            "Claim a delivery for 120 seconds using attempts from ready_events. Claims are capped by the server. Keep the receipt private; this is not an issue lease.",
             "delivery_id attempts",
         ),
         (
@@ -116,6 +116,7 @@ pub fn tools() -> Value {
         }
         list.push(json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":props,"required":fields,"additionalProperties":false}}));
     }
+    list.extend(pm_agent_runtime::mcp::tools(None, true));
     Value::Array(list)
 }
 
@@ -146,6 +147,52 @@ impl Server {
     }
 
     pub async fn call(&self, name: &str, mut args: Value) -> Result<Value> {
+        if let Some(kind) = pm_agent_runtime::mcp::Kind::parse(name) {
+            let dry_run = match args
+                .as_object_mut()
+                .ok_or("Expected arguments object")?
+                .remove("dry_run")
+            {
+                None => false,
+                Some(Value::Bool(value)) => value,
+                _ => return Err("Invalid dry_run"),
+            };
+            let call = pm_agent_runtime::mcp::Call::parse(kind, args)?;
+            let (path, mut body) = call.rest();
+            let mut url = self.base.clone();
+            url.set_path(&format!("/api/v1/{path}"));
+            let method = if body.is_some() { Method::POST } else { Method::GET };
+            if dry_run {
+                if let Some(delivery) = body.as_mut().and_then(|b| b.get_mut("delivery"))
+                    && let Some(receipt) = delivery.get_mut("receipt")
+                {
+                    *receipt = json!("[redacted]");
+                }
+                return Ok(json!({"method":method.as_str(),"url":url.as_str(),"body":body}));
+            }
+            let mut request = self
+                .client
+                .request(method, url)
+                .bearer_auth(&self.token)
+                .header("Accept", "application/json");
+            if let Some(body) = body {
+                request = request.json(&body);
+            }
+            let response = request.send().await.map_err(|_| "API request failed")?;
+            if !response.status().is_success() {
+                return Err(match response.status().as_u16() {
+                    401 => "Unauthenticated",
+                    403 => "Access denied",
+                    404 => "Not found",
+                    409 => "Conflict",
+                    422 => "Validation failed",
+                    423 => "Execution unavailable",
+                    429 => "Rate limited",
+                    _ => "API error",
+                });
+            }
+            return response.json().await.map_err(|_| "Invalid JSON response");
+        }
         validate(name, &args)?;
         let args = args.as_object_mut().ok_or("Expected arguments object")?;
         let dry_run = args.remove("dry_run") == Some(Value::Bool(true));
@@ -242,7 +289,7 @@ impl Server {
         let result = match message["method"].as_str()? {
             "initialize" => {
                 self.ready = true;
-                json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"pm-mcp","version":env!("CARGO_PKG_VERSION")}})
+                json!({"protocolVersion":pm_agent_runtime::mcp::PROTOCOL_VERSION,"capabilities":{"tools":{}},"serverInfo":{"name":"pm-mcp","version":env!("CARGO_PKG_VERSION")}})
             }
             "ping" => json!({}),
             _ if !self.ready => return Some(error(-32600, "Initialize first")),

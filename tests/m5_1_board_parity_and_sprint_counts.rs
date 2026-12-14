@@ -105,19 +105,17 @@ async fn setup_board_fixture(app: &Application, key: &str) -> laravel::Result<Bo
 
 async fn create_sprint_issue(
     app: &Application,
-    actor: &User,
-    project_id: u64,
-    issue_type_id: u64,
+    fixture: &BoardParityFixture,
     sprint_id: u64,
     summary: &str,
     assignee_id: Option<u64>,
     priority_id: u64,
 ) -> laravel::Result<Issue> {
     let res = app
-        .post(format!("/projects/{}/issues", project_id))
-        .acting_as(actor)
+        .post(format!("/projects/{}/issues", fixture.project.id))
+        .acting_as(&fixture.owner)
         .json(json!({
-            "issue_type_id": issue_type_id,
+            "issue_type_id": fixture.task_type.id,
             "summary": summary,
             "assignee_id": assignee_id,
             "priority_id": priority_id,
@@ -159,19 +157,7 @@ async fn sprint_counts_hide_restricted_and_deleted_issues_without_skipping_restr
     .await?;
     let mut issues = Vec::new();
     for summary in ["Visible done", "Restricted incomplete", "Deleted incomplete"] {
-        issues.push(
-            create_sprint_issue(
-                &app,
-                &f.owner,
-                f.project.id,
-                f.task_type.id,
-                sprint.id,
-                summary,
-                None,
-                f.low_prio.id,
-            )
-            .await?,
-        );
+        issues.push(create_sprint_issue(&app, &f, sprint.id, summary, None, f.low_prio.id).await?);
     }
     let [mut done, mut restricted, mut deleted]: [Issue; 3] = issues.try_into().unwrap();
     update!(done { status_id: f.done.id }).await?;
@@ -440,17 +426,7 @@ async fn restoring_unfinished_issues_from_a_closed_sprint_returns_them_to_backlo
     .await?;
     let mut ids = Vec::new();
     for (summary, archived, done) in [("Trash", false, false), ("Archive", true, false), ("Done", true, true)] {
-        let mut issue = create_sprint_issue(
-            &app,
-            &f.owner,
-            f.project.id,
-            f.task_type.id,
-            sprint.id,
-            summary,
-            None,
-            f.low_prio.id,
-        )
-        .await?;
+        let mut issue = create_sprint_issue(&app, &f, sprint.id, summary, None, f.low_prio.id).await?;
         let now: Timestamp = laravel::now().into();
         update!(issue {
             status_id: if done { f.done.id } else { f.todo.id },
@@ -669,83 +645,24 @@ async fn complete_sprint_counts_reflect_whole_sprint_regardless_of_filters(app: 
     // - 2 Done (1 assigned to user A, 1 unassigned)
     // - 3 To Do / In Progress (1 assigned to user A, 2 assigned to user B)
     // Plus 1 archived Done issue (must be excluded from sprint counts)
-    let mut done_a = create_sprint_issue(
-        &app,
-        &f.owner,
-        f.project.id,
-        f.task_type.id,
-        sp1_id,
-        "Done A alpha",
-        Some(f.user_a.id),
-        f.high_prio.id,
-    )
-    .await?;
+    let mut done_a = create_sprint_issue(&app, &f, sp1_id, "Done A alpha", Some(f.user_a.id), f.high_prio.id).await?;
     update!(done_a { status_id: f.done.id }).await?;
 
-    let mut done_unassigned = create_sprint_issue(
-        &app,
-        &f.owner,
-        f.project.id,
-        f.task_type.id,
-        sp1_id,
-        "Done Unassigned",
-        None,
-        f.low_prio.id,
-    )
-    .await?;
+    let mut done_unassigned = create_sprint_issue(&app, &f, sp1_id, "Done Unassigned", None, f.low_prio.id).await?;
     update!(done_unassigned { status_id: f.done.id }).await?;
 
-    let _todo_a = create_sprint_issue(
-        &app,
-        &f.owner,
-        f.project.id,
-        f.task_type.id,
-        sp1_id,
-        "Todo A task",
-        Some(f.user_a.id),
-        f.high_prio.id,
-    )
-    .await?;
+    let _todo_a = create_sprint_issue(&app, &f, sp1_id, "Todo A task", Some(f.user_a.id), f.high_prio.id).await?;
 
-    let mut prog_b1 = create_sprint_issue(
-        &app,
-        &f.owner,
-        f.project.id,
-        f.task_type.id,
-        sp1_id,
-        "InProg B1",
-        Some(f.user_b.id),
-        f.low_prio.id,
-    )
-    .await?;
+    let mut prog_b1 = create_sprint_issue(&app, &f, sp1_id, "InProg B1", Some(f.user_b.id), f.low_prio.id).await?;
     update!(prog_b1 {
         status_id: f.in_prog.id
     })
     .await?;
 
-    let _todo_b2 = create_sprint_issue(
-        &app,
-        &f.owner,
-        f.project.id,
-        f.task_type.id,
-        sp1_id,
-        "Todo B2",
-        Some(f.user_b.id),
-        f.low_prio.id,
-    )
-    .await?;
+    let _todo_b2 = create_sprint_issue(&app, &f, sp1_id, "Todo B2", Some(f.user_b.id), f.low_prio.id).await?;
 
-    let mut archived_done = create_sprint_issue(
-        &app,
-        &f.owner,
-        f.project.id,
-        f.task_type.id,
-        sp1_id,
-        "Archived Done",
-        Some(f.user_a.id),
-        f.high_prio.id,
-    )
-    .await?;
+    let mut archived_done =
+        create_sprint_issue(&app, &f, sp1_id, "Archived Done", Some(f.user_a.id), f.high_prio.id).await?;
     update!(archived_done {
         status_id: f.done.id,
         archived_at: Some(laravel::now()),
@@ -891,9 +808,7 @@ async fn board_jql_filter_insights_status_time_flagged_and_swimlane_settings_wor
 
     let high_issue = create_sprint_issue(
         &app,
-        &f.owner,
-        f.project.id,
-        f.task_type.id,
+        &f,
         sp_id,
         "High Priority Flagged Card",
         Some(f.user_a.id),
@@ -903,9 +818,7 @@ async fn board_jql_filter_insights_status_time_flagged_and_swimlane_settings_wor
 
     let low_issue = create_sprint_issue(
         &app,
-        &f.owner,
-        f.project.id,
-        f.task_type.id,
+        &f,
         sp_id,
         "Low Priority Normal Card",
         Some(f.user_b.id),

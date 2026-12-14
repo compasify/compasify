@@ -1,0 +1,267 @@
+{
+  "settings": {
+    "workspace_id": "700",
+    "viewer_id": "9",
+    "space_id": "701",
+    "list_id": "703",
+    "token": "pk_synthetic_clickup_catalog"
+  },
+  "known_issue": "t1",
+  "status": "p701_Open",
+  "expected": 10,
+  "page": {
+    "nodes": [
+      {
+        "key": {"kind":"custom_field","id":"eacef000-6760-41cd-8ad6-000000000001","parents":[]},
+        "version": "eacef000-6760-41cd-8ad6-000000000001",
+        "updated_at": null,
+        "fields": {
+          "name": {"text":"Points"},
+          "type": {"text":"number"},
+          "choices": {
+            "object": {}
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind":"custom_field","id":"eacef000-6760-41cd-8ad6-000000000002","parents":[]},
+        "version": "eacef000-6760-41cd-8ad6-000000000002",
+        "updated_at": null,
+        "fields": {
+          "name": {"text":"Size"},
+          "type": {"text":"drop_down"},
+          "choices": {
+            "object": {
+              "eacef000-6760-41cd-8ad6-000000000005": {"text":"Small"},
+              "eacef000-6760-41cd-8ad6-000000000006": {"text":"Large"}
+            }
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind":"custom_field","id":"eacef000-6760-41cd-8ad6-000000000003","parents":[]},
+        "version": "eacef000-6760-41cd-8ad6-000000000003",
+        "updated_at": null,
+        "fields": {
+          "name": {"text":"Memo"},
+          "type": {"text":"short_text"},
+          "choices": {
+            "object": {}
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind":"custom_field","id":"eacef000-6760-41cd-8ad6-000000000004","parents":[]},
+        "version": "eacef000-6760-41cd-8ad6-000000000004",
+        "updated_at": null,
+        "fields": {
+          "name": {"text":"Checked"},
+          "type": {"text":"checkbox"},
+          "choices": {
+            "object": {}
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind":"folder","id":"702","parents":[]},
+        "version": "702",
+        "updated_at": null,
+        "fields": {
+          "name": {"text":"Intake"},
+          "parent": {"text":"701"}
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind":"issue","id":"t1","parents":[]},
+        "version": "2026-12-13T07:00:00Z",
+        "updated_at": "2026-12-13T07:00:00Z",
+        "fields": {
+          "summary": {"text":"Schedule workshop"},
+          "epic": {"bool":false},
+          "status": {"text":"p701_Open"},
+          "status_name": {"text":"Open"},
+          "list": {"text":"703"},
+          "parent": "null",
+          "custom_fields": {
+            "object": {
+              "eacef000-6760-41cd-8ad6-000000000001": {"integer":0},
+              "eacef000-6760-41cd-8ad6-000000000002": {"text":"eacef000-6760-41cd-8ad6-000000000006"},
+              "eacef000-6760-41cd-8ad6-000000000003": {"text":""},
+              "eacef000-6760-41cd-8ad6-000000000004": {"bool":false}
+            }
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind":"issue","id":"t2","parents":[]},
+        "version": "2026-12-13T07:01:00Z",
+        "updated_at": "2026-12-13T07:01:00Z",
+        "fields": {
+          "summary": {"text":"Draft agenda"},
+          "epic": {"bool":false},
+          "status": {"text":"p701_Open"},
+          "status_name": {"text":"Open"},
+          "list": {"text":"703"},
+          "parent": {"text":"t1"},
+          "custom_fields": {
+            "object": {
+              "eacef000-6760-41cd-8ad6-000000000001": {"integer":5},
+              "eacef000-6760-41cd-8ad6-000000000003": "null",
+              "eacef000-6760-41cd-8ad6-000000000004": {"bool":true}
+            }
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind":"list","id":"703","parents":[]},
+        "version": "703",
+        "updated_at": null,
+        "fields": {
+          "name": {"text":"Queue"},
+          "parent": {"text":"702"},
+          "folderless": {"bool":false}
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind":"source_project","id":"701","parents":[]},
+        "version": "701",
+        "updated_at": null,
+        "fields": {
+          "name": {"text":"Studio"}
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind":"workspace","id":"700","parents":[]},
+        "version": "700",
+        "updated_at": null,
+        "fields": {
+          "name": {"text":"Practice"},
+          "read_principal_id": {"text":"9"}
+        },
+        "visibility": "public"
+      }
+    ],
+    "edges": [
+      {
+        "from": {"kind":"custom_field","id":"eacef000-6760-41cd-8ad6-000000000001","parents":[]},
+        "relation": "list",
+        "to": {"kind":"list","id":"703","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"custom_field","id":"eacef000-6760-41cd-8ad6-000000000002","parents":[]},
+        "relation": "list",
+        "to": {"kind":"list","id":"703","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"custom_field","id":"eacef000-6760-41cd-8ad6-000000000003","parents":[]},
+        "relation": "list",
+        "to": {"kind":"list","id":"703","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"custom_field","id":"eacef000-6760-41cd-8ad6-000000000004","parents":[]},
+        "relation": "list",
+        "to": {"kind":"list","id":"703","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"folder","id":"702","parents":[]},
+        "relation": "parent",
+        "to": {"kind":"source_project","id":"701","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"issue","id":"t1","parents":[]},
+        "relation": "custom_field",
+        "to": {"kind":"custom_field","id":"eacef000-6760-41cd-8ad6-000000000001","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"issue","id":"t1","parents":[]},
+        "relation": "custom_field",
+        "to": {"kind":"custom_field","id":"eacef000-6760-41cd-8ad6-000000000002","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"issue","id":"t1","parents":[]},
+        "relation": "custom_field",
+        "to": {"kind":"custom_field","id":"eacef000-6760-41cd-8ad6-000000000003","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"issue","id":"t1","parents":[]},
+        "relation": "custom_field",
+        "to": {"kind":"custom_field","id":"eacef000-6760-41cd-8ad6-000000000004","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"issue","id":"t1","parents":[]},
+        "relation": "list",
+        "to": {"kind":"list","id":"703","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"issue","id":"t2","parents":[]},
+        "relation": "custom_field",
+        "to": {"kind":"custom_field","id":"eacef000-6760-41cd-8ad6-000000000001","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"issue","id":"t2","parents":[]},
+        "relation": "custom_field",
+        "to": {"kind":"custom_field","id":"eacef000-6760-41cd-8ad6-000000000002","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"issue","id":"t2","parents":[]},
+        "relation": "custom_field",
+        "to": {"kind":"custom_field","id":"eacef000-6760-41cd-8ad6-000000000003","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"issue","id":"t2","parents":[]},
+        "relation": "custom_field",
+        "to": {"kind":"custom_field","id":"eacef000-6760-41cd-8ad6-000000000004","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"issue","id":"t2","parents":[]},
+        "relation": "list",
+        "to": {"kind":"list","id":"703","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"issue","id":"t2","parents":[]},
+        "relation": "parent",
+        "to": {"kind":"issue","id":"t1","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"list","id":"703","parents":[]},
+        "relation": "parent",
+        "to": {"kind":"folder","id":"702","parents":[]},
+        "attributes": {}
+      },
+      {
+        "from": {"kind":"source_project","id":"701","parents":[]},
+        "relation": "workspace",
+        "to": {"kind":"workspace","id":"700","parents":[]},
+        "attributes": {}
+      }
+    ],
+    "unresolved": [],
+    "next_cursor": null,
+    "complete": true
+  }
+}

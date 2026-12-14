@@ -1,0 +1,38 @@
+query ReadItem($key: WorkItemID!) {
+  currentUser { id }
+  row: workItem(id: $key) {
+    id iid title state updatedAt confidential hidden movedToId
+    userPermissions { read: readWorkItem }
+    workItemType { name }
+    project { id }
+    namespace { fullPath }
+    features {
+      description { description }
+      hierarchy {
+        hasParent parent { id }
+        hasChildren children(first: 8) {
+          count pageInfo { hasNextPage hasPreviousPage }
+          nodes { id }
+        }
+      }
+      labels {
+        labels(first: 8) {
+          count pageInfo { hasNextPage hasPreviousPage }
+          nodes { id title updatedAt }
+        }
+      }
+      notes {
+        notes(first: 6, filter: ONLY_COMMENTS) {
+          count pageInfo { hasNextPage hasPreviousPage }
+          nodes { id noteableId noteableType internal system body updatedAt author { id } }
+        }
+      }
+      linkedItems {
+        linkedItems(first: 8) {
+          pageInfo { hasNextPage hasPreviousPage }
+          nodes { linkId linkType linkUpdatedAt workItem { id } }
+        }
+      }
+    }
+  }
+}

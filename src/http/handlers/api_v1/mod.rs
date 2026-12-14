@@ -1,4 +1,6 @@
 pub mod agent_events;
+#[cfg(feature = "agent-runtime")]
+pub mod agent_runs;
 pub mod agile;
 pub mod docs;
 pub mod forms;

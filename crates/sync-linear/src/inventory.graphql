@@ -1,0 +1,68 @@
+query TeamInventory($team: String!, $after: String) {
+  viewer { id active guest organization { id } }
+  team(id: $team) {
+    id key name updatedAt archivedAt retiredAt visibility organization { id } parent { id }
+    viewerMembership { user { id } archivedAt }
+    issueCount(includeArchived: true)
+    members(first: 100, includeArchived: true, includeDisabled: true) {
+      nodes { id name active updatedAt archivedAt organization { id } }
+      pageInfo { ...Cursor }
+    }
+    states(first: 100, includeArchived: true) {
+      nodes { id name category: type updatedAt archivedAt team { id } }
+      pageInfo { ...Cursor }
+    }
+    labels(first: 100, includeArchived: true) {
+      nodes { ...Label }
+      pageInfo { ...Cursor }
+    }
+    projects(first: 50, includeArchived: true, includeSubTeams: false) {
+      nodes {
+        id name updatedAt archivedAt trashed
+        teams(first: 8, includeArchived: true) {
+          nodes { id visibility }
+          pageInfo { ...Cursor }
+        }
+      }
+      pageInfo { ...Cursor }
+    }
+    issues(first: 8, after: $after, includeArchived: true, includeSubTeams: false) {
+      nodes {
+        id identifier title description createdAt updatedAt archivedAt trashed
+        team { id } state { id } project { id } parent { id }
+        sharedAccess { viewerHasOnlySharedAccess }
+        creator { id } assignee { id }
+        children(first: 20, includeArchived: true) {
+          nodes { id }
+          pageInfo { ...Cursor }
+        }
+        labelIds
+        labels(first: 20, includeArchived: true) {
+          nodes { ...Label }
+          pageInfo { ...Cursor }
+        }
+        comments(first: 20, includeArchived: true) {
+          nodes { id body createdAt updatedAt archivedAt issueId parentId user { id } }
+          pageInfo { ...Cursor }
+        }
+        attachments(first: 20, includeArchived: true) {
+          nodes { id title sourceType updatedAt archivedAt issue { id } }
+          pageInfo { ...Cursor }
+        }
+        relations(first: 20, includeArchived: true) {
+          nodes { ...Relation }
+          pageInfo { ...Cursor }
+        }
+        inverseRelations(first: 20, includeArchived: true) {
+          nodes { ...Relation }
+          pageInfo { ...Cursor }
+        }
+      }
+      pageInfo { ...Cursor }
+    }
+  }
+}
+
+fragment Cursor on PageInfo { hasNextPage endCursor }
+fragment Label on IssueLabel { id name updatedAt archivedAt team { id } parent { id } isGroup }
+fragment Relation on IssueRelation { id category: type updatedAt archivedAt issue { id } relatedIssue { id } }

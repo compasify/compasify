@@ -1,0 +1,20 @@
+[package]
+name = "sync-jira"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "Bounded Jira Cloud, Data Center and legacy Server REST acquisition"
+
+[dependencies]
+async-trait = "0.1"
+integration-sdk = { path = "../integration-sdk" }
+integration-sync = { path = "../integration-sync" }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["time"] }
+url = "2.5"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

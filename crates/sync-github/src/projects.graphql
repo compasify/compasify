@@ -1,0 +1,39 @@
+query Projects($id: ID!, $after: String) {
+  viewer { id }
+  node(id: $id) {
+    ... on ProjectV2 {
+      id public title closed updatedAt
+      fields(first: 100) {
+        totalCount pageInfo { hasNextPage endCursor }
+        nodes {
+          ... on ProjectV2FieldCommon { id name dataType }
+          ... on ProjectV2SingleSelectField { options { id name } }
+        }
+      }
+      items(first: 25, after: $after, archivedStates: [NOT_ARCHIVED, ARCHIVED]) {
+        totalCount pageInfo { hasNextPage endCursor }
+        nodes {
+          id type isArchived updatedAt project { id }
+          content { __typename ... on Issue { id repository { id } } }
+          fieldValues(first: 100) {
+            totalCount pageInfo { hasNextPage endCursor }
+            nodes {
+              __typename
+              ... on ProjectV2ItemFieldSingleSelectValue { field { ...FieldId } optionId }
+              ... on ProjectV2ItemFieldTextValue { field { ...FieldId } text }
+              ... on ProjectV2ItemFieldDateValue { field { ...FieldId } date }
+              ... on ProjectV2ItemFieldNumberValue { field { ...FieldId } number }
+              ... on ProjectV2ItemFieldRepositoryValue { field { ...FieldId } repository { id } }
+              ... on ProjectV2ItemFieldLabelValue {
+                field { ...FieldId }
+                labels(first: 100) { totalCount pageInfo { hasNextPage endCursor } nodes { id } }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+fragment FieldId on ProjectV2FieldCommon { id }

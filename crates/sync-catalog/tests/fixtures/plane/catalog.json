@@ -1,0 +1,264 @@
+{
+  "settings": {
+    "user_id": "10000000-0000-4000-8000-000000000001",
+    "application_id": "10000000-0000-4000-8000-000000000002",
+    "workspace_id": "10000000-0000-4000-8000-000000000003",
+    "workspace_slug": "demo-space",
+    "project_id": "10000000-0000-4000-8000-000000000004",
+    "token": "not-a-real-token-plane-catalog"
+  },
+  "known_issue": "10000000-0000-4000-8000-000000000008",
+  "status": "10000000-0000-4000-8000-000000000010",
+  "expected": 6,
+  "page": {
+    "nodes": [
+      {
+        "key": {
+          "kind": "cycle",
+          "id": "10000000-0000-4000-8000-000000000005",
+          "parents": []
+        },
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "name": {
+            "text": "December"
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "issue",
+          "id": "10000000-0000-4000-8000-000000000008",
+          "parents": []
+        },
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "summary": {
+            "text": "Refresh docs"
+          },
+          "status": {
+            "text": "10000000-0000-4000-8000-000000000010"
+          },
+          "epic": {
+            "bool": false
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "issue",
+          "id": "10000000-0000-4000-8000-000000000009",
+          "parents": []
+        },
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "summary": {
+            "text": "Fix captions"
+          },
+          "status": {
+            "text": "10000000-0000-4000-8000-000000000010"
+          },
+          "epic": {
+            "bool": false
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "module",
+          "id": "10000000-0000-4000-8000-000000000006",
+          "parents": []
+        },
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "name": {
+            "text": "Site"
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "module",
+          "id": "10000000-0000-4000-8000-000000000007",
+          "parents": []
+        },
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "name": {
+            "text": "Docs"
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {
+          "kind": "source_project",
+          "id": "10000000-0000-4000-8000-000000000004",
+          "parents": []
+        },
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "name": {
+            "text": "Handbook"
+          }
+        },
+        "visibility": "public"
+      }
+    ],
+    "edges": [
+      {
+        "from": {
+          "kind": "cycle",
+          "id": "10000000-0000-4000-8000-000000000005",
+          "parents": []
+        },
+        "relation": "project",
+        "to": {
+          "kind": "source_project",
+          "id": "10000000-0000-4000-8000-000000000004",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "10000000-0000-4000-8000-000000000008",
+          "parents": []
+        },
+        "relation": "cycle",
+        "to": {
+          "kind": "cycle",
+          "id": "10000000-0000-4000-8000-000000000005",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "10000000-0000-4000-8000-000000000008",
+          "parents": []
+        },
+        "relation": "module",
+        "to": {
+          "kind": "module",
+          "id": "10000000-0000-4000-8000-000000000006",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "10000000-0000-4000-8000-000000000008",
+          "parents": []
+        },
+        "relation": "module",
+        "to": {
+          "kind": "module",
+          "id": "10000000-0000-4000-8000-000000000007",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "10000000-0000-4000-8000-000000000008",
+          "parents": []
+        },
+        "relation": "project",
+        "to": {
+          "kind": "source_project",
+          "id": "10000000-0000-4000-8000-000000000004",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "10000000-0000-4000-8000-000000000009",
+          "parents": []
+        },
+        "relation": "module",
+        "to": {
+          "kind": "module",
+          "id": "10000000-0000-4000-8000-000000000007",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "10000000-0000-4000-8000-000000000009",
+          "parents": []
+        },
+        "relation": "parent",
+        "to": {
+          "kind": "issue",
+          "id": "10000000-0000-4000-8000-000000000008",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "issue",
+          "id": "10000000-0000-4000-8000-000000000009",
+          "parents": []
+        },
+        "relation": "project",
+        "to": {
+          "kind": "source_project",
+          "id": "10000000-0000-4000-8000-000000000004",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "module",
+          "id": "10000000-0000-4000-8000-000000000006",
+          "parents": []
+        },
+        "relation": "project",
+        "to": {
+          "kind": "source_project",
+          "id": "10000000-0000-4000-8000-000000000004",
+          "parents": []
+        },
+        "attributes": {}
+      },
+      {
+        "from": {
+          "kind": "module",
+          "id": "10000000-0000-4000-8000-000000000007",
+          "parents": []
+        },
+        "relation": "project",
+        "to": {
+          "kind": "source_project",
+          "id": "10000000-0000-4000-8000-000000000004",
+          "parents": []
+        },
+        "attributes": {}
+      }
+    ],
+    "unresolved": [],
+    "next_cursor": null,
+    "complete": true
+  }
+}

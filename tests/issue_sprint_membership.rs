@@ -609,7 +609,10 @@ async fn recovered_subtasks_use_the_parents_current_epic(app: Application) -> la
         name: "Restricted Epic"
     })
     .await?;
-    update!(project { issue_security_scheme_id: Some(scheme.id) }).await?;
+    update!(project {
+        issue_security_scheme_id: Some(scheme.id)
+    })
+    .await?;
 
     for archive in [false, true] {
         let parent = app
@@ -662,7 +665,10 @@ async fn recovered_subtasks_use_the_parents_current_epic(app: Application) -> la
             let restore_url = format!("/projects/{}/trash/restore", project.id);
             let payload = json!({"kind": "issue", "id": child_id});
             let mut target_epic = Issue::find_or_fail(next_epic).await?;
-            update!(target_epic { security_level_id: Some(level.id) }).await?;
+            update!(target_epic {
+                security_level_id: Some(level.id)
+            })
+            .await?;
             app.post(&restore_url)
                 .acting_as(&owner)
                 .json(payload.clone())
@@ -672,12 +678,11 @@ async fn recovered_subtasks_use_the_parents_current_epic(app: Application) -> la
             assert!(unchanged.is_deleted());
             assert_eq!(unchanged.epic_id, Some(original_epic));
 
-            update!(target_epic { security_level_id: None }).await?;
-            app.post(&restore_url)
-                .acting_as(&owner)
-                .json(payload)
-                .await
-                .assert_ok();
+            update!(target_epic {
+                security_level_id: None
+            })
+            .await?;
+            app.post(&restore_url).acting_as(&owner).json(payload).await.assert_ok();
         }
         let restored = Issue::find_or_fail(child_id).await?;
         assert!(!restored.is_deleted() && restored.archived_at.is_none());

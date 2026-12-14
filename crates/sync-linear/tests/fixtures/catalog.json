@@ -1,0 +1,326 @@
+{
+  "settings": {
+    "workspace_id": "af9507ea-bfab-412c-b50c-000000000001",
+    "viewer_id": "af9507ea-bfab-412c-b50c-000000000002",
+    "team_ids": [
+      "af9507ea-bfab-412c-b50c-000000000003"
+    ],
+    "token": "not-a-real-key-linear-catalog"
+  },
+  "known_issue": "af9507ea-bfab-412c-b50c-000000000007",
+  "status": "af9507ea-bfab-412c-b50c-000000000004",
+  "expected": 11,
+  "page": {
+    "nodes": [
+      {
+        "key": {"kind": "attachment", "id": "af9507ea-bfab-412c-b50c-000000000011", "parents": []},
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "archived_at": "null",
+          "issue": {"text": "af9507ea-bfab-412c-b50c-000000000007"},
+          "title": {"text": "counts.txt"},
+          "metadata_only": {"bool": true},
+          "source_type": "null"
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind": "comment", "id": "af9507ea-bfab-412c-b50c-000000000009", "parents": []},
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "archived_at": "null",
+          "author": {"text": "af9507ea-bfab-412c-b50c-000000000002"},
+          "issue": {"text": "af9507ea-bfab-412c-b50c-000000000007"},
+          "created_at": {"time": "2026-12-10T10:00:00Z"},
+          "body": {"text": "Ready?"},
+          "parent": "null"
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind": "comment", "id": "af9507ea-bfab-412c-b50c-000000000010", "parents": []},
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "archived_at": "null",
+          "author": {"text": "af9507ea-bfab-412c-b50c-000000000002"},
+          "issue": {"text": "af9507ea-bfab-412c-b50c-000000000007"},
+          "created_at": {"time": "2026-12-10T10:00:00Z"},
+          "body": {"text": "Yes."},
+          "parent": {"text": "af9507ea-bfab-412c-b50c-000000000009"}
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000007", "parents": []},
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "archived_at": "null",
+          "key": {"text": "APP-10"},
+          "summary": {"text": "Move backlog"},
+          "description": {"text": "Compare once before import."},
+          "created_at": {"time": "2026-12-10T10:00:00Z"},
+          "status": {"text": "af9507ea-bfab-412c-b50c-000000000004"},
+          "epic": {"bool": false},
+          "team": {"text": "af9507ea-bfab-412c-b50c-000000000003"},
+          "project": {"text": "af9507ea-bfab-412c-b50c-000000000005"},
+          "parent": "null",
+          "creator": {"text": "af9507ea-bfab-412c-b50c-000000000002"},
+          "assignee": {"text": "af9507ea-bfab-412c-b50c-000000000002"},
+          "labels": {
+            "set": [
+              {"text": "af9507ea-bfab-412c-b50c-000000000006"}
+            ]
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000008", "parents": []},
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "archived_at": "null",
+          "key": {"text": "APP-11"},
+          "summary": {"text": "Check count"},
+          "description": "null",
+          "created_at": {"time": "2026-12-10T10:00:00Z"},
+          "status": {"text": "af9507ea-bfab-412c-b50c-000000000004"},
+          "epic": {"bool": false},
+          "team": {"text": "af9507ea-bfab-412c-b50c-000000000003"},
+          "project": {"text": "af9507ea-bfab-412c-b50c-000000000005"},
+          "parent": {"text": "af9507ea-bfab-412c-b50c-000000000007"},
+          "creator": {"text": "af9507ea-bfab-412c-b50c-000000000002"},
+          "assignee": "null",
+          "labels": {
+            "set": []
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind": "label", "id": "af9507ea-bfab-412c-b50c-000000000006", "parents": []},
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "archived_at": "null",
+          "name": {"text": "Release"},
+          "team": {"text": "af9507ea-bfab-412c-b50c-000000000003"},
+          "group": {"bool": false},
+          "parent": "null"
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind": "link", "id": "af9507ea-bfab-412c-b50c-000000000012", "parents": []},
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "archived_at": "null",
+          "from": {"text": "af9507ea-bfab-412c-b50c-000000000007"},
+          "to": {"text": "af9507ea-bfab-412c-b50c-000000000008"},
+          "type": {"text": "blocks"}
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind": "source_project", "id": "af9507ea-bfab-412c-b50c-000000000005", "parents": []},
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "archived_at": "null",
+          "name": {"text": "Migration"},
+          "teams": {
+            "set": [
+              {"text": "af9507ea-bfab-412c-b50c-000000000003"}
+            ]
+          }
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind": "state", "id": "af9507ea-bfab-412c-b50c-000000000004", "parents": []},
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "archived_at": "null",
+          "name": {"text": "In progress"},
+          "category": {"text": "started"},
+          "team": {"text": "af9507ea-bfab-412c-b50c-000000000003"}
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind": "team", "id": "af9507ea-bfab-412c-b50c-000000000003", "parents": []},
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "archived_at": "null",
+          "name": {"text": "Applications"},
+          "key": {"text": "APP"},
+          "workspace": {"text": "af9507ea-bfab-412c-b50c-000000000001"},
+          "read_principal_id": {"text": "af9507ea-bfab-412c-b50c-000000000002"},
+          "parent": "null"
+        },
+        "visibility": "public"
+      },
+      {
+        "key": {"kind": "user", "id": "af9507ea-bfab-412c-b50c-000000000002", "parents": []},
+        "version": "2026-12-13T09:00:00Z",
+        "updated_at": "2026-12-13T09:00:00Z",
+        "fields": {
+          "archived_at": "null",
+          "name": {"text": "Mai"},
+          "active": {"bool": true}
+        },
+        "visibility": "public"
+      }
+    ],
+    "edges": [
+      {
+        "from": {"kind": "attachment", "id": "af9507ea-bfab-412c-b50c-000000000011", "parents": []},
+        "relation": "issue",
+        "to": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000007", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "comment", "id": "af9507ea-bfab-412c-b50c-000000000009", "parents": []},
+        "relation": "author",
+        "to": {"kind": "user", "id": "af9507ea-bfab-412c-b50c-000000000002", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "comment", "id": "af9507ea-bfab-412c-b50c-000000000009", "parents": []},
+        "relation": "issue",
+        "to": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000007", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "comment", "id": "af9507ea-bfab-412c-b50c-000000000010", "parents": []},
+        "relation": "author",
+        "to": {"kind": "user", "id": "af9507ea-bfab-412c-b50c-000000000002", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "comment", "id": "af9507ea-bfab-412c-b50c-000000000010", "parents": []},
+        "relation": "issue",
+        "to": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000007", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "comment", "id": "af9507ea-bfab-412c-b50c-000000000010", "parents": []},
+        "relation": "parent",
+        "to": {"kind": "comment", "id": "af9507ea-bfab-412c-b50c-000000000009", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000007", "parents": []},
+        "relation": "assignee",
+        "to": {"kind": "user", "id": "af9507ea-bfab-412c-b50c-000000000002", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000007", "parents": []},
+        "relation": "creator",
+        "to": {"kind": "user", "id": "af9507ea-bfab-412c-b50c-000000000002", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000007", "parents": []},
+        "relation": "label",
+        "to": {"kind": "label", "id": "af9507ea-bfab-412c-b50c-000000000006", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000007", "parents": []},
+        "relation": "project",
+        "to": {"kind": "source_project", "id": "af9507ea-bfab-412c-b50c-000000000005", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000007", "parents": []},
+        "relation": "status",
+        "to": {"kind": "state", "id": "af9507ea-bfab-412c-b50c-000000000004", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000007", "parents": []},
+        "relation": "team",
+        "to": {"kind": "team", "id": "af9507ea-bfab-412c-b50c-000000000003", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000008", "parents": []},
+        "relation": "creator",
+        "to": {"kind": "user", "id": "af9507ea-bfab-412c-b50c-000000000002", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000008", "parents": []},
+        "relation": "parent",
+        "to": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000007", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000008", "parents": []},
+        "relation": "project",
+        "to": {"kind": "source_project", "id": "af9507ea-bfab-412c-b50c-000000000005", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000008", "parents": []},
+        "relation": "status",
+        "to": {"kind": "state", "id": "af9507ea-bfab-412c-b50c-000000000004", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000008", "parents": []},
+        "relation": "team",
+        "to": {"kind": "team", "id": "af9507ea-bfab-412c-b50c-000000000003", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "label", "id": "af9507ea-bfab-412c-b50c-000000000006", "parents": []},
+        "relation": "team",
+        "to": {"kind": "team", "id": "af9507ea-bfab-412c-b50c-000000000003", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "link", "id": "af9507ea-bfab-412c-b50c-000000000012", "parents": []},
+        "relation": "from",
+        "to": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000007", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "link", "id": "af9507ea-bfab-412c-b50c-000000000012", "parents": []},
+        "relation": "to",
+        "to": {"kind": "issue", "id": "af9507ea-bfab-412c-b50c-000000000008", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "source_project", "id": "af9507ea-bfab-412c-b50c-000000000005", "parents": []},
+        "relation": "team",
+        "to": {"kind": "team", "id": "af9507ea-bfab-412c-b50c-000000000003", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "state", "id": "af9507ea-bfab-412c-b50c-000000000004", "parents": []},
+        "relation": "team",
+        "to": {"kind": "team", "id": "af9507ea-bfab-412c-b50c-000000000003", "parents": []},
+        "attributes": {}
+      },
+      {
+        "from": {"kind": "team", "id": "af9507ea-bfab-412c-b50c-000000000003", "parents": []},
+        "relation": "member",
+        "to": {"kind": "user", "id": "af9507ea-bfab-412c-b50c-000000000002", "parents": []},
+        "attributes": {}
+      }
+    ],
+    "unresolved": [],
+    "next_cursor": null,
+    "complete": true
+  }
+}

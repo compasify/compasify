@@ -1,5 +1,6 @@
 pub mod jira_csv;
 pub mod jira_json;
+mod jira_provenance;
 
 use std::collections::HashMap;
 
@@ -276,6 +277,8 @@ pub async fn resolve_or_create_issue_type(org_id: u64, raw_name: &str) -> larave
 async fn import_issue(
     mut params: crate::actions::issues::create::CreateIssueParams,
     starter: &User,
+    job_id: u64,
+    source: Option<jira_provenance::Source>,
     old_key: &str,
     status_name: Option<&str>,
     errors: &mut Vec<String>,
@@ -296,7 +299,15 @@ async fn import_issue(
         }
     }
     let requested = params.status_id;
-    match crate::actions::issues::create::create_imported_issue(params, starter).await {
+    // A valid legacy issue without a stable source is still imported. Record
+    // that uncertainty in the same transaction as the native issue.
+    let imported = Box::pin(db::transaction(async |_| {
+        let issue = crate::actions::issues::create::create_imported_issue(params, starter).await?;
+        jira_provenance::record(job_id, old_key, source, &issue).await?;
+        Ok(issue)
+    }))
+    .await;
+    match imported {
         Ok(issue) => {
             if let Some(name) = name
                 && Some(issue.status_id) != requested
@@ -408,6 +419,8 @@ pub async fn insert_issue_link_if_missing(
     }
     let lt_str = match link_type {
         crate::models::IssueLinkType::Blocks => "blocks",
+        crate::models::IssueLinkType::Precedes => "precedes",
+        crate::models::IssueLinkType::CopiedTo => "copied_to",
         crate::models::IssueLinkType::Clones => "clones",
         crate::models::IssueLinkType::Duplicates => "duplicates",
         crate::models::IssueLinkType::RelatesTo => "relates_to",

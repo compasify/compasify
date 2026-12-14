@@ -14,7 +14,32 @@ fn token_key(token: &str) -> String {
     format!("token:{}", &digest[..24])
 }
 
+#[cfg(feature = "agent-runtime")]
+#[derive(Clone, Copy)]
+pub(crate) struct McpOperationClass(pub(crate) bool);
+
+/// JSON-RPC tool failures travel in a successful HTTP envelope. Preserve
+/// their denial status for the same audit/limiter middleware used by REST.
+#[cfg(feature = "agent-runtime")]
+#[derive(Clone, Copy)]
+pub(crate) struct McpDenial(pub(crate) u16);
+
+pub(crate) fn operation_status(response: &Response) -> u16 {
+    let status = response.status();
+    #[cfg(feature = "agent-runtime")]
+    if status.is_success()
+        && let Some(denial) = response.extensions().get::<McpDenial>()
+    {
+        return denial.0;
+    }
+    status.as_u16()
+}
+
 fn is_write(request: &Request) -> bool {
+    #[cfg(feature = "agent-runtime")]
+    if let Some(class) = request.extension::<McpOperationClass>() {
+        return class.0;
+    }
     matches!(
         *request.method(),
         Method::POST | Method::PATCH | Method::PUT | Method::DELETE
@@ -46,7 +71,7 @@ pub async fn limit_bearer_denials(
     let response = next.run(request).await;
     // Include downstream 429 retries, but never allocate counters for arbitrary
     // invalid credentials (401), nor clear a denial window on successful calls.
-    if matches!(response.status().as_u16(), 403 | 429) && rate_limit::hit(&key, limit).await.is_err() {
+    if matches!(operation_status(&response), 403 | 429) && rate_limit::hit(&key, limit).await.is_err() {
         tracing::warn!("Could not update API denial counter");
     }
     Ok(response)

@@ -33,6 +33,8 @@ impl AgentAccount {
         "read:issues",
         "read:docs",
         "work:events",
+        "work:runs",
+        "write:comments",
         "write:issues",
         "write:projects",
     ];

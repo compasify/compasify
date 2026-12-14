@@ -25,10 +25,7 @@ impl HandoffContract {
                 Some("required_fields")
                     if rule["fields"]
                         .as_array()
-                        .is_some_and(|a| !a.is_empty() && a.iter().all(field)) =>
-                {
-                    ()
-                }
+                        .is_some_and(|a| !a.is_empty() && a.iter().all(field)) => {}
                 _ => return Err("Unknown or malformed workflow validator."),
             }
         }

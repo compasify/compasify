@@ -1,6 +1,14 @@
 import { describe, it, expect } from 'vite-plus/test';
 import { EMPTY_FILTERS, type BoardFilters } from '../../../components/boards/boardView';
-import { boardQueryNeedsRefresh, hasUnappliedBoardJql, initialSharedFilters, sharedFilterJql, sharedFilters, sharedQuery, updateBoardFilterEdits } from '../sharedFilters';
+import {
+    boardQueryNeedsRefresh,
+    hasUnappliedBoardJql,
+    initialSharedFilters,
+    sharedFilterJql,
+    sharedFilters,
+    sharedQuery,
+    updateBoardFilterEdits,
+} from '../sharedFilters';
 
 describe('shared project filters', () => {
     it('carries multi-select criteria without leaking private search text or board-only conditions', () => {
@@ -26,13 +34,20 @@ describe('shared project filters', () => {
         expect(initialSharedFilters('/projects/1/summary?shared=1', saved)).toEqual(sharedFilters(EMPTY_FILTERS));
     });
     it('keeps ID and unassigned matching when saving a named project filter', () => {
-        expect(sharedFilterJql(1, { ...EMPTY_FILTERS, assigneeIds: [12, 'none'], epicIds: ['none'], labelIds: [9] })).toBe(
+        expect(
+            sharedFilterJql(1, { ...EMPTY_FILTERS, assigneeIds: [12, 'none'], epicIds: ['none'], labelIds: [9] }),
+        ).toBe(
             'project = 1 AND (assignee IN (12) OR assignee IS EMPTY) AND epic IS EMPTY AND labels IN (9) ORDER BY updated DESC',
         );
     });
     it.each([
-        { text: 'private' }, { teamIds: [1] }, { parentIds: ['none'] },
-        { flagged: 'flagged' }, { blocked: 'blocked' }, { subtasks: 'has_subtasks' }, { due: 'overdue' },
+        { text: 'private' },
+        { teamIds: [1] },
+        { parentIds: ['none'] },
+        { flagged: 'flagged' },
+        { blocked: 'blocked' },
+        { subtasks: 'has_subtasks' },
+        { due: 'overdue' },
     ] satisfies Partial<BoardFilters>[])('refuses to widen a named filter with %o', (conditions) => {
         expect(sharedFilterJql(1, { ...EMPTY_FILTERS, ...conditions })).toBeNull();
     });
@@ -51,7 +66,12 @@ it('requires applying or clearing JQL before saving a pinned Board', () => {
 it('keeps local Board edits over late saved filters and refreshes only the implicit server query', () => {
     const edits = updateBoardFilterEdits({}, EMPTY_FILTERS, { ...EMPTY_FILTERS, text: 'local' });
     expect(edits).toEqual({ text: 'local' });
-    const saved = { filters: { ...EMPTY_FILTERS, statusIds: [1], text: 'saved' }, quickFilterIds: [3], jql: 'status = Open', search: '' };
+    const saved = {
+        filters: { ...EMPTY_FILTERS, statusIds: [1], text: 'saved' },
+        quickFilterIds: [3],
+        jql: 'status = Open',
+        search: '',
+    };
     expect({ ...saved.filters, ...edits }).toMatchObject({ statusIds: [1], text: 'local' });
     const previous = { quickFilterIds: [], jql: '', search: '' };
     expect(boardQueryNeedsRefresh(new URLSearchParams('pinned=abc'), saved, previous)).toBe(true);

@@ -1,3 +1,5 @@
+pub(crate) mod imported;
+
 use laravel::config::filesystems::S3Disk;
 use laravel::db;
 use laravel::storage::{self, Disk, FileResponse};
@@ -123,11 +125,8 @@ pub async fn resolve_settings() -> laravel::Result<StorageSettings> {
         .as_ref()
         .and_then(|r| non_empty(r.s3_access_key_id.as_deref()))
         .or_else(|| env_non_empty("AWS_ACCESS_KEY_ID"));
-    let s3_secret_access_key = decrypt_secret(
-        row.as_ref()
-            .and_then(|r| r.s3_secret_access_key_encrypted.as_deref()),
-    )
-    .or_else(|| env_non_empty("AWS_SECRET_ACCESS_KEY"));
+    let s3_secret_access_key = decrypt_secret(row.as_ref().and_then(|r| r.s3_secret_access_key_encrypted.as_deref()))
+        .or_else(|| env_non_empty("AWS_SECRET_ACCESS_KEY"));
     let s3_use_path_style = row.as_ref().map(|r| r.s3_use_path_style).unwrap_or(false)
         || std::env::var("AWS_USE_PATH_STYLE_ENDPOINT")
             .ok()
@@ -221,16 +220,18 @@ pub async fn response_for_stored(
 }
 
 pub async fn delete_stored(disk_name: &str, storage_path: &str) -> laravel::Result<()> {
+    if disk_name == imported::DISK {
+        // Same lifecycle as the physical native row, including trash recovery.
+        // Its FK cascades only when the owner has actually been purged.
+        return Ok(());
+    }
     let disk = disk_for_stored(disk_name).await?;
     disk.delete(storage_path).await
 }
 
 pub async fn effective_org_quota_bytes(organization_id: u64, settings: &StorageSettings) -> laravel::Result<u64> {
     if let Some(org) = Organization::find(organization_id).await?
-        && let Some(override_bytes) = org
-            .settings
-            .get("storage_quota_bytes")
-            .and_then(|v| v.as_i64())
+        && let Some(override_bytes) = org.settings.get("storage_quota_bytes").and_then(|v| v.as_i64())
     {
         return Ok(if override_bytes <= 0 { 0 } else { override_bytes as u64 });
     }
@@ -316,7 +317,7 @@ pub async fn store_validated_bytes(
     }))
 }
 
-async fn enforce_limits(
+pub(crate) async fn enforce_limits(
     organization_id: u64,
     file_size: u64,
     policy: UploadPolicy,
@@ -369,9 +370,7 @@ pub fn inspect_magic_bytes(
         return Err("Unsupported or unrecognized file content signature.".to_owned());
     };
 
-    if policy == UploadPolicy::EditorImage
-        && !matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp")
-    {
+    if policy == UploadPolicy::EditorImage && !matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp") {
         return Err("Editor uploads must be a valid PNG, JPEG, GIF, or WebP image.".to_owned());
     }
 
@@ -542,9 +541,7 @@ fn detect_mime_from_magic(bytes: &[u8], client_ext: Option<&str>) -> Option<(&'s
 }
 
 fn non_empty(val: Option<&str>) -> Option<String> {
-    val.map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+    val.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
 }
 
 fn env_non_empty(key: &str) -> Option<String> {

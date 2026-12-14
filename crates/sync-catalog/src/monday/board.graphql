@@ -1,0 +1,22 @@
+query CatalogBoard($board: ID!, $column: String!, $cursor: String) {
+  version { value }
+  me { id enabled is_guest account { id } }
+  boards(ids: [$board], state: active) {
+    id name board_kind state hierarchy_type access_level items_count
+    subscribers { id }
+    groups { id title archived deleted }
+    columns(ids: [$column]) { id title type archived settings }
+    items_page(limit: 100, cursor: $cursor) {
+      cursor
+      items {
+        id name updated_at state
+        board { id }
+        group { id }
+        column_values(ids: [$column]) {
+          __typename id
+          ... on StatusValue { index label is_done }
+        }
+      }
+    }
+  }
+}

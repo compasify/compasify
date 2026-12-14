@@ -7,6 +7,7 @@ import { StatusBadge } from '@/components/icons/JiraIcons';
 import { useTranslation } from '@/i18n';
 import {
     day,
+    delayLabel,
     draggedDateRange,
     iso,
     moveDates,
@@ -304,6 +305,20 @@ export function Gantt({
                                         stroke="currentColor"
                                         opacity="0.55"
                                     />
+                                    {edge.delayDays ? (
+                                        <text
+                                            x={Math.max(20, (x + b.left) / 2)}
+                                            y={mid + 4}
+                                            textAnchor="middle"
+                                            fill="currentColor"
+                                            stroke="var(--bg-canvas)"
+                                            strokeWidth={4}
+                                            paintOrder="stroke"
+                                            className="font-mono text-xs font-semibold"
+                                        >
+                                            {delayLabel(edge.delayDays)}
+                                        </text>
+                                    ) : null}
                                     {onRemoveLink && !saving && (
                                         <path
                                             d={path}

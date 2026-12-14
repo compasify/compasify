@@ -385,3 +385,21 @@ fn pinned_conflicts_remain_visible_and_resource_calendars_intersect() {
         "intersection"
     );
 }
+
+#[test]
+fn imported_precedence_uses_signed_working_days_in_the_preview_document() {
+    let mut p = project();
+    let mut link = Link::finish_to_start(A);
+    link.lag = crate::working_day_lag(2).unwrap();
+    p.tasks.get_mut(B).unwrap().predecessors.push(link);
+    let output = schedule_json(&serde_json::to_string(&p).unwrap()).unwrap();
+    let data: serde_json::Value = serde_json::from_str(&output).unwrap();
+    // A finishes on Friday; two working days of lag are Monday and Tuesday.
+    assert_eq!(data["tasks"]["20"]["start"], "2026-10-21T08:00");
+    p.tasks.get_mut(B).unwrap().predecessors[0].lag = crate::working_day_lag(-1).unwrap();
+    assert_eq!(
+        schedule(&p).unwrap().scheduled(B).unwrap().start,
+        at("2026-10-16T08:00")
+    );
+    assert!(crate::working_day_lag(i32::MAX).is_err());
+}

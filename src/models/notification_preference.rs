@@ -46,10 +46,8 @@ pub struct NotificationPreference {
 
 impl NotificationPreference {
     pub async fn for_user_in_org(user_id: u64, organization_id: u64) -> laravel::Result<Self> {
-        if let Some(existing) = Self::first_where(
-            Self::user_id.eq(user_id) & Self::organization_id.eq(organization_id),
-        )
-        .await?
+        if let Some(existing) =
+            Self::first_where(Self::user_id.eq(user_id) & Self::organization_id.eq(organization_id)).await?
         {
             return Ok(existing);
         }

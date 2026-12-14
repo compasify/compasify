@@ -1,5 +1,9 @@
 mod agent_account;
+#[cfg(feature = "agent-runtime")]
+mod agent_approval;
 mod agent_delivery;
+#[cfg(feature = "agent-runtime")]
+mod agent_run;
 mod api_idempotency_key;
 mod automation;
 mod board;
@@ -42,7 +46,11 @@ mod work_lease;
 mod workflow;
 
 pub use agent_account::AgentAccount;
+#[cfg(feature = "agent-runtime")]
+pub(crate) use agent_approval::{ApprovalRow, ControlRow, PolicyRow, PolicyView};
 pub use agent_delivery::{AgentDelivery, AgentSubscription};
+#[cfg(feature = "agent-runtime")]
+pub(crate) use agent_run::AgentRun;
 pub use api_idempotency_key::ApiIdempotencyKey;
 pub use automation::{
     AutomationRule, AutomationRuleFactory, AutomationRulePolicy, AutomationRuleRun, AutomationRunStatus,
@@ -142,3 +150,6 @@ pub use workflow::{
     Workflow, WorkflowFactory, WorkflowScheme, WorkflowSchemeEntry, WorkflowSchemeFactory, WorkflowStatus,
     WorkflowTransition, WorkflowTransitionFactory,
 };
+
+mod sync;
+pub use sync::{ExternalEntityMapping, SyncCheckpoint, SyncConnection, SyncPolicy};

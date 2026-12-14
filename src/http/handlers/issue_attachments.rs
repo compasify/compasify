@@ -3,7 +3,6 @@ use laravel::db;
 use laravel::http::{Created, Response, UploadedFile};
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::storage::FileResponse;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::json;
 
@@ -29,21 +28,22 @@ pub async fn store(
     let filename = form.file.client_name().to_owned();
     let bytes = form.file.bytes().await?;
     let dir = format!("attachments/{}", issue.id);
-    let stored = match file_storage::store_validated_bytes(
-        issue.organization_id,
-        &dir,
-        None,
-        &filename,
-        &bytes,
-        UploadPolicy::Attachment,
-    )
-    .await?
-    {
-        Ok(stored) => stored,
-        Err(rejection) => invalid!(file => rejection.message),
-    };
-
     let attachment = db::transaction(async |_| {
+        crate::actions::sync::snapshot::fence::issue_file(&issue).await?;
+        let stored = match file_storage::store_validated_bytes(
+            issue.organization_id,
+            &dir,
+            None,
+            &filename,
+            &bytes,
+            UploadPolicy::Attachment,
+        )
+        .await?
+        {
+            Ok(stored) => stored,
+            Err(rejection) => invalid!(file => rejection.message),
+        };
+
         let attachment = create!(Attachment {
             issue_id: issue.id,
             uploader_id: user.id,
@@ -112,7 +112,7 @@ pub async fn show(
     Authenticated(user): Authenticated<User>,
     attachment: Attachment,
     Query(q): Query<AttachmentQuery>,
-) -> laravel::Result<FileResponse> {
+) -> laravel::Result<Response> {
     if attachment.is_deleted() {
         return Err(laravel::abort(404));
     }
@@ -120,7 +120,7 @@ pub async fn show(
     user.authorize(IssuePolicy::view, &issue).await?;
 
     let download_name = (q.download.as_deref() == Some("1")).then_some(attachment.filename.as_str());
-    file_storage::response_for_stored(&attachment.storage_disk, &attachment.storage_path, download_name).await
+    file_storage::imported::issue_response(&attachment, download_name).await
 }
 
 pub async fn destroy(

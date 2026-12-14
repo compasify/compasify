@@ -497,6 +497,7 @@ impl WorkflowEngine {
                     actor,
                     input,
                     user_initiated,
+                    false,
                 ))
                 .await
                 .map_err(TransitionError::into_laravel_error)
@@ -585,7 +586,7 @@ impl WorkflowEngine {
         actor: &User,
         input: TransitionInput,
     ) -> Result<TransitionTxOutcome, TransitionError> {
-        Box::pin(Self::execute_transition_in_tx_inner(issue, actor, input, true)).await
+        Box::pin(Self::execute_transition_in_tx_inner(issue, actor, input, true, false)).await
     }
 
     pub(crate) async fn execute_internal_transition_in_tx(
@@ -593,7 +594,22 @@ impl WorkflowEngine {
         actor: &User,
         input: TransitionInput,
     ) -> Result<TransitionTxOutcome, TransitionError> {
-        Box::pin(Self::execute_transition_in_tx_inner(issue, actor, input, false)).await
+        Box::pin(Self::execute_transition_in_tx_inner(issue, actor, input, false, false)).await
+    }
+
+    /// Same transaction and validators as a human/API transition, but a fenced
+    /// agent may only choose the transition ID and never invoke post-functions.
+    #[cfg(feature = "agent-runtime")]
+    pub(crate) async fn execute_agent_transition_in_tx(
+        issue: Issue,
+        actor: &User,
+        transition_id: u64,
+    ) -> Result<TransitionTxOutcome, TransitionError> {
+        let input = TransitionInput {
+            transition_id: Some(transition_id),
+            ..Default::default()
+        };
+        Box::pin(Self::execute_transition_in_tx_inner(issue, actor, input, true, true)).await
     }
 
     async fn execute_transition_in_tx_inner(
@@ -601,6 +617,7 @@ impl WorkflowEngine {
         actor: &User,
         input: TransitionInput,
         user_initiated: bool,
+        fenced_agent: bool,
     ) -> Result<TransitionTxOutcome, TransitionError> {
         let resolved_parent = extract_u64_field(&input, "parent_id");
         let resolved_epic = extract_u64_field(&input, "epic_id").or(input.epic_id);
@@ -705,6 +722,12 @@ impl WorkflowEngine {
                 transition_fields: Vec::new(),
             });
         };
+
+        if fenced_agent && !transition.post_functions.as_array().is_some_and(Vec::is_empty) {
+            return Err(TransitionError::Forbidden(
+                "Agent transitions cannot run post-functions.".to_owned(),
+            ));
+        }
 
         if let Some(reason) = Self::evaluate_conditions(actor, &project, &issue, &transition.conditions).await? {
             return Err(TransitionError::Forbidden(reason));
@@ -985,7 +1008,7 @@ impl WorkflowEngine {
                 None => None,
             };
             let new_name = User::find(aid).await?.map(|u| u.name);
-            record_activity(
+            let assignment = record_activity(
                 issue.id,
                 actor_id,
                 "assignee_id",
@@ -995,6 +1018,12 @@ impl WorkflowEngine {
                 new_name,
             )
             .await?;
+            #[cfg(feature = "agent-runtime")]
+            if user_initiated {
+                crate::actions::agent_runs::record_human_assignment(&assignment, actor, aid).await?;
+            }
+            #[cfg(not(feature = "agent-runtime"))]
+            let _ = assignment;
             assignee_changed = true;
             updated_fields.push("assignee_id".to_owned());
         }

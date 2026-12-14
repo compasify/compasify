@@ -243,10 +243,11 @@ async fn update_issue_inner(
             Some(project) => project.clone(),
             None => Project::find_or_fail(issue.project_id).await?,
         };
-        if automation_rule.is_some() && let Sometimes::Present(Some(assignee_id)) = params.assignee_id {
-            if !PermissionService::is_eligible_automation_assignee(&project, assignee_id).await? {
-                invalid!(assignee_id => "Choose an active, assignable user for this project.");
-            }
+        if automation_rule.is_some()
+            && let Sometimes::Present(Some(assignee_id)) = params.assignee_id
+            && !PermissionService::is_eligible_automation_assignee(&project, assignee_id).await?
+        {
+            invalid!(assignee_id => "Choose an active, assignable user for this project.");
         }
 
         // --- Pre-validate all inputs BEFORE mutating any rows ---
@@ -580,23 +581,10 @@ async fn update_issue_inner(
             board_moved = true;
         }
 
-        if let Sometimes::Present(ref summary) = params.summary {
-            let trimmed = summary.trim().to_owned();
-            if trimmed != issue.summary {
-                let old = issue.summary.clone();
-                update!(issue { summary: &trimmed }).await?;
-                record_activity(
-                    issue.id,
-                    actor_id,
-                    "summary",
-                    Some(json!(old)),
-                    Some(json!(trimmed)),
-                    Some(old),
-                    Some(trimmed),
-                )
-                .await?;
-                updated_fields.push("summary".into());
-            }
+        if let Sometimes::Present(ref summary) = params.summary
+            && update_summary_in_tx(&mut issue, actor_id, summary).await?
+        {
+            updated_fields.push("summary".into());
         }
 
         if let Some(new_type) = validated_type
@@ -693,7 +681,7 @@ async fn update_issue_inner(
             if let Some(aid) = new_assignee_id {
                 IssueWatcher::watch(issue.id, aid).await?;
             }
-            record_activity(
+            let runtime_assignment = record_activity(
                 issue.id,
                 actor_id,
                 "assignee_id",
@@ -703,6 +691,15 @@ async fn update_issue_inner(
                 new_name,
             )
             .await?;
+            #[cfg(feature = "agent-runtime")]
+            if matches!(source, IssueEditSource::Web | IssueEditSource::Api | IssueEditSource::Bulk)
+                && automation_depth == 0
+                && let Some(assignee) = new_assignee_id
+            {
+                crate::actions::agent_runs::record_human_assignment(&runtime_assignment, actor, assignee).await?;
+            }
+            #[cfg(not(feature = "agent-runtime"))]
+            let _ = runtime_assignment;
             assignee_changed = true;
             if !updated_fields.contains(&"assignee_id".to_owned()) {
                 updated_fields.push("assignee_id".into());
@@ -1226,6 +1223,27 @@ pub async fn update_description_optimistic(
     .await?;
 
     Ok(Ok(refreshed))
+}
+
+/// Write a summary and its domain history under the caller's issue lock.
+pub(crate) async fn update_summary_in_tx(issue: &mut Issue, actor_id: u64, summary: &str) -> laravel::Result<bool> {
+    let trimmed = summary.trim().to_owned();
+    if trimmed == issue.summary {
+        return Ok(false);
+    }
+    let old = issue.summary.clone();
+    update!(issue { summary: &trimmed }).await?;
+    record_activity(
+        issue.id,
+        actor_id,
+        "summary",
+        Some(json!(old)),
+        Some(json!(trimmed)),
+        Some(old),
+        Some(trimmed),
+    )
+    .await?;
+    Ok(true)
 }
 
 pub async fn record_activity(

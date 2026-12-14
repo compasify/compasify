@@ -1,0 +1,25 @@
+{
+  "scope": "synthetic_fixture_only",
+  "provider": "linear",
+  "write": false,
+  "full_fidelity": false,
+  "manifest": "b4467f52847c18f48fe651d14ebf5ed11f44c00774f434b61d2d2a5078bc1574",
+  "edges": 23,
+  "expected": 11,
+  "matched": 11,
+  "missing": 0,
+  "extra": 0,
+  "duplicates": 0,
+  "replay_unchanged": 11,
+  "by_kind": {
+    "attachment": 1,
+    "comment": 2,
+    "issue": 2,
+    "label": 1,
+    "link": 1,
+    "source_project": 1,
+    "state": 1,
+    "team": 1,
+    "user": 1
+  }
+}

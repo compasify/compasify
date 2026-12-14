@@ -1,0 +1,247 @@
+[
+  {
+    "path": "/api/v3/users/me",
+    "body": {
+      "_type": "User",
+      "id": 9,
+      "status": "active",
+      "_links": {
+        "self": {
+          "href": "/api/v3/users/9"
+        }
+      }
+    }
+  },
+  {
+    "path": "/api/v3/projects/7",
+    "body": {
+      "_type": "Project",
+      "id": 7,
+      "active": true,
+      "public": true,
+      "identifier": "demo",
+      "name": "Pilot",
+      "updatedAt": "2026-12-12T10:15:00Z",
+      "_links": {
+        "self": {
+          "href": "/api/v3/projects/7"
+        },
+        "parent": {
+          "href": null
+        },
+        "ancestors": []
+      }
+    }
+  },
+  {
+    "path": "/api/v3/memberships",
+    "query": {
+      "filters": "[{\"project\":{\"operator\":\"=\",\"values\":[\"7\"]}},{\"principal\":{\"operator\":\"=\",\"values\":[\"9\"]}},{\"blocked\":{\"operator\":\"=\",\"values\":[\"f\"]}}]",
+      "offset": "1",
+      "pageSize": "20"
+    },
+    "body": {
+      "_type": "Collection",
+      "total": 1,
+      "count": 1,
+      "pageSize": 20,
+      "offset": 1,
+      "_embedded": {
+        "elements": [
+          {
+            "_type": "Membership",
+            "id": 15,
+            "_links": {
+              "self": {
+                "href": "/api/v3/memberships/15"
+              },
+              "principal": {
+                "href": "/api/v3/users/9"
+              },
+              "project": {
+                "href": "/api/v3/projects/7"
+              },
+              "roles": [
+                {
+                  "href": "/api/v3/roles/4"
+                }
+              ]
+            },
+            "blocked": false
+          }
+        ]
+      },
+      "_links": {
+        "self": {
+          "href": "/api/v3/memberships"
+        }
+      }
+    }
+  },
+  {
+    "path": "/api/v3/workspaces/7/work_packages",
+    "query": {
+      "filters": "[]",
+      "offset": "1",
+      "pageSize": "20"
+    },
+    "body": {
+      "_type": "Collection",
+      "total": 2,
+      "count": 2,
+      "pageSize": 20,
+      "offset": 1,
+      "_embedded": {
+        "elements": [
+          {
+            "_type": "WorkPackage",
+            "id": 42,
+            "subject": "Pilot root",
+            "updatedAt": "2026-12-12T10:15:00Z",
+            "_links": {
+              "self": {
+                "href": "/api/v3/work_packages/42"
+              },
+              "project": {
+                "href": "/api/v3/projects/7"
+              },
+              "parent": {
+                "href": null
+              },
+              "children": [
+                {
+                  "href": "/api/v3/work_packages/43"
+                }
+              ],
+              "ancestors": [],
+              "status": {
+                "href": "/api/v3/statuses/1"
+              },
+              "type": {
+                "href": "/api/v3/types/4"
+              }
+            }
+          },
+          {
+            "_type": "WorkPackage",
+            "id": 43,
+            "subject": "Pilot child",
+            "updatedAt": "2026-12-12T10:15:00Z",
+            "_links": {
+              "self": {
+                "href": "/api/v3/work_packages/43"
+              },
+              "project": {
+                "href": "/api/v3/projects/7"
+              },
+              "parent": {
+                "href": "/api/v3/work_packages/42"
+              },
+              "children": [],
+              "ancestors": [
+                {
+                  "href": "/api/v3/work_packages/42"
+                }
+              ],
+              "status": {
+                "href": "/api/v3/statuses/1"
+              },
+              "type": {
+                "href": "/api/v3/types/4"
+              }
+            }
+          }
+        ]
+      },
+      "_links": {
+        "self": {
+          "href": "/api/v3/workspaces/7/work_packages"
+        }
+      }
+    }
+  },
+  {
+    "path": "/api/v3/relations",
+    "query": {
+      "filters": "[{\"involved\":{\"operator\":\"=\",\"values\":[\"42\"]}}]",
+      "offset": "1",
+      "pageSize": "20"
+    },
+    "body": {
+      "_type": "Collection",
+      "total": 1,
+      "count": 1,
+      "pageSize": 20,
+      "offset": 1,
+      "_embedded": {
+        "elements": [
+          {
+            "_type": "Relation",
+            "id": 10,
+            "type": "precedes",
+            "reverseType": "follows",
+            "lag": 3,
+            "_links": {
+              "self": {
+                "href": "/api/v3/relations/10"
+              },
+              "from": {
+                "href": "/api/v3/work_packages/42"
+              },
+              "to": {
+                "href": "/api/v3/work_packages/43"
+              }
+            }
+          }
+        ]
+      },
+      "_links": {
+        "self": {
+          "href": "/api/v3/relations"
+        }
+      }
+    }
+  },
+  {
+    "path": "/api/v3/relations",
+    "query": {
+      "filters": "[{\"involved\":{\"operator\":\"=\",\"values\":[\"43\"]}}]",
+      "offset": "1",
+      "pageSize": "20"
+    },
+    "body": {
+      "_type": "Collection",
+      "total": 1,
+      "count": 1,
+      "pageSize": 20,
+      "offset": 1,
+      "_embedded": {
+        "elements": [
+          {
+            "_type": "Relation",
+            "id": 10,
+            "type": "precedes",
+            "reverseType": "follows",
+            "lag": 3,
+            "_links": {
+              "self": {
+                "href": "/api/v3/relations/10"
+              },
+              "from": {
+                "href": "/api/v3/work_packages/42"
+              },
+              "to": {
+                "href": "/api/v3/work_packages/43"
+              }
+            }
+          }
+        ]
+      },
+      "_links": {
+        "self": {
+          "href": "/api/v3/relations"
+        }
+      }
+    }
+  }
+]

@@ -131,10 +131,7 @@ pub fn hash_recovery_code(code: &str) -> String {
 }
 
 pub fn consume_recovery_code(stored_hashes: &[String], candidate: &str) -> Option<Vec<String>> {
-    let normalized_len = candidate
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '-')
-        .count();
+    let normalized_len = candidate.chars().filter(|c| !c.is_whitespace() && *c != '-').count();
     if normalized_len < 6 {
         return None;
     }
@@ -232,9 +229,7 @@ pub fn base32_decode(input: &str) -> Result<Vec<u8>, TwoFactorError> {
             'A'..='Z' => (ch.to_ascii_uppercase() as u32) - ('A' as u32),
             '2'..='7' => (ch as u32) - ('2' as u32) + 26,
             other => {
-                return Err(TwoFactorError::InvalidSecret(format!(
-                    "unexpected character '{other}'"
-                )));
+                return Err(TwoFactorError::InvalidSecret(format!("unexpected character '{other}'")));
             }
         };
 
@@ -310,7 +305,7 @@ fn sha1_digest(data: &[u8]) -> [u8; 20] {
     }
     msg.extend_from_slice(&bit_len.to_be_bytes());
 
-    for chunk in msg.chunks_exact(64) {
+    for chunk in msg.as_chunks::<64>().0 {
         let mut w = [0u32; 80];
         for (i, word) in w.iter_mut().take(16).enumerate() {
             let offset = i * 4;

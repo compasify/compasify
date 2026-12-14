@@ -1,3 +1,7 @@
+pub mod agent_limits;
+#[cfg(feature = "agent-runtime")]
+pub(crate) mod agent_runner;
+pub(crate) mod agent_runtime_settings;
 pub mod agile_reports;
 pub mod audit_logger;
 pub mod board_filters;
@@ -17,6 +21,7 @@ pub mod openapi;
 pub mod page_search;
 pub mod permissions;
 pub mod plugin_registry;
+pub(crate) mod project_memory_sources;
 pub mod tiptap;
 pub mod two_factor;
 pub mod url_safety;
