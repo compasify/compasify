@@ -27,10 +27,12 @@ async fn policy(package: &cpk::Verified, publisher: &str) -> laravel::Result<()>
     let m = &package.manifest;
     let app = &m.id;
     let version = &m.version;
+    let digest = &package.digest;
     let declared = HostSupport {
         runtimes: [Runtime::Wasm].into(),
         capabilities: [
             Capability::IssueRead,
+            Capability::IssueWrite,
             Capability::DatabaseRead,
             Capability::DatabaseWrite,
         ]
@@ -46,13 +48,19 @@ async fn policy(package: &cpk::Verified, publisher: &str) -> laravel::Result<()>
     // A review allowlist is not execution support. Never admit sync providers,
     // legacy names or an identifier already controlled by another publisher.
     abort_unless(!namespace::SYNC_IDS.contains(&app.as_str()), 422)?;
+    if m.capabilities.contains(&Capability::IssueWrite) {
+        abort_unless(
+            app == "test-cases" && super::super::wasm::profile(package).is_some(),
+            422,
+        )?;
+    }
     namespace::validate_release(&release, &declared, None).map_err(|_| laravel::abort(422))?;
     namespace::check_new_name(app, &namespace::legacy_names().await?).map_err(|_| laravel::abort(409))?;
     let conflict = db::query!(
         "SELECT
         EXISTS(SELECT 1 FROM app_products WHERE app={app} AND (publisher<>{publisher} OR dropping))
         OR EXISTS(SELECT 1 FROM app_packages WHERE app={app} AND publisher<>{publisher})
-        OR EXISTS(SELECT 1 FROM app_releases WHERE app={app} AND version={version})"
+        OR EXISTS(SELECT 1 FROM app_releases WHERE app={app} AND version={version} AND (origin<>'package' OR digest<>{digest}))"
     )
     .scalar::<bool>()
     .await?;
@@ -74,7 +82,7 @@ async fn policy(package: &cpk::Verified, publisher: &str) -> laravel::Result<()>
     Ok(())
 }
 
-async fn check(entry: &Entry) -> laravel::Result<Option<cpk::Verified>> {
+pub(super) async fn check(entry: &Entry) -> laravel::Result<Option<cpk::Verified>> {
     abort_unless(
         entry.channel == CHANNEL
             && store::publisher(&entry.public_key).await? == entry.publisher
@@ -195,7 +203,7 @@ pub(super) async fn scan_locked(job: &ScanPackage, audit: &mut Audit) -> laravel
     audit.publisher = Some(row.publisher.clone());
     audit.public_key = Some(row.public_key.clone());
     let verified = check(&row).await?.or_abort(409)?;
-    let (state, reason) = if verified.empty_component {
+    let (state, reason) = if verified.empty_component || super::super::wasm::scannable(&verified).await {
         ("scanned", "awaiting_review")
     } else {
         ("pending", "validator_unavailable")
@@ -256,24 +264,42 @@ pub(super) async fn decide(
         return run(actor, app, version, digest, log).await;
     }
     abort_unless(
-        checked.empty_component && row.scanner == SCANNER && row.policy == POLICY,
+        (checked.empty_component || super::super::wasm::scannable(&checked).await)
+            && row.scanner == SCANNER
+            && row.policy == POLICY,
         409,
     )?;
     if log.action == "approve" {
         abort_unless(row.state == "scanned", 409)?;
+        let reason = if checked.empty_component {
+            "runtime_unavailable"
+        } else {
+            "ready_to_deploy"
+        };
         db::query!(
-            "UPDATE app_packages SET state='approved',reason='runtime_unavailable',reviewer={actor},
+            "UPDATE app_packages SET state='approved',reason={reason},reviewer={actor},
             updated_at=now() WHERE digest={digest}"
         )
         .statement()
         .await?;
-        log.reason = "runtime_unavailable".into();
+        log.reason = reason.into();
         return Ok(json!({"ok":true,"state":"approved"}));
     }
-    // Neither deploy nor rollback can promote an empty review artifact.
-    // The runtime must re-scan and re-approve real code and attest schema and
-    // retained-region readability/export before any catalog admission.
-    abort_unless(row.state == "approved" && row.reviewer.is_some(), 409)?;
-    log.reason = "runtime_unavailable".into();
-    Err(laravel::abort(409))
+    // Empty review fixtures never reach the deployer. Validating a real
+    // Component does not itself enable execution on any installation.
+    abort_unless(row.state == "approved" && !checked.empty_component, 409)?;
+    let reviewer = row.reviewer.or_abort(409)?;
+    let release = Box::pin(super::super::wasm::deploy(
+        actor,
+        reviewer,
+        &row.publisher,
+        &checked,
+        log.action == "rollback",
+    ))
+    .await?;
+    log.reason = "deployed".into();
+    db::query!("UPDATE app_packages SET reason='deployed',updated_at=now() WHERE digest={digest}")
+        .statement()
+        .await?;
+    Ok(json!({"ok":true,"release":release,"state":"approved"}))
 }

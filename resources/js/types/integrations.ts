@@ -319,6 +319,7 @@ export type AppVersion = {
     kv: number | null;
 };
 export type AppRegion = {
+    request_id?: number | null;
     id: number;
     revision: number;
     records: number;

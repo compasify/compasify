@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vite-plus/test';
 import SystemApps from '@/pages/Admin/SystemApps';
 import {
     canTrust,
+    canDeploy,
     decisions,
     packageDelta,
     reviewCommand,
@@ -138,7 +139,7 @@ it('keeps incomplete or terminal packages closed and never offers deployment', (
     expect(approved).not.toMatch(/>(Install|Deploy|Rollback|Approve test digest|Reject this package)</);
 });
 
-it('limits approval to empty workflow fixtures and requires new runtime validation in both locales', () => {
+it('keeps empty workflow approvals separate from runnable packages and requires new runtime validation in both locales', () => {
     const en = page();
     expect(en).toContain('Only an empty Component');
     expect(en).toContain('no runnable entry point and cannot be deployed or installed');
@@ -207,4 +208,33 @@ it('shows added, removed and changed permissions and tables with migration evide
     ]) {
         expect(vn).toContain(fragment);
     }
+});
+
+it('separates runnable Test Cases from the review-only fixture and pins deployment identity', () => {
+    const scanned = { ...entry, scanner: 'cpk1-component-v2' };
+    expect(page(scanned)).toContain('Approve Component');
+    expect(page(scanned)).not.toContain('Approve test digest');
+    expect(page(scanned)).not.toContain('>Deploy<');
+    const ready = { ...scanned, state: 'approved' as const, reviewer: 99, reason: 'ready_to_deploy' };
+    expect(page(ready)).toContain('>Deploy<');
+    expect(page(ready, true, 'vi')).toContain('>Triển khai<');
+    expect(page(ready, false)).not.toContain('>Deploy<');
+    expect(reviewCommand(ready, [key], 'deploy')).toEqual({
+        action: 'deploy',
+        app: entry.app,
+        version: entry.version,
+        digest: 'sha256:' + entry.digest,
+    });
+    for (const changes of [
+        { reviewer: null },
+        { app: 'other' },
+        { scanner: 'cpk1-empty-component-v1' },
+        { reason: 'deployed' },
+        { reason: 'runtime_unavailable' },
+        { policy: '' },
+    ]) {
+        expect(canDeploy({ ...ready, ...changes }, [key])).toBe(false);
+        expect(() => reviewCommand({ ...ready, ...changes }, [key], 'deploy')).toThrow();
+    }
+    expect(page(ready, true, 'en', [{ ...key, revoked: true }])).not.toContain('>Deploy<');
 });

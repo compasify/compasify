@@ -205,6 +205,9 @@ async fn control(user: &User, input: SystemCommand) -> laravel::Result<Option<(i
     match input.change {
         Distribute { release, target_org } => {
             abort_unless(version(app, release).await?.ready(), 409)?;
+            if app == "test-cases" {
+                super::super::wasm::ready(release).await?;
+            }
             if namespace::SYNC_IDS.contains(&app) {
                 db::query!("SELECT release FROM sync_app_products WHERE app={app} AND release={release}")
                     .scalar::<i64>()
@@ -336,7 +339,33 @@ pub(super) async fn drop_ready(app: &str) -> laravel::Result<bool> {
 
 pub(super) async fn switch(t: Target<'_>, b: &mut Binding, v: &Version) -> laravel::Result<()> {
     let old = version(t.app, b.release).await?;
-    abort_unless(b.compatible(v) && old.manifest.database == v.manifest.database, 409)?;
+    if t.app == "test-cases" {
+        // Both supported revisions are independently deployable over the
+        // additive physical schema. Switching changes only the logical view.
+        super::super::wasm::ready(v.id).await?;
+        abort_unless(
+            old.publisher == v.publisher
+                && old.ready()
+                && v.ready()
+                && matches!(old.schema(), 1 | 2)
+                && matches!(v.schema(), 1 | 2)
+                && old.manifest.contract == v.manifest.contract
+                && old.kv_version == v.kv_version,
+            409,
+        )?;
+        let region = b.region;
+        let schema = v.schema();
+        db::query!(
+            "UPDATE app_regions SET schema_version={schema},revision=nextval('app_revision')
+            WHERE id={region} AND state='attached' RETURNING id"
+        )
+        .scalar::<i64>()
+        .await?
+        .or_abort(409)?;
+        b.schema_version = schema;
+    } else {
+        abort_unless(b.compatible(v) && old.manifest.database == v.manifest.database, 409)?;
+    }
     v.release()?
         .replaces(&old.release()?)
         .map_err(|_| laravel::abort(409))?;

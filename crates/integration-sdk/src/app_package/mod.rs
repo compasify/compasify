@@ -58,7 +58,12 @@ struct Proof {
     signature: String,
 }
 
+/// Exact material covered by the signature. Never re-open a developer path
+/// between ABI validation, deployment and execution.
 pub struct Verified {
+    pub component: Vec<u8>,
+    pub panel: Option<Vec<u8>>,
+    pub migrations: Vec<Vec<u8>>,
     pub manifest: AppManifest,
     pub digest: String,
     pub public_key: String,
@@ -232,6 +237,14 @@ pub fn verify(archive: &[u8]) -> Result<Verified> {
         .verify(&message(&files, &manifest, &proof.public_key)?, &signature)
         .map_err(|_| Signature)?;
     let result = Verified {
+        component: file(&files, COMPONENT)?.to_vec(),
+        panel: files.get(PANEL).cloned(),
+        migrations: manifest
+            .database
+            .iter()
+            .flat_map(|db| db.migrations.iter())
+            .map(|m| file(&files, &format!("migrations/{}.json", m.version)).map(|b| b.to_vec()))
+            .collect::<Result<Vec<_>>>()?,
         manifest,
         public_key: proof.public_key,
         digest: digest(archive),

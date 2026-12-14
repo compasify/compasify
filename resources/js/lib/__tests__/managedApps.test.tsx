@@ -131,3 +131,58 @@ it('keeps unready release and schema controls closed for System Admin', () => {
     expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>Request schema deletion/);
     expect(html).not.toContain('Apply to every organization');
 });
+
+it('offers Test Cases execution only on pending, identified retention requests', () => {
+    const region = {
+        id: 41,
+        records: 4,
+        revision: 3,
+        schema_version: 1,
+        kv_version: 1,
+        state: 'retained',
+        status: 'pending',
+        operation: 'export',
+        request_id: 21,
+    };
+    const app = { app: 'test-cases', regions: [region] };
+    expect(card(app)).toContain('Download region JSON');
+    expect(card({ ...app, regions: [{ ...region, operation: 'purge' }] })).toContain('Erase this region');
+    expect(card({ ...app, regions: [{ ...region, operation: 'purge' }] }, true)).toContain('Xóa vùng dữ liệu này');
+    expect(card({ ...app, app: 'other' })).not.toContain('Download region JSON');
+    for (const change of [{ request_id: 0 }, { request_id: null }, { status: 'done' }, { operation: 'detach' }]) {
+        expect(card({ ...app, regions: [{ ...region, ...change }] })).not.toContain('Download region JSON');
+    }
+});
+
+it('allows additive Test Cases restores in both directions without bypassing version or readiness checks', () => {
+    function button(app: string, retained: number, schema: number, change: Partial<AppVersion> = {}) {
+        const html = card({
+            app,
+            offered: { ...v, runtime: 'wasm', schema, ...change },
+            regions: [
+                {
+                    id: 8,
+                    records: 4,
+                    revision: 2,
+                    schema_version: retained,
+                    kv_version: 1,
+                    state: 'retained',
+                    status: null,
+                    operation: null,
+                },
+            ],
+        });
+        const match = html.match(/<button([^>]*)>Restore disabled<\/button>/);
+        expect(match).not.toBeNull();
+        return match?.[1];
+    }
+    const disabled = /\sdisabled=""/;
+    expect(button('test-cases', 1, 2)).not.toMatch(disabled);
+    expect(button('test-cases', 2, 1)).not.toMatch(disabled);
+    expect(button('other', 1, 1)).not.toMatch(disabled);
+    expect(button('other', 1, 2)).toMatch(disabled);
+    expect(button('test-cases', 1, 3)).toMatch(disabled);
+    expect(button('test-cases', 3, 2)).toMatch(disabled);
+    expect(button('test-cases', 1, 2, { kv: 2 })).toMatch(disabled);
+    expect(button('test-cases', 1, 2, { ready: false })).toMatch(disabled);
+});

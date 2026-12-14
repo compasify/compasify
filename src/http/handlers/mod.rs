@@ -114,6 +114,7 @@ pub mod system_settings;
 pub mod table_views;
 pub mod teams;
 pub mod trash;
+pub mod wasm_apps;
 pub mod webhooks;
 pub mod welcome;
 pub mod workflow_schemes;

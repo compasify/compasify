@@ -12,6 +12,8 @@ pub use deployments::{Control, Deployment, SystemCommand, admit, deployment, sys
 pub use lifecycle::{Change, Region, TenantCommand, tenant};
 pub use policies::{apply_new_organization, run_batch};
 pub use presentation::{system_catalog, tenant_catalog};
+#[cfg(feature = "wasm-apps")]
+pub(super) use runs::refresh;
 pub use runs::{Reservation, begin, finish, reserve};
 
 use super::{
@@ -40,7 +42,7 @@ fn parse<T: DeserializeOwned>(s: &str) -> laravel::Result<T> {
     serde_json::from_str(s).map_err(|_| laravel::abort(409))
 }
 
-async fn lock(app: &str) -> laravel::Result<()> {
+pub(super) async fn lock(app: &str) -> laravel::Result<()> {
     abort_unless(canonical_id(app).as_deref() == Ok(app), 422)?;
     db::query!("SELECT pg_advisory_xact_lock(131313,hashtext({app}))")
         .statement()
@@ -116,6 +118,13 @@ impl<'a> Target<'a> {
         )
         .statement()
         .await?;
+        if app == "test-cases" {
+            // A project override can revoke an inherited panel without
+            // changing the organization installation's generation.
+            db::query!("DELETE FROM app_wasm_frames WHERE org={org} AND (scope={scope} OR installation={id})")
+                .statement()
+                .await?;
+        }
         db::query!(
             "UPDATE app_runs SET status='cancelled'
             WHERE org={org} AND app={app} AND status IN ('queued','running')

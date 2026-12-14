@@ -6,6 +6,8 @@ mod lifecycle;
 mod package;
 #[path = "app_platform/package_cli.rs"]
 mod package_cli;
+#[path = "app_platform/wasm.rs"]
+mod wasm;
 use app::actions::apps::{
     Caller, SystemAction, TenantAction, authorize_call, authorize_system, authorize_tenant,
     namespace::{LegacyName, NamespaceError, check_new_name, legacy_names, validate_release},

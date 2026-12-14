@@ -1,6 +1,8 @@
 # Private app packages (.cpk)
 
-The review inbox is separate from the executable catalog. **Phase 04 only
+The review inbox is separate from the executable catalog. For the restricted
+[Phase 05 Test Cases path](#test-cases-isolated-phase-05-validation), see below.
+**Phase 04 only
 approves a non-runnable, empty Component review fixture.** There is no DDL,
 publish, guest execution, code download, rollback or Install for that
 approval. Ordinary Component builds can be packed and signed; otherwise
@@ -132,8 +134,8 @@ Other commands all require `--actor`:
   `app:reject APP@VERSION --digest PIN --reason REASON`,
   `app:revoke --public-key HEX`. Revoke invalidates pending and approved
   private decisions for that key. A valid signature alone cannot restore them.
-- `app:rollback APP@VERSION --digest PIN` is blocked like deploy until
-  a verified executable target and retained-region compatibility exist.
+- `app:rollback APP@VERSION --digest PIN` never promotes a review fixture.
+  For Test Cases it verifies the target before a separate binding switch.
 - `app:withdraw APP`, `app:install-system APP --mode default|required [--auto-enable]`,
   `app:uninstall-system APP --keep-installs|--uninstall-all` operate only
   through the existing catalog policy, never on a private review artifact.
@@ -175,6 +177,140 @@ same disk. Boot checks read **ready package releases only**, so an
 empty or review-only catalog does not prove S3 readiness. A node-local compiled
 cache belongs to the runtime, not this review store. Stop intake if storage
 integrity or credentials are in doubt; preserve the originals and audit.
+
+## Test Cases: isolated Phase 05 validation
+
+This is **not a production execution path**. The default build has no engine.
+The host accepts real Components only with `--features wasm-apps`, debug
+assertions, and `APP_ENV=local` or `testing`. Actual execution also requires
+`COMPASIFY_WASM_ENABLED=true` in this isolated profile. Leave it false by
+default. A release build or production environment stays blocked. Do not
+change that gate on the basis of a passing fixture.
+
+### Build, package and verify
+
+Use a disposable checkout, private backing storage and a fresh PostgreSQL
+test cluster. Build the normal Rust guest, not the SDK probe, from the
+workspace root (Rust 1.99.1 with its matching `wasm32-wasip2` target).
+In the example below `SIGNING_PEM` is an absolute, private path outside the
+checkout and `PUBLIC_KEY` was verified independently. Use test keys on an
+isolated instance; do not impersonate the official publisher elsewhere.
+
+```sh
+cargo build --locked --target-dir target-tests -p test-cases --target wasm32-wasip2 --release
+export COMPASIFY_TEST_COMPONENT="$PWD/target-tests/wasm32-wasip2/release/test_cases.wasm"
+out="$(mktemp -d)"
+mkdir "$out/ui" "$out/migrations"
+cp "$COMPASIFY_TEST_COMPONENT" "$out/component.wasm"
+cp crates/test-cases/ui/panel.js "$out/ui/"
+cp crates/test-cases/migrations/1.json "$out/migrations/"
+cp crates/test-cases/compasify-app.json "$out/"
+(cd "$out" && compasify-cli app pack --sign "$SIGNING_PEM")
+compasify-cli app verify "$out/dist/test-cases-1.0.0.cpk" --public-key "$PUBLIC_KEY"
+```
+
+For v2 repeat in another fresh directory. Use
+`compasify-app-v2.json` **as** `compasify-app.json`, both numbered migration
+files, and the same panel and Component. Verify `test-cases-2.0.0.cpk`.
+The reviewed manifest profile is specific to `compasify/test-cases`.
+The only accepted Component import is `compasify:app/database@1.0.0`;
+the exported panel must implement `compasify:app/panel@1.0.0.run`.
+The target triple does not confer WASI access. Neither the guest nor the
+browser panel receives DB credentials, arbitrary SQL, or direct host I/O.
+
+### Provisioning and lifecycle
+
+1. Rehearse backup/restore against an isolated copy, including the catalog,
+   package store, retained data and migration history. Apply core migrations.
+   Use a dedicated non-superuser host login that can create schemas in
+   **this** database, not roles, and has no unrelated memberships. A DBA
+   runs `psql -X -v app_host=actual_host_role -f scripts/provision-test-cases.sql`
+   once on this database. It creates fresh NOLOGIN owner, reader and writer
+   roles bound to the database store UUID, publisher and app. Pre-existing
+   names stop provisioning. Keep the login and store unique to this instance;
+   never direct tests or clones at a production bucket or role set.
+2. As System Admin verify the publisher first; use the earlier import,
+   show, rescan and approval flow with `test-cases@1.0.0` and its precise
+   signed archive digest. Old scans require rescan and a fresh decision.
+   Inspect **both** the guest and the entire JS panel before approval.
+   Only scanner `cpk1-component-v2` and a trusted current key qualify. An
+   approval still does not distribute, install, or enable anything.
+3. Before each schema change, pause writers, capture the backup, restore
+   into a fresh isolated instance and compare independent canonical logical
+   inventories (schema, scoped IDs, data, checksums and retained regions).
+   Stop on any difference. The DBA records the full approved archive SHA-256
+   and the two **measured** inventory SHA-256 values, all as lowercase hex
+   without prefixes. The record expires after 30 minutes. It is operator
+   evidence, not proof that the server itself performed a backup. Do not
+   substitute test markers or copies of an unverified hash.
+
+   ```sql
+   INSERT INTO app_wasm_restore_checks(digest,backup_sha256,restored_sha256)
+   VALUES (:'archive_hex', :'backup_inventory_hex', :'restore_inventory_hex')
+   ON CONFLICT (digest) DO UPDATE SET
+       checked_at=clock_timestamp(), checked_by=current_user,
+       backup_sha256=EXCLUDED.backup_sha256, restored_sha256=EXCLUDED.restored_sha256;
+   ```
+
+4. Run `compasify app:deploy test-cases@1.0.0 --digest "$PIN" --actor "$ACTOR"`
+   or use **Deploy**. The host rechecks identity, artifact and app locks.
+   Approved host templates create v1 or add v2's nullable `environment`
+   column, never execute guest DDL. It checks actual columns, scoped keys,
+   indexes, roles and migration checksums; the v2 trial compares both tables
+   before and after the change. Inspect the package audit on failure.
+5. Distribute the ready release from System Apps. The Org Admin installs
+   it disabled, approves the four issue/database grants and then enables it.
+   A scope override takes priority unless an organization policy is required.
+   Use System Apps to switch an individual installation to v2 or back.
+   `app:rollback` only verifies an already deployed compatible release as a
+   rollback target. It does **not** change every binding or downgrade DDL.
+6. Uninstall retains data. Restore relinks the same region to a new disabled
+   installation. The original requester must separately confirm an export
+   or purge. Only an authorized Org Admin with current issue access may
+   export (private JSON) or purge (requires update access too). If state
+   changed, cancel the stale request and submit a new one. If an issue is
+   deleted, moved or no longer verifiable, stop: restore its original scope
+   and access under the approved recovery procedure, or retain the region for
+   investigation. Never skip authorization to get an export or purge.
+   Writes enforce a maximum of 5,000 total rows and 1,000 issues per region
+   plus a 7 MiB JSON budget per table. Purge removes child rows first and
+   reconciles other regions. Only after withdrawal and clearing bindings,
+   data, work and outstanding requests can a System Admin request and
+   separately execute a schema drop. History stays; a dropped identity
+   cannot be silently reused. Do this last, in a disposable instance only.
+
+### Panel and execution boundaries
+
+Set `APP_URL` and `COMPASIFY_WASM_PANEL_ORIGIN` to distinct, canonical
+HTTPS hosts (no trailing slash/path). Use an isolated cookie-free domain
+for the panel, not a host that shares parent-domain cookies. Configure
+the reverse proxy to preserve the canonical origin, expose **only**
+`GET /apps/test-cases/{frame,script}/<archive-hex>` on the panel host and
+never route application, static, session or redirect endpoints there.
+Do not send authentication headers, set cookies, relax CSP, or override the
+panel's frame-ancestors with a blanket same-origin header. The app host
+serves the authenticated session and invoke routes. Keep the panel nonce
+private; never log request bodies. Verify exact origin, source window,
+nonce, session expiry (5 min), actor, issue, generation and digest on the
+real browser paths. Recheck after refresh, navigation, disable and switch.
+
+Wasmtime 48.0.11 accepts at most 512 KiB per Component. Limits include
+one compiler, four workers, a 3 s compiler watchdog, a 2 s execution budget,
+8 million fuel, 10 ms epoch ticks, one 16 MiB memory, eight instances,
+four tables of up to 4,096 entries, 24 DB calls (500 ms per reply) and
+20 cases/64 KiB per panel result. Every call has a new Store. Cache
+`storage/app/app-cache/<component-sha256>/wasmtime-48.0.11-v1/` is private
+node-local scratch: up to eight digest slots, 8 MiB per image, three hot
+entries. Only the current process can authenticate its own native images.
+A cold node rebuilds from original signed bytes. Never distribute cache
+files with packages. A compiler overrun closes further admissions until
+investigation and restart; the watchdog **cannot forcibly stop native
+compilation**. Preserve original packages and DB history, keep production
+execution disabled and remeasure on deployment-class hardware before any
+release decision.
+
+For the exact runtime, SDK example, PostgreSQL and browser checks see the
+[Phase 05 verification record](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-05-wasm-runtime.md).
 
 ## Later public distribution
 

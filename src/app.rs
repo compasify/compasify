@@ -27,6 +27,7 @@ pub fn configure() -> ApplicationBuilder {
                 .api(routes::api::routes)
                 .api_prefix("/api/v1")
                 .routes(routes::webhooks::routes)
+                .routes(crate::http::handlers::wasm_apps::assets)
                 .routes(routes::oauth::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
@@ -39,6 +40,7 @@ pub fn configure() -> ApplicationBuilder {
             }
         })
         .with_middleware(|middleware, _| {
+            middleware.prepend(crate::http::handlers::wasm_apps::isolate);
             middleware.replace(EncryptCookies::except(["theme", "locale", "density"]));
             middleware.web(|web| {
                 web.append(ensure_active_user::ensure_active_user)

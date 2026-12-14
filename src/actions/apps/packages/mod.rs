@@ -1,6 +1,20 @@
 //! Shared intake, verification and private review. These records are not
 //! executable releases; the runtime owns its own future admission gate.
 mod cleanup;
+
+/// The caller verifies this deployment and holds the app/signer locks.
+pub(super) async fn material(digest: &str) -> laravel::Result<cpk::Verified> {
+    let version = db::query!(
+        "SELECT version FROM app_packages WHERE app='test-cases' AND digest={digest}
+        AND state='approved' AND channel='private' AND reviewer IS NOT NULL"
+    )
+    .scalar::<String>()
+    .await?
+    .or_abort(404)?;
+    let entry = store::find("test-cases", &version).await?.or_abort(404)?;
+    abort_unless(entry.digest == digest, 409)?;
+    review::check(&entry).await?.or_abort(409)
+}
 mod review;
 mod store;
 use super::{SystemAction, authorize_system, catalog, namespace};
@@ -16,8 +30,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const CHANNEL: &str = "private";
-const POLICY: &str = "private-review-v1";
-const SCANNER: &str = "cpk1-empty-component-v1";
+pub(super) const POLICY: &str = "private-review-v1";
+pub(super) const SCANNER: &str = "cpk1-component-v2";
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]

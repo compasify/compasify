@@ -14,6 +14,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
+import { TestCasesPanel } from './TestCasesPanel';
 import type { UiSlotPayload } from '@/types/integrations';
 
 export function PluginIcon({ icon, className = 'h-3.5 w-3.5' }: { icon?: string | null; className?: string }) {
@@ -107,7 +108,33 @@ export function PluginIssueActionItems({ slots }: { slots: UiSlotPayload[] }) {
     );
 }
 
-export function PluginIssueDetailPanels({ slots }: { slots: UiSlotPayload[] }) {
+type IssueContext = {
+    issue: number;
+    actor: number;
+    organization: number;
+    project: number;
+    canEdit: boolean;
+};
+
+export function PluginIssueDetailPanels({ slots, context }: { slots: UiSlotPayload[]; context?: IssueContext }) {
+    return (
+        <>
+            <LegacyIssuePanels slots={slots} />
+            {context && (
+                <TestCasesPanel
+                    key={[context.organization, context.project, context.issue, context.actor, context.canEdit].join(
+                        ':',
+                    )}
+                    issue={context.issue}
+                    actor={context.actor}
+                    canEdit={context.canEdit}
+                />
+            )}
+        </>
+    );
+}
+
+function LegacyIssuePanels({ slots }: { slots: UiSlotPayload[] }) {
     const { t } = useTranslation();
     const panelSlots = slots.filter((s) => s.kind === 'issue_detail_panel');
     if (panelSlots.length === 0) return null;

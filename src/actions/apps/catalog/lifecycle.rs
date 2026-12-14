@@ -200,6 +200,9 @@ pub(super) async fn create(
     restore: Option<Region>,
 ) -> laravel::Result<()> {
     abort_unless(v.ready(), 409)?;
+    if t.app == "test-cases" {
+        super::super::wasm::ready(v.id).await?;
+    }
     if namespace::SYNC_IDS.contains(&t.app) {
         let app = t.app;
         let id = v.id;
@@ -225,9 +228,10 @@ pub(super) async fn create(
         )
         .await?;
     let region = if let Some(Region { id, revision, records }) = restore {
-        db::query!("UPDATE app_regions SET state='attached',revision={rev}
+        let additive = app == "test-cases" && matches!(schema, 1 | 2);
+        db::query!("UPDATE app_regions SET state='attached',revision={rev},schema_version={schema}
             WHERE id={id} AND app={app} AND org={org} AND scope={scope} AND publisher={publisher}
-              AND state='retained' AND schema_version={schema} AND kv_version={kv} AND revision={revision} AND records={records}
+              AND state='retained' AND (schema_version={schema} OR ({additive} AND schema_version IN (1,2))) AND kv_version={kv} AND revision={revision} AND records={records}
               AND NOT EXISTS(SELECT 1 FROM app_retention_requests WHERE region={id} AND status IN ('pending','running'))
             RETURNING id").scalar::<i64>().await?.or_abort(409)?
     } else {
@@ -303,6 +307,10 @@ pub(super) async fn persist(t: Target<'_>, b: &Binding, actor: i64, kind: &str) 
         required,
         ..
     } = b;
+    if t.app == "test-cases" && *enabled {
+        abort_unless(super::super::wasm::enabled(), 409)?;
+        super::super::wasm::ready(*release).await?;
+    }
     let config = b.config.to_string();
     let grants = json!(&b.grants).to_string();
     db::query!("UPDATE plugin_installations SET enabled={enabled},config_json={config}::text::jsonb,updated_at=now() WHERE id={id}").statement().await?;

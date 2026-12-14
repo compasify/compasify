@@ -5,6 +5,8 @@ import { Input } from '@/components/ui/input';
 import { local, sendAppCommand } from '@/lib/managedApps';
 import {
     canTrust,
+    canDeploy,
+    isRunnableScan,
     decisions,
     packageDelta,
     reviewCommand,
@@ -139,10 +141,15 @@ function PublisherKeys({ keys, vi, send }: { keys: SigningKey[]; vi: boolean; se
 function Review({ entry, keys, vi, send }: { entry: PackageEntry; keys: SigningKey[]; vi: boolean; send: Send }) {
     const t = local(vi);
     const { app, version, state, manifest, prior, reason } = entry;
+    const runnable = isRunnableScan(entry);
     const states = {
         pending: t('Pending checks', 'Chờ kiểm tra'),
-        scanned: t('Scanned for workflow testing only', 'Đã quét để thử quy trình'),
-        approved: t('Approved for testing only, cannot be deployed', 'Chỉ duyệt mẫu thử, không thể triển khai'),
+        scanned: runnable
+            ? t('Runtime checks complete; review required', 'Đã kiểm tra Component, cần xét duyệt')
+            : t('Scanned for workflow testing only', 'Đã quét để thử quy trình'),
+        approved: runnable
+            ? t('Approved digest', 'Đã duyệt mã băm')
+            : t('Approved for testing only, cannot be deployed', 'Chỉ duyệt mẫu thử, không thể triển khai'),
         rejected: t('Rejected', 'Đã từ chối'),
         revoked: t('Revoked', 'Đã thu hồi'),
     };
@@ -155,6 +162,17 @@ function Review({ entry, keys, vi, send }: { entry: PackageEntry; keys: SigningK
             ),
         ],
         ['awaiting_review', t('Awaiting review', 'Chờ xét duyệt')],
+        [
+            'ready_to_deploy',
+            t('Ready for deployment checks. Not yet deployed.', 'Sẵn sàng kiểm tra triển khai. Chưa triển khai.'),
+        ],
+        [
+            'deployed',
+            t(
+                'Deployed. Installation and activation are separate.',
+                'Đã triển khai. Cài đặt và bật là các bước riêng.',
+            ),
+        ],
         ['runtime_unavailable', t('Runtime unavailable', 'Môi trường thực thi chưa sẵn sàng')],
         ['key_revoked', t('Signing key revoked', 'Khóa ký đã bị thu hồi')],
         ['verification_failed', t('Package verification failed', 'Xác minh gói thất bại')],
@@ -246,10 +264,15 @@ function Review({ entry, keys, vi, send }: { entry: PackageEntry; keys: SigningK
                         onClick={() => {
                             if (
                                 window.confirm(
-                                    t(
-                                        'Approve this digest only for workflow testing? This empty Component cannot run or be deployed.',
-                                        'Chỉ duyệt mã băm này để thử quy trình? Component rỗng không thể chạy hoặc triển khai.',
-                                    ) +
+                                    (runnable
+                                        ? t(
+                                              'Approve this exact Component and its requested permissions for deployment review? This does not install or enable the app.',
+                                              'Duyệt đúng Component và quyền yêu cầu để kiểm tra triển khai? Thao tác này không cài đặt hoặc bật app.',
+                                          )
+                                        : t(
+                                              'Approve this digest only for workflow testing? This empty Component cannot run or be deployed.',
+                                              'Chỉ duyệt mã băm này để thử quy trình? Component rỗng không thể chạy hoặc triển khai.',
+                                          )) +
                                         '\n' +
                                         identity +
                                         '\n' +
@@ -260,7 +283,36 @@ function Review({ entry, keys, vi, send }: { entry: PackageEntry; keys: SigningK
                             }
                         }}
                     >
-                        {t('Approve test digest', 'Duyệt mã băm mẫu')}
+                        {runnable
+                            ? t('Approve Component', 'Duyệt Component')
+                            : t('Approve test digest', 'Duyệt mã băm mẫu')}
+                    </Button>
+                )}
+                {canDeploy(entry, keys) && (
+                    <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => {
+                            if (
+                                window.confirm(
+                                    [
+                                        t(
+                                            'Deploy this digest and apply pending schema changes?',
+                                            'Triển khai mã băm này và áp dụng thay đổi lược đồ còn thiếu?',
+                                        ),
+                                        t(
+                                            'Verify backup and recovery first. This does not enable the app.',
+                                            'Xác minh sao lưu và khôi phục trước. Thao tác này không bật app.',
+                                        ),
+                                        identity,
+                                        digest,
+                                    ].join('\n'),
+                                )
+                            )
+                                send(() => reviewCommand(entry, keys, 'deploy'));
+                        }}
+                    >
+                        {t('Deploy', 'Triển khai')}
                     </Button>
                 )}
                 {allowed.rescan && (
@@ -349,8 +401,8 @@ export function SystemPackages({ index, vi }: { index: PackageIndex; vi: boolean
             <legend className="px-2 text-lg font-semibold">{t('Private packages', 'Gói riêng tư')}</legend>
             <p>
                 {t(
-                    'Only an empty Component can be approved here to test the review workflow. It has no runnable entry point and cannot be deployed or installed. A runnable package must be scanned and approved again with the runtime validator.',
-                    'Chỉ duyệt Component rỗng để thử quy trình xét duyệt. Mẫu này không có điểm vào thực thi, không thể triển khai hoặc cài đặt. Gói chạy được phải được quét và duyệt lại bằng bộ kiểm tra của môi trường thực thi.',
+                    'Only an empty Component may use the workflow-test approval. It has no runnable entry point and cannot be deployed or installed. A runnable package must be scanned and approved again with the runtime validator.',
+                    'Chỉ duyệt Component rỗng theo quy trình mẫu thử. Mẫu này không có điểm vào thực thi, không thể triển khai hoặc cài đặt. Gói chạy được phải được quét và duyệt lại bằng bộ kiểm tra của môi trường thực thi.',
                 )}
             </p>
             <PublisherKeys keys={index.keys} vi={vi} send={send} />

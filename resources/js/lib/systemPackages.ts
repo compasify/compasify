@@ -79,13 +79,37 @@ export function decisions(entry: PackageEntry, keys: SigningKey[]) {
     };
 }
 
+export function isRunnableScan(entry: PackageEntry) {
+    return entry.app === 'test-cases' && entry.scanner === 'cpk1-component-v2';
+}
+
+export function canDeploy(entry: PackageEntry, keys: SigningKey[]) {
+    return (
+        isRunnableScan(entry) &&
+        entry.state === 'approved' &&
+        entry.reason === 'ready_to_deploy' &&
+        entry.channel === 'private' &&
+        hex.test(entry.digest) &&
+        Boolean(entry.policy) &&
+        entry.reviewer !== null &&
+        keys.some(
+            (key) =>
+                !key.revoked &&
+                key.publisher === entry.publisher &&
+                key.public_key === entry.public_key &&
+                hex.test(key.public_key),
+        )
+    );
+}
+
 export function reviewCommand(
     entry: PackageEntry,
     keys: SigningKey[],
-    action: 'approve' | 'rescan' | 'reject',
+    action: 'approve' | 'rescan' | 'reject' | 'deploy',
     reason = '',
 ) {
-    if (!decisions(entry, keys)[action] || (action === 'reject' && !validReason(reason))) {
+    const allowed = action === 'deploy' ? canDeploy(entry, keys) : decisions(entry, keys)[action];
+    if (!allowed || (action === 'reject' && !validReason(reason))) {
         throw new Error('invalid-decision');
     }
     return {

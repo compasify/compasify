@@ -1,5 +1,6 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
+import { TestCasesRetention } from '@/components/integrations/TestCasesRetention';
 import { SystemPackages } from '@/components/integrations/SystemPackages';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -28,6 +29,7 @@ export type SystemProduct = {
         target_org: number | null;
         distributing: boolean;
         dropping: boolean;
+        request_id?: number | null;
     };
     releases: Release[];
     policy: {
@@ -307,14 +309,26 @@ export function SystemCard({ item, vi }: { item: SystemProduct; vi: boolean }) {
             )}
             <p>
                 {t(
-                    'Schema operations require a separate host verification in Phase 05.',
-                    'Thao tác lược đồ cần host kiểm tra riêng ở Pha 05.',
+                    'The host verifies requests before changes to the shared schema.',
+                    'Host kiểm tra yêu cầu trước khi thay đổi lược đồ dùng chung.',
                 )}
             </p>
             {p.dropping ? (
-                <Button type="button" variant="outline" onClick={() => void send({ action: 'cancel_drop' })}>
-                    {t('Cancel pending drop', 'Hủy yêu cầu xóa')}
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                    <Button type="button" variant="outline" onClick={() => void send({ action: 'cancel_drop' })}>
+                        {t('Cancel pending drop', 'Hủy yêu cầu xóa')}
+                    </Button>
+                    {p.app === 'test-cases' && p.request_id && (
+                        <TestCasesRetention
+                            key={p.request_id}
+                            request={p.request_id}
+                            operation="drop_schema"
+                            label={p.publisher + ' / ' + p.app}
+                            vi={vi}
+                            onDone={() => router.reload()}
+                        />
+                    )}
+                </div>
             ) : (
                 <Button
                     type="button"
@@ -363,9 +377,10 @@ export default function SystemApps({
                     {t('Reload progress', 'Tải lại tiến độ')}
                 </Button>
                 {catalog.apps.length === 0 && <p>{t('No approved releases.', 'Chưa có bản phát hành được duyệt.')}</p>}
-                {catalog.apps.map((item) => (
-                    <SystemCard key={item.product.app + ':' + item.product.revision} item={item} vi={vi} />
-                ))}
+                {auth?.user?.is_super_admin === true &&
+                    catalog.apps.map((item) => (
+                        <SystemCard key={item.product.app + ':' + item.product.revision} item={item} vi={vi} />
+                    ))}
             </main>
         </AppShell>
     );

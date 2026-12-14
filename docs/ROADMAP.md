@@ -458,6 +458,8 @@ flowchart TD
 
 **Pha 04:** [Kho gói và xét duyệt riêng](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-04-package-review.md) tách bản nháp khỏi catalog. Chữ ký Ed25519, phiên bản, chủ sở hữu và digest được kiểm tra chung cho UI và CLI. Đã viết mã, qua review tĩnh; SDK 14/14, CLI developer 1/1, frontend 14/14, kiểm tra kiểu và migration riêng trên PostgreSQL 18.7 đạt. Build bị SIGKILL nên chưa chạy `app_platform package` và `app:*` trên server. Còn thử trình duyệt và hai node S3. Người dùng cho phép push riêng pha 04 lên `develop` và tiếp tục pha 05; các test chưa chạy vẫn phải thực hiện. Chỉ duyệt mẫu Component rỗng không thể chạy. Gói có mã phải chờ kiểm tra WIT/ABI, duyệt lại và deploy schema ở pha 05. Chưa rollout.
 
+**Pha 05:** [Test Cases và Database SDK](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-05-wasm-runtime.md) đã có host Wasmtime/WIT, đường deploy profile v1/v2 trên schema riêng, quản lý vùng dữ liệu và một Issue Detail Panel. Đã qua review tĩnh và kiểm tra kiểu. Wasmtime/WIT 10/10 với host mô phỏng, SDK 16/16, CLI developer 1/1, frontend 24/24, unit DB/schema riêng 10/10, migration và diễn tập SQL PostgreSQL 18.7 đạt. Chưa chạy test tích hợp ứng dụng trên PostgreSQL do giới hạn tài nguyên Dot. Chưa nghiệm thu trình duyệt hoặc rollout. Production vẫn bị chặn: watchdog không cưỡng dừng được compiler đồng bộ.
+
 *Mở rộng từ hệ plugin crate tĩnh (M6–M7) sang **nền tảng cho phép người dùng & doanh nghiệp tự viết, đóng gói và upload App / Tool của riêng họ vào Compasify** (chạy an toàn trên cả Self-Hosted lẫn SaaS) — phục vụ đồng thời giao diện con người, Automation Rules và kho Tool của AI Agents (M11).*
 
 - [ ] **Declarative App Package & Manifest (`.cpk` / `compasify-app.json`):**

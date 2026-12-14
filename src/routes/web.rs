@@ -63,6 +63,19 @@ pub fn routes(route: &mut Router) {
 
     route.middleware(Authenticate).group(|route| {
         route.post("/logout", auth::login::destroy);
+        {
+            use crate::http::handlers::wasm_apps;
+            use laravel::http::middleware::LimitBody;
+            route
+                .post("/apps/test-cases/session", wasm_apps::open)
+                .middleware((LimitBody::bytes(1024), Throttle::per_minute(30).bucket("app-frame")));
+            route
+                .post("/apps/test-cases/invoke", wasm_apps::invoke)
+                .middleware((LimitBody::bytes(8192), Throttle::per_minute(60).bucket("app-call")));
+            route
+                .post("/apps/test-cases/retention", wasm_apps::retention)
+                .middleware((LimitBody::bytes(1024), Throttle::per_minute(10).bucket("app-retention")));
+        }
 
         route.get("/verify-email", auth::verification::notice);
         route

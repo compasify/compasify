@@ -82,6 +82,15 @@ async fn authorized(caller: &Caller<'_>, q: &Invocation, support: &HostSupport) 
     })
 }
 
+#[cfg(feature = "wasm-apps")]
+pub(in crate::actions::apps) async fn refresh(
+    caller: &Caller<'_>,
+    q: &Invocation,
+    support: &HostSupport,
+) -> laravel::Result<Permit> {
+    Ok(Box::pin(authorized(caller, q, support)).await?.permit)
+}
+
 /// Atomic across workers. Quotas are shared by all project registrations
 /// of an app in the organization. Retired/retained regions still cost space.
 pub async fn reserve(

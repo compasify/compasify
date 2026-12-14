@@ -46,8 +46,19 @@ pub async fn system_catalog(user: &User) -> laravel::Result<Value> {
             let regions = db::query!("SELECT count(*) FROM app_regions WHERE app={app} AND state<>'purged'")
                 .scalar::<i64>()
                 .await?;
+            let mut product = json!(p);
+            if app == "test-cases" {
+                product["request_id"] = json!(
+                    db::query!(
+                        "SELECT id FROM app_retention_requests
+                    WHERE app={app} AND operation='drop_schema' AND status='pending'"
+                    )
+                    .scalar::<i64>()
+                    .await?
+                );
+            }
             apps.push(
-                json!({"product":p,"releases":releases,"policy":rule,"progress":parse::<Value>(&progress)?,
+                json!({"product":product,"releases":releases,"policy":rule,"progress":parse::<Value>(&progress)?,
                 "installed":parse::<Value>(&rows)?,"regions":regions,"drop_ready":deployments::drop_ready(app).await?}),
             );
         }
@@ -103,7 +114,7 @@ pub async fn tenant_catalog(user: &User, scope: Scope) -> laravel::Result<Value>
                 Some(descriptor(&version(app,p.offered.or_abort(409)?).await?))
             }else{None};
             let regions=db::query!("SELECT COALESCE(json_agg(x),'[]')::text FROM (
-                SELECT r.id,r.revision,r.records,r.state,r.schema_version,r.kv_version,q.operation,q.status
+                SELECT r.id,r.revision,r.records,r.state,r.schema_version,r.kv_version,q.operation,q.status,q.id AS request_id
                 FROM app_regions r LEFT JOIN app_retention_requests q ON q.region=r.id AND q.status IN ('pending','running')
                 WHERE r.org={org} AND r.scope={key} AND r.app={app} AND r.state<>'purged' ORDER BY r.id) x")
                 .scalar::<String>().await?.or_abort(409)?;

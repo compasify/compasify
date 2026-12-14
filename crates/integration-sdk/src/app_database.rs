@@ -1,5 +1,6 @@
 //! App database SDK v1: wire data only, not a SQL compiler. The host binds
 //! every source to an authenticated invocation and authorizes it before use.
+pub mod builder;
 mod schema;
 use crate::{
     app_grants::{Actor, Denied, Permit, Policy},

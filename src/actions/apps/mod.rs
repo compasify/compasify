@@ -4,6 +4,7 @@ pub mod catalog;
 mod execution;
 pub mod namespace;
 pub mod packages;
+pub mod wasm;
 
 use crate::models::{Organization, OrganizationPolicy, PluginInstallation, PluginInstallationPolicy, Project, User};
 pub use execution::{Caller, authorize_call, recheck_call};

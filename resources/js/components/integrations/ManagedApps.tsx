@@ -5,6 +5,7 @@ import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 import { fieldValue, local, regionClaim, releaseState, sendAppCommand, tenantPayload } from '@/lib/managedApps';
 import type { AppCatalog, AppVersion, ManagedApp, Registration } from '@/types/integrations';
+import { TestCasesRetention } from './TestCasesRetention';
 import type { Project } from '@/types/org';
 
 const path = '/admin/managed-apps';
@@ -43,16 +44,20 @@ function Settings({ v, b, send, vi }: { v: AppVersion; b: Registration; send: Su
     function submit(e: FormEvent<HTMLFormElement>) {
         e.preventDefault();
         const values = new FormData(e.currentTarget);
+        const read = (key: string) => {
+            const value = values.get(key);
+            return typeof value === 'string' ? value : '';
+        };
         const config: Record<string, unknown> = {};
         const secrets: Record<string, string | null> = {};
         try {
-            for (const f of v.config) config[f.key] = fieldValue(f, String(values.get('field:' + f.key) ?? ''));
+            for (const f of v.config) config[f.key] = fieldValue(f, read('field:' + f.key));
         } catch {
             setInvalid(true);
             return;
         }
         for (const f of v.secrets) {
-            const value = String(values.get('secret:' + f.key) ?? '');
+            const value = read('secret:' + f.key);
             if (values.has('clear:' + f.key)) secrets[f.key] = null;
             else if (value) secrets[f.key] = value;
         }
@@ -136,7 +141,9 @@ export function RegistrationCard({
     project,
     org,
     vi,
+    onDone,
 }: {
+    onDone?: () => void;
     a: ManagedApp;
     send: Submit;
     project: number | null;
@@ -272,13 +279,18 @@ export function RegistrationCard({
             {!!a.regions.length && (
                 <p className="text-xs">
                     {t(
-                        'Data is kept until explicitly purged. Backup retention is separate. Export and purge requests await the Phase 05 host.',
-                        'Dữ liệu được giữ đến khi xác nhận xóa. Bản sao lưu có thời hạn riêng. Yêu cầu xuất và xóa đang chờ host Pha 05.',
+                        'Data is kept until explicitly purged. Backup retention is separate. The host must verify export and purge requests.',
+                        'Dữ liệu được giữ đến khi xác nhận xóa. Bản sao lưu có thời hạn riêng. Host phải kiểm tra yêu cầu xuất và xóa.',
                     )}
                 </p>
             )}
             {a.regions.map((r) => {
                 const region = regionClaim(r);
+                // Mirrors the host’s additive Test Cases v1 ↔ v2 restore rule.
+                const additive =
+                    a.app === 'test-cases' &&
+                    (offered?.schema === 1 || offered?.schema === 2) &&
+                    (r.schema_version === 1 || r.schema_version === 2);
                 return (
                     <div key={r.id} className="flex flex-wrap items-center gap-2 border-t pt-2">
                         <span>
@@ -288,6 +300,19 @@ export function RegistrationCard({
                         {r.operation ? (
                             <>
                                 <span>{releaseState(r.operation, vi)}</span>
+                                {a.app === 'test-cases' &&
+                                    r.request_id &&
+                                    r.status === 'pending' &&
+                                    (r.operation === 'export' || r.operation === 'purge') && (
+                                        <TestCasesRetention
+                                            key={r.request_id}
+                                            request={r.request_id}
+                                            operation={r.operation}
+                                            label={label + ' / #' + r.id + ' (' + r.records + ')'}
+                                            vi={vi}
+                                            onDone={onDone}
+                                        />
+                                    )}
                                 {r.status === 'pending' && (
                                     <Button
                                         type="button"
@@ -319,7 +344,7 @@ export function RegistrationCard({
                                                 size="sm"
                                                 disabled={
                                                     !offered?.ready ||
-                                                    offered.schema !== r.schema_version ||
+                                                    (!additive && offered.schema !== r.schema_version) ||
                                                     offered.kv !== r.kv_version
                                                 }
                                                 onClick={() => send({ action: 'install', restore: region })}
@@ -443,6 +468,7 @@ export function ManagedApps({ projects, org, sync = false }: { projects: Project
                         ].join(':')}
                         a={a}
                         send={(change) => void send(a, change)}
+                        onDone={() => setEpoch((n) => n + 1)}
                         project={project}
                         org={data.organization_id}
                         vi={vi}
