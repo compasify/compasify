@@ -1,3 +1,6 @@
+pub mod app_database;
+pub mod app_grants;
+pub mod app_manifest;
 pub mod automation;
 pub mod crypto;
 pub mod error;
@@ -30,3 +33,6 @@ pub use traits::{
     WikiPage, WikiPageSummary, WikiProvider,
 };
 pub use ui_slots::{UiExtensionSlotDescriptor, UiExtensionSlotKind, UiSlotItem, UiSlotPayload, UiSlotTarget};
+
+#[cfg(test)]
+mod app_contract_tests;

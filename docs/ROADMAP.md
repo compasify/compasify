@@ -449,6 +449,8 @@ flowchart TD
 ---
 
 ### M13 — User-Uploadable App & Custom Tool Platform (Extensible Ecosystem)
+
+**Tiến độ MVP:** [Pha 01](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-01-contracts.md) đã viết hợp đồng manifest, quyền thực thi và Database SDK/WIT v1. Review độc lập, 10/10 test SDK, rustfmt và kiểm tra kiểu của hai bộ test ứng dụng đạt. **Chưa chạy M6 và `app_platform` trên PostgreSQL** do thiếu bộ nhớ khi biên dịch. Người dùng cho phép push riêng pha 01 và tiếp tục pha 02, không miễn nghiệm thu. [Việc còn mở trên máy phát triển](../plans/261214-0336-m13-app-platform-and-opt-in-sync/phase-01-start.md#kiểm-tra-còn-mở-trên-máy-phát-triển). Chưa bật app, chưa triển khai runtime, chưa rollout. Mục tiêu sau MVP dưới đây không thuộc chín pha triển khai hiện tại.
 *Mở rộng từ hệ plugin crate tĩnh (M6–M7) sang **nền tảng cho phép người dùng & doanh nghiệp tự viết, đóng gói và upload App / Tool của riêng họ vào Compasify** (chạy an toàn trên cả Self-Hosted lẫn SaaS) — phục vụ đồng thời giao diện con người, Automation Rules và kho Tool của AI Agents (M11).*
 
 - [ ] **Declarative App Package & Manifest (`.cpk` / `compasify-app.json`):**
