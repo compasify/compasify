@@ -8,7 +8,7 @@ use laravel::db;
 use laravel::storage;
 use std::fs;
 
-const MANIFEST: &[u8] = include_bytes!("../../crates/test-cases/examples/http-probe/compasify-app.json");
+const MANIFEST: &[u8] = include_bytes!("../../src/actions/apps/host/profiles/http-probe.json");
 
 #[test]
 fn egress_world_is_separate_from_database_and_not_a_tenant_transport_setting() {

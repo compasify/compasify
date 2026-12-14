@@ -3,6 +3,7 @@
 pub mod catalog;
 pub mod egress;
 mod execution;
+pub mod host;
 pub mod namespace;
 pub mod packages;
 pub mod wasm;

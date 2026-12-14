@@ -462,6 +462,8 @@ flowchart TD
 
 **Pha 06:** [Kiểm soát HTTP cho WASM](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-06-wasm-http-egress.md) chỉ có profile thử `http-probe` nhận mã trạng thái. Đã viết mã và qua review tĩnh. SDK 27/27, Wasmtime 17/17 với host mô phỏng, UI 32/32, kiểm tra kiểu và diễn tập quota bằng hai phiên PostgreSQL 18.7 đạt. Chưa chạy bộ test ứng dụng, DNS/TLS thật hay trình duyệt. Chặn duyệt và chạy HTTP; chưa rollout.
 
+**Pha 07:** [Hai runtime cho Test Cases](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-07-dual-runtime-apps.md). Đã triển khai SDK và host dùng chung cho Test Cases, qua review tĩnh. Đạt 5/5 tình huống đối chiếu native và Wasmtime, fixture PostgreSQL của SDK và migration 65→66. Chưa chạy luồng chuyển release trong ứng dụng, trình duyệt, image hay ký chính thức; chưa rollout. Giữ chặn HTTP và thực thi production.
+
 *Mở rộng từ hệ plugin crate tĩnh (M6–M7) sang **nền tảng cho phép người dùng & doanh nghiệp tự viết, đóng gói và upload App / Tool của riêng họ vào Compasify** (chạy an toàn trên cả Self-Hosted lẫn SaaS) — phục vụ đồng thời giao diện con người, Automation Rules và kho Tool của AI Agents (M11).*
 
 - [ ] **Declarative App Package & Manifest (`.cpk` / `compasify-app.json`):**

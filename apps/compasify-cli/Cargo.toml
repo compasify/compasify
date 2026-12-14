@@ -9,3 +9,15 @@ integration-sdk = { path = "../../crates/integration-sdk" }
 compasify-mcp = { path = "../../crates/compasify-mcp" }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "macros"] }
+
+[features]
+wasm-tests = ["dep:app-runtime-wasm", "dep:compasify-app-sdk"]
+
+[dependencies.app-runtime-wasm]
+path = "../../crates/app-runtime-wasm"
+optional = true
+
+[dependencies.compasify-app-sdk]
+path = "../../crates/compasify-app-sdk"
+features = ["testing"]
+optional = true

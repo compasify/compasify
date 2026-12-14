@@ -23,6 +23,13 @@ use crate::models::{
 };
 use crate::services::permissions::PermissionService;
 
+/// Built-in SDK apps are not legacy plugins. Each node resolves executable
+/// identity from its own binary, never a value claimed by another node.
+pub fn native_registry() -> &'static [native_apps::Registration] {
+    static BUILT: OnceLock<Vec<native_apps::Registration>> = OnceLock::new();
+    BUILT.get_or_init(native_apps::register_all)
+}
+
 static REGISTRY: OnceLock<PluginRegistry> = OnceLock::new();
 
 pub fn global_registry() -> &'static PluginRegistry {

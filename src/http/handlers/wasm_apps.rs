@@ -135,7 +135,7 @@ fn parent_channel(request: &Request) -> laravel::Result<String> {
 }
 
 pub async fn open(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Json<Value>> {
-    if !wasm::enabled() {
+    if !wasm::any_enabled() {
         return Ok(Json(Value::Null));
     }
     let panel = parent_channel(&request)?;

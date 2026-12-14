@@ -14,6 +14,7 @@ pub fn configure() -> ApplicationBuilder {
         .booted(|_| async {
             if laravel::foundation::host().is_some_and(|host| host.is_server() || host.is_worker()) {
                 Box::pin(crate::actions::apps::packages::check_node()).await?;
+                Box::pin(crate::actions::apps::host::discover()).await?;
             }
             Ok(())
         })

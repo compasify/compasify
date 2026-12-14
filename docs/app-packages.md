@@ -202,7 +202,7 @@ export COMPASIFY_TEST_COMPONENT="$PWD/target-tests/wasm32-wasip2/release/test_ca
 out="$(mktemp -d)"
 mkdir "$out/ui" "$out/migrations"
 cp "$COMPASIFY_TEST_COMPONENT" "$out/component.wasm"
-cp crates/test-cases/ui/panel.js "$out/ui/"
+cp crates/test-cases/ui/dist/panel.js "$out/ui/"
 cp crates/test-cases/migrations/1.json "$out/migrations/"
 cp crates/test-cases/compasify-app.json "$out/"
 (cd "$out" && compasify-cli app pack --sign "$SIGNING_PEM")
@@ -416,6 +416,112 @@ request path before supporting this permission.
   mutating send; no in-place retry or automatic reconciliation is enabled.
 
 See [verification and remaining manual checks](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-06-wasm-http-egress.md).
+
+## One source, two runtimes (Phase 07)
+
+**Isolated validation only.** Test Cases is the admitted service profile.
+Neither native execution nor Wasm execution is available in a production
+build. The Phase 06 HTTP gate stays closed. Building a crate is **not** an
+approval. Native code runs in the server process, without a sandbox. Audit
+every source, SDK, dependency, toolchain, workspace configuration and UI
+bundle before building. The SDK-only dependency check is not a guarantee
+against arbitrary Rust behavior. Never build tenant uploads or checkouts
+from untrusted publishers. Tenants may not add native code.
+
+### Compile and package the same folder
+
+The [example](../crates/test-cases/) has one `src/lib.rs` and
+`export_app!`: native registration or a `wasm32-wasip2` Component.
+It declares `compasify-app-sdk = "=0.1.0"` (feature `testing` for dev only).
+The workspace patch resolves it locally; publishing both SDKs or validating
+a standalone registry installation is still a release task. Use the
+workspace lockfile and Rust 1.99.1 with the matching WASI target. For a
+trusted clone, run the following from the repository root with dependencies
+already cached. Use the project's resource guard for each Cargo build.
+
+```sh
+node scripts/native-apps-sync.mjs --check
+export CARGO_TARGET_DIR="$PWD/target-tests"
+cargo build --locked --offline -p compasify-cli --features wasm-tests
+cli="$CARGO_TARGET_DIR/debug/compasify-cli"
+(cd crates/test-cases && "$cli" app test --wasm)
+(cd crates/test-cases && "$cli" app pack --sign "$SIGNING_PEM")
+"$cli" app verify crates/test-cases/dist/test-cases-1.0.0.cpk --public-key "$PUBLIC_KEY"
+```
+
+Use the disposable key precautions above. `app pack` builds only that
+project's library, offline and locked. Its `ui/dist/panel.js` is the native
+panel and becomes `ui/panel.js` inside CPK1. A native-only manifest cannot be
+packed. The CLI parity runner selects a deterministic fixture by the
+`run` / `test-cases-command-v1` / `test-cases-result-v1` ABI, not by publisher
+or app ID. Unknown contracts fail rather than skipping tests. Passing this
+suite confers no runtime support, ownership or release authority. Keep
+`storage/app/app-cache/` out of source control and container contexts in
+standalone app repositories. Native compilation caches are machine-local.
+
+On adding or removing a trusted app, run `node scripts/native-apps-sync.mjs`
+and reconcile local workspace edges with `cargo tree --offline -p native-apps`;
+inspect the lockfile before the next locked build. `npm run dev:refresh`
+regenerates and rebuilds before signaling the local sessions. Default
+`NATIVE_APPS=all` links native-capable apps; `native-only` omits dual apps
+from the binary but keeps their workspace membership for packaging. Do
+not edit generated registrations. The source digest covers framed paths
+and bytes of Cargo.toml, the main manifest, src, migrations and ui/dist,
+not an attestation of the compiler, SDK, dependencies or binary. The
+reserved Test Cases source also has reviewed pins in the generator and
+host. Do not simply update pins following a mismatch.
+
+### Approval and rollback
+
+1. Start with the isolated database, backup, role provisioning and
+   separate HTTPS panel origin described above. Apply the core migrations
+   first. Use a debug build in `APP_ENV=local` or `testing` and explicitly
+   set `COMPASIFY_NATIVE_ENABLED=true` only for native validation. To switch
+   between adapters use `--features wasm-apps` and `COMPASIFY_WASM_ENABLED=true`
+   too. Distribution, binding, grants and enablement are separate.
+2. Startup records inventory only. In System Apps, check the source digest
+   and permissions before approving a self-build. The Test Cases namespace
+   is reserved, but a locally compiled copy is **not** a verified publisher
+   build. Other native profiles can be inventoried, not activated. An
+   approval creates an `approved`, not `ready`, deployment.
+3. For new DDL, repeat the measured backup and independent trial restore in
+   [provisioning](#provisioning-and-lifecycle), substituting
+   `app_native_restore_checks` and the approved **source** digest for the
+   package table and archive digest. Use fresh evidence within 30 minutes;
+   never use synthetic markers. A normal successful `compasify migrate`
+   on the default connection then checks the approval, admin, binary,
+   NOLOGIN roles and physical schema. No guest SQL, startup DDL, alternate
+   database, `migrate:fresh` or implicit installation. If this stage fails,
+   core migrations may already be applied. Resolve the failure and repeat
+   the normal command.
+4. Distribute the ready version, install disabled and explicitly grant and
+   enable. For a signed package, go through the ordinary trusted signer,
+   import, scan, approval and deployment flow independently. Switch the
+   installation between compatible ready releases, not by reinstalling.
+   Its region and installation ID remain stable; refresh the panel because
+   generation, digest and nonce change. Missing source after a rebuild
+   blocks execution and new policy installations. Restore the exact
+   reviewed binary or switch to a compatible approved package. Never
+   delete the retained region; the authorized export flow is independent
+   of having a running guest.
+
+### Image distribution
+
+Only a protected release job on reviewed code may use the official private
+key. Select `NATIVE_APPS=native-only`; supply the BuildKit signer stage
+with the PKCS#8 Ed25519 key and a separately verified lowercase hex public
+pin as secrets `compasify-publisher-key` and `compasify-publisher-public`.
+Use `--no-cache-filter signer` on signing runs, in particular on rotation.
+The offline signer verifies each result; only bundles enter
+`/app/bundled-apps/`. CI parity checks use a disposable key, **not** an
+official identity. The image itself grants no trust. The host only records
+valid packages whose key the operator has already verified and trusted
+for `compasify`. After changing trust, restart for discovery. The inventory
+is not activation: import the actual signed file, check its digest, and
+complete normal review. Revoked signers do not qualify. Do not treat a
+self-build or an environment variable as verified native CI provenance.
+
+See [measured results and outstanding checks](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-07-dual-runtime-apps.md).
 
 ## Later public distribution
 

@@ -203,10 +203,11 @@ to modify the issue.
 
 ## Local app packaging
 
-These commands do not open a connection and do not require
-`COMPASIFY_URL` or `COMPASIFY_TOKEN`. Run in the build output directory
-containing `compasify-app.json` and `component.wasm`. Keep signing keys
-outside the directory. Output files are never overwritten.
+The local package commands do not use `COMPASIFY_URL` or `COMPASIFY_TOKEN`.
+In an output-only directory without Cargo.toml, `pack` reads the existing
+`compasify-app.json`, `component.wasm` and any declared assets. A
+native-only app cannot produce a CPK. Keep signing keys outside the
+directory. Output files are never overwritten.
 
 ```sh
 compasify-cli app keygen ../acme.pem
@@ -219,3 +220,35 @@ compasify-cli app sign unsigned.cpk --key ../acme.pem --out signed.cpk
 `PUBLIC_KEY` is the verified lowercase hexadecimal public key. A valid
 signature does not grant runtime approval. See [CPK1, the review-only
 fixture, private trust registration and distribution](../../docs/app-packages.md).
+
+### Build a dual-target app
+
+Only run project commands in a **trusted, reviewed Rust checkout**. Cargo
+builds are not sandboxed. Install the matching `wasm32-wasip2` target and
+prepare a locked workspace with cached dependencies. The project package
+name and version must match its app manifest and its only direct dependency
+must be `compasify-app-sdk = "=0.1.0"`. The SDK testing feature is dev-only.
+Build scripts, proc macros and forwarding dependency features are rejected.
+Compasify patches that version locally; this does not imply a registry release.
+
+```sh
+# From the workspace root
+cargo build --locked --offline -p compasify-cli --features wasm-tests
+cd crates/test-cases
+# Use the actual path to your CLI binary if CARGO_TARGET_DIR is customized.
+../../target/debug/compasify-cli app test --wasm
+../../target/debug/compasify-cli app pack --sign /path/outside/worktree/acme.pem
+```
+
+With Cargo.toml present both commands build the library for
+`wasm32-wasip2` in release mode with Cargo `--locked --offline`. No stale
+`component.wasm` is used as a fallback. The project panel in
+`ui/dist/panel.js` is packaged as `ui/panel.js`; migration digests must
+match the manifest. Only declared files are packed, never native code.
+`app test --wasm` requires the optional CLI feature `wasm-tests` and the
+Test Cases v1 contract. Any SDK-only app id may use that local fixture if
+its entry, input and output all match. Other ABIs are explicitly refused.
+This command does not grant package trust or enable a production adapter.
+It runs the same SDK scenarios as the native suite
+using real Wasmtime and an isolated fixture host. It is not a live database,
+network, browser, release trust, or production readiness check.

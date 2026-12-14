@@ -8,7 +8,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "tools".into());
     if command == "app" {
-        return app::run(args.collect());
+        return app::run(args.collect()).await;
     }
     if command == "tools" {
         println!("{}", serde_json::to_string_pretty(&tools())?);

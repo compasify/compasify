@@ -74,7 +74,10 @@ async fn policy(package: &cpk::Verified, publisher: &str) -> laravel::Result<()>
         "SELECT
         EXISTS(SELECT 1 FROM app_products WHERE app={app} AND (publisher<>{publisher} OR dropping))
         OR EXISTS(SELECT 1 FROM app_packages WHERE app={app} AND publisher<>{publisher})
-        OR EXISTS(SELECT 1 FROM app_releases WHERE app={app} AND version={version} AND (origin<>'package' OR digest<>{digest}))"
+        OR EXISTS(SELECT 1 FROM app_releases WHERE app={app} AND version={version} AND ((origin='package' AND digest<>{digest}) OR
+            (origin<>'package' AND NOT (app='test-cases' AND publisher={publisher} AND runtime='native'
+                AND origin='self' AND EXISTS(SELECT 1 FROM app_native_builds n WHERE n.digest=app_releases.digest
+                AND n.app=app_releases.app AND n.publisher=app_releases.publisher)))))"
     )
     .scalar::<bool>()
     .await?;

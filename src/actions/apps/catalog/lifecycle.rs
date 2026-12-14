@@ -320,7 +320,7 @@ pub(super) async fn persist(t: Target<'_>, b: &Binding, actor: i64, kind: &str) 
         super::super::egress::ready(*release).await?;
     }
     if t.app == "test-cases" && *enabled {
-        abort_unless(super::super::wasm::enabled(), 409)?;
+        abort_unless(super::super::host::enabled_for(*release).await?, 409)?;
         super::super::wasm::ready(*release).await?;
     }
     let config = b.config.to_string();

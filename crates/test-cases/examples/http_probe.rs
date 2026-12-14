@@ -5,19 +5,12 @@
 
 extern crate alloc;
 
-#[path = "../src/guest/heap.rs"]
-mod heap;
-
-wit_bindgen::generate!({
-    path: "../app-runtime-wasm/wit",
-    world: "http-probe",
-    generate_all,
-});
+use compasify_app_sdk::http_wit::{self as bindings, compasify, exports};
 
 use compasify::app::outbound::{self, ErrorCode, Method, Request};
 use exports::compasify::app::status::Guest;
 struct HttpProbe;
-export!(HttpProbe);
+bindings::export!(HttpProbe with_types_in bindings);
 
 impl Guest for HttpProbe {
     fn probe() -> Result<u16, ErrorCode> {

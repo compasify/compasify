@@ -6,6 +6,7 @@ rust-version = "1.99"
 publish = false
 
 [dependencies]
+compasify-app-sdk = "=0.1.0"
 cap-std = "4"
 wasmparser = { version = "=0.254.2", default-features = false, features = ["component-model", "std"] }
 integration-sdk = { path = "../integration-sdk" }

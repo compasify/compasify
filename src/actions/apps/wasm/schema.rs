@@ -198,6 +198,19 @@ async fn trial(s: &str, after: bool) -> laravel::Result<()> {
 }
 
 pub(super) async fn migrate(pkg: &cpk::Verified, actor: i64, expected: i64, rollback: bool) -> laravel::Result<()> {
+    let steps = pkg.migrations.iter().map(AsRef::as_ref).collect::<Vec<&[u8]>>();
+    apply_profile(&pkg.digest, &steps, actor, expected, rollback, false).await
+}
+
+pub(in crate::actions::apps) async fn apply_profile(
+    digest: &str,
+    steps: &[&[u8]],
+    actor: i64,
+    expected: i64,
+    rollback: bool,
+    native: bool,
+) -> laravel::Result<()> {
+    abort_unless(steps.len() == expected as usize && matches!(expected, 1 | 2), 409)?;
     let s = physical().await?;
     roles(&s).await?;
     db::query!("INSERT INTO app_wasm_schemas(publisher,app,physical) VALUES('compasify','test-cases',{s}) ON CONFLICT DO NOTHING")
@@ -206,8 +219,7 @@ pub(super) async fn migrate(pkg: &cpk::Verified, actor: i64, expected: i64, roll
     if current > 0 {
         verify(&s, current).await?;
     }
-    let digest = &pkg.digest;
-    for (offset, bytes) in pkg.migrations.iter().enumerate() {
+    for (offset, bytes) in steps.iter().enumerate() {
         let version = offset as i64 + 1;
         let checksum = cpk::digest(bytes);
         if version <= current {
@@ -223,14 +235,25 @@ pub(super) async fn migrate(pkg: &cpk::Verified, actor: i64, expected: i64, roll
         // Explicit, recent operator evidence is bound to this package. The
         // server has no endpoint to manufacture a backup/trial-restore receipt.
         abort_unless(!rollback, 409)?;
-        db::query!(
-            "SELECT 1::bigint FROM app_wasm_restore_checks WHERE digest={digest}
+        if native {
+            db::query!(
+                "SELECT 1::bigint FROM app_native_restore_checks WHERE digest={digest}
+                AND checked_at BETWEEN clock_timestamp()-interval '30 minutes' AND clock_timestamp()
+                AND backup_sha256=restored_sha256 FOR SHARE"
+            )
+            .scalar::<i64>()
+            .await?
+            .or_abort(409)?;
+        } else {
+            db::query!(
+                "SELECT 1::bigint FROM app_wasm_restore_checks WHERE digest={digest}
             AND checked_at BETWEEN clock_timestamp()-interval '30 minutes' AND clock_timestamp()
             AND backup_sha256=restored_sha256 FOR SHARE"
-        )
-        .scalar::<i64>()
-        .await?
-        .or_abort(409)?;
+            )
+            .scalar::<i64>()
+            .await?
+            .or_abort(409)?;
+        }
         if version == 2 {
             trial(&s, false).await?;
         }
@@ -239,9 +262,11 @@ pub(super) async fn migrate(pkg: &cpk::Verified, actor: i64, expected: i64, roll
         if version == 2 {
             trial(&s, true).await?;
         }
+        let native_digest = native.then_some(digest);
+        let package_digest = (!native).then_some(digest);
         db::query!(
-            "INSERT INTO app_wasm_migrations(physical,version,checksum,digest,actor)
-            VALUES({s},{version}::bigint,{checksum},{digest},{actor})"
+            "INSERT INTO app_wasm_migrations(physical,version,checksum,digest,native_digest,actor)
+            VALUES({s},{version}::bigint,{checksum},{package_digest},{native_digest},{actor})"
         )
         .statement()
         .await?;

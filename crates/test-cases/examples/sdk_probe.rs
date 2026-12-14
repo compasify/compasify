@@ -6,19 +6,12 @@
 extern crate alloc;
 
 use alloc::{format, vec};
-#[path = "../src/guest/heap.rs"]
-mod heap;
-
-wit_bindgen::generate!({
-    path:"../app-runtime-wasm/wit",
-    world:"test-cases",
-    generate_all,
-});
+use compasify_app_sdk::panel_wit::{self as bindings, compasify, exports};
 
 use compasify::app::database::{self as db, *};
 use exports::compasify::app::panel::{Command, Guest, Input, Output};
 struct Probe;
-export!(Probe);
+bindings::export!(Probe with_types_in bindings);
 
 fn source(name: &str) -> Source {
     Source {

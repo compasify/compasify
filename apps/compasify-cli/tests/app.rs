@@ -52,3 +52,22 @@ fn package_round_trip_in_new_directory_with_local_key() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn native_only_refused_before_build_or_signing() {
+    let root = std::env::temp_dir().join(format!("cpk-native-only-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("compasify-app.json"),br#"{"manifest_version":1,"id":"notes","version":"1.0.0","targets":["native"],"contract":{"entry":"notes","input":"read","output":"text"},"capabilities":["issue:read"]}"#).unwrap();
+    for args in [&["pack", "--sign", "missing.pem"][..], &["test", "--wasm"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_compasify-cli"))
+            .current_dir(&root)
+            .arg("app")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("native-only"));
+    }
+    assert!(!root.join("dist").exists());
+    fs::remove_dir_all(root).unwrap();
+}

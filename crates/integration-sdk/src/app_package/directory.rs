@@ -43,18 +43,30 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>> {
     read(&directory(parent)?, Path::new(name), &mut budget)
 }
 
-fn source(path: &Path, signed: bool) -> Result<Files> {
+fn source(path: &Path, signed: bool, built: Option<(&AppManifest, &[u8])>) -> Result<Files> {
     let dir = directory(path)?;
     let mut budget = MAX_BYTES;
     let mut files = Files::new();
     let raw = read(&dir, Path::new(FILE_NAME), &mut budget)?;
     let spec = AppManifest::parse(&raw).map_err(|_| Schema)?;
+    if !spec.targets.contains(&Runtime::Wasm) {
+        return Err(NativeOnly);
+    }
     let canonical = serde_json::to_vec(&spec).map_err(|_| Schema)?;
     if signed && canonical != raw {
         return Err(Schema);
     }
     files.insert(FILE_NAME.into(), canonical);
-    let mut paths = vec![COMPONENT.to_owned()];
+    let mut paths = Vec::new();
+    if let Some((expected, component)) = built {
+        if *expected != spec || signed {
+            return Err(Schema);
+        }
+        budget = budget.checked_sub(component.len()).ok_or(Limit)?;
+        files.insert(COMPONENT.to_owned(), component.to_vec());
+    } else {
+        paths.push(COMPONENT.to_owned());
+    }
     if signed {
         paths.push(SIGNATURE.into());
     }
@@ -66,7 +78,7 @@ fn source(path: &Path, signed: bool) -> Result<Files> {
             paths.push(format!("migrations/{}.json", m.version));
         }
     }
-    if paths.len() + 1 > MAX_FILES {
+    if paths.len() + files.len() > MAX_FILES {
         return Err(Limit);
     }
     let mut dirs = BTreeSet::new();
@@ -77,7 +89,17 @@ fn source(path: &Path, signed: bool) -> Result<Files> {
             }
             dirs.insert(folder.to_owned());
         }
-        let bytes = read(&dir, Path::new(&name), &mut budget)?;
+        // Project builds embed identical bytes in native and CPK1. The archive path
+        // remains ui/panel.js for compatibility with signed output-only directories.
+        let input = if built.is_some() && name == PANEL {
+            if !dir.symlink_metadata("ui/dist")?.is_dir() {
+                return Err(Content);
+            }
+            "ui/dist/panel.js"
+        } else {
+            &name
+        };
+        let bytes = read(&dir, Path::new(input), &mut budget)?;
         files.insert(name, bytes);
     }
     if signed {
@@ -100,7 +122,16 @@ fn source(path: &Path, signed: bool) -> Result<Files> {
 }
 
 pub fn pack(path: &Path, key: Option<&str>) -> Result<Vec<u8>> {
-    let files = source(path, false)?;
+    encode_source(source(path, false, None)?, key)
+}
+
+/// Package a verified project selection, using the Component emitted by Cargo
+/// rather than an independent, possibly stale file in the project directory.
+pub fn pack_project(path: &Path, expected: &AppManifest, component: &[u8], key: Option<&str>) -> Result<Vec<u8>> {
+    encode_source(source(path, false, Some((expected, component)))?, key)
+}
+
+fn encode_source(files: Files, key: Option<&str>) -> Result<Vec<u8>> {
     match key {
         Some(pem) => seal(files, pem),
         None => unsigned(files),
@@ -109,7 +140,7 @@ pub fn pack(path: &Path, key: Option<&str>) -> Result<Vec<u8>> {
 
 pub fn import_path(path: &Path) -> Result<Vec<u8>> {
     let bytes = if path.symlink_metadata()?.is_dir() {
-        zip::encode(&source(path, true)?)?
+        zip::encode(&source(path, true, None)?)?
     } else {
         if path.extension().and_then(|s| s.to_str()) != Some("cpk") {
             return Err(Content);

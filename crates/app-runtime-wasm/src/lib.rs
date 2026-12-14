@@ -7,10 +7,12 @@ pub mod egress;
 mod engine;
 mod wire;
 
-use integration_sdk::app_database::{Bulk, DatabaseError, Mutation, Page, Query, WriteResult};
-use serde::{Deserialize, Serialize};
+pub use compasify_app_sdk::native::{Answer, Call, Case, Command, Input, Output, Request};
+use integration_sdk::app_database::DatabaseError;
+#[cfg(test)]
+use integration_sdk::app_database::{Page, WriteResult};
 use std::collections::BTreeSet;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 
 mod wit {
     wasmtime::component::bindgen!({ path: "wit", world: "test-cases" });
@@ -28,63 +30,6 @@ pub enum Fault {
     Database(DatabaseError),
     Denied,
     Internal,
-}
-
-/// No tenant, schema, SQL or network authority is available to the component.
-#[derive(Debug)]
-pub enum Call {
-    Query(Option<u64>, Query),
-    Mutate(Option<u64>, Mutation),
-    Bulk(Option<u64>, Bulk),
-    Begin(String),
-    Commit(u64),
-    Rollback(u64),
-}
-
-#[derive(Debug)]
-pub enum Answer {
-    Page(Page),
-    Write(WriteResult),
-    Batch(Vec<WriteResult>),
-    Handle(u64),
-    Done,
-}
-
-#[derive(Debug)]
-pub struct Request {
-    pub call: Call,
-    pub reply: oneshot::Sender<Result<Answer, DatabaseError>>,
-}
-
-#[derive(Clone, Debug)]
-pub struct Input {
-    pub issue_id: i64,
-    pub actor_id: i64,
-    pub operation_key: String,
-    pub command: Command,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Command {
-    List { cursor: Option<String> },
-    Create { title: String },
-    Run { id: i64, result: String, note: String },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Output {
-    pub cases: Vec<Case>,
-    pub next: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Case {
-    pub id: i64,
-    pub title: String,
-    pub status: String,
 }
 
 fn valid_id(id: i64) -> bool {
@@ -105,7 +50,10 @@ fn valid_outcome(value: &str) -> bool {
     matches!(value, "passed" | "failed" | "blocked")
 }
 
-impl Input {
+trait CheckedInput {
+    fn checked(self) -> Result<panel::Input, Fault>;
+}
+impl CheckedInput for Input {
     fn checked(self) -> Result<panel::Input, Fault> {
         if !valid_id(self.issue_id)
             || !valid_id(self.actor_id)

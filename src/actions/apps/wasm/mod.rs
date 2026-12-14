@@ -1,33 +1,28 @@
 //! The only admitted data profile in v1 is Test Cases. Unknown apps, schemas,
 //! code, scanner versions and unverified installations never get a fallback.
-#[cfg(any(feature = "wasm-apps", test))]
 pub(crate) mod database;
 mod retention;
-#[cfg(feature = "wasm-apps")]
 mod runtime;
-mod schema;
+pub(super) mod schema;
 
 use super::{catalog, packages};
 use crate::models::User;
-#[cfg(feature = "wasm-apps")]
 use integration_sdk::app_manifest::Capability;
 use integration_sdk::{
     app_manifest::{AppManifest, valid_digest},
     app_package as cpk,
 };
 use laravel::{abort_unless, db, prelude::*};
-#[cfg(feature = "wasm-apps")]
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub use retention::execute as retention;
-#[cfg(feature = "wasm-apps")]
 pub use runtime::{invoke, open};
 
 const APP: &str = "test-cases";
 const OWNER: &str = "compasify";
-const V1: &str = include_str!("../../../../crates/test-cases/compasify-app.json");
-const V2: &str = include_str!("../../../../crates/test-cases/compasify-app-v2.json");
+const V1: &str = include_str!("../host/profiles/v1.json");
+const V2: &str = include_str!("../host/profiles/v2.json");
 
 // The synchronous compiler cannot yet be forcibly interrupted. Do not
 // admit executable packages or run a guest on production builds.
@@ -40,10 +35,11 @@ pub fn enabled() -> bool {
     validation_environment() && std::env::var("COMPASIFY_WASM_ENABLED").as_deref() == Ok("true")
 }
 
-/// Profile identity includes extension permissions and both schema snapshots,
-/// not just the public application id. Do not execute new host APIs by default.
-pub(super) fn profile(pkg: &cpk::Verified) -> Option<i64> {
-    let m = &pkg.manifest;
+pub fn any_enabled() -> bool {
+    enabled() || super::host::enabled()
+}
+
+pub(super) fn test_cases_manifest(m: &AppManifest) -> Option<i64> {
     let db = m.database.as_ref()?;
     let spec = match db.version {
         1 => V1,
@@ -52,14 +48,26 @@ pub(super) fn profile(pkg: &cpk::Verified) -> Option<i64> {
     };
     let mut fixed = AppManifest::parse(spec.as_bytes()).ok()?;
     fixed.version = m.version.clone();
-    if &fixed != m
-        || pkg.empty_component
+    // Preserve P05's already reviewed, WASM-only packages, never a new
+    // capability, ABI or schema under the reserved product id.
+    if m.targets.as_slice() == [integration_sdk::app_manifest::Runtime::Wasm] {
+        fixed.targets = m.targets.clone();
+    }
+    (&fixed == m).then_some(i64::from(db.version))
+}
+
+/// Profile identity includes extension permissions and both schema snapshots,
+/// not just the public application id. Do not execute new host APIs by default.
+pub(super) fn profile(pkg: &cpk::Verified) -> Option<i64> {
+    let m = &pkg.manifest;
+    let v = test_cases_manifest(m)?;
+    if pkg.empty_component
         || pkg.panel.as_ref().is_none_or(|p| p.is_empty() || p.len() > 131072)
-        || pkg.migrations.len() != db.version as usize
+        || pkg.migrations.len() != v as usize
     {
         return None;
     }
-    Some(i64::from(db.version))
+    Some(v)
 }
 
 pub(super) async fn scannable(pkg: &cpk::Verified) -> bool {
@@ -159,6 +167,11 @@ pub(super) async fn deploy(
 }
 
 pub(super) async fn ready(release: i64) -> laravel::Result<()> {
+    if let Some((_, version)) = super::host::native(release).await? {
+        let (name, actual) = schema::identity().await?;
+        abort_unless(actual >= version, 409)?;
+        return schema::verify(&name, actual).await;
+    }
     let scanner = packages::SCANNER;
     let policy = packages::POLICY;
     let ver = db::query!(
@@ -179,7 +192,7 @@ pub(super) async fn ready(release: i64) -> laravel::Result<()> {
 }
 
 pub async fn asset(digest: &str) -> laravel::Result<Vec<u8>> {
-    abort_unless(enabled() && valid_digest(digest), 404)?;
+    abort_unless(any_enabled() && valid_digest(digest), 404)?;
     db::transaction(async |_| {
         catalog::lock(APP).await?;
         let release = db::query!("SELECT id FROM app_releases WHERE app='test-cases' AND digest={digest}")
@@ -187,18 +200,14 @@ pub async fn asset(digest: &str) -> laravel::Result<Vec<u8>> {
             .await?
             .or_abort(404)?;
         ready(release).await?;
+        if let Some((reg, _)) = super::host::native(release).await? {
+            abort_unless(super::host::enabled(), 404)?;
+            return Ok(reg.panel.or_abort(404)?.to_vec());
+        }
+        abort_unless(enabled(), 404)?;
         let pkg = packages::material(digest).await?;
         abort_unless(profile(&pkg).is_some(), 409)?;
         pkg.panel.or_abort(404)
     })
     .await
-}
-
-#[cfg(not(feature = "wasm-apps"))]
-pub async fn open(_: &User, _: i64, _: &str) -> laravel::Result<Value> {
-    Ok(Value::Null)
-}
-#[cfg(not(feature = "wasm-apps"))]
-pub async fn invoke(_: &User, _: Value) -> laravel::Result<Value> {
-    Err(laravel::abort(404))
 }

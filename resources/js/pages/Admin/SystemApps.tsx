@@ -13,7 +13,16 @@ import { local, releaseState, sendAppCommand } from '@/lib/managedApps';
 import type { PackageIndex } from '@/lib/systemPackages';
 import type { SharedPageProps } from '@/types/auth';
 
+type NativeBuild = {
+    digest: string;
+    version: string;
+    capabilities: string[];
+    supported: boolean;
+    origin: 'self_build';
+    verified: false;
+};
 type Release = {
+    in_binary?: boolean;
     id: number;
     digest: string;
     runtime: string;
@@ -34,6 +43,7 @@ export type SystemProduct = {
         distributing: boolean;
         dropping: boolean;
         request_id?: number | null;
+        native_build?: NativeBuild;
     };
     releases: Release[];
     policy: {
@@ -61,6 +71,7 @@ export type SystemProduct = {
 };
 function ready(r: Release) {
     return (
+        r.in_binary !== false &&
         r.state === 'ready' &&
         r.reconciled &&
         httpAvailable(r.manifest.capabilities, r.manifest.outbound, r.http_supported)
@@ -70,6 +81,7 @@ function ready(r: Release) {
 export function SystemCard({ item, vi }: { item: SystemProduct; vi: boolean }) {
     const t = local(vi);
     const { product: p, releases, policy, progress, installed } = item;
+    const native = p.native_build;
     const offer = releases.find((r) => r.id === p.offered);
     const [busy, setBusy] = useState(false);
     const [failed, setFailed] = useState(false);
@@ -134,6 +146,44 @@ export function SystemCard({ item, vi }: { item: SystemProduct; vi: boolean }) {
                 {t('Organization ID for distribution (blank = all)', 'ID tổ chức được cài (để trống = tất cả)')}
                 <Input value={target} onChange={(e) => setTarget(e.target.value)} type="number" min={1} />
             </label>
+            {native && !releases.some((r) => r.digest === native.digest) && (
+                <section className="space-y-1 border-t pt-3">
+                    <h3 className="font-semibold">
+                        native · {native.version} ·{' '}
+                        {t('Self-build, publisher not verified', 'Tự biên dịch, chưa xác minh nhà phát hành')}
+                    </h3>
+                    <code className="block break-all text-xs">{native.digest}</code>
+                    <p>{native.capabilities.join(', ')}</p>
+                    <p>
+                        {t(
+                            'Native code runs inside the server process. Review the source before approval.',
+                            'Mã native chạy trong tiến trình máy chủ. Đọc mã nguồn trước khi duyệt.',
+                        )}
+                    </p>
+                    {native.supported ? (
+                        <Button
+                            size="sm"
+                            type="button"
+                            disabled={p.dropping}
+                            onClick={() => {
+                                if (
+                                    window.confirm(
+                                        t(
+                                            'Approve only this build? Schema deployment still requires compasify migrate.',
+                                            'Chỉ duyệt bản này? Để triển khai lược đồ vẫn cần chạy compasify migrate.',
+                                        ),
+                                    )
+                                )
+                                    void send({ action: 'approve_native', digest: native.digest });
+                            }}
+                        >
+                            {t('Approve this build', 'Duyệt bản này')}
+                        </Button>
+                    ) : (
+                        <p>{t('Unsupported host profile', 'Host chưa hỗ trợ cấu hình này')}</p>
+                    )}
+                </section>
+            )}
             {releases.map((r) => (
                 <section key={r.id} className="space-y-1 border-t pt-3">
                     <h3 className="font-semibold">
@@ -142,6 +192,20 @@ export function SystemCard({ item, vi }: { item: SystemProduct; vi: boolean }) {
                     <p>
                         {t('Approved by', 'Duyệt bởi')} #{r.approved_by} · {r.manifest.capabilities.join(', ')}
                     </p>
+                    {r.in_binary === false && (
+                        <p>
+                            {t(
+                                'Not included in this server build. Data is retained.',
+                                'Máy chủ thiếu bản native này. Dữ liệu vẫn được giữ.',
+                            )}
+                        </p>
+                    )}
+                    {r.origin === 'self' && (
+                        <p>{t('Self-build, publisher not verified', 'Tự biên dịch, chưa xác minh nhà phát hành')}</p>
+                    )}
+                    {r.in_binary && r.state === 'approved' && (
+                        <p>{t('Awaiting deployment: compasify migrate', 'Chờ triển khai: compasify migrate')}</p>
+                    )}
                     <OutboundAccess
                         label={'#' + r.id}
                         vi={vi}
@@ -379,7 +443,7 @@ export default function SystemApps({
     catalog,
     packages,
 }: {
-    catalog: { apps: SystemProduct[] };
+    catalog: { apps: SystemProduct[]; bundled?: { app: string; version: string; digest: string }[] };
     packages?: PackageIndex;
 }) {
     const { auth } = usePage<SharedPageProps>().props;
@@ -393,6 +457,27 @@ export default function SystemApps({
             <main className="max-w-4xl space-y-4">
                 <h1 className="text-2xl font-bold">{title}</h1>
                 {auth?.user?.is_super_admin === true && packages && <SystemPackages index={packages} vi={vi} />}
+                {auth?.user?.is_super_admin === true && !!catalog.bundled?.length && (
+                    <section>
+                        <h2 className="text-lg font-semibold">
+                            {t(
+                                'Verified image packages seen by this instance',
+                                'Gói trong image đã được xác minh trên hệ thống này',
+                            )}
+                        </h2>
+                        <p>
+                            {t(
+                                'Import with app:import, then review separately. No automatic installs.',
+                                'Nhập bằng app:import, sau đó duyệt riêng. Không tự cài.',
+                            )}
+                        </p>
+                        {catalog.bundled.map((b) => (
+                            <p className="break-all" key={b.digest}>
+                                {b.app} · {b.version} · {b.digest}
+                            </p>
+                        ))}
+                    </section>
+                )}
                 <h2 className="text-lg font-semibold">{t('Release distribution', 'Phân phối phiên bản')}</h2>
                 <Button type="button" variant="outline" onClick={() => router.reload()}>
                     {t('Reload progress', 'Tải lại tiến độ')}

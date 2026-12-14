@@ -11,26 +11,26 @@ fn package(version: u32, component: &[u8], key: &str) -> Vec<u8> {
     fs::create_dir(root.join("ui")).unwrap();
     fs::create_dir(root.join("migrations")).unwrap();
     let manifest = if version == 1 {
-        include_bytes!("../../crates/test-cases/compasify-app.json").as_slice()
+        include_bytes!("../../src/actions/apps/host/profiles/v1.json").as_slice()
     } else {
-        include_bytes!("../../crates/test-cases/compasify-app-v2.json").as_slice()
+        include_bytes!("../../src/actions/apps/host/profiles/v2.json").as_slice()
     };
     fs::write(root.join("compasify-app.json"), manifest).unwrap();
     fs::write(
         root.join("migrations/1.json"),
-        include_bytes!("../../crates/test-cases/migrations/1.json"),
+        include_bytes!("../../src/actions/apps/host/profiles/1.json"),
     )
     .unwrap();
     if version == 2 {
         fs::write(
             root.join("migrations/2.json"),
-            include_bytes!("../../crates/test-cases/migrations/2.json"),
+            include_bytes!("../../src/actions/apps/host/profiles/2.json"),
         )
         .unwrap();
     }
     fs::write(
         root.join(cpk::PANEL),
-        include_bytes!("../../crates/test-cases/ui/panel.js"),
+        include_bytes!("../../src/actions/apps/host/profiles/panel.js"),
     )
     .unwrap();
     fs::write(root.join(cpk::COMPONENT), component).unwrap();
@@ -52,7 +52,7 @@ fn wasm_profile_packages_preserve_signed_snapshots_and_ui_bytes() {
         assert_eq!(artifact.component, cpk::EMPTY_COMPONENT);
         assert_eq!(
             artifact.panel.as_deref(),
-            Some(include_bytes!("../../crates/test-cases/ui/panel.js").as_slice())
+            Some(include_bytes!("../../src/actions/apps/host/profiles/panel.js").as_slice())
         );
         assert!(artifact.migrations.starts_with(&history));
         assert_eq!(artifact.migrations.len(), v as usize);
@@ -82,11 +82,13 @@ async fn wasm_no_implicit_schema_or_installation(_app: Application) -> laravel::
     #[cfg(not(feature = "wasm-apps"))]
     {
         assert!(!wasm::enabled());
-        assert!(
-            Box::pin(wasm::open(&actor, 1, "https://panel.example"))
-                .await?
-                .is_null()
-        );
+        if !wasm::any_enabled() {
+            assert!(
+                Box::pin(wasm::open(&actor, 1, "https://panel.example"))
+                    .await?
+                    .is_null()
+            );
+        }
     }
     Ok(())
 }
@@ -474,4 +476,275 @@ mod enabled {
         );
         Ok(())
     }
+
+    #[laravel::test(app=app::testing::create)]
+    async fn dual_runtime_native_ddl_requires_fresh_evidence_and_is_reused_by_the_package(
+        _app: Application,
+    ) -> laravel::Result<()> {
+        use app::actions::apps::host;
+        assert!(wasm::enabled() && host::enabled());
+        provision().await?;
+        let _local = storage::fake("local")?;
+        let admin = User::factory().super_admin().create().await?;
+        Box::pin(host::discover()).await?;
+        let digest = db::query!("SELECT digest FROM app_native_builds WHERE app='test-cases'")
+            .scalar::<String>()
+            .await?
+            .unwrap();
+        Box::pin(system(&admin, json!({"action":"approve_native","digest":digest}))).await?;
+        assert!(Box::pin(host::after_migrate()).await.is_err());
+        assert_eq!(
+            db::query!("SELECT count(*) FROM app_wasm_schemas")
+                .scalar::<i64>()
+                .await?,
+            Some(0)
+        );
+        // Synthetic evidence exercises the admission condition, not a measured backup.
+        let marker = cpk::digest(b"isolated native test");
+        db::query!(
+            "INSERT INTO app_native_restore_checks(digest,backup_sha256,restored_sha256)
+            VALUES({digest},{marker},{marker})"
+        )
+        .statement()
+        .await?;
+        Box::pin(host::after_migrate()).await?;
+        Box::pin(host::after_migrate()).await?;
+        let component = fs::read(std::env::var("COMPASIFY_TEST_COMPONENT").expect("real Test Cases guest")).unwrap();
+        let (pem, key) = cpk::generate_key().unwrap();
+        Box::pin(packages::execute(
+            &admin,
+            Source::Session,
+            json!({"action":"trust","verified":true,"public_key":key,"publisher":"compasify"}),
+        ))
+        .await?;
+        let blob = package(1, &component, &pem);
+        let pin = format!("sha256:{}", cpk::digest(&blob));
+        let result = Box::pin(packages::execute(
+            &admin,
+            Source::Session,
+            json!({"action":"import","cpk":STANDARD.encode(blob)}),
+        ))
+        .await?;
+        assert_eq!(result["state"], "scanned");
+        for action in ["approve", "deploy"] {
+            let result = Box::pin(packages::execute(
+                &admin,
+                Source::Session,
+                json!({"app":"test-cases","action":action,
+                "version":"1.0.0","digest":pin}),
+            ))
+            .await?;
+            if action == "deploy" {
+                assert!(result["release"].as_i64().is_some_and(|id| id > 0));
+            }
+        }
+        assert_eq!(
+            db::query!("SELECT count(*) FROM app_wasm_migrations WHERE native_digest={digest} AND digest IS NULL")
+                .scalar::<i64>()
+                .await?,
+            Some(1)
+        );
+        assert_eq!(
+            db::query!("SELECT count(*) FROM app_wasm_migrations")
+                .scalar::<i64>()
+                .await?,
+            Some(1)
+        );
+        Ok(())
+    }
+
+    #[laravel::test(app=app::testing::create)]
+    async fn dual_runtime_preserves_installation_and_denies_stale_frames(app: Application) -> laravel::Result<()> {
+        use app::actions::apps::host;
+        assert!(wasm::enabled() && host::enabled());
+        provision().await?;
+        let component = fs::read(std::env::var("COMPASIFY_TEST_COMPONENT").expect("real Test Cases guest")).unwrap();
+        let _local = storage::fake("local")?;
+        let admin = User::factory().super_admin().create().await?;
+        let owner = User::factory().create().await?;
+        let org = create_organization_with_defaults(&owner, "Dual testing", None).await?;
+        let (pem, key) = cpk::generate_key().unwrap();
+        Box::pin(packages::execute(
+            &admin,
+            Source::Session,
+            json!({"action":"trust","verified":true,"public_key":key,"publisher":"compasify"}),
+        ))
+        .await?;
+        // Deploy the signed package, but install the native release first.
+        let package = Box::pin(deploy(&admin, &pem, &component, 1)).await?;
+        Box::pin(host::discover()).await?;
+        let digest = db::query!("SELECT digest FROM app_native_builds WHERE app='test-cases'")
+            .scalar::<String>()
+            .await?
+            .unwrap();
+        assert!(
+            Box::pin(system(&owner, json!({"action":"approve_native","digest":digest})))
+                .await
+                .is_err()
+        );
+        assert!(
+            Box::pin(system(&admin, json!({"action":"approve_native","digest":"unreviewed"})))
+                .await
+                .is_err()
+        );
+        Box::pin(system(&admin, json!({"action":"approve_native","digest":digest}))).await?;
+        let native =
+            db::query!("SELECT id FROM app_releases WHERE digest={digest} AND origin='self' AND runtime='native'")
+                .scalar::<i64>()
+                .await?
+                .unwrap();
+        assert!(
+            Box::pin(system(&admin, json!({"action":"distribute","release":native})))
+                .await
+                .is_err()
+        );
+        Box::pin(host::after_migrate()).await?;
+        Box::pin(host::after_migrate()).await?;
+        Box::pin(system(&admin, json!({"action":"distribute","release":native}))).await?;
+        let (a, id) = Box::pin(setup(&app, &owner, org.id, "DUALA")).await?;
+        let (_, other) = Box::pin(setup(&app, &owner, org.id, "DUALB")).await?;
+        let panel = "https://panel.example";
+        let mut frame = Box::pin(wasm::open(&owner, id, panel)).await?;
+        let installation = frame["installation"].clone();
+        let list = json!({"kind":"list"});
+        let native_panel = Box::pin(wasm::asset(&digest)).await?;
+        let created = Box::pin(wasm::invoke(
+            &owner,
+            rpc(&frame, json!({"kind":"create","title":"Shared case"})),
+        ))
+        .await?;
+        assert_eq!(created["cases"][0]["title"], "Shared case");
+        let outsider = User::factory().create().await?;
+        for destination in [package, native] {
+            let mut wrong = rpc(&frame, json!({"kind":"create","title":"Wrong project"}));
+            wrong["issue_id"] = json!(other);
+            assert!(Box::pin(wasm::invoke(&owner, wrong)).await.is_err());
+            assert!(
+                Box::pin(wasm::invoke(&outsider, rpc(&frame, list.clone())))
+                    .await
+                    .is_err()
+            );
+            assert!(
+                Box::pin(wasm::invoke(&owner, rpc(&frame, json!({"kind":"http"}))))
+                    .await
+                    .is_err()
+            );
+            let stale = rpc(&frame, list.clone());
+            let current = Box::pin(view(&owner, &a)).await?;
+            let change = json!({"action":"switch","installation":installation,
+                "generation":current["binding"]["generation"],"release":destination});
+            Box::pin(system(&admin, change)).await?;
+            assert!(Box::pin(wasm::invoke(&owner, stale)).await.is_err());
+            let fresh = Box::pin(wasm::open(&owner, id, panel)).await?;
+            assert_eq!(fresh["installation"], installation);
+            assert_ne!(fresh["generation"], frame["generation"]);
+            assert_eq!(
+                Box::pin(wasm::asset(fresh["digest"].as_str().unwrap())).await?,
+                native_panel
+            );
+            assert_eq!(
+                Box::pin(wasm::invoke(&owner, rpc(&fresh, list.clone()))).await?,
+                created
+            );
+            frame = fresh;
+        }
+        Ok(())
+    }
+}
+
+#[laravel::test]
+async fn dual_runtime_discovery_is_idempotent_and_never_installs(_app: Application) -> laravel::Result<()> {
+    use app::actions::apps::host;
+    Box::pin(host::discover()).await?;
+    Box::pin(host::discover()).await?;
+    let n = app::services::plugin_registry::native_registry().len() as i64;
+    assert_eq!(
+        db::query!("SELECT count(*) FROM app_native_builds")
+            .scalar::<i64>()
+            .await?,
+        Some(n)
+    );
+    assert_eq!(
+        db::query!("SELECT count(*) FROM app_releases WHERE app='test-cases'")
+            .scalar::<i64>()
+            .await?,
+        Some(0)
+    );
+    assert_eq!(
+        db::query!("SELECT count(*) FROM app_wasm_schemas")
+            .scalar::<i64>()
+            .await?,
+        Some(0)
+    );
+    assert_eq!(
+        db::query!("SELECT count(*) FROM app_bindings WHERE app='test-cases'")
+            .scalar::<i64>()
+            .await?,
+        Some(0)
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn dual_runtime_missing_binary_does_not_block_organization_bootstrap(_app: Application) -> laravel::Result<()> {
+    use app::actions::apps::catalog;
+    let admin = User::factory().super_admin().create().await?;
+    let owner = User::factory().create().await?;
+    let actor = admin.id as i64;
+    // Model a saved required policy from a previous, removed source digest.
+    // No guest, role provisioning or data migration is needed for this check.
+    let manifest = include_str!("../../src/actions/apps/host/profiles/v1.json");
+    let absent = "0".repeat(64);
+    db::query!("INSERT INTO app_products(app,publisher) VALUES('test-cases','compasify') ON CONFLICT DO NOTHING")
+        .statement()
+        .await?;
+    db::query!(
+        "INSERT INTO app_native_builds(app,publisher,version,digest,manifest)
+        VALUES('test-cases','compasify','1.0.0',{absent},{manifest}::text::jsonb)"
+    )
+    .statement()
+    .await?;
+    let release = db::query!(
+        "INSERT INTO app_releases(app,publisher,origin,runtime,version,digest,manifest,approved_by)
+        VALUES('test-cases','compasify','self','native','1.0.0',{absent},{manifest}::text::jsonb,{actor}) RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap();
+    db::query!(
+        "INSERT INTO app_deployments(release,state,schema_version,kv_version,reconciled)
+        VALUES({release},'ready',1,1,true)"
+    )
+    .statement()
+    .await?;
+    let revision = db::query!(
+        "UPDATE app_products SET offered={release},distributing=true WHERE app='test-cases' RETURNING revision"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap();
+    let input = serde_json::from_value(json!({"app":"test-cases","revision":revision,
+        "change":{"action":"policy","required":true,"auto_enable":false,"defaults":{},"grants":[]}}))
+    .unwrap();
+    assert!(Box::pin(catalog::system(&admin, input)).await.is_err());
+    let policy=db::query!("INSERT INTO app_policies(app,release,mode,auto_enable,defaults,grants,actor,executor,revision,generation)
+        VALUES('test-cases',{release},'required',false,jsonb_build_object(),'[]',{actor},{actor},{revision},{revision}) RETURNING id")
+        .scalar::<i64>().await?.unwrap();
+    let org = Box::pin(create_organization_with_defaults(&owner, "Missing native", None))
+        .await?
+        .id as i64;
+    assert_eq!(
+        db::query!("SELECT outcome FROM app_rollout WHERE policy={policy} AND org={org}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("skipped")
+    );
+    assert_eq!(
+        db::query!("SELECT count(*) FROM app_bindings WHERE org={org} AND app='test-cases'")
+            .scalar::<i64>()
+            .await?,
+        Some(0)
+    );
+    Ok(())
 }

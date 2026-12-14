@@ -10,7 +10,7 @@ use crate::{
     app_manifest::{AppManifest, Capability, FILE_NAME, MAX_MANIFEST_BYTES, Runtime},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-pub use directory::{import_path, pack, read_file};
+pub use directory::{import_path, pack, pack_project, read_file};
 use ring::{
     rand::SystemRandom,
     signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey},
@@ -37,6 +37,8 @@ pub enum PackageError {
     Archive,
     #[error("unexpected path, missing or invalid content")]
     Content,
+    #[error("native-only apps cannot be packed into a .cpk")]
+    NativeOnly,
     #[error("invalid manifest or migration")]
     Schema,
     #[error("invalid signing key or signature")]

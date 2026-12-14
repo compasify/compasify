@@ -1,10 +1,10 @@
 //! The application task owns the connection. Only typed messages travel from
-//! Wasmtime. Dropping a request, failing even one call, an open handle or a
+//! either adapter. Dropping a request, failing even one call, an open handle or a
 //! failed final fence aborts the entire effect transaction.
-use super::super::Caller;
+use super::super::{Caller, host};
 use super::*;
 use crate::models::{Issue, IssuePolicy};
-use app_runtime_wasm::{Answer, Call, Command, Input, Request};
+use compasify_app_sdk::native::{Answer, Call, Command, Input, Request};
 use integration_sdk::app_database::DatabaseError;
 use integration_sdk::{
     app_grants::{Invocation, Permit, Resource, Scope, Source},
@@ -46,7 +46,7 @@ fn clock() -> i64 {
 fn support() -> HostSupport {
     use Capability::*;
     HostSupport {
-        runtimes: [Runtime::Wasm].into(),
+        runtimes: [Runtime::Native, Runtime::Wasm].into(),
         capabilities: [IssueRead, IssueWrite, DatabaseRead, DatabaseWrite].into(),
         issue_panel: true,
     }
@@ -83,7 +83,10 @@ impl Selection {
 }
 
 async fn select(user: &User, id: i64) -> laravel::Result<(Issue, Option<Selection>)> {
-    abort_unless(enabled() && id > 0, 404)?;
+    abort_unless(
+        any_enabled() && (1..=9_007_199_254_740_991).contains(&id) && (1..=9_007_199_254_740_991).contains(&user.id),
+        404,
+    )?;
     db::query!("SET LOCAL statement_timeout='1500ms'").statement().await?;
     db::query!("SET LOCAL lock_timeout='500ms'").statement().await?;
     catalog::lock(APP).await?;
@@ -109,9 +112,13 @@ async fn select(user: &User, id: i64) -> laravel::Result<(Issue, Option<Selectio
 }
 
 pub async fn open(user: &User, id: i64, origin: &str) -> laravel::Result<Value> {
+    if !any_enabled() {
+        return Ok(Value::Null);
+    }
     db::transaction(async |_|{
         let (issue,selected)=select(user,id).await?;
         let Some(s)=selected else{return Ok(Value::Null);};
+        if !host::enabled_for(s.release).await.unwrap_or(false) {return Ok(Value::Null);}
         let q=s.invocation(user,&issue,false);
         let caller=Caller{user,source:Source::Session,token_id:None};
         if Box::pin(catalog::refresh(&caller,&q,&support())).await.is_err(){
@@ -138,12 +145,17 @@ fn command(input: &Value) -> laravel::Result<(Command, bool)> {
     let c = serde_json::from_value::<Command>(input.clone()).map_err(|_| laravel::abort(422))?;
     let writing = match &c {
         Command::List { cursor } => {
-            abort_unless(cursor.as_ref().is_none_or(|c| !c.is_empty() && c.len() <= 2048), 422)?;
+            abort_unless(
+                cursor
+                    .as_ref()
+                    .is_none_or(|c| !c.is_empty() && c.len() <= 2048 && !c.contains('\0')),
+                422,
+            )?;
             false
         }
         Command::Create { title } => {
             abort_unless(
-                !title.trim().is_empty() && title.trim() == title && title.len() <= 200,
+                !title.trim().is_empty() && title.trim() == title && title.len() <= 200 && !title.contains('\0'),
                 422,
             )?;
             true
@@ -152,7 +164,8 @@ fn command(input: &Value) -> laravel::Result<(Command, bool)> {
             abort_unless(
                 (1..=9_007_199_254_740_991).contains(id)
                     && matches!(result.as_str(), "passed" | "failed" | "blocked")
-                    && note.len() <= 1000,
+                    && note.len() <= 1000
+                    && !note.contains('\0'),
                 422,
             )?;
             true
@@ -162,6 +175,7 @@ fn command(input: &Value) -> laravel::Result<(Command, bool)> {
 }
 
 struct Bridge<'a> {
+    release: i64,
     ctx: database::Context,
     caller: Caller<'a>,
     q: Invocation,
@@ -186,7 +200,10 @@ impl Bridge<'_> {
         } = self.ctx;
         let hash = &self.nonce_hash;
         let digest = &self.q.digest;
-        abort_unless(enabled() && (clock() as u64) < self.q.deadline_ms, 409)?;
+        abort_unless(
+            host::enabled_for(self.release).await? && (clock() as u64) < self.q.deadline_ms,
+            409,
+        )?;
         db::query!(
             "SELECT 1::bigint FROM app_wasm_frames f JOIN users u ON u.id=f.actor
                 WHERE f.nonce_hash={hash} AND f.actor={actor} AND f.org={org} AND f.scope={scope}
@@ -250,12 +267,11 @@ impl Bridge<'_> {
         }
     }
 
-    async fn execute(&mut self, component: &[u8], input: Input) -> laravel::Result<Value> {
+    async fn execute(&mut self, artifact: host::Artifact, input: Input) -> laravel::Result<Value> {
         db::query!("SET LOCAL statement_timeout='350ms'").statement().await?;
         db::query!("SET LOCAL lock_timeout='250ms'").statement().await?;
         let (sender, mut rx) = mpsc::channel::<Request>(1);
-        let hash = cpk::digest(component);
-        let guest = app_runtime_wasm::invoke(component, &hash, input, sender);
+        let guest = host::invoke(artifact, input, sender);
         tokio::pin!(guest);
         let mut calls = 0usize;
         let mut poisoned = false;
@@ -287,6 +303,19 @@ impl Bridge<'_> {
                 && self.ctx.can_write == self.changed
                 && result.cases.len() <= 20
                 && result.next.as_ref().is_none_or(|s| s.len() <= 2048),
+            409,
+        )?;
+        let mut ids = std::collections::BTreeSet::new();
+        abort_unless(
+            result.cases.iter().all(|case| {
+                (1..=9_007_199_254_740_991).contains(&case.id)
+                    && ids.insert(case.id)
+                    && !case.title.is_empty()
+                    && case.title.len() <= 200
+                    && case.title == case.title.trim()
+                    && !case.title.contains('\0')
+                    && matches!(case.status.as_str(), "untested" | "passed" | "failed" | "blocked")
+            }) && result.next.as_ref().is_none_or(|s| !s.is_empty() && !s.contains('\0')),
             409,
         )?;
         let value = json!(result);
@@ -386,6 +415,7 @@ async fn reserve(user: &User, rpc: &Rpc, writing: bool) -> laravel::Result<(i64,
         403,
     )?;
     ready(s.release).await?;
+    abort_unless(host::enabled_for(s.release).await?, 409)?;
     let q = s.invocation(user, &issue, writing);
     let caller = Caller {
         user,
@@ -460,6 +490,7 @@ async fn perform(
     let hash = cpk::digest(rpc.operation_key.as_bytes());
     let request = cpk::digest(json!([s.digest, rpc.command]).to_string().as_bytes());
     let mut host = Bridge {
+        release: s.release,
         ctx,
         caller,
         q,
@@ -475,15 +506,27 @@ async fn perform(
     let response = if let Some(value) = stored {
         value
     } else {
-        let pkg = Box::pin(packages::material(&s.digest)).await?;
-        abort_unless(profile(&pkg) == Some(s.version), 409)?;
+        let artifact = if let Some((reg, version)) = host::native(s.release).await? {
+            abort_unless(reg.digest == s.digest && version == s.version, 409)?;
+            host::Artifact::Native(reg.invoke)
+        } else {
+            #[cfg(feature = "wasm-apps")]
+            {
+                abort_unless(enabled(), 409)?;
+                let pkg = Box::pin(packages::material(&s.digest)).await?;
+                abort_unless(profile(&pkg) == Some(s.version), 409)?;
+                host::Artifact::Wasm(pkg.component)
+            }
+            #[cfg(not(feature = "wasm-apps"))]
+            return Err(laravel::abort(409));
+        };
         let input = Input {
             issue_id,
             actor_id: actor,
             operation_key: rpc.operation_key,
             command,
         };
-        let value = Box::pin(host.execute(&pkg.component, input)).await?;
+        let value = Box::pin(host.execute(artifact, input)).await?;
         if writing {
             Box::pin(host.commit(&hash, &request, &value)).await?;
         }
@@ -499,6 +542,7 @@ async fn perform(
 }
 
 pub async fn invoke(user: &User, input: Value) -> laravel::Result<Value> {
+    abort_unless(any_enabled(), 404)?;
     let rpc: Rpc = serde_json::from_value(input).map_err(|_| laravel::abort(422))?;
     abort_unless(
         valid_digest(&rpc.nonce)

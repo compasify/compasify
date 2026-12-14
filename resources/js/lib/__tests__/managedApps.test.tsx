@@ -86,7 +86,11 @@ it('disables invalid installs and incomplete enable but permits withdrawn existi
     expect(allowed).toContain('No data yet');
 });
 it('does not offer disable or uninstall for a required app or an inherited project', () => {
-    const required = card({ binding: { ...b, enabled: true, required: true, policy: 2 }, current: v, required: true });
+    const required = card({
+        binding: { ...b, enabled: true, required: true, policy: 2 },
+        current: v,
+        required: true,
+    });
     expect(required).not.toContain('>Disable<');
     expect(required).not.toContain('>Uninstall<');
     expect(required).toContain('Configuration and consent');
@@ -336,4 +340,51 @@ it('blocks distribution without host verification and never auto-consents to net
     const approved = renderToStaticMarkup(<SystemCard item={product} vi={false} />);
     expect(approved).toContain('Apply to every organization');
     expect(approved).toMatch(/<input[^>]*type="checkbox"[^>]*disabled=""[^>]*\/> Approve requested rights/);
+});
+
+it('offers exact self-build approval without attesting the publisher or offering missing binaries', () => {
+    const digest = 'a'.repeat(64);
+    const fixture: SystemProduct = {
+        product: {
+            app: 'test-cases',
+            publisher: 'compasify',
+            revision: 1,
+            offered: null,
+            target_org: null,
+            distributing: false,
+            dropping: false,
+            native_build: {
+                digest,
+                origin: 'self_build',
+                verified: false,
+                version: '1.0.0',
+                capabilities: ['database:read'],
+                supported: true,
+            },
+        },
+        releases: [],
+        policy: null,
+        progress: [],
+        installed: [],
+        regions: 0,
+        drop_ready: false,
+    };
+    const render = (vi = false) => renderToStaticMarkup(<SystemCard item={fixture} vi={vi} />);
+    expect(render()).toContain('Approve this build');
+    expect(render(true)).toContain('chưa xác minh nhà phát hành');
+    expect(render()).toContain(digest);
+    fixture.releases.push({
+        digest,
+        id: 7,
+        runtime: 'native',
+        state: 'ready',
+        origin: 'self',
+        in_binary: false,
+        manifest: { version: '1.0.0', capabilities: ['database:read'] },
+        approved_by: 9,
+        reconciled: true,
+    });
+    expect(render()).not.toContain('Approve this build');
+    expect(render()).toMatch(/<button[^>]*disabled=""[^>]*>Offer for new installs/);
+    expect(render(true)).toContain('Dữ liệu vẫn được giữ');
 });

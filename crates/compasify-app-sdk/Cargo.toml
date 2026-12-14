@@ -1,0 +1,18 @@
+[package]
+name = "compasify-app-sdk"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Compasify's typed Rust app API for native and WASI Preview 2 builds"
+
+[features]
+testing = ["dep:tokio-postgres", "tokio/rt", "tokio/time"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+integration-sdk = { path = "../integration-sdk", version = "0.1.0" }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["sync"] }
+tokio-postgres = { version = "0.7", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wit-bindgen = { version = "=0.64.1", default-features = false, features = ["macros", "realloc"] }

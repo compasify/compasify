@@ -113,3 +113,35 @@ fn unsigned_files_reserve_the_signature_and_zip_overhead() {
     assert!(zip::encode(&files).is_ok());
     assert!(matches!(unsigned(files), Err(Limit)));
 }
+
+#[test]
+fn source_build_uses_dist_panel_and_exact_compiler_bytes_only() {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("cpk-project-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir_all(root.join("ui/dist")).unwrap();
+    let mut app = AppManifest::parse(&fixture()[FILE_NAME]).unwrap();
+    app.targets = vec![Runtime::Native, Runtime::Wasm];
+    fs::write(root.join(FILE_NAME), serde_json::to_vec(&app).unwrap()).unwrap();
+    fs::write(root.join(PANEL), b"old").unwrap();
+    fs::write(root.join("ui/dist/panel.js"), b"export {};").unwrap();
+    fs::write(root.join(COMPONENT), b"stale").unwrap();
+    let (pem, _) = generate_key().unwrap();
+    let bytes = pack_project(&root, &app, EMPTY_COMPONENT, Some(&pem)).unwrap();
+    let checked = verify(&bytes).unwrap();
+    assert_eq!(checked.component, EMPTY_COMPONENT);
+    assert_eq!(checked.panel.unwrap(), b"export {};");
+    assert_eq!(checked.manifest, app);
+    assert_eq!(bytes, pack_project(&root, &app, EMPTY_COMPONENT, Some(&pem)).unwrap());
+    let mut changed = app.clone();
+    changed.version = "1.1.0".into();
+    assert!(pack_project(&root, &changed, EMPTY_COMPONENT, None).is_err());
+    app.targets = vec![Runtime::Native];
+    fs::write(root.join(FILE_NAME), serde_json::to_vec(&app).unwrap()).unwrap();
+    assert!(matches!(
+        pack_project(&root, &app, EMPTY_COMPONENT, None),
+        Err(NativeOnly)
+    ));
+    assert!(matches!(pack(&root, None), Err(NativeOnly)));
+    fs::remove_dir_all(root).unwrap();
+}

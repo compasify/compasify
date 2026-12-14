@@ -71,21 +71,68 @@ jobs:
             - uses: dtolnay/rust-toolchain@stable
               with:
                   targets: wasm32-wasip2
+              # Keep the Wasm producer fixed independently of workspace lint.
+            - name: Pin the Component producer and host-test toolchain
+              run: |
+                  rustup toolchain install 1.99.1 --profile minimal --target wasm32-wasip2
+                  echo "RUSTUP_TOOLCHAIN=1.99.1" >> "$GITHUB_ENV"
+                  rustc +1.99.1 --version --verbose
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+
+            - name: Check native app inventory and deterministic registry
+              run: |
+                  node --test scripts/native-apps-sync.test.mjs
+                  node scripts/native-apps-sync.mjs --check
+                  cargo test --locked --target-dir target-tests -p compasify-app-sdk -p native-apps
+                  cargo build --locked --target-dir target-tests -p compasify-cli --features wasm-tests
+                  cargo fetch --locked --target wasm32-wasip2
+
+            - name: Exercise both adapters and package all eligible apps with a disposable key
+              run: |
+                  export CARGO_TARGET_DIR="$PWD/target-tests"
+                  cli="$CARGO_TARGET_DIR/debug/compasify-cli"
+                  work="$(mktemp -d "$RUNNER_TEMP/bundle-XXXXXXXX")"
+                  node scripts/native-app-bundles.mjs test "$work" "$cli"
+                  "$cli" app keygen "$work/test.pem" | awk '{print $NF}' > "$work/test.pub"
+                  node scripts/native-app-bundles.mjs sign "$work" "$cli" "$work/test.pem" "$work/test.pub"
+                  echo "COMPASIFY_SIGNED_BUNDLES=$work/bundled-apps" >> "$GITHUB_ENV"
 
             - name: Build and validate the signed-package guest ABI
+              if: hashFiles('crates/test-cases/compasify-app.json') != ''
               run: |
-                  cargo build --locked --target-dir target-tests -p test-cases --target wasm32-wasip2 --release
-                  export COMPASIFY_TEST_COMPONENT="$PWD/target-tests/wasm32-wasip2/release/test_cases.wasm"
                   cargo build --locked -p test-cases --example sdk_probe --features sdk-examples --target wasm32-wasip2 --release --target-dir target-tests
                   export COMPASIFY_TEST_SDK_COMPONENT="$PWD/target-tests/wasm32-wasip2/release/examples/sdk_probe.wasm"
                   cargo build --locked -p test-cases --example http_probe --features sdk-examples --target wasm32-wasip2 --release --target-dir target-tests
                   export COMPASIFY_TEST_HTTP_COMPONENT="$PWD/target-tests/wasm32-wasip2/release/examples/http_probe.wasm"
+                  # Building either example can also replace test_cases.wasm
+                  # with the sdk-examples variant. Test the actual signed payload.
+                  cargo build --locked --target-dir target-tests -p test-cases --lib --target wasm32-wasip2 --release
+                  export COMPASIFY_TEST_COMPONENT="$PWD/target-tests/wasm32-wasip2/release/test_cases.wasm"
+                  python3 - <<'PY'
+                  import json, os, pathlib, zipfile
+                  root = pathlib.Path("crates/test-cases")
+                  version = json.loads((root / "compasify-app.json").read_text())["version"]
+                  bundle = pathlib.Path(os.environ["COMPASIFY_SIGNED_BUNDLES"]) / f"test-cases-{version}.cpk"
+                  guest = pathlib.Path(os.environ["COMPASIFY_TEST_COMPONENT"])
+                  with zipfile.ZipFile(bundle) as archive:
+                      if archive.read("component.wasm") != guest.read_bytes():
+                          raise SystemExit("signed Component differs from the host-test input")
+                      if archive.read("ui/panel.js") != (root / "ui/dist/panel.js").read_bytes():
+                          raise SystemExit("signed panel differs from the native panel")
+                  PY
+                  rustc --version --verbose
+                  sha256sum "$COMPASIFY_TEST_COMPONENT" "$COMPASIFY_TEST_SDK_COMPONENT" "$COMPASIFY_TEST_HTTP_COMPONENT"
                   cargo test --locked --target-dir target-tests -p app-runtime-wasm --lib --features sdk-examples
 
             - name: Exercise the isolated PostgreSQL host and guest
+              if: hashFiles('crates/test-cases/compasify-app.json') != ''
               env:
                   APP_ENV: testing
                   COMPASIFY_WASM_ENABLED: 'true'
+                  COMPASIFY_NATIVE_ENABLED: 'true'
                   COMPASIFY_WASM_DB_TEST: '1'
               run: |
                   # Guarded role fixtures require server-side loopback too.
@@ -98,6 +145,10 @@ jobs:
                   "$bindir/pg_ctl" -D "$PGDATA" -l "$RUNNER_TEMP/wasm-pg.log" -o "-h $PGHOST -p $PGPORT -k $PGDATA" -w start
                   trap '"$bindir/pg_ctl" -D "$PGDATA" -m fast -w stop' EXIT
                   "$bindir/createdb" laravel
+                  "$bindir/createdb" compasify_sdk_test
+                  export COMPASIFY_SDK_TEST_PORT="$PGPORT" COMPASIFY_SDK_TEST_USER="$PGUSER" COMPASIFY_SDK_TEST_PASSWORD="$PGPASSWORD"
+                  cargo test --locked --target-dir target-tests -p compasify-app-sdk --features testing
+                  cargo test --locked --target-dir target-tests -p test-cases --test postgres -- --ignored
                   export DATABASE_URL="postgres://$PGUSER:$PGPASSWORD@$PGHOST:$PGPORT/laravel"
                   export APP_KEY="base64:$(openssl rand -base64 32)"
                   export COMPASIFY_TEST_COMPONENT="$PWD/target-tests/wasm32-wasip2/release/test_cases.wasm"
@@ -105,6 +156,16 @@ jobs:
                   cargo test --locked --target-dir target-tests -p compasify --features wasm-apps --test app_platform wasm -- --test-threads=1
                   export COMPASIFY_TEST_HTTP_COMPONENT="$PWD/target-tests/wasm32-wasip2/release/examples/http_probe.wasm"
                   cargo test --locked --target-dir target-tests -p compasify --features wasm-apps --test app_platform egress -- --test-threads=1
+
+                  cargo test --locked --target-dir target-tests -p compasify --features wasm-apps --test app_platform dual_runtime -- --test-threads=1
+
+            - name: Verify native-only selection and removing the sample on a disposable checkout
+              run: |
+                  NATIVE_APPS=native-only node scripts/native-apps-sync.mjs
+                  cargo check --target-dir target-tests -p native-apps
+                  if [ -d crates/test-cases ]; then mv crates/test-cases "$RUNNER_TEMP/removed-test-cases"; fi
+                  node scripts/native-apps-sync.mjs
+                  cargo check --target-dir target-tests -p compasify --bin compasify
 
     frontend:
         name: Frontend

@@ -11,3 +11,11 @@ bootstrap/ssr/
 *.log
 app-packages/
 **/*.cpk
+**/keys/
+**/*.pem
+**/*.key
+**/.env
+**/.env.*
+**/*.p12
+**/.git/
+crates/*/storage/app/app-cache/

@@ -13,6 +13,7 @@
 /.zed
 /bootstrap/ssr
 /crates/*/target
+/crates/*/storage/app/app-cache/
 /node_modules
 /public/build
 /public/hot

@@ -22,6 +22,9 @@ pub async fn system_catalog(user: &User) -> laravel::Result<Value> {
                 let v = version(app, row.id).await?;
                 let mut release = json!(v);
                 release["http_supported"] = json!(super::super::egress::available(&v.manifest));
+                if v.runtime == "native" && app == "test-cases" {
+                    release["in_binary"] = json!(super::super::host::present(app, &v.digest));
+                }
                 releases.push(release);
             }
             let rule = policies::rule(app).await?;
@@ -50,6 +53,9 @@ pub async fn system_catalog(user: &User) -> laravel::Result<Value> {
                 .scalar::<i64>()
                 .await?;
             let mut product = json!(p);
+            if let Some(native) = super::super::host::candidate(app) {
+                product["native_build"] = native;
+            }
             if app == "test-cases" {
                 product["request_id"] = json!(
                     db::query!(
@@ -65,14 +71,15 @@ pub async fn system_catalog(user: &User) -> laravel::Result<Value> {
                 "installed":parse::<Value>(&rows)?,"regions":regions,"drop_ready":deployments::drop_ready(app).await?}),
             );
         }
-        Ok(json!({"apps":apps}))
+        let bundles = super::super::host::inventory().await?;
+        Ok(json!({"apps":apps,"bundled":bundles}))
     })
     .await
 }
 
 fn descriptor(v: &Version) -> Value {
     let m = &v.manifest;
-    json!({"runtime":v.runtime,"version":m.version,"state":v.state,"ready":v.ready(),
+    json!({"runtime":v.runtime,"version":m.version,"state":v.state,"ready":v.installable(),
         "outbound":m.outbound,"http_supported":super::super::egress::available(m),
         "grants":m.capabilities,"config":m.config,"secrets":m.secrets,"schema":v.schema(),"kv":v.kv_version})
 }

@@ -59,7 +59,7 @@ pub(super) async fn save(
     } else {
         abort_unless(p.distributing && p.target_org.is_none(), 409)?;
         let v = version(app, p.offered.or_abort(409)?).await?;
-        abort_unless(v.ready() && configuration::safe_defaults(&v, &defaults), 409)?;
+        abort_unless(v.installable() && configuration::safe_defaults(&v, &defaults), 409)?;
         abort_unless(if auto { grants == v.grants() } else { grants.is_empty() }, 422)?;
         v.id
     };
@@ -115,6 +115,15 @@ pub(super) async fn apply(t: Target<'_>, r: &Rule, resolver: Option<i64>) -> lar
                 b.policy = None;
                 b.policy_revision = None;
                 b.required = false;
+                // A stale native approval must not trap an enabled required
+                // binding. Detach disabled; keep its region for recovery.
+                if app == "test-cases"
+                    && b.enabled
+                    && (!version(app, b.release).await?.installable()
+                        || !super::super::host::enabled_for(b.release).await?)
+                {
+                    b.enabled = false;
+                }
                 lifecycle::persist(t, &b, actor, "detach").await?;
             }
             "applied"
@@ -143,7 +152,7 @@ pub(super) async fn apply(t: Target<'_>, r: &Rule, resolver: Option<i64>) -> lar
     } else {
         abort_unless(resolver.is_none() || blocked, 409)?;
         let v = version(app, r.release).await?;
-        if !product(app).await?.available(org) || !v.ready() {
+        if !product(app).await?.available(org) || !v.installable() {
             "skipped"
         } else {
             lifecycle::create(t, &v, Some(r), actor, None).await?;

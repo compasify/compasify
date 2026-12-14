@@ -13,7 +13,7 @@ use serde_json::Value;
 
 pub(super) const APP: &str = "http-probe";
 pub(super) const SCANNER: &str = "cpk1-http-v1";
-const PROFILE: &[u8] = include_bytes!("../../../../crates/test-cases/examples/http-probe/compasify-app.json");
+const PROFILE: &[u8] = include_bytes!("../host/profiles/http-probe.json");
 
 // Ship quarantined until independent full host + tenant-bound TLS and
 // concurrency acceptance. No environment setting can skip this release gate.

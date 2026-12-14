@@ -37,7 +37,7 @@ pub fn validate_release(
     let official = release.publisher_id == BUILTIN_PUBLISHER;
     if (reserved(&release.manifest.id) && !official)
         || (release.origin == Origin::OfficialBinary && !official)
-        || (release.origin == Origin::SelfBuild && official)
+        || (release.origin == Origin::SelfBuild && official && !super::host::pinned(release))
     {
         return Err(ManifestError::OwnerMismatch);
     }

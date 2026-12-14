@@ -144,6 +144,9 @@ pub struct SystemCommand {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Control {
+    ApproveNative {
+        digest: String,
+    },
     Distribute {
         release: i64,
         target_org: Option<i64>,
@@ -204,6 +207,7 @@ async fn control(user: &User, input: SystemCommand) -> laravel::Result<Option<(i
     policies::bootstrap_lock().await?;
     lock(app).await?;
     let action = match &input.change {
+        ApproveNative { .. } => SystemAction::Approve,
         Switch { .. } => SystemAction::Upgrade,
         DropSchema { .. } | CancelDrop {} => SystemAction::DropSchema,
         _ => SystemAction::InstallSystem,
@@ -215,6 +219,10 @@ async fn control(user: &User, input: SystemCommand) -> laravel::Result<Option<(i
         409,
     )?;
     match input.change {
+        ApproveNative { digest } => {
+            super::super::host::approve(app, &digest, actor).await?;
+            record(app, actor, "native_approved").await?;
+        }
         Distribute { release, target_org } => {
             abort_unless(version(app, release).await?.ready(), 409)?;
             if app == super::super::egress::APP {

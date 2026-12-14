@@ -15,7 +15,6 @@ pub use deployments::{Control, Deployment, SystemCommand, admit, deployment, sys
 pub use lifecycle::{Change, Region, TenantCommand, tenant};
 pub use policies::{apply_new_organization, run_batch};
 pub use presentation::{system_catalog, tenant_catalog};
-#[cfg(feature = "wasm-apps")]
 pub(super) use runs::refresh;
 pub use runs::{Reservation, begin, finish, reserve};
 
@@ -245,6 +244,15 @@ impl Version {
             && self.reconciled
             && self.schema_version == Some(self.schema())
             && self.kv_version.is_some_and(|v| v > 0)
+    }
+
+    // This node may still hold a ready release row for a crate removed by
+    // a rebuild. Keep ready() historical for switching *from* that release.
+    fn installable(&self) -> bool {
+        self.ready()
+            && (self.runtime != "native"
+                || self.manifest.id != "test-cases"
+                || super::host::present(&self.manifest.id, &self.digest))
     }
 
     fn grants(&self) -> Grants {
