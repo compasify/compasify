@@ -1,0 +1,22 @@
+name: Starter app
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build with the pinned SDK
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal@TARGET@
+          # Before the SDK is published, supply a reviewed checkout at
+          # vendor/compasify (see README). Do not put credentials in this file.
+          if [ -d vendor/compasify/crates/compasify-app-sdk ]; then
+            mkdir -p .cargo
+            printf '%s\n' '[patch.crates-io]' 'compasify-app-sdk = { path = "vendor/compasify/crates/compasify-app-sdk" }' > .cargo/config.toml
+          fi
+          cargo +1.99.1 test --locked
+@GUEST@

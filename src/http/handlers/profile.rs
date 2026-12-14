@@ -89,6 +89,10 @@ pub async fn show(Authenticated(user): Authenticated<User>, session: Session) ->
             });
         }
     }
+    let mut scopes = AVAILABLE_TOKEN_SCOPES.to_vec();
+    if user.is_super_admin && !user.is_agent() && user.suspended_at.is_none() {
+        scopes.push("system:apps");
+    }
     available_projects.sort_by(|a, b| a.key.cmp(&b.key).then_with(|| a.id.cmp(&b.id)));
 
     Ok(inertia::render(
@@ -100,7 +104,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, session: Session) ->
             "apiTokens" => api_tokens,
             "twoFactor" => two_factor_status,
             "availableProjects" => available_projects,
-            "availableTokenScopes" => AVAILABLE_TOKEN_SCOPES,
+            "availableTokenScopes" => scopes,
         },
     ))
 }

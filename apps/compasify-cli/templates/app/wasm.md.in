@@ -1,0 +1,9 @@
+Install `rustup target add wasm32-wasip2 --toolchain 1.99.1` and use the
+CLI built with `wasm-tests`. Run `compasify-cli app test --wasm` to exercise
+the same List fixture in Wasmtime. Run `compasify-cli app pack` for an
+unsigned local archive. For signing, keep the private key outside the
+archive: run `compasify-cli app keygen`, then
+`compasify-cli app sign dist/@ID@-1.0.0.cpk --key keys/@ID@.pem --out dist/signed.cpk`
+and `compasify-cli app verify dist/signed.cpk`. Share the public key through a
+separate trusted channel. Never share the private key. No command here uploads
+a package or authorizes its execution.

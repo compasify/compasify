@@ -30,10 +30,15 @@ fn origins() -> laravel::Result<(String, String)> {
     Ok((parent, panel))
 }
 
+pub fn panel_origin() -> Option<String> {
+    origins().ok().map(|(_, panel)| panel)
+}
+const DEV_FRAME: &str = "/apps/development/frame/";
+
 #[middleware]
 pub async fn isolate(request: Request, next: Next) -> laravel::Result<Response> {
     let path = request.path();
-    let asset = path.starts_with(FRAME) || path.starts_with(SCRIPT);
+    let asset = path.starts_with(FRAME) || path.starts_with(SCRIPT) || path.starts_with(DEV_FRAME);
     if let Ok(origin) = std::env::var("COMPASIFY_WASM_PANEL_ORIGIN")
         && !origin.is_empty()
     {
@@ -57,6 +62,9 @@ pub async fn isolate(request: Request, next: Next) -> laravel::Result<Response> 
 
 pub fn assets(route: &mut Router) {
     route
+        .get("/apps/development/frame/{token}", development_frame)
+        .middleware(laravel::http::middleware::Throttle::per_minute(30).bucket("dev-html"));
+    route
         .get("/apps/test-cases/frame/{digest}", frame)
         .middleware(laravel::http::middleware::Throttle::per_minute(60).bucket("app-html"));
     route
@@ -77,6 +85,31 @@ fn secured(response: Response) -> Response {
 
 fn sha(bytes: &[u8]) -> String {
     STANDARD.encode(Sha256::digest(bytes))
+}
+
+async fn development_frame(Params(token): Params<String>) -> laravel::Result<Response> {
+    let (parent, _) = origins()?;
+    let bytes = Box::pin(crate::actions::apps::development::asset(&token)).await?;
+    let source = std::str::from_utf8(&bytes)
+        .map_err(|_| laravel::abort(422))?
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    abort_unless(
+        !source.to_ascii_lowercase().contains("</script") && !source.contains("<!--") && !source.contains('\0'),
+        422,
+    )?;
+    let hash = sha(source.as_bytes());
+    let csp = format!(
+        "default-src 'none'; script-src 'sha256-{hash}'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors {parent}; sandbox allow-scripts"
+    );
+    let body = format!(
+        r#"<!doctype html><html><head><meta charset="utf-8"></head><body><main id="app"></main><script>{source}</script></body></html>"#
+    );
+    Ok(secured(
+        Response::new(body)
+            .with_header("content-type", "text/html; charset=utf-8")
+            .with_header("content-security-policy", csp),
+    ))
 }
 
 async fn frame(Params(digest): Params<String>) -> laravel::Result<Response> {

@@ -119,6 +119,16 @@ pub async fn authorize_cli(email: &str) -> laravel::Result<User> {
 }
 
 pub async fn execute(user: &User, source: Source, input: Value) -> laravel::Result<Value> {
+    execute_inner(user, source, input, None).await
+}
+
+/// The PAT boundary can import only. Keep its credential lock within the
+/// original admission transaction, so a denied scan can persist its audit.
+pub async fn publish(user: &User, hash: &str, cpk: String) -> laravel::Result<Value> {
+    execute_inner(user, Source::Cli, json!({"action":"import","cpk":cpk}), Some(hash)).await
+}
+
+async fn execute_inner(user: &User, source: Source, input: Value, token: Option<&str>) -> laravel::Result<Value> {
     let actor = user.id as i64;
     let mut log = store::Audit::new(actor, source, &input);
     let result = db::transaction(async |_| {
@@ -126,7 +136,16 @@ pub async fn execute(user: &User, source: Source, input: Value) -> laravel::Resu
         lock_actor(actor).await?;
         authorize_system(user, source, SystemAction::Upload).await?;
         let action: Action = serde_json::from_value(input).map_err(|_| laravel::abort(422))?;
-        let result = Box::pin(route(user, source, action, &mut log)).await?;
+        if let Some(hash) = token {
+            abort_unless(matches!(&action, Action::Import { .. }), 403)?;
+            super::development::credential(user, hash).await?;
+        }
+        let mut result = Box::pin(route(user, source, action, &mut log)).await?;
+        if token.is_some() && result["ok"] == true {
+            result["app"] = json!(&log.app);
+            result["version"] = json!(&log.version);
+            result["review_url"] = json!("/admin/system-apps");
+        }
         log.record(if result["ok"] == false { "denied" } else { "ok" }).await?;
         Ok(result)
     })

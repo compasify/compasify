@@ -1,6 +1,7 @@
 //! Server boundaries for new apps. Existing M6/M7 plugins keep their own
 //! installation resolution, JSON descriptors and default behavior.
 pub mod catalog;
+pub mod development;
 pub mod egress;
 mod execution;
 pub mod host;

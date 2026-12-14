@@ -22,7 +22,7 @@ pub const SYNC_IDS: [&str; 12] = [
     "sync-plane",
 ];
 
-fn reserved(id: &str) -> bool {
+pub(super) fn reserved(id: &str) -> bool {
     matches!(id, "test-cases" | "http-probe") || SYNC_IDS.contains(&id) || global_registry().get(id).is_some()
 }
 

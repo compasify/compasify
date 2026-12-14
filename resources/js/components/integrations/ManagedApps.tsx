@@ -14,6 +14,7 @@ import {
     tenantPayload,
 } from '@/lib/managedApps';
 import type { AppCatalog, AppVersion, ManagedApp, Registration } from '@/types/integrations';
+import { DevelopmentApps } from './DevelopmentApps';
 import { OutboundAccess } from './OutboundAccess';
 import { TestCasesRetention } from './TestCasesRetention';
 import type { Project } from '@/types/org';
@@ -21,31 +22,52 @@ import type { Project } from '@/types/org';
 const path = '/admin/managed-apps';
 type Submit = (change: Record<string, unknown>) => void;
 
-function useCatalog(org: number, project: number | null, epoch: number) {
+function useCatalog(org: number, project: number | null, epoch: number, pollDevelopment = false) {
     const [data, setData] = useState<AppCatalog>();
+    const [loadedEpoch, setLoadedEpoch] = useState(-1);
     const [failed, setFailed] = useState(false);
     useEffect(() => {
         const controller = new AbortController();
         const url = path + '?organization_id=' + org + (project === null ? '' : '&project_id=' + project);
-        fetch(url, { headers: buildJsonHeaders(), cache: 'no-store', signal: controller.signal })
-            .then(async (res) => {
-                if (!res.ok) throw new Error('catalog');
-                const next = await res.json();
-                if (next.organization_id !== org || next.project_id !== project) throw new Error('scope');
-                if (!controller.signal.aborted) {
-                    setData(next);
-                    setFailed(false);
-                }
+        let nextPoll: number | undefined;
+        function load() {
+            fetch(url, {
+                headers: buildJsonHeaders(),
+                cache: 'no-store',
+                redirect: 'error',
+                signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
             })
-            .catch(() => {
-                if (!controller.signal.aborted) {
-                    setData(undefined);
-                    setFailed(true);
-                }
-            });
-        return () => controller.abort();
-    }, [org, project, epoch]);
-    return { data: data?.organization_id === org && data.project_id === project ? data : undefined, failed };
+                .then(async (res) => {
+                    if (!res.ok) throw new Error('catalog');
+                    const next = await res.json();
+                    if (next.organization_id !== org || next.project_id !== project) throw new Error('scope');
+                    if (!controller.signal.aborted) {
+                        setData(next);
+                        setLoadedEpoch(epoch);
+                        setFailed(false);
+                        if (pollDevelopment && project === null && Array.isArray(next.development)) {
+                            nextPoll = window.setTimeout(load, 10_000);
+                        }
+                    }
+                })
+                .catch(() => {
+                    if (!controller.signal.aborted) {
+                        setData(undefined);
+                        setFailed(true);
+                    }
+                });
+        }
+        load();
+        return () => {
+            controller.abort();
+            window.clearTimeout(nextPoll);
+        };
+    }, [org, project, epoch, pollDevelopment]);
+    return {
+        data: data?.organization_id === org && data.project_id === project ? data : undefined,
+        fresh: loadedEpoch === epoch,
+        failed,
+    };
 }
 
 function Settings({
@@ -497,7 +519,7 @@ export function ManagedApps({ projects, org, sync = false }: { projects: Project
     const [epoch, setEpoch] = useState(0);
     const [busy, setBusy] = useState(false);
     const [failed, setFailed] = useState(false);
-    const catalog = useCatalog(org, project, epoch);
+    const catalog = useCatalog(org, project, epoch, !sync);
     const data = catalog.data;
     const apps = data?.apps.filter((a) => !!a.sync === sync);
     async function send(a: ManagedApp, change: Record<string, unknown>) {
@@ -558,6 +580,16 @@ export function ManagedApps({ projects, org, sync = false }: { projects: Project
                         'Kiểm tra quyền, thông tin bắt buộc và trạng thái. Tải lại trước khi thử lại.',
                     )}
                 </p>
+            )}
+            {data && catalog.fresh && (
+                <DevelopmentApps
+                    data={data}
+                    org={org}
+                    project={project}
+                    sync={sync}
+                    vi={vi}
+                    reload={() => setEpoch((n) => n + 1)}
+                />
             )}
             {apps?.length === 0 && (
                 <p>{t('No releases are available in this scope.', 'Chưa có phiên bản cho phạm vi này.')}</p>

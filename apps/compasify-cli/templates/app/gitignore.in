@@ -1,0 +1,9 @@
+/target/
+/dist/
+/keys/
+/.cargo/config.toml
+.env
+.env.*
+*.pem
+*.key
+*.cpk

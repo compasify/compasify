@@ -1,7 +1,7 @@
 //! Exercise the very same SDK scenarios used in the native Test Cases suite.
 //! The compiled Component can interact only with this invocation's fixture.
 use super::{AppManifest, Result, cpk, project};
-use app_runtime_wasm::{Fault, Request, invoke, verify};
+use app_runtime_wasm::{Command, Fault, Input, Output, Request, invoke, verify};
 use compasify_app_sdk::{native::Host, testing::scenarios};
 use tokio::sync::mpsc;
 
@@ -14,7 +14,13 @@ fn select_suite(manifest: &AppManifest) -> Result<()> {
     {
         return Ok(());
     }
-    Err("no SDK parity suite registered for this contract (expected the Test Cases v1 ABI)".into())
+    if manifest.contract.entry == "run"
+        && manifest.contract.input == "starter-command-v1"
+        && manifest.contract.output == "starter-result-v1"
+    {
+        return Ok(());
+    }
+    Err("no SDK parity suite registered for this contract".into())
 }
 
 pub(super) async fn run(manifest: &AppManifest) -> Result<()> {
@@ -25,10 +31,43 @@ pub(super) async fn run(manifest: &AppManifest) -> Result<()> {
     let bytes = project::build(manifest)?;
     // Validate the migration snapshots and panel that would ship as well.
     cpk::pack_project(std::path::Path::new("."), manifest, &bytes, None)?;
-    let hash = cpk::digest(&bytes);
-    verify(&bytes, &hash)
+    check(manifest, &bytes).await
+}
+
+pub(super) async fn check(manifest: &AppManifest, bytes: &[u8]) -> Result<()> {
+    select_suite(manifest)?;
+    let hash = cpk::digest(bytes);
+    verify(bytes, &hash)
         .await
         .map_err(|_| "Component ABI verification failed")?;
+    if manifest.contract.input == "starter-command-v1" {
+        let (tx, mut rx) = mpsc::channel::<Request>(1);
+        let input = Input {
+            issue_id: 1,
+            actor_id: 1,
+            operation_key: "starter-list".into(),
+            command: Command::List { cursor: None },
+        };
+        // The starter has no database dependency; any RPC is a mismatch.
+        let empty = Output {
+            cases: Vec::new(),
+            next: None,
+        };
+        let no_calls = async {
+            let mut unused = true;
+            while let Some(request) = rx.recv().await {
+                unused = false;
+                drop(request.reply);
+            }
+            unused
+        };
+        let (actual, unused) = tokio::join!(invoke(bytes, &hash, input, tx), no_calls);
+        if !unused || actual != Ok(empty) {
+            return Err("Wasm parity failed: starter-list".into());
+        }
+        println!("1 SDK starter scenario passed via Wasmtime; component sha256:{hash}");
+        return Ok(());
+    }
     let suite = scenarios();
     if suite.is_empty() {
         return Err("missing SDK parity scenarios".into());
@@ -45,7 +84,7 @@ pub(super) async fn run(manifest: &AppManifest) -> Result<()> {
             }
             host.verified()
         };
-        let (actual, complete) = tokio::join!(invoke(&bytes, &hash, scenario.input, tx), driver);
+        let (actual, complete) = tokio::join!(invoke(bytes, &hash, scenario.input, tx), driver);
         if !complete || actual != scenario.expected.map_err(Fault::Database) {
             return Err(format!("Wasm parity failed: {}", scenario.name).into());
         }

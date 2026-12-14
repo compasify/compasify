@@ -464,6 +464,8 @@ flowchart TD
 
 **Pha 07:** [Hai runtime cho Test Cases](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-07-dual-runtime-apps.md). Đã triển khai SDK và host dùng chung cho Test Cases, qua review tĩnh. Đạt 5/5 tình huống đối chiếu native và Wasmtime, fixture PostgreSQL của SDK và migration 65→66. Chưa chạy luồng chuyển release trong ứng dụng, trình duyệt, image hay ký chính thức; chưa rollout. Giữ chặn HTTP và thực thi production.
 
+**Pha 08:** [Hướng dẫn developer](app-development.md) và [kết quả kiểm tra](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-08-app-developer-guide.md). CLI tạo app từ mẫu, thử trên native và Wasmtime, gửi bản DEV cô lập tới một tổ chức và nộp gói ký riêng để duyệt. Mặc định tắt DEV, không có đường nâng bản thử thành release. Đã viết mã, qua review tĩnh. CLI 12/12, integration-sdk 42/42. Đạt thêm 41/41 frontend, 6/6 Node, kiểm tra kiểu hai cấu hình và migration riêng 66→67 trên PostgreSQL 18.7. Chưa chạy `app_platform development` qua ứng dụng. Chưa nghiệm thu trình duyệt, SaaS hay self-hosted. Giữ chặn thực thi production và HTTP; chưa rollout.
+
 *Mở rộng từ hệ plugin crate tĩnh (M6–M7) sang **nền tảng cho phép người dùng & doanh nghiệp tự viết, đóng gói và upload App / Tool của riêng họ vào Compasify** (chạy an toàn trên cả Self-Hosted lẫn SaaS) — phục vụ đồng thời giao diện con người, Automation Rules và kho Tool của AI Agents (M11).*
 
 - [ ] **Declarative App Package & Manifest (`.cpk` / `compasify-app.json`):**

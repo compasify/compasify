@@ -10,6 +10,9 @@ eligible artifacts stay pending until the versioned WIT/ABI validator and
 runtime are present. A future scanner must recheck the package and obtain a
 new review, never promote a fixture decision.
 
+For a real Rust project, start with [the developer walkthrough](app-development.md)
+and see [the DEV / release boundary](#developer-intake-phase-08) below.
+
 ## Produce a reproducible review fixture
 
 Build the developer CLI with `cargo build --locked -p compasify-cli` and
@@ -522,6 +525,51 @@ complete normal review. Revoked signers do not qualify. Do not treat a
 self-build or an environment variable as verified native CI provenance.
 
 See [measured results and outstanding checks](../plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-07-dual-runtime-apps.md).
+
+## Developer intake (Phase 08)
+
+`compasify-cli app new` embeds a starter with a pinned SDK, one typed
+command, optional schema and optional iframe asset. Before SDK publication
+use a trusted checkout via `COMPASIFY_APP_SDK_PATH`. Build the CLI with
+`--features wasm-tests` for the starter parity test and source signing.
+The default output of `app pack` is **unsigned**, not a release.
+
+- **Local DEV:** debug builds in local/testing only. A System Admin may
+  opt in under System Settings (default off). For Component preview the
+  host must also have `wasm-apps` and `COMPASIFY_WASM_ENABLED=true`.
+  `app dev --server ORIGIN --organization ID` sends the unsigned canonical
+  CPK and separate dev revision to `POST /api/v1/system/apps/dev`. Only
+  the fixed starter contract and optional entries profile are supported.
+  One active organization owner/admin explicitly installs for testing.
+  No real issues, database callbacks, HTTP or release rights are exposed.
+  A DEV preview with UI additionally requires the isolated HTTPS origin
+  described above. Only in that test setup, route
+  `GET /apps/development/frame/<one-time-token>` on the asset origin;
+  suppress URL logs, cookies and authentication there. No production
+  proxy should enable that route.
+- **Data:** scratch schemas are scoped to instance, app and organization;
+  linked self-build examples have a separate native scratch area prepared
+  on a successful local `compasify migrate` with DEV enabled. They cannot
+  replace, authorize or reset a release schema. A DEV reset affects only
+  the selected unsigned example, once. Disable the switch to revoke all
+  DEV installations and preview tickets. Re-enabling requires a fresh
+  upload and installation. [Archive limits and explicit cleanup](app-development.md#4-xem-trước-trên-instance-thử)
+  do not authorize dropping retained data.
+- **Signed intake:** `app publish --server ORIGIN --file dist/signed.cpk`
+  sends only a verified signed CPK to `POST /api/v1/system/apps/publish`.
+  The server checks the trusted publisher, immutable version, digest and
+  ordinary review policy. The CLI validates the receipt before printing
+  the inbox link. This is not approval, deployment or promotion. Unknown
+  execution profiles remain unavailable even with a valid signature.
+
+Both command paths require a current System Admin's personal
+token explicitly scoped to `system:apps` with no project restriction.
+Use a short-lived token via `COMPASIFY_TOKEN` in a private shell; do not include it in command
+history, CI output or package inputs. Never share operator tokens with
+developers. The token grants intake, not a general system review API.
+Use the [walkthrough](app-development.md) for native registration, tests,
+signing and sharing. The earlier HTTP and production execution blocks
+still apply.
 
 ## Later public distribution
 

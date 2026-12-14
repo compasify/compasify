@@ -365,7 +365,18 @@ export type ManagedApp = {
     projects: number[];
     regions: AppRegion[];
 };
+export type DevelopmentApp = {
+    app: string;
+    version: string;
+    digest: string;
+    revision: number;
+    organization_id: number;
+    installed: boolean;
+    has_panel: boolean;
+};
 export type AppCatalog = {
+    development?: DevelopmentApp[] | null;
+    developmentPanelOrigin?: string | null;
     unlinked_sync?: number;
     organization_id: number;
     project_id: number | null;

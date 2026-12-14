@@ -222,6 +222,9 @@ pub async fn after_migrate() -> laravel::Result<()> {
     discover().await?;
     for r in native_registry() {
         let release = describe(r)?;
+        // Local self builds can prepare isolated sample schemas only. Never
+        // synthesize a release approver, offer, or production migration.
+        super::development::native_schema(&release, r).await?;
         if !pinned(&release) {
             continue;
         }

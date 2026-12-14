@@ -64,3 +64,18 @@ pub async fn publish(Authenticated(user): Authenticated<User>, request: Request)
     Box::pin(catalog::system(&user, input)).await?;
     Ok(Json(json!({"ok":true})))
 }
+
+pub async fn development(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Json<Value>> {
+    let input = request.json::<Value>()?;
+    Box::pin(crate::actions::apps::development::install(&user, input)).await?;
+    Ok(Json(json!({"ok":true})))
+}
+
+pub async fn preview(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
+    let input = request.json::<Value>()?;
+    let origin = super::wasm_apps::panel_origin();
+    let result = Box::pin(crate::actions::apps::development::preview(&user, input, origin)).await?;
+    Ok(Json(result)
+        .into_response()
+        .with_header("cache-control", "private, no-store"))
+}

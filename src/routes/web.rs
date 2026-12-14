@@ -101,6 +101,15 @@ pub fn routes(route: &mut Router) {
             .middleware(laravel::http::middleware::LimitBody::bytes(
                 integration_sdk::app_package::MAX_BYTES.div_ceil(3) * 4 + 1024,
             ));
+        route
+            .post("/admin/development-apps", managed_apps::development)
+            .middleware(laravel::http::middleware::LimitBody::bytes(1024));
+        route
+            .post("/admin/development-apps/preview", managed_apps::preview)
+            .middleware((
+                laravel::http::middleware::LimitBody::bytes(1024),
+                Throttle::per_minute(20).bucket("dev-preview"),
+            ));
         route.get("/admin/managed-apps", managed_apps::index);
         route.post("/admin/managed-apps", managed_apps::change);
         route.patch("/admin/system-settings", system_settings::update);

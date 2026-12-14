@@ -30,6 +30,21 @@ pub fn routes(route: &mut Router) {
             attach_authenticated_provenance,
         ))
         .group(|route| {
+            // Package uploads have their own digest receipts. Never replay an
+            // old authorization decision or cache a development upload.
+            {
+                use crate::http::handlers::system_apps;
+                route
+                    .post("/system/apps/dev/forget", system_apps::forget)
+                    .middleware(laravel::http::middleware::LimitBody::bytes(1024));
+                let max = integration_sdk::app_package::MAX_BYTES.div_ceil(3) * 4 + 1024;
+                route
+                    .post("/system/apps/dev", system_apps::development)
+                    .middleware(laravel::http::middleware::LimitBody::bytes(max));
+                route
+                    .post("/system/apps/publish", system_apps::publish)
+                    .middleware(laravel::http::middleware::LimitBody::bytes(max));
+            }
             // Claims and receipts have their own retry semantics. Never replay a
             // cached response after issue visibility or assignment has changed.
             route.middleware(require_oauth_scope("read:issues")).group(|route| {

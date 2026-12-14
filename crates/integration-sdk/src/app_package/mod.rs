@@ -214,6 +214,33 @@ pub fn identity(archive: &[u8]) -> Result<(String, String)> {
     Ok((spec.id, spec.version))
 }
 
+/// Development intake has a distinct type, not a Verified or a fake signer.
+/// All archive and declarative checks are identical to private packages.
+pub struct Development {
+    pub manifest: AppManifest,
+    pub digest: String,
+    pub component: Vec<u8>,
+    pub panel: Option<Vec<u8>>,
+}
+
+pub fn development(archive: &[u8]) -> Result<Development> {
+    let files = zip::decode(archive)?;
+    if files.contains_key(SIGNATURE) {
+        return Err(Signature);
+    }
+    let manifest = manifest(&files)?;
+    let component = file(&files, COMPONENT)?;
+    if component == EMPTY_COMPONENT {
+        return Err(Content);
+    }
+    Ok(Development {
+        manifest,
+        digest: digest(archive),
+        component: component.to_vec(),
+        panel: files.get(PANEL).cloned(),
+    })
+}
+
 /// Sign an unsigned CPK1. Do not silently replace an existing signature.
 pub fn sign(archive: &[u8], pem: &str) -> Result<Vec<u8>> {
     seal(zip::decode(archive)?, pem)

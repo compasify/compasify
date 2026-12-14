@@ -5,10 +5,14 @@ edition = "2024"
 publish = false
 
 [dependencies]
+base64 = "0.22"
+deunicode = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 integration-sdk = { path = "../../crates/integration-sdk" }
 compasify-mcp = { path = "../../crates/compasify-mcp" }
 serde_json = "1"
-tokio = { version = "1", features = ["rt", "macros"] }
+tokio = { version = "1", features = ["rt", "macros", "time"] }
 
 [features]
 wasm-tests = ["dep:app-runtime-wasm", "dep:compasify-app-sdk"]

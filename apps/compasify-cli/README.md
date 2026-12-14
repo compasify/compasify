@@ -252,3 +252,66 @@ This command does not grant package trust or enable a production adapter.
 It runs the same SDK scenarios as the native suite
 using real Wasmtime and an isolated fixture host. It is not a live database,
 network, browser, release trust, or production readiness check.
+
+## Developer workflow
+
+Use Rust 1.99.1 with the `wasm32-wasip2` target and build this CLI with
+`--features wasm-tests`. See [the developer guide](../../docs/app-development.md).
+Before an SDK release, point `COMPASIFY_APP_SDK_PATH` at the matching local
+`crates/compasify-app-sdk` directory, or pass `--sdk-path PATH` to `app new`.
+The SDK version is pinned; the scaffold is embedded, not downloaded.
+
+Run **outside** an existing Cargo workspace for standalone development.
+Only run commands that build or test a project in trusted checkouts. Prepare
+the lockfile and dependencies with Cargo first; CLI builds always use
+`--locked --offline` and remove `COMPASIFY_TOKEN` and `COMPASIFY_URL` from
+Cargo's environment.
+
+```sh
+compasify-cli app new timesheet --publisher Acme --with-ui --with-data
+cd timesheet
+cargo test
+compasify-cli app test --wasm
+compasify-cli app keygen
+compasify-cli app pack --sign keys/timesheet.pem
+compasify-cli app verify dist/timesheet-1.0.0.cpk --public-key "$PUBLIC_KEY"
+```
+
+`--native-only` omits the Wasm target; do not pack that variant. The optional
+`--with-http` declaration is not a network grant. The starter parity fixture
+runs the same empty first page with no host calls on both targets. Unregistered
+ABI contracts are refused. For a source project `pack --sign` reruns native
+tests and Wasm parity **before reading the key**, signs the exact validated
+bytes, and verifies the signature. The unqualified `pack` generates an
+unsigned CPK for a split signing process; `sign` validates the provided archive
+and proof without running project code. It cannot attest to upstream tests.
+Use a different output name for `sign`; existing files are never replaced.
+Protect private keys, keep them out of Git and child processes, and share only
+the public key. A default `keygen` writes to `keys/<id>.pem`.
+
+### Upload to your instance
+
+Both commands require an explicit HTTPS server origin (HTTP is accepted
+only for loopback), and a **System Admin** token for that instance. Set
+`COMPASIFY_TOKEN` securely for the current command. `--token VALUE` is
+supported but may expose the token in process listings or shell history.
+The CLI will not follow redirects or use proxy settings. It only prints a
+receipt after checking the server-reported app, version, digest and action.
+
+```sh
+# Requires opt-in by a System Admin. Development data is not release data.
+compasify-cli app dev --server http://127.0.0.1:8080 --organization 71
+# Publishes for review only. Alternatively pass --file path/to/signed.cpk.
+compasify-cli app publish --server https://compasify.example
+```
+
+`dev` sends unsigned bytes with a separate `<version>-dev.<n>` envelope.
+It watches `src/`, Cargo files, the manifest, migrations and `ui/dist/` on
+a 500 ms poll. Rebuild UI output and update migration checksums when
+editing those files. Stop with Ctrl+C, or use `--once`. Explicit
+`--reset-data` requests a reset of **only the selected organization's dev
+data for this app**, once on the initial upload, never on later saves.
+Dev builds cannot be promoted. To release, sign a separate package.
+`publish` checks the signed CPK locally, submits it to the System Admin
+intake, then prints the scan state and review URL. It neither approves nor
+installs a package, and does not create a public marketplace listing.

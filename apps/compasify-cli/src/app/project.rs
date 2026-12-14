@@ -88,6 +88,14 @@ fn check_package(package: &Value, manifest: &AppManifest) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "wasm-tests")]
+pub(super) fn test(manifest: &AppManifest) -> Result<()> {
+    // Project identity and dependencies were checked by build().
+    cargo(&["test", "--jobs", "1", "--package", &manifest.id, "--lib", "--tests"])
+        .map_err(|_| "local Cargo tests failed before signing")?;
+    Ok(())
+}
+
 pub(super) fn build(manifest: &AppManifest) -> Result<Vec<u8>> {
     let path = fs::canonicalize("Cargo.toml")?;
     let meta: Value = serde_json::from_slice(&cargo(&["metadata", "--format-version=1", "--no-deps"])?)?;

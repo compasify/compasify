@@ -145,3 +145,20 @@ fn source_build_uses_dist_panel_and_exact_compiler_bytes_only() {
     assert!(matches!(pack(&root, None), Err(NativeOnly)));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn dev_intake_is_disjoint_from_signed_packages_and_needs_an_actual_component() {
+    let mut files = fixture();
+    assert!(development(&zip::encode(&files).unwrap()).is_err());
+    files.get_mut(COMPONENT).unwrap().extend([0, 1, 0]);
+    let bytes = unsigned(files.clone()).unwrap();
+    let parsed = development(&bytes).unwrap();
+    assert_eq!(parsed.manifest.id, "acme-app");
+    assert_eq!(parsed.component, files[COMPONENT]);
+    assert_eq!(parsed.digest, digest(&bytes));
+    assert!(verify(&bytes).is_err());
+    let (pem, _) = generate_key().unwrap();
+    assert!(development(&sign(&bytes, &pem).unwrap()).is_err());
+    files.remove(PANEL);
+    assert!(development(&zip::encode(&files).unwrap()).is_err());
+}

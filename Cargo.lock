@@ -1259,9 +1259,13 @@ name = "compasify-cli"
 version = "0.1.0"
 dependencies = [
  "app-runtime-wasm",
+ "base64 0.22.1",
  "compasify-app-sdk",
  "compasify-mcp",
+ "deunicode",
  "integration-sdk",
+ "reqwest",
+ "rustls",
  "serde_json",
  "tokio",
 ]

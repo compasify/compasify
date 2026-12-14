@@ -849,6 +849,34 @@ pub fn build_openapi_spec(server_url: &str) -> Value {
     let mut paths = Map::new();
     insert_paths(&mut paths, core_and_issue_paths());
     insert_paths(&mut paths, agent_event_paths());
+    insert_paths(
+        &mut paths,
+        json!({
+            "/system/apps/dev":{"post":{
+                "summary":"Replace a local, org-scoped unsigned development build",
+                "description":"Explicit system:apps PAT of a System Admin only. Debug and local/testing, runtime and system opt-in required. Reset affects the named development schema only.",
+                "requestBody":{"required":true,"content":{"application/json":{"schema":{
+                    "type":"object","additionalProperties":false,"required":["organization_id","cpk","version","reset_data"],
+                    "properties":{"organization_id":{"type":"integer","minimum":1},"version":{"type":"string"},
+                    "cpk":{"type":"string","contentEncoding":"base64"},"reset_data":{"type":"boolean"}}}}}},
+                "responses":{"200":{"description":"Development digest and version; no release or automatic installation"},"403":{"description":"Disabled or forbidden"},"409":{"description":"Stale build or migration mismatch"}}
+            }},
+            "/system/apps/dev/forget":{"post":{
+                "summary":"Forget one noninstalled dev archive by exact digest; retain dev data",
+                "description":"Explicit system:apps PAT of a System Admin on a debug local/testing server only.",
+                "requestBody":{"required":true,"content":{"application/json":{"schema":{
+                    "type":"object","additionalProperties":false,"required":["organization_id","app","digest"],"properties":{
+                        "organization_id":{"type":"integer","minimum":1},"app":{"type":"string"},"digest":{"type":"string","pattern":"^sha256:[0-9a-f]{64}$"}}}}}},
+                "responses":{"200":{"description":"Noninstalled dev archive forgotten"},"409":{"description":"Already installed or unknown digest"}}
+            }},
+            "/system/apps/publish":{"post":{
+                "summary":"Submit a signed CPK1 for private review",
+                "description":"Explicit system:apps PAT of a System Admin only. Does not approve, deploy, install or distribute.",
+                "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["cpk"],"properties":{"cpk":{"type":"string","contentEncoding":"base64"}}}}}},
+                "responses":{"200":{"description":"Digest, scanner state and review URL"},"403":{"description":"Forbidden"},"422":{"description":"Invalid package"}}
+            }}
+        }),
+    );
     #[cfg(feature = "agent-runtime")]
     insert_paths(&mut paths, agent_run_paths());
     insert_paths(&mut paths, issue_extras_paths());

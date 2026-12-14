@@ -140,6 +140,10 @@ pub async fn tenant_catalog(user: &User, scope: Scope) -> laravel::Result<Value>
         let unlinked = db::query!("SELECT count(*) FROM sync_connections c WHERE c.organization_id={org}
             AND c.provider<>'sample' AND NOT EXISTS(SELECT FROM sync_app_links l WHERE l.connection_id=c.id)")
             .scalar::<i64>().await?.or_abort(409)?;
-        Ok(json!({"unlinked_sync":unlinked,"organization_id":org,"project_id":scope.project_id,"apps":apps,"runs":parse::<Value>(&runs)?}))
+        let development=if scope.project_id.is_none() {
+            super::super::development::catalog(org).await?
+        } else {Value::Null};
+        Ok(json!({"development":development,"developmentPanelOrigin":crate::http::handlers::wasm_apps::panel_origin(),
+            "unlinked_sync":unlinked,"organization_id":org,"project_id":scope.project_id,"apps":apps,"runs":parse::<Value>(&runs)?}))
     }).await
 }

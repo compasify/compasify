@@ -1,7 +1,10 @@
-//! Local commands intentionally run before resolving the MCP token or network.
+//! Only dev/publish resolve credentials. All other app commands are local.
+mod new;
 mod project;
+mod upload;
 #[cfg(feature = "wasm-tests")]
 mod wasm;
+mod watch;
 
 use integration_sdk::{
     app_manifest::{AppManifest, FILE_NAME, Runtime},
@@ -37,14 +40,74 @@ fn wasm_manifest() -> Result<AppManifest> {
     Ok(manifest)
 }
 
+fn output_dir(name: &str) -> Result<&Path> {
+    let dir = Path::new(name);
+    if let Err(err) = fs::create_dir(dir)
+        && err.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        return Err(err.into());
+    }
+    if !dir.symlink_metadata()?.is_dir() {
+        return Err("expected a regular directory".into());
+    }
+    Ok(dir)
+}
+
+fn keygen(path: Option<&&str>) -> Result<()> {
+    let path = match path {
+        Some(path) => Path::new(path).to_path_buf(),
+        None => output_dir("keys")?.join(format!("{}.pem", wasm_manifest()?.id)),
+    };
+    let (private, public) = cpk::generate_key()?;
+    save(&path, private.as_bytes())?;
+    println!("Ed25519 public key: {public}");
+    Ok(())
+}
+
+fn sign(bytes: &[u8], pem: &str) -> Result<Vec<u8>> {
+    let signed = cpk::sign(bytes, &key(pem)?)?;
+    cpk::verify(&signed)?;
+    Ok(signed)
+}
+
+async fn pack(signing: Option<&&str>) -> Result<()> {
+    let manifest = wasm_manifest()?;
+    let unsigned = if project::is_project()? {
+        let component = project::build(&manifest)?;
+        let archive = cpk::pack_project(Path::new("."), &manifest, &component, None)?;
+        // Verify the identical Component that will be signed. Never repack
+        // from mutable developer files or read a key until both suites pass.
+        if signing.is_some() {
+            #[cfg(feature = "wasm-tests")]
+            {
+                project::test(&manifest)?;
+                wasm::check(&manifest, &component).await?;
+            }
+            #[cfg(not(feature = "wasm-tests"))]
+            return Err("project signing requires compasify-cli --features wasm-tests".into());
+        }
+        archive
+    } else {
+        cpk::pack(Path::new("."), None)?
+    };
+    let bytes = match signing {
+        Some(path) => sign(&unsigned, path)?,
+        None => unsigned,
+    };
+    let (id, version) = cpk::identity(&bytes)?;
+    let path = output_dir("dist")?.join(format!("{id}-{version}.cpk"));
+    save(&path, &bytes)?;
+    println!("{} sha256:{}", path.display(), cpk::digest(&bytes));
+    Ok(())
+}
+
 pub async fn run(args: Vec<String>) -> Result<()> {
     let args = args.iter().map(String::as_str).collect::<Vec<_>>();
     match args.as_slice() {
-        ["keygen", path] => {
-            let (private, public) = cpk::generate_key()?;
-            save(Path::new(path), private.as_bytes())?;
-            println!("Ed25519 public key: {public}");
-        }
+        ["new", rest @ ..] => new::run(rest)?,
+        ["dev", rest @ ..] => watch::run(rest).await?,
+        ["publish", rest @ ..] => upload::publish(rest).await?,
+        ["keygen"] | ["keygen", _] => keygen(args.get(1))?,
         ["test", "--wasm"] => {
             let manifest = wasm_manifest()?;
             #[cfg(feature = "wasm-tests")]
@@ -55,28 +118,9 @@ pub async fn run(args: Vec<String>) -> Result<()> {
                 return Err("rebuild compasify-cli with --features wasm-tests to run Component tests".into());
             }
         }
-        ["pack"] | ["pack", "--sign", _] => {
-            let manifest = wasm_manifest()?;
-            // Never read the signing key, or use a stale component.wasm, when a project build fails.
-            let source = project::is_project()?;
-            let built = source.then(|| project::build(&manifest)).transpose()?;
-            let signing = args.get(2).map(|p| key(p)).transpose()?;
-            let bytes = match built {
-                Some(component) => cpk::pack_project(Path::new("."), &manifest, &component, signing.as_deref())?,
-                None => cpk::pack(Path::new("."), signing.as_deref())?,
-            };
-            let (id, version) = cpk::identity(&bytes)?;
-            let dist = Path::new("dist");
-            fs::create_dir_all(dist)?;
-            if !dist.symlink_metadata()?.is_dir() {
-                return Err("expected a dist directory".into());
-            }
-            let path = dist.join(format!("{id}-{version}.cpk"));
-            save(&path, &bytes)?;
-            println!("{} sha256:{}", path.display(), cpk::digest(&bytes));
-        }
+        ["pack"] | ["pack", "--sign", _] => pack(args.get(2)).await?,
         ["sign", input, "--key", pem, "--out", output] => {
-            let bytes = cpk::sign(&cpk::read_file(Path::new(input))?, &key(pem)?)?;
+            let bytes = sign(&cpk::read_file(Path::new(input))?, pem)?;
             save(Path::new(output), &bytes)?;
             println!("{output} sha256:{}", cpk::digest(&bytes));
         }
@@ -92,7 +136,7 @@ pub async fn run(args: Vec<String>) -> Result<()> {
         }
         _ => {
             return Err(
-                "app keygen KEY | test --wasm | pack [--sign KEY] | sign INPUT --key KEY --out FILE | verify FILE [--public-key HEX]"
+                "app new NAME [OPTIONS] | dev --server URL --organization ID [--reset-data] [--once] | publish --server URL [--file FILE] | keygen [KEY] | test --wasm | pack [--sign KEY] | sign INPUT --key KEY --out FILE | verify FILE [--public-key HEX]"
                     .into(),
             );
         }
