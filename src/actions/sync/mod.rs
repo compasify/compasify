@@ -1,8 +1,10 @@
 //! Transaction boundary for connector work. Only an application-owned adapter may
 //! interpret remote data as domain changes. No network or event dispatch in this module.
+pub mod catalog;
 pub mod exchange;
 pub mod graph;
 mod item;
+pub mod jira;
 pub mod redmine;
 pub mod snapshot;
 pub mod wizard;

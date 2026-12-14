@@ -166,6 +166,8 @@ pub async fn run_jira_csv_import(job: &mut ImportJob, raw_bytes: &[u8]) -> larav
                 automation_depth: 1,
             },
             &starter,
+            job.id,
+            super::jira_provenance::csv(&headers, &row),
             &old_key,
             status_name.as_deref(),
             &mut errors,

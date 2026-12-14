@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { request } from '@/lib/sync';
+import JiraSetup from './JiraSetup';
 import RedmineSetup from './RedmineSetup';
 
 type Choice = { id: number; name: string };
@@ -193,6 +194,7 @@ export default function SyncWizard() {
                             >
                                 <option value="sample">{t('syncWizard.sample')}</option>
                                 <option value="redmine">{t('redmine.source')}</option>
+                                <option value="jira">{t('jiraLive.source')}</option>
                             </select>
                         </label>
                         {provider === 'sample' && !source && (
@@ -203,6 +205,8 @@ export default function SyncWizard() {
                     </div>
                     {provider === 'redmine' ? (
                         <RedmineSetup busy={busy} setBusy={setBusy} />
+                    ) : provider === 'jira' ? (
+                        <JiraSetup busy={busy} setBusy={setBusy} />
                     ) : (
                         <p className="text-sm text-[var(--text-muted)]">{t('syncWizard.note')}</p>
                     )}

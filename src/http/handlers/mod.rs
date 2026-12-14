@@ -55,6 +55,7 @@ pub mod issue_votes;
 pub mod issue_watchers;
 pub mod issue_worklogs;
 pub mod issues;
+pub mod jira_sync;
 pub mod jql_autocomplete;
 pub mod mentions;
 pub mod my_tasks;

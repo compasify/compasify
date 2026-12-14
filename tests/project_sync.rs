@@ -26,3 +26,8 @@ mod conflicts;
 
 #[path = "project_sync/redmine_acceptance.rs"]
 mod redmine_acceptance;
+
+#[path = "project_sync/jira_live.rs"]
+mod jira_live;
+#[path = "project_sync/jira_relink.rs"]
+mod jira_live_relink;

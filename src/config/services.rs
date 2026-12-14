@@ -97,3 +97,16 @@ pub struct RedmineOrigins {
     #[env("REDMINE_PRIVATE_ORIGINS")]
     pub private: Option<String>,
 }
+
+/// Operator-provisioned connector profiles. Never render settings in errors or Inertia props.
+#[derive(Clone, Section)]
+pub struct JiraSources {
+    #[env("SYNC_JIRA_SOURCES")]
+    pub profiles: Option<String>,
+}
+
+impl std::fmt::Debug for JiraSources {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("JiraSources(<redacted>)")
+    }
+}
