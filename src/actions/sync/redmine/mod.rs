@@ -1,6 +1,8 @@
 //! Read-only inventory. Unlike file imports, no request body is ever queued,
 //! and the application does not trust a remotely supplied list as approval.
+mod import;
 mod scan;
+pub use import::{ImportMapping, create_target_project, import_apply, import_options, import_preview};
 pub(crate) use scan::execute_pinned;
 pub use scan::{dispatch_due, execute, request_scan};
 

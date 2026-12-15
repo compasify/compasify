@@ -644,6 +644,10 @@ pub fn routes(route: &mut Router) {
         route.get("/admin/sync/redmine/{id}/status", redmine_sync::status);
         route.post("/admin/sync/redmine/{id}/scan", redmine_sync::scan);
         route.post("/admin/sync/redmine/{id}/pause", redmine_sync::pause);
+        route.get("/admin/sync/redmine/{id}/import/options", redmine_sync::import_options);
+        route.post("/admin/sync/redmine/{id}/import/project", redmine_sync::create_import_project);
+        route.post("/admin/sync/redmine/{id}/import/preview", redmine_sync::import_preview);
+        route.post("/admin/sync/redmine/{id}/import/apply", redmine_sync::import_apply);
 
         route.post("/admin/sync/connections", sync_wizard::connection);
         route.post("/admin/sync/projects", sync_wizard::project);

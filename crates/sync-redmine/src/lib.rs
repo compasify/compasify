@@ -5,6 +5,7 @@ pub mod bridge;
 pub mod graph;
 mod inventory;
 pub mod snapshot;
+pub mod staged;
 mod transport;
 
 pub use inventory::{Discovery, Project, SourceRow, Window};

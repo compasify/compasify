@@ -1,4 +1,5 @@
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { Search, X } from 'lucide-react';
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -7,6 +8,7 @@ import { addProjectTree, redmineProtocol, type RedmineProject } from '@/lib/redm
 import { request } from '@/lib/sync';
 import type { SourceGrant } from '@/lib/syncApps';
 import RedmineConflicts from './RedmineConflicts';
+import RedmineImportPanel from './RedmineImportPanel';
 
 type Resource =
     | 'projects'
@@ -330,11 +332,19 @@ function ProjectScope({
     projects: RedmineProject[];
     approve: (ids: number[], scheduled: boolean) => void;
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
+    const vi = locale === 'vi';
     const [ids, setSelection] = useState<number[]>([]);
     const [scheduled, setScheduled] = useState(false);
+    const [query, setQuery] = useState('');
     const parents = new Set(projects.map((project) => project.parent_id));
     const selectedIds = new Set(ids);
+
+    const filtered = useMemo(() => {
+        const q = query.trim().toLowerCase();
+        if (!q) return projects;
+        return projects.filter((p) => p.name.toLowerCase().includes(q) || String(p.id).includes(q.replace(/^#/, '')));
+    }, [projects, query]);
 
     function setIds(next: number[]) {
         setSelection(next);
@@ -344,46 +354,83 @@ function ProjectScope({
     if (!projects.length) return <p role="status">{t('redmine.noProjects')}</p>;
     return (
         <div className={panel}>
-            <h3 className="font-medium">{t('redmine.scope')}</h3>
-            <p className={muted}>{t('redmine.scopeHint')}</p>
-            <div className="max-h-72 divide-y divide-[var(--border-default)] overflow-y-auto">
-                {projects.map(({ id, name, parent_id }) => (
-                    <div key={id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                        <label className="flex min-w-0 items-start gap-2 text-sm">
-                            <input
-                                data-testid={'redmine-project-' + id}
-                                type="checkbox"
-                                className="mt-1"
-                                checked={selectedIds.has(id)}
-                                onChange={(event) =>
-                                    setIds(
-                                        event.target.checked ? [...ids, id] : ids.filter((selected) => selected !== id),
-                                    )
-                                }
-                            />
-                            <span className="min-w-0 break-words">
-                                <bdi>{name}</bdi> · #{id}
-                                {parent_id !== null && (
-                                    <span className={muted}>
-                                        {' '}
-                                        · {t('redmine.parent')} #{parent_id}
-                                    </span>
-                                )}
-                            </span>
-                        </label>
-                        {parents.has(id) && (
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                data-testid={'redmine-tree-' + id}
-                                onClick={() => setIds(addProjectTree(projects, ids, id))}
-                            >
-                                {t('redmine.tree')} #{id}
-                            </Button>
-                        )}
-                    </div>
-                ))}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h3 className="font-medium text-[var(--text-primary)]">{t('redmine.scope')}</h3>
+                    <p className={muted}>{t('redmine.scopeHint')}</p>
+                </div>
+                <span className="text-xs text-[var(--text-muted)]">
+                    {query.trim()
+                        ? `${filtered.length} / ${projects.length}`
+                        : `${projects.length} ${vi ? 'dự án' : 'projects'}`}
+                </span>
+            </div>
+            <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--text-muted)]" />
+                <Input
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder={vi ? 'Tìm dự án theo tên hoặc ID…' : 'Search projects by name or ID…'}
+                    className="pr-9 pl-9 text-sm"
+                    data-testid="redmine-project-search"
+                />
+                {query && (
+                    <button
+                        type="button"
+                        onClick={() => setQuery('')}
+                        aria-label={vi ? 'Xóa tìm kiếm' : 'Clear search'}
+                        className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                    >
+                        <X className="size-3.5" />
+                    </button>
+                )}
+            </div>
+            <div className="max-h-72 divide-y divide-[var(--border-default)] overflow-y-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3">
+                {filtered.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-[var(--text-muted)]">
+                        {vi ? 'Không tìm thấy dự án phù hợp.' : 'No matching projects found.'}
+                    </p>
+                ) : (
+                    filtered.map(({ id, name, parent_id }) => (
+                        <div key={id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                            <label className="flex min-w-0 items-start gap-2 text-sm">
+                                <input
+                                    data-testid={'redmine-project-' + id}
+                                    type="checkbox"
+                                    className="mt-1"
+                                    checked={selectedIds.has(id)}
+                                    onChange={(event) =>
+                                        setIds(
+                                            event.target.checked
+                                                ? [...ids, id]
+                                                : ids.filter((selected) => selected !== id),
+                                        )
+                                    }
+                                />
+                                <span className="min-w-0 break-words">
+                                    <bdi>{name}</bdi> · #{id}
+                                    {parent_id !== null && (
+                                        <span className={muted}>
+                                            {' '}
+                                            · {t('redmine.parent')} #{parent_id}
+                                        </span>
+                                    )}
+                                </span>
+                            </label>
+                            {parents.has(id) && (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    data-testid={'redmine-tree-' + id}
+                                    onClick={() => setIds(addProjectTree(projects, ids, id))}
+                                >
+                                    {t('redmine.tree')} #{id}
+                                </Button>
+                            )}
+                        </div>
+                    ))
+                )}
             </div>
             <p data-testid="redmine-preview" className="text-sm" aria-live="polite">
                 <strong>
@@ -691,26 +738,33 @@ export default function RedmineSetup({
                     )}
                     {scan?.state !== 'denied' && (
                         <RedmineConflicts
-                            key={source.connection_id}
+                            key={`conflicts-${source.connection_id}`}
                             connectionId={source.connection_id}
                             perform={perform}
                         />
                     )}
                     {scan?.project_ids.length ? (
-                        <ScanStatus
-                            scan={scan}
-                            command={(action) => updateStatus(action, {})}
-                            schedule={() =>
-                                updateStatus('approve', {
-                                    project_ids: scan.project_ids,
-                                    scheduled: true,
-                                    schedule_seal: scan.schedule_seal,
-                                })
-                            }
-                        />
+                        <>
+                            <ScanStatus
+                                scan={scan}
+                                command={(action) => updateStatus(action, {})}
+                                schedule={() =>
+                                    updateStatus('approve', {
+                                        project_ids: scan.project_ids,
+                                        scheduled: true,
+                                        schedule_seal: scan.schedule_seal,
+                                    })
+                                }
+                            />
+                            <RedmineImportPanel
+                                key={`import-${source.connection_id}`}
+                                connectionId={source.connection_id}
+                                scannedTotal={scan.streams.reduce((sum, s) => sum + s.entities, 0)}
+                            />
+                        </>
                     ) : (
                         <ProjectScope
-                            key={source.connection_id}
+                            key={`scope-${source.connection_id}`}
                             projects={source.projects}
                             approve={(project_ids, scheduled) => updateStatus('approve', { project_ids, scheduled })}
                         />

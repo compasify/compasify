@@ -186,3 +186,74 @@ pub async fn resolve(
     Box::pin(exchange::cycle(actor, id, generation)).await?;
     Ok(Json(Box::pin(exchange::status(actor, id)).await?))
 }
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct CreateRedmineTargetProject {
+    pub key: String,
+    pub name: String,
+    pub template: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct RedmineImportPreviewInput {
+    pub mapping: Value,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct RedmineImportApplyInput {
+    pub mapping: Value,
+    pub seal: String,
+}
+
+pub async fn import_options(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Json<Value>> {
+    Ok(Json(
+        Box::pin(redmine::import_options(actor(&user).await?, id)).await?,
+    ))
+}
+
+pub async fn create_import_project(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    input: ValidRequest<CreateRedmineTargetProject>,
+) -> laravel::Result<Json<Value>> {
+    Ok(Json(
+        Box::pin(redmine::create_target_project(
+            actor(&user).await?,
+            id,
+            &input.key,
+            &input.name,
+            input.template.as_deref(),
+        ))
+        .await?,
+    ))
+}
+
+pub async fn import_preview(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    input: ValidRequest<RedmineImportPreviewInput>,
+) -> laravel::Result<Json<Value>> {
+    let mapping: redmine::ImportMapping =
+        serde_json::from_value(input.mapping.clone()).map_err(|_| laravel::abort(422))?;
+    Ok(Json(
+        Box::pin(redmine::import_preview(actor(&user).await?, id, mapping)).await?,
+    ))
+}
+
+pub async fn import_apply(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    input: ValidRequest<RedmineImportApplyInput>,
+) -> laravel::Result<Json<Value>> {
+    let mapping: redmine::ImportMapping =
+        serde_json::from_value(input.mapping.clone()).map_err(|_| laravel::abort(422))?;
+    Ok(Json(
+        Box::pin(redmine::import_apply(actor(&user).await?, id, mapping, &input.seal)).await?,
+    ))
+}

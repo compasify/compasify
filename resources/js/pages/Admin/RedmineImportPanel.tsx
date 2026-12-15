@@ -1,0 +1,762 @@
+import {
+    AlertTriangle,
+    ArrowRight,
+    CheckCircle2,
+    ChevronDown,
+    ExternalLink,
+    FolderInput,
+    FolderPlus,
+    Info,
+    Loader2,
+    RefreshCw,
+    ShieldAlert,
+    Users,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useTranslation } from '@/i18n';
+import { request } from '@/lib/sync';
+
+type NamedId = { id: number; name: string };
+type TargetOption = { id: number; name: string; key?: string };
+
+type ImportOptions = {
+    connection_id: number;
+    source: {
+        projects: NamedId[];
+        trackers: NamedId[];
+        statuses: NamedId[];
+        priorities: NamedId[];
+        users: NamedId[];
+        total_issues: number;
+        detailed_issues: number;
+        already_imported: number;
+    };
+    targets: {
+        projects: TargetOption[];
+        issue_types: TargetOption[];
+        statuses: TargetOption[];
+        priorities: TargetOption[];
+        users: TargetOption[];
+    };
+    suggested: {
+        trackers: Record<string, number>;
+        statuses: Record<string, number>;
+        priorities: Record<string, number>;
+    };
+};
+
+type ImportPreview = {
+    seal: string;
+    total_issues: number;
+    to_create: number;
+    already_imported: number;
+    detailed_issues: number;
+    pending_details: number;
+    comments_available: number;
+    relations_available: number;
+};
+
+type ImportResult = {
+    created: number;
+    skipped: number;
+    comments_imported: number;
+    links_imported: number;
+    warnings: string[];
+    target_projects: { id: number; key: string; name: string; url: string }[];
+};
+
+type MapState = Record<string, string>;
+
+function toNumberRecord(map: MapState): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(map)) {
+        const n = Number(v);
+        if (Number.isSafeInteger(n) && n > 0) out[k] = n;
+    }
+    return out;
+}
+
+export default function RedmineImportPanel({
+    connectionId,
+    scannedTotal,
+}: {
+    connectionId: number;
+    scannedTotal: number;
+}) {
+    const { locale } = useTranslation();
+    const vi = locale === 'vi';
+    const [options, setOptions] = useState<ImportOptions>();
+    const [loading, setLoading] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
+    const [error, setError] = useState('');
+
+    const [projectMap, setProjectMap] = useState<MapState>({});
+    const [trackerMap, setTrackerMap] = useState<MapState>({});
+    const [statusMap, setStatusMap] = useState<MapState>({});
+    const [priorityMap, setPriorityMap] = useState<MapState>({});
+    const [userMap, setUserMap] = useState<MapState>({});
+
+    const [newKey, setNewKey] = useState('');
+    const [newName, setNewName] = useState('');
+    const [newTemplate, setNewTemplate] = useState<'kanban' | 'scrum'>('scrum');
+    const [creatingProject, setCreatingProject] = useState(false);
+
+    const [preview, setPreview] = useState<ImportPreview>();
+    const [result, setResult] = useState<ImportResult>();
+
+    async function loadOptions() {
+        setLoading(true);
+        setError('');
+        setPreview(undefined);
+        try {
+            const data = await request<ImportOptions>(`redmine/${connectionId}/import/options`);
+            setOptions(data);
+            setProjectMap((prev) => {
+                const next = { ...prev };
+                for (const p of data.source.projects) {
+                    if (!next[String(p.id)] && data.targets.projects.length === 1) {
+                        next[String(p.id)] = String(data.targets.projects[0].id);
+                    }
+                }
+                return next;
+            });
+            setTrackerMap((prev) => {
+                const next: MapState = {};
+                for (const item of data.source.trackers) {
+                    const key = String(item.id);
+                    next[key] = prev[key] || String(data.suggested.trackers[key] ?? '');
+                }
+                return next;
+            });
+            setStatusMap((prev) => {
+                const next: MapState = {};
+                for (const item of data.source.statuses) {
+                    const key = String(item.id);
+                    next[key] = prev[key] || String(data.suggested.statuses[key] ?? '');
+                }
+                return next;
+            });
+            setPriorityMap((prev) => {
+                const next: MapState = {};
+                for (const item of data.source.priorities) {
+                    const key = String(item.id);
+                    next[key] = prev[key] || String(data.suggested.priorities[key] ?? '');
+                }
+                return next;
+            });
+        } catch (code) {
+            setError(
+                code === 403
+                    ? vi
+                        ? 'Bạn không có quyền đọc dữ liệu quét của kết nối này.'
+                        : 'You do not have permission to read staged data for this connection.'
+                    : vi
+                      ? 'Không tải được dữ liệu ánh xạ. Hãy tải lại trang hoặc quét lại.'
+                      : 'Could not load mapping options. Reload or rescan first.',
+            );
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    useEffect(() => {
+        if (scannedTotal > 0) {
+            void loadOptions();
+        }
+    }, [connectionId, scannedTotal]);
+
+    const mappingPayload = () => ({
+        projects: toNumberRecord(projectMap),
+        trackers: toNumberRecord(trackerMap),
+        statuses: toNumberRecord(statusMap),
+        priorities: toNumberRecord(priorityMap),
+        users: toNumberRecord(userMap),
+    });
+
+    const isMappingComplete =
+        !!options &&
+        options.source.total_issues > 0 &&
+        options.source.projects.every((p) => Number(projectMap[String(p.id)]) > 0) &&
+        options.source.trackers.every((item) => Number(trackerMap[String(item.id)]) > 0) &&
+        options.source.statuses.every((item) => Number(statusMap[String(item.id)]) > 0) &&
+        options.source.priorities.every((item) => Number(priorityMap[String(item.id)]) > 0);
+
+    async function handleCreateProject() {
+        if (!newKey.trim() || !newName.trim() || creatingProject) return;
+        setCreatingProject(true);
+        setError('');
+        try {
+            const created = await request<{ id: number; key: string; name: string }>(
+                `redmine/${connectionId}/import/project`,
+                {
+                    key: newKey.trim().toUpperCase(),
+                    name: newName.trim(),
+                    template: newTemplate,
+                },
+            );
+            setOptions((prev) =>
+                prev
+                    ? {
+                          ...prev,
+                          targets: {
+                              ...prev.targets,
+                              projects: [...prev.targets.projects, created],
+                          },
+                      }
+                    : prev,
+            );
+            // Auto-assign to the first unmapped Redmine project (or only project)
+            if (options) {
+                const targetSource =
+                    options.source.projects.find((p) => !projectMap[String(p.id)]) ?? options.source.projects[0];
+                if (targetSource) {
+                    setProjectMap((prev) => ({ ...prev, [String(targetSource.id)]: String(created.id) }));
+                }
+            }
+            setPreview(undefined);
+            setNewKey('');
+            setNewName('');
+        } catch (code) {
+            setError(
+                code === 422
+                    ? vi
+                        ? 'Mã dự án (2–10 ký tự chữ/số) hoặc tên dự án không hợp lệ / đã tồn tại.'
+                        : 'Project key (2–10 alphanumeric chars) or name is invalid or already exists.'
+                    : vi
+                      ? 'Không thể tạo dự án mới. Kiểm tra quyền tạo dự án trong tổ chức.'
+                      : 'Could not create target project. Check your organization project permissions.',
+            );
+        } finally {
+            setCreatingProject(false);
+        }
+    }
+
+    async function handlePreview() {
+        if (!isMappingComplete || submitting) return;
+        setSubmitting(true);
+        setError('');
+        setResult(undefined);
+        try {
+            const data = await request<ImportPreview>(`redmine/${connectionId}/import/preview`, {
+                mapping: mappingPayload(),
+            });
+            setPreview(data);
+        } catch (code) {
+            setError(
+                code === 403
+                    ? vi
+                        ? 'Dự án đích không nằm trong phạm vi bản cài sync-redmine hoặc bạn thiếu quyền quản trị dự án đó.'
+                        : 'Target project is outside the enabled sync-redmine scope or you lack project admin permission.'
+                    : code === 422
+                      ? vi
+                          ? 'Vui lòng chọn đầy đủ dự án đích, loại công việc, trạng thái và độ ưu tiên.'
+                          : 'Please complete all required project, tracker, status, and priority mappings.'
+                      : vi
+                        ? 'Không tạo được bản xem trước. Hãy thử làm mới dữ liệu.'
+                        : 'Could not generate preview. Refresh mapping options and try again.',
+            );
+        } finally {
+            setSubmitting(false);
+        }
+    }
+
+    async function handleApply() {
+        if (!preview || !isMappingComplete || submitting) return;
+        setSubmitting(true);
+        setError('');
+        try {
+            const data = await request<ImportResult>(`redmine/${connectionId}/import/apply`, {
+                mapping: mappingPayload(),
+                seal: preview.seal,
+            });
+            setResult(data);
+            setPreview(undefined);
+            void loadOptions();
+        } catch (code) {
+            setError(
+                code === 409
+                    ? vi
+                        ? 'Dữ liệu quét hoặc cấu hình đã thay đổi sau bước xem trước. Hãy bấm Xem trước lại.'
+                        : 'Staged inventory or mapping changed since preview. Run Preview again.'
+                    : code === 403
+                      ? vi
+                          ? 'Thiếu quyền tạo công việc trên dự án đích hoặc bản cài sync-redmine đã thay đổi.'
+                          : 'Missing create-issue permission on the target project or sync-redmine installation changed.'
+                      : vi
+                        ? 'Import thất bại. Hãy kiểm tra lại ánh xạ và thử lại.'
+                        : 'Import failed. Review your mappings and try again.',
+            );
+        } finally {
+            setSubmitting(false);
+        }
+    }
+
+    if (scannedTotal === 0) return null;
+
+    return (
+        <section
+            className="overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] text-sm"
+            data-testid="redmine-import-panel"
+        >
+            {/* Header */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                    <FolderInput className="size-4 text-[var(--accent-fg)]" />
+                    <h3 className="font-semibold text-[var(--text-primary)]">
+                        {vi ? 'Import dữ liệu đã quét vào Compasify' : 'Import staged data into Compasify'}
+                    </h3>
+                    {options && (
+                        <>
+                            <Badge variant="primary">
+                                {options.source.total_issues} {vi ? 'công việc' : 'issues'}
+                            </Badge>
+                            <Badge
+                                variant={
+                                    options.source.detailed_issues === options.source.total_issues
+                                        ? 'success'
+                                        : 'warning'
+                                }
+                            >
+                                {options.source.detailed_issues}/{options.source.total_issues}{' '}
+                                {vi ? 'chi tiết' : 'details'}
+                            </Badge>
+                            {options.source.already_imported > 0 && (
+                                <Badge variant="success">
+                                    {options.source.already_imported} {vi ? 'đã import' : 'imported'}
+                                </Badge>
+                            )}
+                        </>
+                    )}
+                </div>
+                <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={loading || submitting}
+                    onClick={() => void loadOptions()}
+                >
+                    <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
+                    {vi ? 'Làm mới ánh xạ' : 'Refresh mapping'}
+                </Button>
+            </div>
+
+            <div className="space-y-5 p-4 text-xs">
+                {loading && !options && (
+                    <p className="flex items-center gap-2 text-[var(--text-muted)]">
+                        <Loader2 className="size-4 animate-spin" />
+                        <span>{vi ? 'Đang đọc dữ liệu đã quét…' : 'Loading staged Redmine inventory…'}</span>
+                    </p>
+                )}
+
+                {error && (
+                    <p
+                        role="alert"
+                        className="flex items-start gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-xs text-[var(--danger-fg)]"
+                    >
+                        <ShieldAlert className="mt-0.5 size-4 shrink-0" />
+                        <span>{error}</span>
+                    </p>
+                )}
+
+                {result && (
+                    <div className="space-y-3 rounded-lg border border-[var(--status-done-fg)]/25 bg-[var(--status-done-bg)] p-4 text-[var(--status-done-fg)]">
+                        <div className="flex items-center gap-2 text-sm font-semibold">
+                            <CheckCircle2 className="size-4 shrink-0" />
+                            <span>
+                                {vi ? 'Import thành công vào Compasify!' : 'Successfully imported into Compasify!'}
+                            </span>
+                        </div>
+                        <div className="flex flex-wrap gap-3 text-xs">
+                            <span>
+                                {vi ? 'Tạo mới' : 'Created'}: <strong>{result.created}</strong>
+                            </span>
+                            <span>
+                                {vi ? 'Đã có (bỏ qua)' : 'Skipped'}: <strong>{result.skipped}</strong>
+                            </span>
+                            <span>
+                                {vi ? 'Bình luận' : 'Comments'}: <strong>{result.comments_imported}</strong>
+                            </span>
+                            <span>
+                                {vi ? 'Liên kết' : 'Links'}: <strong>{result.links_imported}</strong>
+                            </span>
+                        </div>
+                        {result.target_projects.length > 0 && (
+                            <div className="flex flex-wrap gap-2 pt-1">
+                                {result.target_projects.map((p) => (
+                                    <Button key={p.id} asChild size="sm" variant="outline">
+                                        <a href={p.url}>
+                                            <span>
+                                                {vi ? 'Mở dự án' : 'Open project'} {p.key} · {p.name}
+                                            </span>
+                                            <ExternalLink className="size-3.5" />
+                                        </a>
+                                    </Button>
+                                ))}
+                            </div>
+                        )}
+                        {result.warnings.length > 0 && (
+                            <details className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5 text-[var(--text-secondary)]">
+                                <summary className="cursor-pointer font-medium">
+                                    {vi ? 'Cảnh báo quy trình' : 'Workflow notices'} ({result.warnings.length})
+                                </summary>
+                                <ul className="mt-2 list-disc space-y-1 pl-4">
+                                    {result.warnings.map((w, i) => (
+                                        <li key={i}>{w}</li>
+                                    ))}
+                                </ul>
+                            </details>
+                        )}
+                    </div>
+                )}
+
+                {options && options.source.total_issues > 0 && (
+                    <>
+                        {options.source.detailed_issues < options.source.total_issues && (
+                            <div className="flex items-start gap-2 rounded-md border border-[var(--warning-fg)]/25 bg-[var(--warning-bg)] px-3.5 py-2.5 text-[var(--warning-fg)]">
+                                <Info className="mt-0.5 size-4 shrink-0" />
+                                <p>
+                                    {vi
+                                        ? `Đang có ${options.source.detailed_issues}/${options.source.total_issues} chi tiết công việc (bình luận & liên kết). Bạn có thể bấm "Quét ngay" ở trên để tải thêm chi tiết trước, hoặc Import ngay toàn bộ ${options.source.total_issues} công việc rồi import bổ sung bình luận/liên kết sau (không tạo trùng công việc).`
+                                        : `${options.source.detailed_issues}/${options.source.total_issues} issue details (comments & relations) have been fetched. You can click Scan again to fetch more details, or import all ${options.source.total_issues} issues now and re-run later to backfill comments/links without duplicates.`}
+                                </p>
+                            </div>
+                        )}
+
+                        {/* Step 1: Target Projects */}
+                        <div className="space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+                            <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                {vi ? '1. Chọn dự án đích tại Compasify' : '1. Choose Compasify target project'}
+                            </h4>
+
+                            <div className="space-y-2.5">
+                                {options.source.projects.map((src) => (
+                                    <div
+                                        key={src.id}
+                                        className="grid items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]"
+                                    >
+                                        <div className="truncate rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-medium text-[var(--text-primary)]">
+                                            {src.name}{' '}
+                                            <span className="font-mono text-[var(--text-muted)]">#{src.id}</span>
+                                        </div>
+                                        <ArrowRight className="hidden size-4 text-[var(--text-muted)] sm:block" />
+                                        <Select
+                                            value={projectMap[String(src.id)] ?? ''}
+                                            onValueChange={(val) => {
+                                                setProjectMap((prev) => ({ ...prev, [String(src.id)]: val }));
+                                                setPreview(undefined);
+                                            }}
+                                        >
+                                            <SelectTrigger
+                                                className="w-full"
+                                                data-testid={`redmine-map-proj-${src.id}`}
+                                            >
+                                                <SelectValue
+                                                    placeholder={
+                                                        vi ? 'Chọn dự án đích Compasify…' : 'Select Compasify project…'
+                                                    }
+                                                />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {options.targets.projects.map((dst) => (
+                                                    <SelectItem key={dst.id} value={String(dst.id)}>
+                                                        {dst.key ? `${dst.key} · ` : ''}
+                                                        {dst.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                ))}
+                            </div>
+
+                            <details className="group rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)]">
+                                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-[var(--text-primary)] select-none hover:bg-[var(--bg-hover)]/50">
+                                    <span className="flex items-center gap-1.5">
+                                        <FolderPlus className="size-3.5 text-[var(--accent-fg)]" />
+                                        <span>{vi ? 'Tạo dự án Compasify mới' : 'Create a new Compasify project'}</span>
+                                    </span>
+                                    <ChevronDown className="size-3.5 text-[var(--text-muted)] transition-transform group-open:rotate-180" />
+                                </summary>
+                                <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] p-3">
+                                    <Input
+                                        className="max-w-32"
+                                        placeholder={vi ? 'Mã (VD: ACME)' : 'Key (e.g. ACME)'}
+                                        value={newKey}
+                                        maxLength={10}
+                                        onChange={(e) => setNewKey(e.target.value.toUpperCase())}
+                                    />
+                                    <Input
+                                        className="min-w-[180px] flex-1"
+                                        placeholder={vi ? 'Tên dự án mới' : 'New project name'}
+                                        value={newName}
+                                        maxLength={120}
+                                        onChange={(e) => setNewName(e.target.value)}
+                                    />
+                                    <Select
+                                        value={newTemplate}
+                                        onValueChange={(v) => setNewTemplate(v as 'kanban' | 'scrum')}
+                                    >
+                                        <SelectTrigger className="w-28">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="scrum">Scrum</SelectItem>
+                                            <SelectItem value="kanban">Kanban</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={creatingProject || newKey.trim().length < 2 || !newName.trim()}
+                                        onClick={() => void handleCreateProject()}
+                                    >
+                                        {creatingProject
+                                            ? vi
+                                                ? 'Đang tạo…'
+                                                : 'Creating…'
+                                            : vi
+                                              ? 'Tạo & chọn'
+                                              : 'Create & select'}
+                                    </Button>
+                                </div>
+                            </details>
+                        </div>
+
+                        {/* Step 2: Field mappings (Many-to-1 allowed) */}
+                        <div className="grid gap-4 lg:grid-cols-3">
+                            {/* Trackers */}
+                            <div className="space-y-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
+                                <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                    {vi ? '2a. Loại công việc (Trackers)' : '2a. Issue Types (Trackers)'}
+                                </h4>
+                                {options.source.trackers.map((src) => (
+                                    <div key={src.id} className="space-y-1">
+                                        <span className="block truncate font-medium text-[var(--text-primary)]">
+                                            {src.name}
+                                        </span>
+                                        <Select
+                                            value={trackerMap[String(src.id)] ?? ''}
+                                            onValueChange={(val) => {
+                                                setTrackerMap((prev) => ({ ...prev, [String(src.id)]: val }));
+                                                setPreview(undefined);
+                                            }}
+                                        >
+                                            <SelectTrigger className="h-8 w-full text-xs">
+                                                <SelectValue placeholder={vi ? 'Chọn loại…' : 'Select type…'} />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {options.targets.issue_types.map((dst) => (
+                                                    <SelectItem key={dst.id} value={String(dst.id)}>
+                                                        {dst.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                ))}
+                            </div>
+
+                            {/* Statuses */}
+                            <div className="space-y-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
+                                <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                    {vi ? '2b. Trạng thái (Statuses)' : '2b. Statuses'}
+                                </h4>
+                                {options.source.statuses.map((src) => (
+                                    <div key={src.id} className="space-y-1">
+                                        <span className="block truncate font-medium text-[var(--text-primary)]">
+                                            {src.name}
+                                        </span>
+                                        <Select
+                                            value={statusMap[String(src.id)] ?? ''}
+                                            onValueChange={(val) => {
+                                                setStatusMap((prev) => ({ ...prev, [String(src.id)]: val }));
+                                                setPreview(undefined);
+                                            }}
+                                        >
+                                            <SelectTrigger className="h-8 w-full text-xs">
+                                                <SelectValue placeholder={vi ? 'Chọn trạng thái…' : 'Select status…'} />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {options.targets.statuses.map((dst) => (
+                                                    <SelectItem key={dst.id} value={String(dst.id)}>
+                                                        {dst.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                ))}
+                            </div>
+
+                            {/* Priorities */}
+                            <div className="space-y-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
+                                <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                    {vi ? '2c. Độ ưu tiên (Priorities)' : '2c. Priorities'}
+                                </h4>
+                                {options.source.priorities.map((src) => (
+                                    <div key={src.id} className="space-y-1">
+                                        <span className="block truncate font-medium text-[var(--text-primary)]">
+                                            {src.name}
+                                        </span>
+                                        <Select
+                                            value={priorityMap[String(src.id)] ?? ''}
+                                            onValueChange={(val) => {
+                                                setPriorityMap((prev) => ({ ...prev, [String(src.id)]: val }));
+                                                setPreview(undefined);
+                                            }}
+                                        >
+                                            <SelectTrigger className="h-8 w-full text-xs">
+                                                <SelectValue
+                                                    placeholder={vi ? 'Chọn độ ưu tiên…' : 'Select priority…'}
+                                                />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {options.targets.priorities.map((dst) => (
+                                                    <SelectItem key={dst.id} value={String(dst.id)}>
+                                                        {dst.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+
+                        {/* Optional user mapping */}
+                        {options.source.users.length > 0 && (
+                            <details className="group rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)]">
+                                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] select-none hover:bg-[var(--bg-hover)]/50">
+                                    <span className="flex items-center gap-2">
+                                        <Users className="size-3.5 text-[var(--accent-fg)]" />
+                                        <span>
+                                            {vi
+                                                ? `Ánh xạ người dùng Redmine (${options.source.users.length} — tùy chọn)`
+                                                : `Map Redmine users (${options.source.users.length} — optional)`}
+                                        </span>
+                                    </span>
+                                    <ChevronDown className="size-4 text-[var(--text-muted)] transition-transform group-open:rotate-180" />
+                                </summary>
+                                <div className="grid gap-2.5 border-t border-[var(--border-subtle)] p-4 sm:grid-cols-2">
+                                    {options.source.users.map((u) => (
+                                        <div key={u.id} className="space-y-1">
+                                            <span className="block truncate font-medium text-[var(--text-primary)]">
+                                                {u.name}{' '}
+                                                <span className="font-mono text-[var(--text-muted)]">#{u.id}</span>
+                                            </span>
+                                            <Select
+                                                value={userMap[String(u.id)] || '__unmapped__'}
+                                                onValueChange={(val) => {
+                                                    setUserMap((prev) => {
+                                                        const next = { ...prev };
+                                                        if (val === '__unmapped__') delete next[String(u.id)];
+                                                        else next[String(u.id)] = val;
+                                                        return next;
+                                                    });
+                                                    setPreview(undefined);
+                                                }}
+                                            >
+                                                <SelectTrigger className="h-8 w-full text-xs">
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="__unmapped__">
+                                                        {vi
+                                                            ? '— Giữ tác giả lịch sử (không gán)'
+                                                            : '— Keep historical author (unassigned)'}
+                                                    </SelectItem>
+                                                    {options.targets.users.map((dst) => (
+                                                        <SelectItem key={dst.id} value={String(dst.id)}>
+                                                            {dst.name}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                    ))}
+                                </div>
+                            </details>
+                        )}
+
+                        {/* Step 3: Preview & Apply */}
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                            <p className="text-[var(--text-muted)]">
+                                {vi
+                                    ? 'Hỗ trợ map nhiều-về-1 cho trạng thái/loại công việc/độ ưu tiên. Chạy lại sẽ không tạo trùng công việc đã import.'
+                                    : 'Many-to-1 mapping is supported for statuses, trackers, and priorities. Re-running skips already imported issues.'}
+                            </p>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant={preview ? 'outline' : 'default'}
+                                disabled={!isMappingComplete || submitting}
+                                data-testid="redmine-import-preview"
+                                onClick={() => void handlePreview()}
+                            >
+                                {submitting && !preview ? (
+                                    <Loader2 className="size-3.5 animate-spin" />
+                                ) : (
+                                    <ArrowRight className="size-3.5" />
+                                )}
+                                {vi ? 'Xem trước kết quả Import' : 'Preview Import'}
+                            </Button>
+                        </div>
+
+                        {preview && (
+                            <div className="space-y-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <h4 className="text-sm font-semibold text-[var(--text-primary)]">
+                                        {vi ? 'Xác nhận trước khi Import' : 'Confirm before importing'}
+                                    </h4>
+                                    <div className="flex flex-wrap gap-1.5">
+                                        <Badge variant="success">
+                                            {vi ? 'Tạo mới' : 'Create'}: {preview.to_create}
+                                        </Badge>
+                                        <Badge variant="default">
+                                            {vi ? 'Đã có (bỏ qua)' : 'Skip existing'}: {preview.already_imported}
+                                        </Badge>
+                                        <Badge variant="outline">
+                                            {vi ? 'Bình luận' : 'Comments'}: {preview.comments_available}
+                                        </Badge>
+                                        <Badge variant="outline">
+                                            {vi ? 'Liên kết' : 'Links'}: {preview.relations_available}
+                                        </Badge>
+                                    </div>
+                                </div>
+                                {preview.pending_details > 0 && (
+                                    <p className="flex items-start gap-2 rounded-md border border-[var(--warning-fg)]/25 bg-[var(--warning-bg)] px-3 py-2 text-[var(--warning-fg)]">
+                                        <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                                        <span>
+                                            {vi
+                                                ? `Còn ${preview.pending_details} công việc chưa tải chi tiết (bình luận/liên kết). Công việc vẫn được import đầy đủ tiêu đề/mô tả/trạng thái; bạn có thể quét tiếp và import lại sau để bổ sung bình luận.`
+                                                : `${preview.pending_details} issues have not fetched details yet. Their core fields will be imported now; you can finish scanning and re-import later to backfill comments/links.`}
+                                        </span>
+                                    </p>
+                                )}
+                                <div className="flex justify-end">
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        disabled={submitting}
+                                        data-testid="redmine-import-apply"
+                                        onClick={() => void handleApply()}
+                                    >
+                                        {submitting && <Loader2 className="size-3.5 animate-spin" />}
+                                        {vi
+                                            ? `Xác nhận Import (${preview.to_create} tạo mới)`
+                                            : `Confirm Import (${preview.to_create} new)`}
+                                    </Button>
+                                </div>
+                            </div>
+                        )}
+                    </>
+                )}
+            </div>
+        </section>
+    );
+}
