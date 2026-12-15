@@ -12,7 +12,6 @@ import {
     Settings,
     Shield,
     SlidersHorizontal,
-    Upload,
     Users,
     UsersRound,
     Webhook,
@@ -152,12 +151,6 @@ export function OrgSwitcher() {
                             <Link href="/admin/integrations">
                                 <GitBranch className="h-3.5 w-3.5" />
                                 <span>{t('nav.integrations')}</span>
-                            </Link>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem asChild>
-                            <Link href="/admin/importer">
-                                <Upload className="h-3.5 w-3.5" />
-                                <span>{t('nav.importer')}</span>
                             </Link>
                         </DropdownMenuItem>
                         <DropdownMenuItem asChild>

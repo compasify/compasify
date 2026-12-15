@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import {
     type Command,
@@ -11,7 +12,6 @@ import {
     type SyncStatus,
 } from '@/lib/redmineSync';
 
-const control = 'block w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 py-2';
 type Submit = (command: Command) => void;
 
 function Review({ conflict, submit }: { conflict: Conflict; submit: Submit }) {
@@ -98,47 +98,58 @@ function Settings({ status, submit }: { status: SyncStatus; submit: Submit }) {
                     </div>
                 ))}
             </dl>
-            <fieldset className="grid gap-2 sm:grid-cols-2" disabled={status.uncertain > 0}>
-                <label className="space-y-1">
-                    {t('syncWizard.mode')}
-                    <select
-                        className={control}
-                        data-testid="redmine-sync-mode"
+            <fieldset className="m-0 grid gap-3 border-0 p-0 sm:grid-cols-2" disabled={status.uncertain > 0}>
+                <div className="space-y-1.5">
+                    <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                        {t('syncWizard.mode')}
+                    </span>
+                    <Select
                         value={mode}
-                        onChange={(event) => {
-                            const next = modes.find((value) => value === event.target.value);
+                        disabled={status.uncertain > 0}
+                        onValueChange={(val) => {
+                            const next = modes.find((value) => value === val);
                             if (next) {
                                 setMode(next);
                                 if (next !== 'bidirectional') setStrategy(status.strategy);
                             }
                         }}
                     >
-                        {modes.map((value) => (
-                            <option key={value} value={value}>
-                                {t(`redmine.sync.${value}`)}
-                            </option>
-                        ))}
-                    </select>
-                </label>
-                <label className="space-y-1">
-                    {t('redmine.sync.strategy')}
-                    <select
-                        className={control}
-                        data-testid="redmine-sync-strategy"
-                        disabled={mode !== 'bidirectional'}
+                        <SelectTrigger className="w-full" data-testid="redmine-sync-mode">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {modes.map((value) => (
+                                <SelectItem key={value} value={value}>
+                                    {t(`redmine.sync.${value}`)}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </div>
+                <div className="space-y-1.5">
+                    <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                        {t('redmine.sync.strategy')}
+                    </span>
+                    <Select
+                        disabled={status.uncertain > 0 || mode !== 'bidirectional'}
                         value={strategy}
-                        onChange={(event) => {
-                            const next = strategies.find((value) => value === event.target.value);
+                        onValueChange={(val) => {
+                            const next = strategies.find((value) => value === val);
                             if (next) setStrategy(next);
                         }}
                     >
-                        {strategies.map((value) => (
-                            <option key={value} value={value}>
-                                {t(`redmine.sync.${value}`)}
-                            </option>
-                        ))}
-                    </select>
-                </label>
+                        <SelectTrigger className="w-full" data-testid="redmine-sync-strategy">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {strategies.map((value) => (
+                                <SelectItem key={value} value={value}>
+                                    {t(`redmine.sync.${value}`)}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </div>
             </fieldset>
             {changed && (
                 <>

@@ -74,7 +74,7 @@ export const en = {
             link: 'Links',
             custom_field: 'Custom fields',
         },
-        source: 'Jira Live · one-way import',
+        source: 'Jira (Live API)',
         note: 'Choose a profile configured on the server. Preview and apply each read Jira with that profile’s permissions. Nothing is written back to Jira.',
         scope: 'Only visible records are counted. The Jira project maps to an existing project. Issues and epics become Compasify issues. Other records stay in the encrypted catalog. Attachments include metadata only.',
         variant: 'Jira edition',
@@ -138,7 +138,7 @@ export const en = {
             stale: 'The data changed or a write needs verification. The list has been refreshed. Review it again before choosing.',
             invalid: 'This sync action is not available. Refresh the settings before continuing.',
         },
-        source: 'Redmine REST · Read only',
+        source: 'Redmine',
         note: 'Scans stage a copy of open and closed issues for review. They do not change Redmine or import records into Compasify projects.',
         renew: 'Reauthenticate',
         renewHint:

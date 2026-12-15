@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { addProjectTree, redmineProtocol, type RedmineProject } from '@/lib/redmine';
 import { request } from '@/lib/sync';
@@ -35,8 +36,9 @@ type Scan = {
 type Saved = { id: number; state: Scan['state'] };
 type Perform = (work: () => Promise<void>) => Promise<void>;
 
-const control = 'block w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 py-2 text-sm';
-const panel = 'space-y-3 rounded-md border border-[var(--border-default)] p-4';
+const control =
+    'block w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 py-2 text-sm';
+const panel = 'space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4';
 const muted = 'text-sm text-[var(--text-muted)]';
 
 function ConnectionForm({
@@ -52,6 +54,9 @@ function ConnectionForm({
 }) {
     const { t, locale } = useTranslation();
     const [url, setUrl] = useState('');
+    const [installationId, setInstallationId] = useState(() =>
+        scopes.length === 1 ? String(scopes[0].installation) : '',
+    );
     const [basic, setBasic] = useState(false);
     const [acknowledged, setAcknowledged] = useState(false);
     const [saved, setSaved] = useState<Saved[] | null>();
@@ -166,32 +171,42 @@ function ConnectionForm({
                     <h3 className="font-medium">{t('redmine.new')}</h3>
                 )}
                 <div className="grid gap-3 text-sm sm:grid-cols-2">
-                    <label className="space-y-1">
-                        {locale === 'vi' ? 'Bản cài tại Compasify' : 'Compasify installation'}
-                        <select
-                            className={control}
-                            required
+                    <div className="space-y-1.5">
+                        <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                            {locale === 'vi' ? 'Bản cài tại Compasify' : 'Compasify installation'}
+                        </span>
+                        <Select
                             name="installation"
-                            defaultValue=""
-                            onChange={() => {
+                            required
+                            value={installationId}
+                            onValueChange={(val) => {
+                                setInstallationId(val);
                                 if (password.current) password.current.value = '';
                             }}
                         >
-                            <option value="">
-                                {locale === 'vi' ? 'Chọn phạm vi trước khi kết nối' : 'Select a scope before discovery'}
-                            </option>
-                            {scopes.map((scope) => (
-                                <option key={scope.installation} value={scope.installation}>
-                                    #{scope.installation} ·{' '}
-                                    {scope.project_id
-                                        ? (locale === 'vi' ? 'Dự án #' : 'Project #') + scope.project_id
-                                        : locale === 'vi'
-                                          ? 'Tổ chức'
-                                          : 'Organization'}
-                                </option>
-                            ))}
-                        </select>
-                    </label>
+                            <SelectTrigger className="w-full">
+                                <SelectValue
+                                    placeholder={
+                                        locale === 'vi'
+                                            ? 'Chọn phạm vi trước khi kết nối'
+                                            : 'Select a scope before discovery'
+                                    }
+                                />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {scopes.map((scope) => (
+                                    <SelectItem key={scope.installation} value={String(scope.installation)}>
+                                        #{scope.installation} ·{' '}
+                                        {scope.project_id
+                                            ? (locale === 'vi' ? 'Dự án #' : 'Project #') + scope.project_id
+                                            : locale === 'vi'
+                                              ? 'Tổ chức'
+                                              : 'Organization'}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </div>
                     {!reauthenticateId && (
                         <label className="space-y-1">
                             {locale === 'vi'
@@ -217,21 +232,26 @@ function ConnectionForm({
                             }}
                         />
                     </label>
-                    <label className="space-y-1">
-                        {t('redmine.auth')}
-                        <select
-                            className={control}
-                            data-testid="redmine-auth"
+                    <div className="space-y-1.5">
+                        <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                            {t('redmine.auth')}
+                        </span>
+                        <Select
                             value={basic ? 'basic' : 'api_key'}
-                            onChange={(event) => {
-                                setBasic(event.target.value === 'basic');
+                            onValueChange={(val) => {
+                                setBasic(val === 'basic');
                                 setAcknowledged(false);
                             }}
                         >
-                            <option value="api_key">{t('redmine.apiKey')}</option>
-                            <option value="basic">{t('redmine.basic')}</option>
-                        </select>
-                    </label>
+                            <SelectTrigger className="w-full" data-testid="redmine-auth">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="api_key">{t('redmine.apiKey')}</SelectItem>
+                                <SelectItem value="basic">{t('redmine.basic')}</SelectItem>
+                            </SelectContent>
+                        </Select>
+                    </div>
                     {basic && (
                         <label className="space-y-1">
                             {t('redmine.username')}

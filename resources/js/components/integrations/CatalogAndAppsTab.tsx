@@ -1,5 +1,17 @@
 import { router } from '@inertiajs/react';
-import { Activity, CheckCircle2, Layers, Plus, Search, Settings2, ShieldAlert, Trash2 } from 'lucide-react';
+import {
+    Activity,
+    AlertTriangle,
+    CheckCircle2,
+    Layers,
+    Package,
+    Plus,
+    RefreshCw,
+    Search,
+    Settings2,
+    ShieldAlert,
+    Trash2,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { EmptyState } from '@/components/empty/EmptyState';
@@ -24,17 +36,38 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
+import { sendAppCommand, tenantPayload } from '@/lib/managedApps';
 import type {
+    ManagedApp,
     PluginCategory,
     PluginDescriptor,
     PluginHealthStatusDto,
     PluginInstallationDto,
 } from '@/types/integrations';
 import type { Project } from '@/types/org';
-import { ManagedApps } from './ManagedApps';
+import { DevelopmentApps } from './DevelopmentApps';
+import { MANAGED_APPS_PATH, RegistrationCard, useManagedAppCatalog } from './ManagedApps';
 import { PluginIcon } from './PluginUiSlotRenderer';
 
 const CATEGORIES: PluginCategory[] = ['identity', 'wiki', 'scm_cicd', 'chat_ops', 'email', 'monitoring'];
+
+function formatManagedAppName(app: ManagedApp): string {
+    const raw = app.app.startsWith('sync-') ? app.app.slice(5) : app.app;
+    const pretty = raw
+        .split(/[-_]+/)
+        .filter(Boolean)
+        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(' ');
+    return app.sync ? `${pretty} Sync` : pretty;
+}
+
+function managedAppVersion(app: ManagedApp): string {
+    return app.current?.version ?? app.offered?.version ?? '1.0.0';
+}
+
+function isManagedAppInstalled(app: ManagedApp): boolean {
+    return Boolean(app.binding || app.current);
+}
 
 function healthBadgeVariant(status: string): 'success' | 'warning' | 'danger' | 'default' {
     switch (status.toLowerCase()) {
@@ -54,17 +87,50 @@ export function CatalogAndAppsTab({
     installations,
     projects,
     org,
+    onManagedAppsChanged,
 }: {
     catalog: PluginDescriptor[];
     installations: PluginInstallationDto[];
     projects: Project[];
     org: number;
+    onManagedAppsChanged?: () => void;
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
+    const vi = locale === 'vi';
     const [search, setSearch] = useState('');
     const [categoryFilter, setCategoryFilter] = useState<string>('all');
     const [checkingId, setCheckingId] = useState<number | null>(null);
     const [uninstallTarget, setUninstallTarget] = useState<PluginInstallationDto | null>(null);
+
+    // Managed & Sync apps state (unified into Installed Apps + Available Catalog)
+    const [managedProjectScope, setManagedProjectScope] = useState<number | null>(null);
+    const [managedEpoch, setManagedEpoch] = useState(0);
+    const [managedBusy, setManagedBusy] = useState(false);
+    const [managedError, setManagedError] = useState(false);
+    const [activeManagedAppId, setActiveManagedAppId] = useState<string | null>(null);
+    const managedCatalog = useManagedAppCatalog(org, managedProjectScope, managedEpoch, true);
+    const managedData = managedCatalog.data;
+    const managedApps = managedData?.apps ?? [];
+    const hasSyncApps = managedApps.some((a) => !!a.sync);
+    const hasPrivateApps = managedApps.some((a) => !a.sync);
+    const activeManagedApp = activeManagedAppId
+        ? (managedApps.find((a) => a.app === activeManagedAppId) ?? null)
+        : null;
+
+    const sendManagedCommand = async (a: ManagedApp, change: Record<string, unknown>) => {
+        if (!managedData || managedBusy) return;
+        setManagedBusy(true);
+        try {
+            await sendAppCommand(MANAGED_APPS_PATH, tenantPayload(managedData, a, change));
+            setManagedError(false);
+            setManagedEpoch((x) => x + 1);
+            onManagedAppsChanged?.();
+        } catch {
+            setManagedError(true);
+        } finally {
+            setManagedBusy(false);
+        }
+    };
 
     // Install / Configure dialog state
     const [modalOpen, setModalOpen] = useState(false);
@@ -109,6 +175,29 @@ export function CatalogAndAppsTab({
             return inst.display_name.toLowerCase().includes(q) || inst.plugin_id.toLowerCase().includes(q);
         });
     }, [installations, search, categoryFilter]);
+
+    const filteredManagedApps = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        return managedApps.filter((app) => {
+            const appCat = app.sync ? 'sync' : 'managed';
+            if (categoryFilter !== 'all' && categoryFilter !== appCat) return false;
+            if (!q) return true;
+            const name = formatManagedAppName(app).toLowerCase();
+            return (
+                name.includes(q) ||
+                app.app.toLowerCase().includes(q) ||
+                app.publisher.toLowerCase().includes(q)
+            );
+        });
+    }, [managedApps, search, categoryFilter]);
+
+    const filteredInstalledManagedApps = useMemo(
+        () => filteredManagedApps.filter((app) => isManagedAppInstalled(app)),
+        [filteredManagedApps],
+    );
+
+    const totalInstalledCount = filteredInstallations.length + filteredInstalledManagedApps.length;
+    const totalCatalogCount = filteredCatalog.length + filteredManagedApps.length;
 
     const openInstallModal = (desc: PluginDescriptor) => {
         setEditingInst(null);
@@ -311,7 +400,32 @@ export function CatalogAndAppsTab({
 
     return (
         <div className="space-y-6" data-testid="hub-marketplace-panel">
-            <ManagedApps key={org} org={org} projects={projects} />
+            {!!managedData?.unlinked_sync && (
+                <p
+                    role="alert"
+                    className="flex items-start gap-2 rounded-md border border-[var(--warning-fg)]/25 bg-[var(--warning-bg)] px-3.5 py-2.5 text-xs text-[var(--warning-fg)]"
+                >
+                    <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                    <span>
+                        {vi
+                            ? 'Kết nối đồng bộ cũ chưa liên kết, cần đối soát trước khi dùng:'
+                            : 'Unlinked sync connections retained. Reconcile before use:'}{' '}
+                        {managedData.unlinked_sync}
+                    </span>
+                </p>
+            )}
+
+            {managedData && managedCatalog.fresh && (
+                <DevelopmentApps
+                    data={managedData}
+                    org={org}
+                    project={managedProjectScope}
+                    sync={false}
+                    vi={vi}
+                    reload={() => setManagedEpoch((n) => n + 1)}
+                />
+            )}
+
             {/* Search & Category Filter */}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="relative flex-1 max-w-md">
@@ -333,6 +447,28 @@ export function CatalogAndAppsTab({
                     >
                         {t('integrations.marketplace.allCategories')}
                     </Button>
+                    {hasSyncApps && (
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant={categoryFilter === 'sync' ? 'default' : 'outline'}
+                            onClick={() => setCategoryFilter('sync')}
+                            data-testid="marketplace-filter-sync"
+                        >
+                            {vi ? 'Đồng bộ (Sync)' : 'Sync'}
+                        </Button>
+                    )}
+                    {hasPrivateApps && (
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant={categoryFilter === 'managed' ? 'default' : 'outline'}
+                            onClick={() => setCategoryFilter('managed')}
+                            data-testid="marketplace-filter-managed"
+                        >
+                            {vi ? 'Ứng dụng riêng' : 'Private apps'}
+                        </Button>
+                    )}
                     {CATEGORIES.map((cat) => (
                         <Button
                             key={cat}
@@ -350,10 +486,10 @@ export function CatalogAndAppsTab({
             {/* Installed Apps */}
             <div className="space-y-3">
                 <h2 className="text-sm font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    {t('integrations.marketplace.installedApps')} ({filteredInstallations.length})
+                    {t('integrations.marketplace.installedApps')} ({totalInstalledCount})
                 </h2>
 
-                {filteredInstallations.length === 0 ? (
+                {totalInstalledCount === 0 ? (
                     <EmptyState
                         variant="generic"
                         title={t('integrations.marketplace.installedApps')}
@@ -443,6 +579,100 @@ export function CatalogAndAppsTab({
                                 </Card>
                             );
                         })}
+                        {filteredInstalledManagedApps.map((app) => {
+                            const isEnabled = Boolean(app.binding?.enabled);
+                            const scopeLabel =
+                                managedProjectScope !== null
+                                    ? (() => {
+                                          const p = projects.find((item) => item.id === managedProjectScope);
+                                          return p ? `${p.key} — ${p.name}` : `#${managedProjectScope}`;
+                                      })()
+                                    : t('integrations.marketplace.orgScopeBadge');
+                            return (
+                                <Card key={`managed-${app.app}`} data-testid={`installed-managed-app-${app.app}`}>
+                                    <CardContent className="p-4 space-y-3">
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div className="min-w-0 space-y-1">
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    {app.sync ? (
+                                                        <RefreshCw className="h-4 w-4 text-[var(--accent-fg)] shrink-0" />
+                                                    ) : (
+                                                        <Package className="h-4 w-4 text-[var(--accent-fg)] shrink-0" />
+                                                    )}
+                                                    <span className="font-semibold text-[var(--text-primary)] truncate">
+                                                        {formatManagedAppName(app)}
+                                                    </span>
+                                                    <Badge variant="outline" className="text-[10px]">
+                                                        {app.sync
+                                                            ? vi
+                                                                ? 'Đồng bộ (Sync)'
+                                                                : 'Sync'
+                                                            : vi
+                                                              ? 'Ứng dụng riêng'
+                                                              : 'Private app'}
+                                                    </Badge>
+                                                </div>
+                                                <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--text-muted)]">
+                                                    <span className="font-mono text-[11px]">{app.app}</span>
+                                                    <span>·</span>
+                                                    <Badge variant="outline" className="text-[10px]">
+                                                        {scopeLabel}
+                                                    </Badge>
+                                                    <Badge
+                                                        variant={
+                                                            app.blocked
+                                                                ? 'danger'
+                                                                : isEnabled
+                                                                  ? 'success'
+                                                                  : 'warning'
+                                                        }
+                                                        className="text-[10px]"
+                                                    >
+                                                        {app.blocked
+                                                            ? vi
+                                                                ? 'Bị chặn'
+                                                                : 'Blocked'
+                                                            : isEnabled
+                                                              ? vi
+                                                                  ? 'Đang bật'
+                                                                  : 'Enabled'
+                                                              : vi
+                                                                ? 'Đã cài · Chưa bật'
+                                                                : 'Installed · Disabled'}
+                                                    </Badge>
+                                                </div>
+                                            </div>
+                                            <Badge variant="outline" className="font-mono text-[10px] shrink-0">
+                                                v{managedAppVersion(app)}
+                                            </Badge>
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5">
+                                            <span className="text-xs text-[var(--text-muted)]">
+                                                {app.projects.length > 0
+                                                    ? vi
+                                                        ? `${app.projects.length} dự án đang dùng`
+                                                        : `${app.projects.length} project(s) scoped`
+                                                    : app.publisher}
+                                            </span>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => {
+                                                    setManagedError(false);
+                                                    setActiveManagedAppId(app.app);
+                                                }}
+                                                data-testid={`configure-managed-app-btn-${app.app}`}
+                                            >
+                                                <Settings2 className="mr-1 h-3.5 w-3.5" />
+                                                {t('integrations.marketplace.configureApp')}
+                                            </Button>
+                                        </div>
+                                    </CardContent>
+                                </Card>
+                            );
+                        })}
                     </div>
                 )}
             </div>
@@ -450,10 +680,10 @@ export function CatalogAndAppsTab({
             {/* Catalog */}
             <div className="space-y-3">
                 <h2 className="text-sm font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    {t('integrations.marketplace.catalogTitle')} ({filteredCatalog.length})
+                    {t('integrations.marketplace.catalogTitle')} ({totalCatalogCount})
                 </h2>
 
-                {filteredCatalog.length === 0 ? (
+                {totalCatalogCount === 0 ? (
                     <EmptyState
                         variant="generic"
                         title={t('integrations.marketplace.catalogTitle')}
@@ -535,6 +765,113 @@ export function CatalogAndAppsTab({
                                             >
                                                 <Plus className="mr-1 h-3.5 w-3.5" />
                                                 {t('integrations.marketplace.installApp')}
+                                            </Button>
+                                        </div>
+                                    </CardContent>
+                                </Card>
+                            );
+                        })}
+
+                        {filteredManagedApps.map((app) => {
+                            const installed = isManagedAppInstalled(app);
+                            const enabledInScope = Boolean(app.binding?.enabled);
+                            const prettyName = formatManagedAppName(app);
+                            return (
+                                <Card
+                                    key={`catalog-managed-${app.app}`}
+                                    className="flex flex-col"
+                                    data-testid={`catalog-card-${app.app}`}
+                                >
+                                    <CardHeader className="pb-2">
+                                        <div className="flex items-start justify-between gap-2">
+                                            <CardTitle className="flex items-center gap-2 text-sm">
+                                                {app.sync ? (
+                                                    <RefreshCw className="h-4 w-4 text-[var(--accent-fg)] shrink-0" />
+                                                ) : (
+                                                    <Package className="h-4 w-4 text-[var(--accent-fg)] shrink-0" />
+                                                )}
+                                                <span>{prettyName}</span>
+                                            </CardTitle>
+                                            <Badge variant="outline" className="font-mono text-[10px] shrink-0">
+                                                v{managedAppVersion(app)}
+                                            </Badge>
+                                        </div>
+                                    </CardHeader>
+                                    <CardContent className="flex flex-1 flex-col justify-between gap-3 pt-0">
+                                        <div className="space-y-2">
+                                            <p className="text-xs text-[var(--text-muted)]">
+                                                {app.sync
+                                                    ? vi
+                                                        ? `Đồng bộ và nhập dữ liệu từ ${prettyName.replace(/ Sync$/, '')} vào tổ chức hoặc dự án.`
+                                                        : `Sync and import projects, issues, and history from ${prettyName.replace(/ Sync$/, '')}.`
+                                                    : vi
+                                                      ? `Ứng dụng được hệ thống duyệt phát hành bởi ${app.publisher}.`
+                                                      : `System-approved managed app published by ${app.publisher}.`}
+                                            </p>
+                                            <div className="flex flex-wrap gap-1">
+                                                <Badge variant="default" className="text-[10px]">
+                                                    {app.sync
+                                                        ? vi
+                                                            ? 'Đồng bộ (Sync)'
+                                                            : 'Sync'
+                                                        : vi
+                                                          ? 'Ứng dụng riêng'
+                                                          : 'Private app'}
+                                                </Badge>
+                                                <Badge variant="outline" className="text-[10px]">
+                                                    {t('integrations.marketplace.supportsOrg')}
+                                                </Badge>
+                                                <Badge variant="outline" className="text-[10px]">
+                                                    <Layers className="mr-1 h-2.5 w-2.5" />
+                                                    {t('integrations.marketplace.supportsProject')}
+                                                </Badge>
+                                            </div>
+                                        </div>
+
+                                        <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
+                                            {installed ? (
+                                                <span
+                                                    className={`inline-flex items-center gap-1 text-xs font-medium ${
+                                                        enabledInScope
+                                                            ? 'text-[var(--success-fg)]'
+                                                            : 'text-[var(--text-muted)]'
+                                                    }`}
+                                                >
+                                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                                    {enabledInScope
+                                                        ? vi
+                                                            ? 'Đang bật'
+                                                            : 'Enabled'
+                                                        : vi
+                                                          ? 'Đã cài'
+                                                          : 'Installed'}
+                                                </span>
+                                            ) : (
+                                                <span className="text-[11px] font-mono text-[var(--text-muted)]">
+                                                    {app.app}
+                                                </span>
+                                            )}
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant={installed ? 'outline' : 'default'}
+                                                onClick={() => {
+                                                    setManagedError(false);
+                                                    setActiveManagedAppId(app.app);
+                                                }}
+                                                data-testid={`install-app-btn-${app.app}`}
+                                            >
+                                                {installed ? (
+                                                    <>
+                                                        <Settings2 className="mr-1 h-3.5 w-3.5" />
+                                                        {t('integrations.marketplace.configureApp')}
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <Plus className="mr-1 h-3.5 w-3.5" />
+                                                        {t('integrations.marketplace.installApp')}
+                                                    </>
+                                                )}
                                             </Button>
                                         </div>
                                     </CardContent>
@@ -709,6 +1046,94 @@ export function CatalogAndAppsTab({
                             </Button>
                         </div>
                     </form>
+                </DialogContent>
+            </Dialog>
+
+            {/* Managed & Sync App Install / Configure Modal */}
+            <Dialog open={Boolean(activeManagedAppId)} onOpenChange={(open) => !open && setActiveManagedAppId(null)}>
+                <DialogContent
+                    className="max-h-[85dvh] max-w-2xl"
+                    header={
+                        <DialogHeader>
+                            <DialogTitle>
+                                {activeManagedApp
+                                    ? `${isManagedAppInstalled(activeManagedApp) ? t('integrations.marketplace.configureApp') : t('integrations.marketplace.installApp')} — ${formatManagedAppName(activeManagedApp)}`
+                                    : t('integrations.marketplace.configureApp')}
+                            </DialogTitle>
+                            <DialogDescription>
+                                {activeManagedApp?.sync
+                                    ? vi
+                                        ? 'Chọn phạm vi áp dụng, cài đặt, cấp quyền sync:read, chọn Có cho source_verified rồi bật để dùng trong Sync Wizard.'
+                                        : 'Choose scope, install, approve sync:read, set source_verified to Yes, then enable to use in Sync Wizard.'
+                                    : vi
+                                      ? 'Chọn phạm vi áp dụng (Tổ chức hoặc Dự án) để cài đặt và cấu hình ứng dụng.'
+                                      : 'Choose organization or project scope to install and configure this app.'}
+                            </DialogDescription>
+                        </DialogHeader>
+                    }
+                >
+                    <div className="space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2">
+                            <Label htmlFor="managed-modal-scope" className="text-xs text-[var(--text-muted)]">
+                                {vi ? 'Phạm vi quản lý' : 'Manage scope'}
+                            </Label>
+                            <Select
+                                value={managedProjectScope === null ? '__org__' : String(managedProjectScope)}
+                                onValueChange={(val) => setManagedProjectScope(val === '__org__' ? null : Number(val))}
+                                disabled={managedBusy}
+                            >
+                                <SelectTrigger id="managed-modal-scope" className="h-8 w-[240px] text-xs">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="__org__">{vi ? 'Tổ chức' : 'Organization'}</SelectItem>
+                                    {projects.map((p) => (
+                                        <SelectItem key={p.id} value={String(p.id)}>
+                                            {p.key} · {p.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+
+                        {(managedError || managedCatalog.failed) && (
+                            <p
+                                role="alert"
+                                className="flex items-start gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]"
+                            >
+                                <ShieldAlert className="mt-0.5 size-4 shrink-0" />
+                                <span>
+                                    {vi
+                                        ? 'Kiểm tra quyền, thông tin bắt buộc và trạng thái. Tải lại trước khi thử lại.'
+                                        : 'Check permissions, required fields and current state. Reload before retrying.'}
+                                </span>
+                            </p>
+                        )}
+
+                        {managedData && activeManagedApp && (
+                            <fieldset className="m-0 min-w-0 border-0 p-0" disabled={managedBusy}>
+                                <RegistrationCard
+                                    key={[
+                                        managedData.organization_id,
+                                        managedProjectScope,
+                                        activeManagedApp.app,
+                                        activeManagedApp.revision,
+                                        activeManagedApp.org_revision,
+                                        activeManagedApp.catalog_revision,
+                                    ].join(':')}
+                                    a={activeManagedApp}
+                                    send={(change) => void sendManagedCommand(activeManagedApp, change)}
+                                    onDone={() => {
+                                        setManagedEpoch((n) => n + 1);
+                                        onManagedAppsChanged?.();
+                                    }}
+                                    project={managedProjectScope}
+                                    org={managedData.organization_id}
+                                    vi={vi}
+                                />
+                            </fieldset>
+                        )}
+                    </div>
                 </DialogContent>
             </Dialog>
 

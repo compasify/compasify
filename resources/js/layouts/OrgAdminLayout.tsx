@@ -23,7 +23,6 @@ import {
     Settings,
     Shield,
     SlidersHorizontal,
-    Upload,
     Users,
     UsersRound,
     Webhook,
@@ -252,10 +251,7 @@ export function OrgAdminLayout({
                   {
                       id: 'operations',
                       label: t('orgAdmin.groups.operations'),
-                      items: [
-                          { href: '/admin/importer', label: t('nav.importer'), icon: Upload, matchPrefix: true },
-                          { href: '/admin/audit-log', label: t('nav.auditLog'), icon: FileCode2 },
-                      ],
+                      items: [{ href: '/admin/audit-log', label: t('nav.auditLog'), icon: FileCode2 }],
                   },
               ]
             : []),

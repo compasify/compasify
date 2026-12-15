@@ -159,6 +159,17 @@ it('offers Test Cases execution only on pending, identified retention requests',
     }
 });
 
+it('offers retention operations only when the host can finish them', () => {
+    const regions = [{ id: 8, records: 4, revision: 2, schema_version: 1, kv_version: 1, state: 'retained', status: null, operation: null }];
+    const sync = card({ regions });
+    expect(sync).not.toContain('Request export');
+    expect(sync).not.toContain('Request purge');
+    expect(sync).toContain('Restore disabled');
+    const cases = card({ app: 'test-cases', regions });
+    expect(cases).toContain('Request export');
+    expect(cases).toContain('Request purge');
+});
+
 it('allows additive Test Cases restores in both directions without bypassing version or readiness checks', () => {
     function button(app: string, retained: number, schema: number, change: Partial<AppVersion> = {}) {
         const html = card({

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
     applySync,
@@ -175,25 +176,29 @@ export default function CollaborationSetup({ provider, busy, setBusy }: Props) {
                     <p>{t('collaboration.none')}</p>
                 ) : (
                     <>
-                        <label className="block space-y-1">
-                            <span>{t('jiraLive.profile')}</span>
-                            <select
-                                className="block w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 py-2"
-                                data-testid="catalog-profile"
+                        <div className="space-y-1.5">
+                            <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                {t('jiraLive.profile')}
+                            </span>
+                            <Select
                                 value={alias}
-                                onChange={(event) => {
+                                onValueChange={(val) => {
                                     setReview(undefined);
-                                    setAlias(event.target.value);
+                                    setAlias(val);
                                 }}
                             >
-                                <option value="">{t('jiraLive.choose')}</option>
-                                {profiles.map((p) => (
-                                    <option key={p.alias} value={p.alias}>
-                                        {p.alias} · {t('collaboration.target', { id: p.target_project_id })}
-                                    </option>
-                                ))}
-                            </select>
-                        </label>
+                                <SelectTrigger className="w-full" data-testid="catalog-profile">
+                                    <SelectValue placeholder={t('jiraLive.choose')} />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {profiles.map((p) => (
+                                        <SelectItem key={p.alias} value={p.alias}>
+                                            {p.alias} · {t('collaboration.target', { id: p.target_project_id })}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
                         {profile && (
                             <Button
                                 type="button"

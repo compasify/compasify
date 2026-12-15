@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import {
     applySync,
@@ -16,8 +17,7 @@ import {
 } from '@/lib/catalogSync';
 import { afterPreview } from '@/lib/syncApps';
 
-const control = 'block w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-canvas)] px-3 py-2 text-sm';
-const panel = 'space-y-3 rounded-md border border-[var(--border-default)] p-4';
+const panel = 'space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4';
 const muted = 'text-sm text-[var(--text-muted)]';
 
 function problem(status: unknown) {
@@ -230,48 +230,55 @@ export default function JiraSetup({ busy, setBusy }: { busy: boolean; setBusy: (
                 options && (
                     <>
                         <div className="grid gap-3 text-sm sm:grid-cols-2">
-                            <label className="space-y-1">
-                                {t('jiraLive.variant')}
-                                <select
-                                    className={control}
-                                    data-testid="jira-variant"
+                            <div className="space-y-1.5">
+                                <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                    {t('jiraLive.variant')}
+                                </span>
+                                <Select
                                     value={variant}
-                                    onChange={(event) => {
-                                        setVariant(event.target.value as Variant);
+                                    onValueChange={(val) => {
+                                        setVariant(val as Variant);
                                         select('');
                                     }}
                                 >
-                                    {variants.map((key) => (
-                                        <option key={key} value={key}>
-                                            {t(`jiraLive.${key}`)} (
-                                            {profiles?.filter((item) => item.variant === key).length})
-                                        </option>
-                                    ))}
-                                </select>
-                            </label>
-                            <label className="space-y-1">
-                                {t('jiraLive.profile')}
-                                <select
-                                    className={control}
-                                    data-testid="jira-profile"
-                                    disabled={!options.length}
-                                    value={alias}
-                                    onChange={(event) => select(event.target.value)}
-                                >
-                                    <option value="">
-                                        {t(options.length ? 'jiraLive.choose' : 'syncWizard.unavailable')}
-                                    </option>
-                                    {options.map((item) => (
-                                        <option key={item.alias} value={item.alias}>
-                                            {item.alias} ·{' '}
-                                            {t('jiraLive.projects', {
-                                                from: item.project_id,
-                                                to: item.target_project_id,
-                                            })}
-                                        </option>
-                                    ))}
-                                </select>
-                            </label>
+                                    <SelectTrigger className="w-full" data-testid="jira-variant">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {variants.map((key) => (
+                                            <SelectItem key={key} value={key}>
+                                                {t(`jiraLive.${key}`)} (
+                                                {profiles?.filter((item) => item.variant === key).length})
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                            <div className="space-y-1.5">
+                                <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                    {t('jiraLive.profile')}
+                                </span>
+                                <Select disabled={!options.length} value={alias} onValueChange={(val) => select(val)}>
+                                    <SelectTrigger className="w-full" data-testid="jira-profile">
+                                        <SelectValue
+                                            placeholder={t(
+                                                options.length ? 'jiraLive.choose' : 'syncWizard.unavailable',
+                                            )}
+                                        />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {options.map((item) => (
+                                            <SelectItem key={item.alias} value={item.alias}>
+                                                {item.alias} ·{' '}
+                                                {t('jiraLive.projects', {
+                                                    from: item.project_id,
+                                                    to: item.target_project_id,
+                                                })}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
                         </div>
                         {!options.length && <p className={muted}>{t('jiraLive.none')}</p>}
                         {profile && (
@@ -283,23 +290,28 @@ export default function JiraSetup({ busy, setBusy }: { busy: boolean; setBusy: (
                                     })}
                                 </strong>
                                 <div className="flex flex-wrap items-end gap-3 text-sm">
-                                    <label className="space-y-1">
-                                        {t('syncWizard.mode')}
-                                        <select
-                                            className={control}
-                                            data-testid="jira-mode"
+                                    <div className="min-w-[200px] space-y-1.5">
+                                        <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                            {t('syncWizard.mode')}
+                                        </span>
+                                        <Select
                                             value={incremental ? 'incremental' : 'full'}
-                                            onChange={(event) => {
-                                                setIncremental(event.target.value === 'incremental');
+                                            onValueChange={(val) => {
+                                                setIncremental(val === 'incremental');
                                                 setReview(undefined);
                                             }}
                                         >
-                                            <option value="full">{t('jiraLive.full')}</option>
-                                            <option value="incremental" disabled={!profile.incremental}>
-                                                {t('jiraLive.incremental')}
-                                            </option>
-                                        </select>
-                                    </label>
+                                            <SelectTrigger className="w-full" data-testid="jira-mode">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="full">{t('jiraLive.full')}</SelectItem>
+                                                <SelectItem value="incremental" disabled={!profile.incremental}>
+                                                    {t('jiraLive.incremental')}
+                                                </SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
                                     <Button
                                         type="button"
                                         data-testid="jira-preview"

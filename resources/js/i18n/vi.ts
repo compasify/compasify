@@ -77,7 +77,7 @@ export const vi: TranslationDict = {
             link: 'Liên kết',
             custom_field: 'Trường tùy chỉnh',
         },
-        source: 'Jira Live · nhập một chiều',
+        source: 'Jira (Live API)',
         note: 'Chọn cấu hình có sẵn trên máy chủ. Cả bước xem trước và áp dụng đều đọc Jira theo quyền của cấu hình này. Không ghi ngược về Jira.',
         scope: 'Chỉ đếm bản ghi được phép xem. Dự án Jira được liên kết với dự án hiện có. Issue và epic trở thành công việc trong Compasify. Các bản ghi khác chỉ lưu trong danh mục được mã hóa. Với tệp đính kèm, chỉ lưu thông tin mô tả.',
         variant: 'Phiên bản Jira',
@@ -142,7 +142,7 @@ export const vi: TranslationDict = {
             stale: 'Dữ liệu đã đổi hoặc có lượt ghi cần xác minh. Danh sách đã được làm mới. Hãy xem lại trước khi chọn.',
             invalid: 'Thao tác đồng bộ này không khả dụng. Hãy làm mới cài đặt trước khi tiếp tục.',
         },
-        source: 'Redmine REST · Chỉ đọc',
+        source: 'Redmine',
         note: 'Lượt quét lưu tạm bản sao các công việc đang mở và đã đóng để kiểm tra. Không sửa Redmine hay nhập dữ liệu vào dự án Compasify.',
         renew: 'Xác thực lại',
         renewHint:

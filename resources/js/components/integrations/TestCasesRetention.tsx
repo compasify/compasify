@@ -69,7 +69,7 @@ export function TestCasesRetention({ request, operation, label, vi, onDone }: Pr
         }
     }
     return (
-        <div>
+        <div className="space-y-2">
             <Button
                 type="button"
                 size="sm"
@@ -80,11 +80,21 @@ export function TestCasesRetention({ request, operation, label, vi, onDone }: Pr
                 {names[operation]}
             </Button>
             {status === 'unknown' && (
-                <p role="alert">
+                <p
+                    role="alert"
+                    className="rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]"
+                >
                     {t('Not confirmed. Reload and check the request.', 'Chưa xác nhận. Tải lại và kiểm tra yêu cầu.')}
                 </p>
             )}
-            {status === 'done' && <p role="status">{t('Request complete.', 'Đã xử lý yêu cầu.')}</p>}
+            {status === 'done' && (
+                <p
+                    role="status"
+                    className="rounded-md border border-[var(--status-done-fg)]/25 bg-[var(--status-done-bg)] px-3 py-2 text-xs text-[var(--status-done-fg)]"
+                >
+                    {t('Request complete.', 'Đã xử lý yêu cầu.')}
+                </p>
+            )}
         </div>
     );
 }

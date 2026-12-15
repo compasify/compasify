@@ -1,7 +1,23 @@
 import { isProvider } from './collaborationSync';
 import { request } from './sync';
 
-export type SourceGrant = { provider: string; installation: number; project_id: number; generation: string };
+export type SourceGrant = {
+    provider: string;
+    name?: string;
+    installation: number;
+    project_id: number;
+    generation: string;
+};
+
+export function sourceLabel(grants: SourceGrant[], provider: string): string {
+    const named = grants.find((g) => g.provider === provider && typeof g.name === 'string' && g.name.trim().length > 0);
+    if (named?.name) return named.name.trim();
+    return provider
+        .split('-')
+        .filter(Boolean)
+        .map((part) => part[0].toUpperCase() + part.slice(1))
+        .join(' ');
+}
 
 export function activeGrants(value: unknown): SourceGrant[] {
     if (!Array.isArray(value)) return [];

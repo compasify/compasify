@@ -13,18 +13,19 @@ import {
     Mail,
     MessageSquare,
     Plus,
+    RefreshCw,
     Server,
     Trash2,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { EmptyState } from '@/components/empty/EmptyState';
-import { ManagedApps } from '@/components/integrations/ManagedApps';
 import { CatalogAndAppsTab } from '@/components/integrations/CatalogAndAppsTab';
 import { ChatOpsTab } from '@/components/integrations/ChatOpsTab';
 import { CiAlertsTab } from '@/components/integrations/CiAlertsTab';
 import { ConfluenceTab } from '@/components/integrations/ConfluenceTab';
 import { DirectoryTab } from '@/components/integrations/DirectoryTab';
 import { GitLabTab } from '@/components/integrations/GitLabTab';
+import { JiraArchiveImporter } from '@/components/integrations/JiraArchiveImporter';
 import { LogsTab } from '@/components/integrations/LogsTab';
 import { MailIngestTab } from '@/components/integrations/MailIngestTab';
 import { OAuthAppsTab } from '@/components/integrations/OAuthAppsTab';
@@ -71,7 +72,9 @@ import type {
     GitLabInstanceDto,
     MailIngestConfigDto,
 } from '@/types/enterprise-integrations';
+import type { ImportJobDto } from '@/types/automation';
 import type { Organization, Project } from '@/types/org';
+import SyncWizard from './SyncWizard';
 
 const VALID_TABS = new Set([
     'marketplace',
@@ -117,6 +120,8 @@ export default function AdminIntegrations({
     mailIngestConfigs = [],
     ciAlertReceivers = [],
     alertIncidents = [],
+    jiraArchiveEnabled = false,
+    importJobs = [],
 }: {
     organization: Organization;
     orgLoginUrl?: string;
@@ -140,12 +145,102 @@ export default function AdminIntegrations({
     mailIngestConfigs?: MailIngestConfigDto[];
     ciAlertReceivers?: CiAlertReceiverDto[];
     alertIncidents?: AlertIncidentDto[];
+    jiraArchiveEnabled?: boolean;
+    importJobs?: ImportJobDto[];
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
+    const vi = locale === 'vi';
     const [activeTab, setActiveTab] = useState<string>(getInitialTab);
     const [copiedId, setCopiedId] = useState<number | null>(null);
     const [showForm, setShowForm] = useState(integrations.length === 0);
     const [deleteTarget, setDeleteTarget] = useState<DevIntegrationDto | null>(null);
+
+    const tabHeaderMeta: Record<string, { title: string; subtitle: string; icon: typeof Blocks }> = {
+        marketplace: {
+            title: t('integrations.hub.tabMarketplace'),
+            subtitle: t('integrations.hub.subtitle'),
+            icon: Blocks,
+        },
+        sync: {
+            title: vi ? 'Đồng bộ & Nhập dữ liệu (Sync)' : 'Sync & Data Import',
+            subtitle: vi
+                ? 'Kết nối, ánh xạ và đồng bộ dự án, công việc từ Redmine, Jira và các công cụ bên ngoài.'
+                : 'Connect, map, and sync projects and issues from Redmine, Jira, and external trackers.',
+            icon: RefreshCw,
+        },
+        directory: {
+            title: t('integrations.hub.tabDirectory'),
+            subtitle: vi
+                ? 'Đồng bộ người dùng và nhóm từ máy chủ LDAP / Active Directory.'
+                : 'Sync users and groups from LDAP or Active Directory servers.',
+            icon: Server,
+        },
+        oidc: {
+            title: t('integrations.hub.tabOidc'),
+            subtitle: vi
+                ? 'Cấu hình đăng nhập một lần (SSO) qua OpenID Connect và tên miền tổ chức.'
+                : 'Configure OpenID Connect Single Sign-On and verified organization domains.',
+            icon: Globe,
+        },
+        oauth: {
+            title: t('integrations.hub.tabOAuth'),
+            subtitle: vi
+                ? 'Quản lý ứng dụng OAuth 2.0 được phép truy cập API Compasify.'
+                : 'Manage OAuth 2.0 applications authorized to access the Compasify API.',
+            icon: KeyRound,
+        },
+        confluence: {
+            title: t('enterpriseIntegrations.hub.tabConfluence'),
+            subtitle: vi
+                ? 'Kết nối không gian tài liệu Confluence Wiki với dự án.'
+                : 'Connect Confluence Wiki spaces with your organization projects.',
+            icon: BookOpen,
+        },
+        gitlab: {
+            title: t('enterpriseIntegrations.hub.tabGitlab'),
+            subtitle: vi
+                ? 'Liên kết kho mã nguồn, merge request và pipeline CI từ GitLab.'
+                : 'Link GitLab repositories, merge requests, and CI pipelines.',
+            icon: GitMerge,
+        },
+        chatops: {
+            title: t('enterpriseIntegrations.hub.tabChatops'),
+            subtitle: vi
+                ? 'Kết nối Slack, Microsoft Teams hoặc hệ thống chat nội bộ để nhận thông báo.'
+                : 'Connect Slack, Microsoft Teams, or chat channels for notifications and actions.',
+            icon: MessageSquare,
+        },
+        mail: {
+            title: t('enterpriseIntegrations.hub.tabMail'),
+            subtitle: vi
+                ? 'Tự động tạo hoặc cập nhật công việc từ email gửi đến.'
+                : 'Automatically create and update issues from incoming email.',
+            icon: Mail,
+        },
+        ci_alerts: {
+            title: t('enterpriseIntegrations.hub.tabCiAlerts'),
+            subtitle: vi
+                ? 'Tiếp nhận cảnh báo CI/CD và sự cố vận hành để theo dõi tập trung.'
+                : 'Receive CI/CD alerts and operational incidents in one place.',
+            icon: Activity,
+        },
+        git: {
+            title: t('integrations.hub.tabGit'),
+            subtitle: vi
+                ? 'Cấu hình webhook Git và tự động chuyển trạng thái công việc theo commit/PR.'
+                : 'Configure Git webhooks and smart issue transitions from commits and pull requests.',
+            icon: GitBranch,
+        },
+        logs: {
+            title: t('integrations.hub.tabLogs'),
+            subtitle: vi
+                ? 'Theo dõi lịch sử đồng bộ, nhật ký webhook và hoạt động của ứng dụng.'
+                : 'Inspect sync logs, webhook deliveries, and app execution activity.',
+            icon: FileText,
+        },
+    };
+    const currentHeader = tabHeaderMeta[activeTab] ?? tabHeaderMeta.marketplace;
+    const HeaderIcon = currentHeader.icon;
 
     useEffect(() => {
         function handlePopState() {
@@ -227,15 +322,15 @@ export default function AdminIntegrations({
 
     return (
         <OrgAdminLayout activeIntegrationTab={activeTab} onSelectIntegrationTab={selectTab}>
-            <Head title={t('integrations.hub.title')} />
+            <Head title={currentHeader.title} />
             <div className="space-y-6" data-testid="admin-integrations-page">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-5">
                     <div>
                         <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-                            <Blocks className="h-5 w-5 text-[var(--accent-fg)]" />
-                            <span>{t('integrations.hub.title')}</span>
+                            <HeaderIcon className="h-5 w-5 text-[var(--accent-fg)]" />
+                            <span>{currentHeader.title}</span>
                         </h1>
-                        <p className="mt-1 text-sm text-[var(--text-muted)]">{t('integrations.hub.subtitle')}</p>
+                        <p className="mt-1 text-sm text-[var(--text-muted)]">{currentHeader.subtitle}</p>
                     </div>
                 </div>
 
@@ -296,11 +391,13 @@ export default function AdminIntegrations({
                             catalog={catalog}
                             installations={installations}
                             projects={projects}
+                            onManagedAppsChanged={() => router.reload({ only: ['jiraArchiveEnabled', 'importJobs'] })}
                         />
                     </TabsContent>
 
-                    <TabsContent value="sync">
-                        <ManagedApps key={organization.id} org={organization.id} projects={projects} sync />
+                    <TabsContent value="sync" className="space-y-6">
+                        <SyncWizard />
+                        {jiraArchiveEnabled && <JiraArchiveImporter initialJobs={importJobs} />}
                     </TabsContent>
                     <TabsContent value="directory">
                         <DirectoryTab configs={directoryConfigs} ldapEnvDefaults={resolvedEnvDefaults} />

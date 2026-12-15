@@ -360,6 +360,7 @@ export type Registration = {
 export type ManagedApp = {
     sync?: boolean;
     app: string;
+    name?: string;
     publisher: string;
     catalog_revision: number;
     revision: number;
