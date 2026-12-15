@@ -157,7 +157,7 @@ export const ALL_PROJECT_VIEWS: readonly ProjectViewDefinition[] = [
 
 const VIEW_BY_KEY = new Map<ProjectViewKey, ProjectViewDefinition>(ALL_PROJECT_VIEWS.map((v) => [v.key, v]));
 
-export const ALWAYS_ON_DEFAULT_VIEWS: readonly ProjectViewKey[] = ['docs', 'memory', 'deployments'];
+export const ALWAYS_ON_DEFAULT_VIEWS: readonly ProjectViewKey[] = ['summary', 'docs', 'memory', 'deployments'];
 
 export function isValidProjectViewKey(key: string): key is ProjectViewKey {
     return VIEW_BY_KEY.has(key as ProjectViewKey);
@@ -175,8 +175,8 @@ export function resolveProjectTabs(
         rawEnabled.length > 0
             ? [...rawEnabled]
             : project.template === 'scrum'
-              ? ['backlog', 'board', 'issues', 'releases', 'components', 'reports']
-              : ['board', 'issues', 'releases', 'components', 'reports'];
+              ? ['summary', 'backlog', 'board', 'issues', 'releases', 'components', 'reports']
+              : ['summary', 'board', 'issues', 'releases', 'components', 'reports'];
 
     const hiddenSet = new Set(project.view_config?.hidden_views ?? []);
     const visibleSet = new Set<ProjectViewKey>(baseKeys);
@@ -191,7 +191,11 @@ export function resolveProjectTabs(
     for (const extra of ALWAYS_ON_DEFAULT_VIEWS) {
         if (!visibleSet.has(extra) && !hiddenSet.has(extra)) {
             visibleSet.add(extra);
-            orderedKeys.push(extra);
+            if (extra === 'summary') {
+                orderedKeys.unshift(extra);
+            } else {
+                orderedKeys.push(extra);
+            }
         }
     }
 
@@ -204,6 +208,8 @@ export function resolveProjectTabs(
             const ia = orderIndex.get(a);
             const ib = orderIndex.get(b);
             if (ia !== undefined && ib !== undefined) return ia - ib;
+            if (a === 'summary' && ia === undefined) return -1;
+            if (b === 'summary' && ib === undefined) return 1;
             if (ia !== undefined) return -1;
             if (ib !== undefined) return 1;
             return 0;

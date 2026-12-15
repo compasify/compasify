@@ -1,5 +1,6 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import {
+    Activity,
     AlertTriangle,
     Blocks,
     BookOpen,
@@ -133,6 +134,8 @@ export function AppNavigation({ project, onNavigate }: { project?: Project | nul
                   label: t('agile.board.workflowSettings'),
               },
               { href: `${base}/automation`, icon: Zap, label: t('nav.automation') },
+              { href: `${base}/agent-runs`, icon: Activity, label: t('agentConsole.title') },
+              { href: `${base}/agents`, icon: Bot, label: t('projects.agents.title') },
               { href: `${base}/confluence`, icon: BookOpen, label: t('enterpriseIntegrations.sidebar.confluence') },
               { href: `${base}/trash`, icon: Trash2, label: t('trash.sidebarLink') },
           ]
