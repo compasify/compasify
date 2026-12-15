@@ -360,6 +360,14 @@ pub async fn index(Authenticated(mut user): Authenticated<User>, request: Reques
         })
         .collect();
     let org_login_url = laravel::url::to(&format!("/login/org/{}", org.slug));
+    let jira_archive_enabled = crate::actions::sync::apps::jira_archive_enabled(org.id).await?;
+    let import_jobs = crate::models::ImportJob::query()
+        .filter(crate::models::ImportJob::organization_id.eq(org.id))
+        .with(crate::models::ImportJob::starter)
+        .order_by(crate::models::ImportJob::id.desc())
+        .limit(50)
+        .get()
+        .await?;
 
     Ok(inertia::render(
         "Admin/Integrations",
@@ -388,6 +396,8 @@ pub async fn index(Authenticated(mut user): Authenticated<User>, request: Reques
             "projects" => project_dtos,
             "groups" => group_dtos,
             "members" => member_dtos,
+            "jiraArchiveEnabled" => jira_archive_enabled,
+            "importJobs" => import_jobs,
         },
     )
     .into_response())

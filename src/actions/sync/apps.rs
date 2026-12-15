@@ -74,12 +74,70 @@ pub(super) async fn selected(actor: Actor, installation: i64) -> laravel::Result
     Ok(pin)
 }
 
+/// Returns true when the organization has at least one active, verified `sync-jira` installation.
+pub async fn jira_archive_enabled(org: u64) -> laravel::Result<bool> {
+    Ok(jira_archive_revision(org).await?.is_some())
+}
+
+/// Include tombstones to reject queued imports after disable and reinstall.
+pub(crate) async fn jira_archive_revision(org: u64) -> laravel::Result<Option<i64>> {
+    let org_id = org as i64;
+    lock("jira").await?;
+    db::query!(
+        "SELECT max(revision) FROM app_scopes WHERE org={org_id} AND app='sync-jira' AND EXISTS(
+            SELECT 1 FROM app_bindings b
+            WHERE b.org={org_id} AND b.app='sync-jira'
+              AND EXISTS(SELECT 1 FROM sync_app_effective({org_id},'sync-jira',b.scope))
+        )"
+    )
+    .scalar::<Option<i64>>()
+    .await
+    .map(Option::flatten)
+}
+
+/// Validate all destinations before creating users. The transaction holds
+/// the Jira and membership locks through the archive writes.
+pub(crate) async fn archive_targets(
+    job: &crate::models::ImportJob,
+    archive: &sync_jira::archive::JiraArchive,
+    revision: i64,
+) -> laravel::Result<std::collections::HashMap<String, Project>> {
+    use crate::actions::importer::normalize_project_key;
+    use crate::models::{Organization, OrganizationPolicy};
+    let actor = Actor { user: job.started_by as i64, org: job.organization_id as i64 };
+    SyncPolicy::authorize(actor.user, actor.org).await?;
+    abort_unless(jira_archive_revision(job.organization_id).await? == Some(revision), 409)?;
+    let keys = archive.projects.iter().map(|p| normalize_project_key(&p.key))
+        .chain(archive.issues.iter().map(|i| normalize_project_key(&i.project_key)))
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut projects = std::collections::HashMap::new();
+    let org = actor.org;
+    for key in &keys {
+        let id = db::query!("SELECT id FROM projects WHERE organization_id={org} AND key={key} FOR UPDATE")
+            .scalar::<i64>().await?;
+        if let Some(id) = id {
+            effective(actor, "jira", id).await?;
+            projects.insert(key.clone(), Project::find_or_fail(id as u64).await?);
+        }
+    }
+    if projects.len() < keys.len() || keys.is_empty() {
+        effective(actor, "jira", 0).await?;
+    }
+    if projects.len() < keys.len() {
+        let organization = Organization::find_or_fail(job.organization_id).await?;
+        User::find_or_fail(job.started_by).await?.authorize(OrganizationPolicy::create_project, &organization).await?;
+    }
+    Ok(projects)
+}
+
 /// Wizard bootstrap contains only enabled IDs and selectable local scopes.
 /// No adapter construction, secret reads or provider traffic.
 pub async fn options(actor: Actor) -> laravel::Result<Value> {
     #[derive(db::FromRow)]
     struct Row {
         provider: String,
+        app: String,
+        name: Option<String>,
         scope: i64,
         installation: i64,
     }
@@ -87,8 +145,12 @@ pub async fn options(actor: Actor) -> laravel::Result<Value> {
         let Actor { org, user } = actor;
         SyncPolicy::authorize(user, org).await?;
         let rows = db::query!(
-            "SELECT a.provider,b.scope,b.installation FROM app_bindings b
-           JOIN sync_app_products a USING(app) WHERE b.org={org} ORDER BY a.provider,b.scope"
+            "SELECT a.provider,a.app,COALESCE(r.manifest->>'name',p.display_name) AS name,b.scope,b.installation
+           FROM app_bindings b
+           JOIN sync_app_products a USING(app)
+           JOIN app_products p USING(app)
+           JOIN app_releases r ON r.id=b.release
+           WHERE b.org={org} ORDER BY a.provider,b.scope"
         )
         .select_as::<Row>()
         .await?;
@@ -100,7 +162,14 @@ pub async fn options(actor: Actor) -> laravel::Result<Value> {
                 Err(e) => return Err(e),
             };
             if pin.installation == r.installation {
-                sources.push(json!({"provider":r.provider,"installation":r.installation,"project_id":r.scope,"generation":pin.generation.to_string()}));
+                let name = r
+                    .name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| integration_sdk::app_manifest::default_display_name(&r.app));
+                sources.push(json!({"provider":r.provider,"name":name,"installation":r.installation,"project_id":r.scope,"generation":pin.generation.to_string()}));
             }
         }
         Ok(json!({"sources":sources}))

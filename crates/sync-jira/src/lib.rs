@@ -1,6 +1,7 @@
 //! Read-only, project-scoped Jira acquisition. No archive-import identities,
 //! remote writes or inference of acceptance from a successful scan.
 
+pub mod archive;
 mod graph;
 mod scan;
 mod transport;

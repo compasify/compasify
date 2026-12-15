@@ -1,5 +1,3 @@
-pub mod jira_csv;
-pub mod jira_json;
 mod jira_provenance;
 
 use std::collections::HashMap;
@@ -8,15 +6,19 @@ use laravel::broadcast;
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::storage;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sync_jira::archive::{ArchiveDescription, ArchiveProvenance, ArchiveTemplate, JiraArchive};
 
+use crate::actions::issues::create::CreateIssueParams;
 use crate::actions::organizations::bootstrap::ensure_organization_metadata_defaults;
 use crate::actions::projects::create::{CreateProjectParams, create_project};
 use crate::models::{
-    DefaultAssignee, ImportJob, Issue, IssueType, OrgRole, Organization, OrganizationMember, Priority, Project,
-    ProjectTemplate, Status, User,
+    ActivityAction, Attachment, Comment, DefaultAssignee, ImportJob, Issue, IssueActivity, IssueType, OrgRole,
+    Organization, OrganizationMember, Priority, Project, ProjectTemplate, Status, User,
 };
+use crate::services::tiptap;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ImportSummary {
@@ -186,12 +188,8 @@ pub async fn resolve_or_create_project(
         return Ok(p.clone());
     }
 
-    if let Some(existing) = Project::first_where(Project::organization_id.eq(org_id) & Project::key.eq(&key)).await? {
-        summary.projects_reused += 1;
-        projects_cache.insert(key, existing.clone());
-        return Ok(existing);
-    }
-
+    // Only preflighted projects may be reused. A concurrent creation must
+    // conflict instead of silently switching to an unchecked destination.
     let name = raw_name.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&key);
     let org = Organization::find_or_fail(org_id).await?;
     let created = create_project(CreateProjectParams {
@@ -275,10 +273,10 @@ pub async fn resolve_or_create_issue_type(org_id: u64, raw_name: &str) -> larave
 }
 
 async fn import_issue(
-    mut params: crate::actions::issues::create::CreateIssueParams,
+    mut params: CreateIssueParams,
     starter: &User,
     job_id: u64,
-    source: Option<jira_provenance::Source>,
+    source: Option<ArchiveProvenance>,
     old_key: &str,
     status_name: Option<&str>,
     errors: &mut Vec<String>,
@@ -438,4 +436,256 @@ pub async fn insert_issue_link_if_missing(
     .insert()
     .await?;
     Ok(inserted.rows_affected() > 0)
+}
+
+pub(crate) async fn apply_archive(job: &mut ImportJob, archive: JiraArchive, revision: i64) -> laravel::Result<ImportSummary> {
+    let org_id = job.organization_id;
+    let starter = User::find_or_fail(job.started_by).await?;
+    let mut summary = ImportSummary::default();
+    let mut users_cache: HashMap<String, User> = HashMap::new();
+    let mut projects_cache = crate::actions::sync::apps::archive_targets(job, &archive, revision).await?;
+    summary.projects_reused = projects_cache.len();
+    let mut errors = archive.parse_errors;
+    let mut imported_issues_by_old_key: HashMap<String, Issue> = HashMap::new();
+    let mut pending_links: Vec<(u64, String, String)> = Vec::new();
+
+    for u in &archive.users {
+        if let Err(e) = resolve_or_create_org_user(
+            org_id,
+            &u.identifier,
+            u.display_name.as_deref(),
+            &mut users_cache,
+            &mut summary,
+        )
+        .await
+        {
+            errors.push(format!("User '{}': {e}", u.identifier));
+        }
+    }
+    update_import_progress(job, 15, &summary, &errors).await?;
+
+    for proj in &archive.projects {
+        let tpl = match proj.template {
+            ArchiveTemplate::Kanban => ProjectTemplate::Kanban,
+            ArchiveTemplate::Scrum => ProjectTemplate::Scrum,
+        };
+        let lead = if let Some(lead_ident) = proj.lead_identifier.as_deref() {
+            resolve_or_create_org_user(org_id, lead_ident, None, &mut users_cache, &mut summary)
+                .await?
+                .unwrap_or_else(|| starter.clone())
+        } else {
+            starter.clone()
+        };
+        if let Err(e) = resolve_or_create_project(
+            org_id,
+            &proj.key,
+            proj.name.as_deref(),
+            tpl,
+            &lead,
+            &mut projects_cache,
+            &mut summary,
+        )
+        .await
+        {
+            errors.push(format!("Project '{}': {e}", proj.key));
+        }
+    }
+    update_import_progress(job, 30, &summary, &errors).await?;
+
+    let total = archive.issues.len().max(1);
+    for (idx, item) in archive.issues.into_iter().enumerate() {
+        let project = match resolve_or_create_project(
+            org_id,
+            &item.project_key,
+            item.project_name.as_deref(),
+            ProjectTemplate::Scrum,
+            &starter,
+            &mut projects_cache,
+            &mut summary,
+        )
+        .await
+        {
+            Ok(p) => p,
+            Err(e) => {
+                errors.push(format!("Issue '{}' project error: {e}", item.old_key));
+                continue;
+            }
+        };
+
+        let issue_type = resolve_or_create_issue_type(org_id, &item.issue_type).await?;
+        let project = ensure_project_allows_issue_type(project, issue_type.id, &mut projects_cache).await?;
+        let priority = resolve_or_create_priority(org_id, &item.priority).await?;
+
+        let reporter = if let Some(rep_ident) = item.reporter_identifier.as_deref() {
+            resolve_or_create_org_user(
+                org_id,
+                rep_ident,
+                item.reporter_display_name.as_deref(),
+                &mut users_cache,
+                &mut summary,
+            )
+            .await?
+            .unwrap_or_else(|| starter.clone())
+        } else {
+            starter.clone()
+        };
+
+        let assignee_id = if let Some(ass_ident) = item.assignee_identifier.as_deref() {
+            resolve_or_create_org_user(
+                org_id,
+                ass_ident,
+                item.assignee_display_name.as_deref(),
+                &mut users_cache,
+                &mut summary,
+            )
+            .await?
+            .map(|u| u.id)
+        } else {
+            None
+        };
+
+        let description_json = item.description.and_then(|desc| match desc {
+            ArchiveDescription::PlainText(s) => Some(tiptap::plain_text_to_doc(&s)),
+            ArchiveDescription::RichDoc(doc) => {
+                let text = tiptap::extract_text(&doc);
+                if text.is_empty() {
+                    None
+                } else {
+                    Some(tiptap::plain_text_to_doc(&text))
+                }
+            }
+        });
+
+        let parent_id = item
+            .parent_old_key
+            .as_deref()
+            .and_then(|pk| imported_issues_by_old_key.get(pk))
+            .map(|p| p.id);
+
+        let Some(created) = import_issue(
+            CreateIssueParams {
+                project,
+                reporter: reporter.clone(),
+                issue_type_id: issue_type.id,
+                status_id: None,
+                priority_id: Some(priority.id),
+                summary: item.summary,
+                description_json,
+                assignee_id,
+                team_id: None,
+                parent_id,
+                epic_id: None,
+                story_points: item.story_points,
+                original_estimate_minutes: None,
+                start_date: None,
+                due_date: None,
+                labels: item.labels,
+                component_ids: Vec::new(),
+                fix_version_ids: Vec::new(),
+                affects_version_ids: Vec::new(),
+                automation_depth: 1,
+            },
+            &starter,
+            job.id,
+            item.provenance,
+            &item.old_key,
+            item.status.as_deref(),
+            &mut errors,
+        )
+        .await?
+        else {
+            continue;
+        };
+
+        summary.issues_imported += 1;
+        summary.key_map.insert(item.old_key.clone(), created.key.clone());
+
+        for comment in item.comments {
+            let c_author = if let Some(ca) = comment.author_identifier.as_deref() {
+                resolve_or_create_org_user(org_id, ca, None, &mut users_cache, &mut summary)
+                    .await?
+                    .unwrap_or_else(|| reporter.clone())
+            } else {
+                reporter.clone()
+            };
+            let doc = tiptap::plain_text_to_doc(&comment.body);
+            create!(Comment {
+                issue_id: created.id,
+                author_id: c_author.id,
+                body_json: doc,
+                body_text: &comment.body,
+            })
+            .await?;
+            create!(IssueActivity {
+                issue_id: created.id,
+                actor_id: Some(c_author.id),
+                action: ActivityAction::Commented,
+                field_name: Some("comment"),
+                new_display: Some(comment.body.chars().take(180).collect::<String>()),
+                created_at: laravel::now(),
+            })
+            .await?;
+            summary.comments_imported += 1;
+        }
+
+        for att in item.attachments {
+            let size_bytes = att.content.len() as i64;
+            let path = format!(
+                "attachments/{}/imported_{}_{}",
+                created.id,
+                summary.attachments_imported + 1,
+                att.filename
+            );
+            let stored = db::transaction(async |_| {
+                crate::actions::sync::snapshot::fence::issue_file(&created).await?;
+                if storage::disk("local")?.put(&path, &att.content).await.is_err() {
+                    return Ok(false);
+                }
+                create!(Attachment {
+                    issue_id: created.id,
+                    uploader_id: reporter.id,
+                    filename: &att.filename,
+                    storage_disk: "local",
+                    storage_path: &path,
+                    mime_type: &att.mime_type,
+                    size_bytes,
+                    created_at: laravel::now(),
+                })
+                .await?;
+                Ok(true)
+            })
+            .await?;
+            if stored {
+                summary.attachments_imported += 1;
+            }
+        }
+
+        for link in item.links {
+            pending_links.push((created.id, link.target_key, link.link_type));
+        }
+
+        imported_issues_by_old_key.insert(item.old_key, created);
+
+        if idx % 5 == 0 || idx + 1 == total {
+            let pct = 30 + (((idx + 1) * 55) / total) as i32;
+            update_import_progress(job, pct.min(85), &summary, &errors).await?;
+        }
+    }
+
+    for link in archive.top_links {
+        if let Some(src) = imported_issues_by_old_key.get(&link.source_key) {
+            pending_links.push((src.id, link.target_key, link.link_type));
+        }
+    }
+
+    for (src_id, target_key, link_type) in pending_links {
+        if let Some(target) = imported_issues_by_old_key.get(&target_key)
+            && insert_issue_link_if_missing(src_id, target.id, parse_link_type(&link_type), starter.id).await?
+        {
+            summary.links_imported += 1;
+        }
+    }
+
+    update_import_progress(job, 100, &summary, &errors).await?;
+    Ok(summary)
 }

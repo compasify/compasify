@@ -113,6 +113,10 @@ pub struct Contract {
 pub struct AppManifest {
     pub manifest_version: u32,
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub version: String,
     pub targets: Vec<Runtime>,
     pub contract: Contract,
@@ -125,6 +129,31 @@ pub struct AppManifest {
     #[serde(default)]
     pub outbound: Vec<Outbound>,
     pub database: Option<DatabaseSchema>,
+}
+
+/// Derives a readable fallback display name from a canonical app ID when the
+/// manifest does not declare an explicit `name` (e.g. `sync-ms-project` -> `Ms Project`).
+pub fn default_display_name(app_id: &str) -> String {
+    let base = app_id.strip_prefix("sync-").unwrap_or(app_id);
+    base.split('-')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().chain(chars).collect::<String>(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn valid_label(value: &str, max_len: usize) -> bool {
+    let trimmed = value.trim();
+    !trimmed.is_empty()
+        && trimmed.len() == value.len()
+        && trimmed.len() <= max_len
+        && !trimmed.chars().any(char::is_control)
 }
 
 pub fn valid_digest(digest: &str) -> bool {
@@ -181,6 +210,15 @@ pub(crate) fn valid_host(s: &str) -> bool {
 }
 
 impl AppManifest {
+    pub fn display_name(&self) -> String {
+        self.name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| default_display_name(&self.id))
+    }
+
     pub fn parse(json: &[u8]) -> Result<Self, ManifestError> {
         if json.len() > MAX_MANIFEST_BYTES {
             return Err(ManifestError::InvalidManifest);
@@ -198,6 +236,11 @@ impl AppManifest {
         }
         if canonical_id(&self.id)? != self.id {
             return Err(InvalidId);
+        }
+        if self.name.as_deref().is_some_and(|n| !valid_label(n, 64))
+            || self.description.as_deref().is_some_and(|d| !valid_label(d, 256))
+        {
+            return Err(InvalidManifest);
         }
         if self.targets.is_empty() || self.targets.iter().collect::<BTreeSet<_>>().len() != self.targets.len() {
             return Err(InvalidTarget);

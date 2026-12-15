@@ -617,7 +617,6 @@ pub fn routes(route: &mut Router) {
 
         route.get("/projects/{project}/apps/{plugin_id}", project_apps::show);
 
-        route.get("/admin/importer", importer::index);
         route.post("/admin/importer", importer::store);
         route.get("/admin/importer/{import_job}", importer::show);
 

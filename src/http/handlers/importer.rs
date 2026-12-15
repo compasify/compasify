@@ -1,5 +1,5 @@
 use laravel::http::{Created, UploadedFile};
-use laravel::inertia::{self, props};
+use laravel::inertia;
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::storage;
@@ -7,6 +7,7 @@ use laravel::validation::{ValidRequest, invalid};
 use serde_json::{Value, json};
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
+use crate::actions::sync::apps::jira_archive_revision;
 use crate::jobs::ImportJiraArchive;
 use crate::models::{ImportJob, ImportJobPolicy, ImportJobStatus, ImportSourceType, OrganizationPolicy, User};
 use crate::services::audit_logger::AuditLogger;
@@ -23,38 +24,13 @@ pub struct StoreImportInput {
     pub mapping_config_json: Option<String>,
 }
 
-pub async fn index(Authenticated(mut user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
-    let org = ensure_user_has_organization(&mut user).await?;
-    user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
-
-    let jobs = ImportJob::query()
-        .filter(ImportJob::organization_id.eq(org.id))
-        .with(ImportJob::starter)
-        .order_by(ImportJob::id.desc())
-        .limit(50)
-        .get()
-        .await?;
-
-    if request.wants_json() && request.header("x-inertia").is_none() {
-        return Ok(Json(jobs).into_response());
-    }
-
-    Ok(inertia::render(
-        "Admin/Importer",
-        props! {
-            "organization" => org,
-            "jobs" => jobs,
-        },
-    )
-    .into_response())
-}
-
 pub async fn store(
     Authenticated(mut user): Authenticated<User>,
     input: ValidRequest<StoreImportInput>,
 ) -> laravel::Result<Response> {
     let org = ensure_user_has_organization(&mut user).await?;
     user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
+    let revision = jira_archive_revision(org.id).await?.or_abort(403)?;
     let (form, request) = input.into_parts();
 
     let dir = format!("imports/org_{}", org.id);
@@ -114,7 +90,7 @@ pub async fn store(
     )
     .await;
 
-    ImportJiraArchive { import_job_id: job.id }.dispatch().await?;
+    ImportJiraArchive { import_job_id: job.id, revision: Some(revision) }.dispatch().await?;
 
     let refreshed = ImportJob::find(job.id).await?.unwrap_or(job);
     if refreshed.status == ImportJobStatus::Failed {

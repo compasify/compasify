@@ -1,16 +1,17 @@
 use laravel::broadcast;
+use laravel::prelude::*;
 use laravel::model::update;
 use laravel::queue::{Queueable, job};
 use laravel::storage;
 use serde_json::{Value, json};
 
-use crate::actions::importer::jira_csv::run_jira_csv_import;
-use crate::actions::importer::jira_json::run_jira_json_import;
+use crate::actions::importer::apply_archive;
 use crate::models::{ImportJob, ImportJobStatus, ImportSourceType};
 
 #[derive(Clone, Debug, Queueable)]
 pub struct ImportJiraArchive {
     pub import_job_id: u64,
+    pub revision: Option<i64>,
 }
 
 #[job(tries = 1, timeout = 300.seconds())]
@@ -25,11 +26,36 @@ impl ImportJiraArchive {
         })
         .await?;
 
-        let bytes = storage::disk("local")?.get(&job.file_path).await?;
-        let res = match job.source_type {
-            ImportSourceType::JiraJson => run_jira_json_import(&mut job, &bytes).await,
-            ImportSourceType::JiraCsv => run_jira_csv_import(&mut job, &bytes).await,
+        let res = async {
+        let bytes = async { storage::disk("local")?.get(&job.file_path).await }
+            .await
+            .map_err(|_| laravel::Error::msg("Cannot read the Jira import file."))?;
+        let default_key = job
+            .mapping_config
+            .get("default_project_key")
+            .and_then(Value::as_str)
+            .unwrap_or(match job.source_type {
+                ImportSourceType::JiraJson => "IMP",
+                ImportSourceType::JiraCsv => "CSV",
+            })
+            .to_owned();
+        let default_name = job
+            .mapping_config
+            .get("default_project_name")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+
+        let parsed = match job.source_type {
+            ImportSourceType::JiraJson => sync_jira::archive::parse_jira_json(&bytes, &default_key, default_name.as_deref()),
+            ImportSourceType::JiraCsv => sync_jira::archive::parse_jira_csv(&bytes, &default_key, default_name.as_deref()),
         };
+
+        let archive = parsed.map_err(laravel::Error::msg)?;
+        let revision = self.revision.or_abort(409)?;
+        laravel::db::transaction(async |_| {
+            Box::pin(apply_archive(&mut job, archive, revision)).await
+        }).await
+        }.await;
 
         let finish = laravel::now();
         match res {

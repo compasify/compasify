@@ -826,12 +826,39 @@ async fn probe_2_dev_webhook_security_and_cross_org_isolation(app: Application) 
     Ok(())
 }
 
+async fn enable_sync_jira_for_test(owner: &User, org_id: u64) -> laravel::Result<()> {
+    let org = org_id as i64;
+    for change in [
+        json!({"action":"install"}),
+        json!({"action":"configure","settings":{"grants":["sync:read"],"config":{"source_verified":true},"secrets":{},"activate_required":false}}),
+        json!({"action":"enable"}),
+    ] {
+        let mut command = laravel::db::query!(
+            "SELECT jsonb_build_object('organization_id',{org}::bigint,'project_id',NULL::bigint,
+            'app',p.app,'catalog_revision',p.revision,'org_revision',COALESCE(r.revision,0),'revision',COALESCE(r.revision,0))
+            FROM app_products p LEFT JOIN app_scopes r ON r.app=p.app AND r.org={org} AND r.scope=0 WHERE p.app='sync-jira'"
+        )
+        .scalar::<serde_json::Value>()
+        .await?
+        .or_abort(404)?;
+        command["change"] = change;
+        Box::pin(app::actions::apps::catalog::tenant(
+            owner,
+            org_id,
+            serde_json::from_value(command).unwrap(),
+        ))
+        .await?;
+    }
+    Ok(())
+}
+
 #[laravel::test(app = app::testing::create)]
 async fn probe_3a_importer_empty_duplicate_keys_and_cross_org(app: Application) -> laravel::Result<()> {
     let owner_a = User::factory().create().await?;
     let owner_b = User::factory().create().await?;
     let org_a = create_organization_with_defaults(&owner_a, "Import Org A", None).await?;
     let _org_b = create_organization_with_defaults(&owner_b, "Import Org B", None).await?;
+    enable_sync_jira_for_test(&owner_a, org_a.id).await?;
 
     // 1. Empty JSON "{}" completes cleanly with 0 issues
     let empty_resp: Value = app
@@ -900,7 +927,8 @@ async fn probe_3a_importer_empty_duplicate_keys_and_cross_org(app: Application) 
 #[laravel::test(app = app::testing::create)]
 async fn probe_3a_importer_malformed_json_must_not_500(app: Application) -> laravel::Result<()> {
     let owner_a = User::factory().create().await?;
-    let _org_a = create_organization_with_defaults(&owner_a, "Malformed JSON Org", None).await?;
+    let org_a = create_organization_with_defaults(&owner_a, "Malformed JSON Org", None).await?;
+    enable_sync_jira_for_test(&owner_a, org_a.id).await?;
 
     let malformed_json_resp = app
         .post("/admin/importer")
@@ -919,7 +947,8 @@ async fn probe_3a_importer_malformed_json_must_not_500(app: Application) -> lara
 #[laravel::test(app = app::testing::create)]
 async fn probe_3a_importer_malformed_csv_must_not_500(app: Application) -> laravel::Result<()> {
     let owner_a = User::factory().create().await?;
-    let _org_a = create_organization_with_defaults(&owner_a, "Malformed CSV Org", None).await?;
+    let org_a = create_organization_with_defaults(&owner_a, "Malformed CSV Org", None).await?;
+    enable_sync_jira_for_test(&owner_a, org_a.id).await?;
 
     let malformed_csv_resp = app
         .post("/admin/importer")

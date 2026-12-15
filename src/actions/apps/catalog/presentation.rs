@@ -53,6 +53,17 @@ pub async fn system_catalog(user: &User) -> laravel::Result<Value> {
                 .scalar::<i64>()
                 .await?;
             let mut product = json!(p);
+            let display_name = releases
+                .iter()
+                .find(|r| p.offered.is_some_and(|id| r["id"] == id))
+                .or_else(|| releases.first())
+                .and_then(|r| r["manifest"]["name"].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| p.display_name.clone())
+                .unwrap_or_else(|| integration_sdk::app_manifest::default_display_name(app));
+            product["name"] = json!(display_name);
             if let Some(native) = super::super::host::candidate(app) {
                 product["native_build"] = native;
             }
@@ -77,9 +88,11 @@ pub async fn system_catalog(user: &User) -> laravel::Result<Value> {
     .await
 }
 
-fn descriptor(v: &Version) -> Value {
+fn descriptor(v: &Version, product: &Product) -> Value {
     let m = &v.manifest;
-    json!({"runtime":v.runtime,"version":m.version,"state":v.state,"ready":v.installable(),
+    let name = m.name.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        .or(product.display_name.as_deref()).map(str::to_owned).unwrap_or_else(|| m.display_name());
+    json!({"name":name,"description":m.description,"runtime":v.runtime,"version":m.version,"state":v.state,"ready":v.installable(),
         "outbound":m.outbound,"http_supported":super::super::egress::available(m),
         "grants":m.capabilities,"config":m.config,"secrets":m.secrets,"schema":v.schema(),"kv":v.kv_version})
 }
@@ -112,7 +125,7 @@ pub async fn tenant_catalog(user: &User, scope: Scope) -> laravel::Result<Value>
             let mut health=None;
             if let Some(row)=selected{
                 let v=version(app,row.release).await?;
-                current=descriptor(&v);
+                current=descriptor(&v,&p);
                 let id=row.installation;
                 let release=row.release;
                 health=db::query!("SELECT status FROM app_runs WHERE org={org} AND scope={key} AND app={app}
@@ -122,14 +135,21 @@ pub async fn tenant_catalog(user: &User, scope: Scope) -> laravel::Result<Value>
                 if key==0{affected=lifecycle::inheritors(t).await?;}
             }
             let offered=if p.available(org){
-                Some(descriptor(&version(app,p.offered.or_abort(409)?).await?))
+                Some(descriptor(&version(app,p.offered.or_abort(409)?).await?,&p))
             }else{None};
             let regions=db::query!("SELECT COALESCE(json_agg(x),'[]')::text FROM (
                 SELECT r.id,r.revision,r.records,r.state,r.schema_version,r.kv_version,q.operation,q.status,q.id AS request_id
                 FROM app_regions r LEFT JOIN app_retention_requests q ON q.region=r.id AND q.status IN ('pending','running')
                 WHERE r.org={org} AND r.scope={key} AND r.app={app} AND r.state<>'purged' ORDER BY r.id) x")
                 .scalar::<String>().await?.or_abort(409)?;
-            apps.push(json!({"app":app,"sync":namespace::SYNC_IDS.contains(&app),"publisher":p.publisher,"catalog_revision":p.revision,"offered":offered,
+            let display_name = current
+                .get("name")
+                .and_then(Value::as_str)
+                .or_else(|| offered.as_ref().and_then(|o| o.get("name")).and_then(Value::as_str))
+                .or(p.display_name.as_deref())
+                .map(str::to_owned)
+                .unwrap_or_else(|| integration_sdk::app_manifest::default_display_name(app));
+            apps.push(json!({"app":app,"name":display_name,"sync":namespace::SYNC_IDS.contains(&app),"publisher":p.publisher,"catalog_revision":p.revision,"offered":offered,
                 "current":current,"health":health,"revision":state.revision,"org_revision":root.revision,"blocked":state.blocked,
                 "required":required,"inherited":inherited,"binding":selected,"complete":complete,"projects":affected,
                 "regions":parse::<Value>(&regions)?}));

@@ -27,12 +27,39 @@ fn verify_hmac(secret: &str, body: &[u8], header_sig: &str) -> bool {
     mac.verify_slice(&sig_bytes).is_ok()
 }
 
+async fn enable_sync_jira(owner: &User, org_id: u64) -> laravel::Result<()> {
+    let org = org_id as i64;
+    for change in [
+        json!({"action":"install"}),
+        json!({"action":"configure","settings":{"grants":["sync:read"],"config":{"source_verified":true},"secrets":{},"activate_required":false}}),
+        json!({"action":"enable"}),
+    ] {
+        let mut command = laravel::db::query!(
+            "SELECT jsonb_build_object('organization_id',{org}::bigint,'project_id',NULL::bigint,
+            'app',p.app,'catalog_revision',p.revision,'org_revision',COALESCE(r.revision,0),'revision',COALESCE(r.revision,0))
+            FROM app_products p LEFT JOIN app_scopes r ON r.app=p.app AND r.org={org} AND r.scope=0 WHERE p.app='sync-jira'"
+        )
+        .scalar::<serde_json::Value>()
+        .await?
+        .or_abort(404)?;
+        command["change"] = change;
+        Box::pin(app::actions::apps::catalog::tenant(
+            owner,
+            org_id,
+            serde_json::from_value(command).unwrap(),
+        ))
+        .await?;
+    }
+    Ok(())
+}
+
 #[laravel::test(app = app::testing::create)]
 async fn jira_imports_keep_rows_and_report_workflow_fallbacks(app: Application) -> laravel::Result<()> {
     use app::models::{Status, StatusCategory, Workflow, WorkflowTransition};
     use laravel::model::update;
     let owner = User::factory().create().await?;
     let org = create_organization_with_defaults(&owner, "Import checks", Some("import-checks")).await?;
+    enable_sync_jira(&owner, org.id).await?;
     app.post("/projects")
         .acting_as(&owner)
         .json(json!({"key":"IMP","name":"Import","template":"scrum"}))
@@ -140,6 +167,15 @@ async fn jira_json_and_csv_importer_creates_projects_users_issues_comments_links
         .json(json!({ "source_type": "jira_json", "payload": "{}" }))
         .await
         .assert_forbidden();
+
+    // Owner also gets 403 until sync-jira app is installed and enabled
+    app.post("/admin/importer")
+        .acting_as(&owner)
+        .json(json!({ "source_type": "jira_json", "payload": "{}" }))
+        .await
+        .assert_forbidden();
+
+    enable_sync_jira(&owner, org.id).await?;
 
     let jira_json_payload = json!({
         "users": [
