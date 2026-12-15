@@ -668,7 +668,8 @@ export const en = {
         redrive: 'Retry once',
         notRedrivable: 'This delivery cannot be restarted.',
         title: 'Agent Run Console',
-        noExecution: 'Approval queues a continuation; no issue is changed while execution is disabled.',
+        noExecution:
+            'The experimental runner saves suggestions without sending them to this review queue. Approving a request here queues the next step. Issue updates are disabled.',
         error: 'The run or policy changed. Refresh and try again.',
         policies: 'Action policies',
         policyScope: 'Scope',

@@ -227,6 +227,35 @@ async fn assigned_agent_run_binds_lease_and_keeps_domain_execution_closed(app: A
         .json();
     assert_eq!(timeline["events"], detail["events"]);
 
+    // Make the last row of the page a memory read, then revoke its source.
+    let run_id = run["id"].as_i64().unwrap();
+    let reference = memory.id as i64;
+    update!(memory { state: "approved" }).await?;
+    laravel::db::query!("INSERT INTO agent_run_events(run_id,sequence,event_kind,reference_id,created_at)
+        SELECT {run_id},base+n,CASE WHEN n=1 THEN 'memory_read' ELSE 'tool_result' END,
+        CASE WHEN n=1 THEN {reference}::bigint END,stamp FROM generate_series(1,25) n
+        CROSS JOIN (SELECT max(sequence) base,max(created_at) stamp FROM agent_run_events WHERE run_id={run_id}) last_event")
+        .statement().await?;
+    let url = format!("/projects/{}/agent-runs?focus_run={run_id}", project.id);
+    let first: Value = app
+        .get(url.clone())
+        .acting_as(&owner)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(first["events"][24]["reference_id"], memory.id);
+    let cursor = first["eventNext"].as_i64().unwrap();
+    update!(memory { state: "revoked" }).await?;
+    let older: Value = app
+        .get(format!("{url}&event_before={cursor}"))
+        .acting_as(&owner)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(older["events"], timeline["events"]);
+
     let child: Value = app
         .post(format!("{path}/subtasks"))
         .token(&owner_token)

@@ -672,7 +672,8 @@ export const vi: TranslationDict = {
         redrive: 'Cho thử lại một đợt',
         notRedrivable: 'Không thể khởi động lại lần giao việc này.',
         title: 'Bảng điều khiển Agent Run',
-        noExecution: 'Duyệt sẽ xếp bước tiếp theo vào hàng đợi. Không thay đổi issue khi thực thi đang tắt.',
+        noExecution:
+            'Trình chạy thử nghiệm chỉ lưu đề xuất, chưa gửi vào hàng duyệt này. Duyệt yêu cầu tại đây sẽ xếp bước tiếp theo vào hàng đợi. Chức năng cập nhật issue đang tắt.',
         error: 'Lượt chạy hoặc chính sách đã thay đổi. Hãy tải lại và thử lại.',
         policies: 'Chính sách hành động',
         policyScope: 'Phạm vi',

@@ -77,6 +77,21 @@ pub async fn limit_bearer_denials(
     Ok(response)
 }
 
+/// Incoming automation authenticates with the webhook token in its handler.
+/// It has no session guard and must use the anonymous quota even with a bearer header.
+#[middleware]
+pub async fn limit_incoming_webhook(
+    config: Section<ApiSafetyConfig>,
+    request: Request,
+    next: Next,
+) -> laravel::Result<Response> {
+    Throttle::per_minute(config.unauth_rate_limit_per_minute.max(1))
+        .bucket("api-v1-unauth")
+        .by(format!("ip:{}", request.ip()))
+        .handle(request, next)
+        .await
+}
+
 #[middleware]
 pub async fn enforce_api_rate_limit(
     auth: Auth<User>,

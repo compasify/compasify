@@ -19,7 +19,10 @@ pub fn routes(route: &mut Router) {
     route.get("/docs", openapi::docs);
     route
         .post("/automation/webhooks/{token}", automation_webhooks::trigger)
-        .middleware((attach_api_provenance, enforce_api_rate_limit));
+        .middleware((
+            attach_api_provenance,
+            crate::http::middleware::api_rate_limit::limit_incoming_webhook,
+        ));
 
     route
         .middleware((

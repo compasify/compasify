@@ -4,6 +4,7 @@ include = [{ path = "config.local.toml", optional = true }]
 RUST_MIN_STACK = "8388608"
 
 # The Windows linker can still emit a PDB for each integration test executable.
+# Leave `incremental` unset here so Cargo defaults to `true` while `.cargo/config.local.toml`
+# can still disable it (e.g. for `sccache`).
 [profile.test]
 debug = false
-incremental = true

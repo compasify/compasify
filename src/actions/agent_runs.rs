@@ -453,6 +453,28 @@ async fn readable_memory(
     Ok(Some(memory))
 }
 
+// Keep the numeric wire format within JavaScript's safe integer range.
+// The anchor remains valid even if the referenced document becomes hidden.
+fn event_cursor(user: u64, run: i64, sequence: i64) -> laravel::Result<i64> {
+    use hmac::{Hmac, KeyInit, Mac};
+    let config = laravel::config();
+    let key = config
+        .app
+        .key
+        .as_deref()
+        .filter(|k| !k.trim().is_empty())
+        .or_abort(503)?;
+    let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).map_err(|_| laravel::abort(503))?;
+    mac.update(b"agent-events:v1:");
+    mac.update(&user.to_be_bytes());
+    mac.update(&run.to_be_bytes());
+    mac.update(&sequence.to_be_bytes());
+    let bytes = mac.finalize().into_bytes();
+    let mut prefix = [0; 8];
+    prefix.copy_from_slice(&bytes[..8]);
+    Ok(((u64::from_be_bytes(prefix) >> 12) + 1) as i64)
+}
+
 /// Both the agent and human console get a projection of currently visible
 /// references. Raw ledger sequence gaps would disclose counts of hidden reads.
 pub(crate) async fn visible_events(
@@ -485,7 +507,14 @@ pub(crate) async fn visible_events(
     .select_as::<EventRow>()
     .await?;
     let mut visible = Vec::new();
+    let mut found = before.is_none();
     for mut event in events {
+        if let Some(cursor) = before
+            && event_cursor(user.id, id, event.sequence)? == cursor
+        {
+            found = true;
+            break;
+        }
         if let Some(reference) = event.reference_id {
             let key = (event.event_kind.clone(), reference);
             let allowed = if let Some(&cached) = decisions.get(&key) {
@@ -517,17 +546,20 @@ pub(crate) async fn visible_events(
         } else if matches!(event.event_kind.as_str(), "doc_read" | "memory_read") {
             continue;
         }
+        let anchor = event.sequence;
         event.sequence = visible.len() as i64 + 1;
-        if before.is_some_and(|cursor| event.sequence >= cursor) {
-            break;
-        }
-        visible.push(event);
+        visible.push((anchor, event));
     }
+    laravel::abort_unless(found, 422)?;
     visible.reverse();
     let more = visible.len() > limit;
     visible.truncate(limit);
-    let next = visible.last().filter(|_| more).map(|event| event.sequence);
-    Ok((visible, next))
+    let next = visible
+        .last()
+        .filter(|_| more)
+        .map(|(anchor, _)| event_cursor(user.id, id, *anchor))
+        .transpose()?;
+    Ok((visible.into_iter().map(|(_, event)| event).collect(), next))
 }
 
 async fn to_view(run: AgentRun, settings: SettingsFence, actor: &User) -> laravel::Result<RunView> {
