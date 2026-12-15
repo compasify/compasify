@@ -1,19 +1,30 @@
 import { router, usePage } from '@inertiajs/react';
 import {
+    Code2,
+    Columns2,
+    Copy,
+    Download,
+    Eye,
+    FilePlus2,
     FileText,
     Filter,
+    Focus,
     FolderKanban,
     FolderPlus,
     Globe,
+    History,
     Keyboard,
     Layers,
     LayoutDashboard,
     Lock,
+    Maximize2,
     Monitor,
     Moon,
     Plus,
     Rows4,
+    Share2,
     Sun,
+    Upload,
     User as UserIcon,
     Users,
 } from 'lucide-react';
@@ -35,6 +46,7 @@ import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from '@/i18n';
 import type { SharedPageProps } from '@/types/auth';
 import type { Locale } from '@/types/auth';
+import { DOCS_COMMAND_ACTIONS_EVENT, type DocsCommandAction, type DocsCommandIconKey } from '@/types/docs';
 
 interface QuickSearchProject {
     id: number;
@@ -83,6 +95,20 @@ interface QuickSearchPage {
     url: string;
 }
 
+const DOCS_ICON_MAP: Record<DocsCommandIconKey, typeof FileText> = {
+    'file-plus': FilePlus2,
+    eye: Eye,
+    code: Code2,
+    columns: Columns2,
+    focus: Focus,
+    maximize: Maximize2,
+    copy: Copy,
+    upload: Upload,
+    download: Download,
+    share: Share2,
+    history: History,
+};
+
 interface QuickSearchResponse {
     projects: QuickSearchProject[];
     teams: QuickSearchTeam[];
@@ -109,12 +135,38 @@ export function QuickSearchModal({
 
     const [query, setQuery] = useState('');
     const [loading, setLoading] = useState(false);
+    const [docsActions, setDocsActions] = useState<DocsCommandAction[]>(() => {
+        if (typeof window === 'undefined') return [];
+        const existing = (window as unknown as Record<string, unknown>).__compasifyDocsCommandActions;
+        return Array.isArray(existing) ? (existing as DocsCommandAction[]) : [];
+    });
     const [results, setResults] = useState<QuickSearchResponse>({
         projects: [],
         teams: [],
         people: [],
         issues: [],
     });
+
+    useEffect(() => {
+        const readRegistry = () => {
+            if (typeof window === 'undefined') return;
+            const existing = (window as unknown as Record<string, unknown>).__compasifyDocsCommandActions;
+            if (Array.isArray(existing)) {
+                setDocsActions(existing as DocsCommandAction[]);
+            }
+        };
+        readRegistry();
+        const handler = (event: Event) => {
+            const custom = event as CustomEvent<DocsCommandAction[] | { actions?: DocsCommandAction[] }>;
+            if (Array.isArray(custom.detail)) {
+                setDocsActions(custom.detail);
+            } else if (custom.detail && Array.isArray(custom.detail.actions)) {
+                setDocsActions(custom.detail.actions);
+            }
+        };
+        window.addEventListener(DOCS_COMMAND_ACTIONS_EVENT, handler);
+        return () => window.removeEventListener(DOCS_COMMAND_ACTIONS_EVENT, handler);
+    }, [open]);
 
     useEffect(() => {
         if (!open) {
@@ -308,6 +360,12 @@ export function QuickSearchModal({
     const navItems = commandActions.filter((a) => a.group === 'navigation');
     const prefItems = commandActions.filter((a) => a.group === 'preferences');
 
+    const visibleDocsActions = useMemo(() => {
+        const enabled = docsActions.filter((a) => !a.disabled);
+        if (!qLower) return enabled;
+        return enabled.filter((a) => a.label.toLowerCase().includes(qLower) || a.id.toLowerCase().includes(qLower));
+    }, [docsActions, qLower]);
+
     const pages = results.pages ?? [];
 
     const hasServerResults =
@@ -317,7 +375,7 @@ export function QuickSearchModal({
         results.teams.length > 0 ||
         results.people.length > 0;
 
-    const hasAny = hasServerResults || commandActions.length > 0;
+    const hasAny = hasServerResults || commandActions.length > 0 || visibleDocsActions.length > 0;
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -466,7 +524,35 @@ export function QuickSearchModal({
                             </CommandGroup>
                         )}
 
-                        {hasServerResults && commandActions.length > 0 && <CommandSeparator />}
+                        {hasServerResults && (commandActions.length > 0 || visibleDocsActions.length > 0) && (
+                            <CommandSeparator />
+                        )}
+
+                        {visibleDocsActions.length > 0 && (
+                            <CommandGroup
+                                heading={t('commandPalette.docsActions')}
+                                data-testid="quick-search-docs-actions"
+                            >
+                                {visibleDocsActions.map((item) => {
+                                    const Icon = item.icon ? DOCS_ICON_MAP[item.icon] : FileText;
+                                    return (
+                                        <CommandItem
+                                            key={item.id}
+                                            value={item.id}
+                                            data-testid={`quick-search-action-${item.id}`}
+                                            onSelect={() => {
+                                                onOpenChange(false);
+                                                item.onSelect();
+                                            }}
+                                        >
+                                            <Icon className="h-4 w-4 text-[var(--accent-fg)]" />
+                                            <span>{item.label}</span>
+                                            {item.shortcut && <CommandShortcut>{item.shortcut}</CommandShortcut>}
+                                        </CommandItem>
+                                    );
+                                })}
+                            </CommandGroup>
+                        )}
 
                         {actionItems.length > 0 && (
                             <CommandGroup heading={t('commandPalette.actions')}>

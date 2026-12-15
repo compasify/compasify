@@ -524,7 +524,7 @@ impl ConfluenceClient {
         let resolved_url = resolve_same_origin_url(&cfg.base_url, download_path_or_url)?;
         let (client, _) = self.build_pinned_client(ctx, &resolved_url).await?;
 
-        let resp = apply_auth(client.get(&resolved_url), &cfg, &auth_secret)
+        let mut resp = apply_auth(client.get(&resolved_url), &cfg, &auth_secret)
             .send()
             .await
             .map_err(|err| SdkError::Transport(format!("Confluence attachment download failed: {err}")))?;
@@ -565,18 +565,21 @@ impl ConfluenceClient {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "application/octet-stream".to_owned());
 
-        let bytes = resp
-            .bytes()
+        let mut bytes = Vec::new();
+        while let Some(chunk) = resp
+            .chunk()
             .await
-            .map_err(|err| SdkError::Transport(format!("failed reading Confluence attachment bytes: {err}")))?;
-        if bytes.len() > MAX_ATTACHMENT_BYTES {
-            return Err(SdkError::Transport(format!(
-                "Confluence attachment exceeds max allowed size ({} > {MAX_ATTACHMENT_BYTES} bytes)",
-                bytes.len()
-            )));
+            .map_err(|err| SdkError::Transport(format!("failed reading Confluence attachment bytes: {err}")))?
+        {
+            if bytes.len().saturating_add(chunk.len()) > MAX_ATTACHMENT_BYTES {
+                return Err(SdkError::Transport(format!(
+                    "Confluence attachment exceeds max allowed size (> {MAX_ATTACHMENT_BYTES} bytes)"
+                )));
+            }
+            bytes.extend_from_slice(&chunk);
         }
 
-        Ok((content_type, bytes.to_vec()))
+        Ok((content_type, bytes))
     }
 
     async fn build_pinned_client(

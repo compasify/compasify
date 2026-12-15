@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use laravel::auth::Access;
 use laravel::broadcast;
 use laravel::db;
@@ -11,13 +13,15 @@ use serde_json::{Value, json};
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::events::PageMetadataUpdated;
 use crate::models::{
-    ConfluenceImportBatch, ImportedDocDraft, OrganizationMember, Page, PageAccess, PageAsset, PageComment,
-    PageCommentPolicy, PageCommentReaction, PageFavorite, PageLabel, PageLabelAssignment, PagePolicy, PageScope,
-    PageShare, PageShareRole, PageShareSubjectType, PageTemplate, PageTemplatePolicy, PageVersion, Project,
+    ConfluenceImportBatch, ImportedDocDraft, Issue, IssueKeyRedirect, OrganizationMember, Page, PageAccess, PageAsset,
+    PageComment, PageCommentPolicy, PageCommentReaction, PageFavorite, PageLabel, PageLabelAssignment, PagePolicy,
+    PageScope, PageShare, PageShareRole, PageShareSubjectType, PageTemplate, PageTemplatePolicy, PageVersion, Project,
     ProjectPolicy, ProjectRole, User,
 };
 use crate::services::docs::{self, MoveTarget, NewPage};
-use crate::services::tiptap;
+use crate::services::page_redirects;
+use crate::services::page_search::PageSearchService;
+use crate::services::tiptap::{self, ImportLinkContext};
 
 pub(crate) fn wants_json(request: &Request) -> bool {
     request.wants_json() && request.header("x-inertia").is_none()
@@ -27,6 +31,13 @@ pub(crate) fn wants_json(request: &Request) -> bool {
 pub struct DocsIndexQuery {
     #[default]
     pub archived: bool,
+}
+
+#[laravel::query]
+pub struct PageSearchQuery {
+    #[default]
+    pub q: String,
+    pub limit: Option<usize>,
 }
 
 #[laravel::input]
@@ -43,6 +54,8 @@ pub struct StorePageInput {
     #[validate(max_length(16))]
     pub access: Option<String>,
     pub content_json: Option<Value>,
+    pub content_markdown: Option<String>,
+    pub content_html: Option<String>,
 }
 
 #[laravel::input]
@@ -77,6 +90,12 @@ pub struct MovePageInput {
     pub project_id: Option<u64>,
     #[validate(max_length(16))]
     pub scope: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct RedirectPageInput {
+    pub target_page_id: u64,
 }
 
 #[laravel::input]
@@ -237,17 +256,76 @@ pub async fn store_project(
     created_response(&page, Some(project.id), &request)
 }
 
+pub(crate) async fn build_import_link_context(organization_id: u64) -> laravel::Result<ImportLinkContext> {
+    let mut known_issue_keys = HashMap::new();
+    for issue in Issue::query()
+        .filter(Issue::organization_id.eq(organization_id))
+        .get()
+        .await?
+    {
+        known_issue_keys.insert(issue.key.to_ascii_uppercase(), issue.id);
+    }
+    for redirect in IssueKeyRedirect::query()
+        .filter(IssueKeyRedirect::organization_id.eq(organization_id))
+        .get()
+        .await?
+    {
+        known_issue_keys
+            .entry(redirect.old_key.to_ascii_uppercase())
+            .or_insert(redirect.issue_id);
+    }
+    Ok(ImportLinkContext { known_issue_keys })
+}
+
+pub async fn search_pages(
+    Authenticated(mut user): Authenticated<User>,
+    Query(query): Query<PageSearchQuery>,
+) -> laravel::Result<Json<Value>> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    let limit = query.limit.unwrap_or(10).clamp(1, 50);
+    let pages = PageSearchService::search(&user, org.id, &query.q, limit, false).await?;
+    Ok(Json(json!({ "pages": pages })))
+}
+
 async fn create_from_input(
     user: &User,
     organization_id: u64,
     project: Option<&Project>,
     form: StorePageInput,
 ) -> laravel::Result<Page> {
+    let provided_formats = [
+        form.content_json.is_some(),
+        form.content_markdown.is_some(),
+        form.content_html.is_some(),
+    ]
+    .into_iter()
+    .filter(|b| *b)
+    .count();
+    if provided_formats > 1 {
+        invalid!(content_json => "Provide only one of content_json, content_markdown, or content_html.");
+    }
+
     let access = parse_access(form.access.as_deref().unwrap_or("public"))?;
     let mut title = form.title.filter(|t| !t.trim().is_empty());
     let mut icon_emoji = form.icon_emoji.filter(|i| !i.trim().is_empty());
     let mut cover_color = form.cover_color.filter(|c| !c.trim().is_empty());
     let mut content_json = form.content_json;
+
+    if let Some(markdown) = form.content_markdown {
+        let ctx = build_import_link_context(organization_id).await?;
+        let parsed = tiptap::markdown_to_doc(&markdown, &ctx);
+        if title.is_none() {
+            title = parsed.inferred_title;
+        }
+        content_json = Some(parsed.doc);
+    } else if let Some(html) = form.content_html {
+        let ctx = build_import_link_context(organization_id).await?;
+        let parsed = tiptap::html_to_doc(&html, &ctx);
+        if title.is_none() {
+            title = parsed.inferred_title;
+        }
+        content_json = Some(parsed.doc);
+    }
 
     if let Some(template_id) = form.template_id {
         let template = PageTemplate::find(template_id).await?.or_abort(404)?;
@@ -304,14 +382,17 @@ fn created_response(page: &Page, project_id: Option<u64>, request: &Request) -> 
 }
 
 pub async fn show(Authenticated(user): Authenticated<User>, page: Page, request: Request) -> laravel::Result<Response> {
-    if page.is_deleted() {
-        return Err(laravel::abort(404));
+    if let Some((target, final_project_id)) = page_redirects::resolve_final_target(page.id, None).await? {
+        if target.is_deleted()
+            || target.organization_id != page.organization_id
+            || PagePolicy::view(&user, &target).await? != Access::allow()
+        {
+            return Err(laravel::abort(404));
+        }
+        return Ok(Redirect::to(target.url_for(final_project_id)).into_response());
     }
-    if let Some(target_id) = page.moved_to_page_id.filter(|id| *id != page.id) {
-        let target = Page::find(target_id).await?.or_abort(404)?;
-        user.authorize(PagePolicy::view, &target).await?;
-        let project_id = target.project_id().await?;
-        return Ok(Redirect::to(target.url_for(project_id)).into_response());
+    if page.is_deleted() || page.moved_to_page_id.is_some() {
+        return Err(laravel::abort(404));
     }
     user.authorize(PagePolicy::view, &page).await?;
 
@@ -328,12 +409,28 @@ pub async fn project_show(
     page: Page,
     request: Request,
 ) -> laravel::Result<Response> {
-    if page.is_deleted() || page.organization_id != project.organization_id {
+    if page.organization_id != project.organization_id {
+        return Err(laravel::abort(404));
+    }
+    if let Some((target, final_project_id)) = page_redirects::resolve_final_target(page.id, Some(project.id)).await? {
+        if target.is_deleted()
+            || target.organization_id != project.organization_id
+            || PagePolicy::view(&user, &target).await? != Access::allow()
+        {
+            return Err(laravel::abort(404));
+        }
+        if target.id != page.id || final_project_id != Some(project.id) {
+            return Ok(Redirect::to(target.url_for(final_project_id)).into_response());
+        }
+    }
+    if page.is_deleted() || page.moved_to_page_id.is_some() {
         return Err(laravel::abort(404));
     }
     let current_project_id = page.project_id().await?;
     if current_project_id != Some(project.id) {
-        user.authorize(PagePolicy::view, &page).await?;
+        if PagePolicy::view(&user, &page).await? != Access::allow() {
+            return Err(laravel::abort(404));
+        }
         return Ok(Redirect::to(page.url_for(current_project_id)).into_response());
     }
     user.authorize(PagePolicy::view, &page).await?;
@@ -839,7 +936,7 @@ pub async fn move_page(
         invalid!(parent_id => "The selected parent page does not exist.");
     }
 
-    let moved = docs::move_page(
+    let moved = docs::move_page_with_actor(
         &page,
         MoveTarget {
             scope,
@@ -848,6 +945,7 @@ pub async fn move_page(
             before_page_id: form.before_page_id,
             after_page_id: form.after_page_id,
         },
+        Some(user.id),
     )
     .await?;
     broadcast_metadata(&moved, &user, "moved").await;
@@ -864,6 +962,44 @@ pub async fn move_page(
         .into_response());
     }
     Ok(Redirect::to(moved.url_for(target_project_id)).into_response())
+}
+
+pub async fn redirect_page(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    input: ValidRequest<RedirectPageInput>,
+) -> laravel::Result<Response> {
+    if page.is_deleted() {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(PagePolicy::move_page, &page).await?;
+    let (form, request) = input.into_parts();
+
+    let Some(target) = Page::find(form.target_page_id).await? else {
+        return Err(laravel::abort(404));
+    };
+    if target.organization_id != page.organization_id
+        || target.is_deleted()
+        || PagePolicy::view(&user, &target).await? != Access::allow()
+    {
+        return Err(laravel::abort(404));
+    }
+
+    let updated = docs::redirect_page(&page, &target, user.id).await?;
+    broadcast_metadata(&updated, &user, "moved").await;
+    let target_project_id = target.project_id().await?;
+    let target_url = target.url_for(target_project_id);
+
+    if wants_json(&request) {
+        return Ok(Json(json!({
+            "id": updated.id,
+            "moved_to_page_id": updated.moved_to_page_id,
+            "moved_to_project_id": updated.moved_to_project_id,
+            "url": target_url,
+        }))
+        .into_response());
+    }
+    Ok(Redirect::to(target_url).into_response())
 }
 
 fn parse_access(raw: &str) -> laravel::Result<PageAccess> {

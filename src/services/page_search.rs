@@ -231,6 +231,7 @@ impl PageSearchService {
              LEFT JOIN project_pages pp ON pp.page_id = p.id
              WHERE p.organization_id = {oid}
                AND p.deleted_at IS NULL
+               AND p.moved_to_page_id IS NULL
                AND ({include_archived}::boolean OR p.archived_at IS NULL)
                AND (
                    p.search_tsv @@ websearch_to_tsquery('english', {term}::text)
@@ -273,6 +274,9 @@ impl PageSearchService {
             let Some(page) = pages.remove(&id) else {
                 continue;
             };
+            if page.moved_to_page_id.is_some() {
+                continue;
+            }
             let project_id = page_projects.get(&page.id).copied();
             if !visibility.can_view(&page, project_id) || PagePolicy::view(user, &page).await? != Access::allow() {
                 continue;

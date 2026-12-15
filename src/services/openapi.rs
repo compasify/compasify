@@ -393,6 +393,67 @@ fn issue_extras_paths() -> Value {
 
 fn docs_paths() -> Value {
     let idem = json!({ "$ref": "#/components/parameters/IdempotencyKey" });
+    let page_create_body = json!({
+        "required": false,
+        "content": {
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "description": "Provide at most one of content_json, content_markdown, content_html, or content_text.",
+                    "properties": {
+                        "title": { "type": "string", "maxLength": 500 },
+                        "parent_id": { "type": ["integer", "null"] },
+                        "icon_emoji": { "type": ["string", "null"], "maxLength": 64 },
+                        "cover_color": { "type": ["string", "null"], "maxLength": 32 },
+                        "access": { "type": "string", "enum": ["public", "private"] },
+                        "content_json": { "type": "object" },
+                        "content_markdown": { "type": "string" },
+                        "content_html": { "type": "string" },
+                        "content_text": { "type": "string" }
+                    }
+                }
+            }
+        }
+    });
+    let page_update_body = json!({
+        "required": false,
+        "content": {
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "description": "Provide at most one of content_json, content_markdown, content_html, or content_text.",
+                    "properties": {
+                        "title": { "type": "string", "maxLength": 500 },
+                        "icon_emoji": { "type": ["string", "null"], "maxLength": 64 },
+                        "cover_color": { "type": ["string", "null"], "maxLength": 32 },
+                        "access": { "type": "string", "enum": ["public", "private"] },
+                        "content_json": { "type": "object" },
+                        "content_markdown": { "type": "string" },
+                        "content_html": { "type": "string" },
+                        "content_text": { "type": "string" },
+                        "expected_version": { "type": "integer" }
+                    }
+                }
+            }
+        }
+    });
+    let import_multipart_body = json!({
+        "required": true,
+        "content": {
+            "multipart/form-data": {
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "file": { "type": "string", "format": "binary", "description": "Import file (.md, .markdown, .html, .htm, .docx, or .zip)" },
+                        "batch_id": { "type": "integer", "description": "Optional staged preview batch ID" },
+                        "parent_id": { "type": ["integer", "null"] },
+                        "conflict_strategy": { "type": "string", "enum": ["create_copy", "overwrite", "skip"] },
+                        "mirror_remote_images": { "type": "boolean" }
+                    }
+                }
+            }
+        }
+    });
     json!({
         "/pages": {
             "get": {
@@ -405,12 +466,62 @@ fn docs_paths() -> Value {
                 "summary": "Create a workspace docs page",
                 "tags": ["Docs"],
                 "parameters": [idem.clone()],
-                "responses": { "201": { "description": "Page created" } }
+                "requestBody": page_create_body.clone(),
+                "responses": { "201": { "description": "Page created" }, "403": { "description": "Forbidden for project-scoped tokens" }, "422": { "description": "Validation error" } }
             }
         },
         "/docs/pages": {
             "get": { "summary": "List visible workspace docs pages", "tags": ["Docs"], "responses": { "200": { "description": "Workspace pages list" } } },
-            "post": { "summary": "Create a workspace docs page", "tags": ["Docs"], "parameters": [idem.clone()], "responses": { "201": { "description": "Page created" } } }
+            "post": {
+                "summary": "Create a workspace docs page",
+                "tags": ["Docs"],
+                "parameters": [idem.clone()],
+                "requestBody": page_create_body.clone(),
+                "responses": { "201": { "description": "Page created" }, "403": { "description": "Forbidden for project-scoped tokens" }, "422": { "description": "Validation error" } }
+            }
+        },
+        "/docs/search": {
+            "get": {
+                "summary": "Search visible docs pages",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "q", "in": "query", "required": false, "schema": { "type": "string" } },
+                    { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 50, "default": 10 } },
+                    { "name": "archived", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } },
+                    { "name": "project_id", "in": "query", "required": false, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Matching docs pages" } }
+            }
+        },
+        "/docs/import/preview": {
+            "post": {
+                "summary": "Stage and preview a workspace docs import (.md, .html, .docx, .zip)",
+                "tags": ["Docs"],
+                "requestBody": import_multipart_body.clone(),
+                "responses": { "200": { "description": "Import preview tree and batch ID" }, "403": { "description": "Forbidden" }, "422": { "description": "Invalid archive or format" } }
+            }
+        },
+        "/docs/import": {
+            "post": {
+                "summary": "Import docs (.md, .html, .docx, .zip) into workspace",
+                "tags": ["Docs"],
+                "parameters": [idem.clone()],
+                "requestBody": import_multipart_body.clone(),
+                "responses": {
+                    "201": { "description": "Synchronous import completed (<= 10 pages)" },
+                    "202": { "description": "Asynchronous import queued (> 10 pages)" },
+                    "403": { "description": "Forbidden" },
+                    "422": { "description": "Validation or security error" }
+                }
+            }
+        },
+        "/docs/import/{page_import_batch}": {
+            "get": {
+                "summary": "Get docs import batch progress and summary",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page_import_batch", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Import batch status" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" } }
+            }
         },
         "/projects/{project}/docs": {
             "get": {
@@ -423,7 +534,31 @@ fn docs_paths() -> Value {
                 "summary": "Create a docs page in a project",
                 "tags": ["Docs"],
                 "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
-                "responses": { "201": { "description": "Project page created" } }
+                "requestBody": page_create_body,
+                "responses": { "201": { "description": "Project page created" }, "422": { "description": "Validation error" } }
+            }
+        },
+        "/projects/{project}/docs/import/preview": {
+            "post": {
+                "summary": "Stage and preview a project docs import (.md, .html, .docx, .zip)",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "requestBody": import_multipart_body.clone(),
+                "responses": { "200": { "description": "Import preview tree and batch ID" }, "403": { "description": "Forbidden" }, "422": { "description": "Invalid archive or format" } }
+            }
+        },
+        "/projects/{project}/docs/import": {
+            "post": {
+                "summary": "Import docs (.md, .html, .docx, .zip) into a project",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "requestBody": import_multipart_body,
+                "responses": {
+                    "201": { "description": "Synchronous import completed (<= 10 pages)" },
+                    "202": { "description": "Asynchronous import queued (> 10 pages)" },
+                    "403": { "description": "Forbidden" },
+                    "422": { "description": "Validation or security error" }
+                }
             }
         },
         "/docs/{page}": {
@@ -437,7 +572,8 @@ fn docs_paths() -> Value {
                 "summary": "Update docs page metadata and/or content (with optimistic version locking)",
                 "tags": ["Docs"],
                 "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
-                "responses": { "200": { "description": "Page updated" }, "409": { "description": "Version conflict" } }
+                "requestBody": page_update_body,
+                "responses": { "200": { "description": "Page updated" }, "409": { "description": "Version conflict" }, "422": { "description": "Validation error" } }
             },
             "delete": {
                 "summary": "Soft-delete a docs page",

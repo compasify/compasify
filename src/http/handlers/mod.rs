@@ -75,6 +75,7 @@ pub mod organizations;
 pub mod page_assets;
 pub mod page_comments;
 pub mod page_exports;
+pub mod page_imports;
 pub mod page_issue_links;
 pub mod page_versions;
 pub mod pages;

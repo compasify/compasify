@@ -5,11 +5,11 @@ use integration_sdk::{
     PluginContext, SecretMap, SelfHostedTlsConfig, SsrfPolicy, constant_time_eq, generate_random_urlsafe_token,
 };
 use laravel::db::Json as DbJson;
-use laravel::http::Created;
+use laravel::http::{Created, UploadedFile};
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::storage::{self, FileResponse};
+use laravel::storage::FileResponse;
 use laravel::time::Timestamp;
 use laravel::validation::{Sometimes, ValidRequest, invalid};
 use serde_json::{Value, json};
@@ -1644,6 +1644,15 @@ pub struct ImportConfluencePagesInput {
     pub limit: Option<usize>,
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ImportConfluenceArchiveInput {
+    #[validate(required, file)]
+    pub file: UploadedFile,
+    #[validate(max_length(64))]
+    pub space_key: Option<String>,
+}
+
 pub async fn project_confluence(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Page> {
     user.authorize(ProjectPolicy::browse, &project).await?;
     let can_administer = user.can(ProjectPolicy::administer, &project).await?;
@@ -1839,6 +1848,39 @@ pub async fn import_confluence_pages(
     Ok(Redirect::back().into_response())
 }
 
+pub async fn import_confluence_archive(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    input: ValidRequest<ImportConfluenceArchiveInput>,
+) -> laravel::Result<Response> {
+    user.authorize(ProjectPolicy::administer, &project).await?;
+    let (form, request) = input.into_parts();
+    const MAX_ARCHIVE_UPLOAD_BYTES: usize = 105 * 1024 * 1024;
+    if form.file.size() as usize > MAX_ARCHIVE_UPLOAD_BYTES {
+        invalid!(file => "Confluence export archive exceeds the maximum allowed upload size.");
+    }
+    let bytes = form.file.bytes().await?;
+    if bytes.len() > MAX_ARCHIVE_UPLOAD_BYTES {
+        invalid!(file => "Confluence export archive exceeds the maximum allowed upload size.");
+    }
+
+    let (batch, drafts) =
+        ConfluenceService::import_space_archive(&user, &project, &bytes, form.space_key.as_deref()).await?;
+
+    if wants_pure_json(&request) {
+        return Ok(Created(json!({ "batch": batch, "drafts": drafts })).into_response());
+    }
+    inertia::flash(
+        "toast",
+        format!(
+            "Imported {} Confluence page(s) from archive (batch #{}).",
+            drafts.len(),
+            batch.id
+        ),
+    )?;
+    Ok(Redirect::back().into_response())
+}
+
 pub async fn confluence_import_asset(
     Authenticated(user): Authenticated<User>,
     project: Project,
@@ -1857,17 +1899,23 @@ pub async fn confluence_import_asset(
         return Err(laravel::abort(404));
     }
 
-    let _batch = ConfluenceImportBatch::first_where(
+    let batch = ConfluenceImportBatch::first_where(
         ConfluenceImportBatch::id.eq(batch_id) & ConfluenceImportBatch::project_id.eq(project.id),
     )
     .await?
     .or_abort(404)?;
 
+    let disk_name = if batch.storage_disk.trim().is_empty() {
+        "local"
+    } else {
+        batch.storage_disk.as_str()
+    };
     let rel_path = format!("confluence-imports/{}/{}/{}", project.id, batch_id, filename);
-    if !storage::disk("local")?.exists(&rel_path).await? {
+    let disk = crate::services::file_storage::disk_for_stored(disk_name).await?;
+    if !disk.exists(&rel_path).await? {
         return Err(laravel::abort(404));
     }
-    storage::disk("local")?.response(&rel_path)
+    crate::services::file_storage::response_for_stored(disk_name, &rel_path, None).await
 }
 
 #[laravel::query]

@@ -23,6 +23,7 @@ export function KeyboardShortcutsModal({
                 { keys: ['⌘ / Ctrl', 'K'], label: t('shortcuts.openCommandPalette') },
                 { keys: ['/'], label: t('shortcuts.quickSearch') },
                 { keys: ['?'], label: t('shortcuts.showShortcuts') },
+                { keys: ['⌘ / Ctrl', '/'], label: t('shortcuts.showShortcuts') },
             ],
         },
         {
@@ -40,11 +41,23 @@ export function KeyboardShortcutsModal({
                 { keys: ['G', 'D'], label: t('shortcuts.goDashboards') },
             ],
         },
+        {
+            title: t('shortcuts.groups.docs'),
+            items: [
+                { keys: ['[['], label: t('shortcuts.docsWikiLink') },
+                { keys: ['#'], label: t('shortcuts.docsIssueEmbed') },
+                { keys: ['/'], label: t('shortcuts.docsSlashCommands') },
+                { keys: ['⌘ / Ctrl', 'Shift', 'V'], label: t('shortcuts.docsPlainPaste') },
+                { keys: ['Alt', 'Shift', '↑ / ↓'], label: t('shortcuts.docsReorderBlock') },
+                { keys: ['⌘ / Ctrl', 'Shift', 'F'], label: t('shortcuts.docsFocusMode') },
+                { keys: ['> [!NOTE]'], label: t('shortcuts.docsMarkdownShortcuts') },
+            ],
+        },
     ];
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-w-lg" data-testid="keyboard-shortcuts-modal">
+            <DialogContent className="max-h-[85dvh] max-w-lg overflow-y-auto" data-testid="keyboard-shortcuts-modal">
                 <DialogHeader>
                     <DialogTitle className="flex items-center gap-2">
                         <Keyboard className="h-4.5 w-4.5 text-[var(--accent-fg)]" />
@@ -60,29 +73,34 @@ export function KeyboardShortcutsModal({
                                 {group.title}
                             </h4>
                             <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)]">
-                                {group.items.map((row) => (
-                                    <div
-                                        key={row.label}
-                                        className="flex items-center justify-between px-3 py-2 text-xs"
-                                    >
-                                        <span className="text-[var(--text-primary)]">{row.label}</span>
-                                        <span className="flex items-center gap-1">
-                                            {row.keys.map((k, idx) => (
-                                                <span
-                                                    key={`${row.label}-${k}`}
-                                                    className="inline-flex items-center gap-1"
-                                                >
-                                                    <kbd className="rounded border border-[var(--border-default)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--text-secondary)] shadow-2xs">
-                                                        {k}
-                                                    </kbd>
-                                                    {idx < row.keys.length - 1 && (
-                                                        <span className="text-[10px] text-[var(--text-muted)]">+</span>
-                                                    )}
-                                                </span>
-                                            ))}
-                                        </span>
-                                    </div>
-                                ))}
+                                {group.items.map((row) => {
+                                    const rowKey = `${group.title}-${row.label}-${row.keys.join('+')}`;
+                                    return (
+                                        <div
+                                            key={rowKey}
+                                            className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                                        >
+                                            <span className="text-[var(--text-primary)]">{row.label}</span>
+                                            <span className="flex shrink-0 items-center gap-1">
+                                                {row.keys.map((k, idx) => (
+                                                    <span
+                                                        key={`${rowKey}-${k}`}
+                                                        className="inline-flex items-center gap-1"
+                                                    >
+                                                        <kbd className="rounded border border-[var(--border-default)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--text-secondary)] shadow-2xs">
+                                                            {k}
+                                                        </kbd>
+                                                        {idx < row.keys.length - 1 && (
+                                                            <span className="text-[10px] text-[var(--text-muted)]">
+                                                                +
+                                                            </span>
+                                                        )}
+                                                    </span>
+                                                ))}
+                                            </span>
+                                        </div>
+                                    );
+                                })}
                             </div>
                         </div>
                     ))}

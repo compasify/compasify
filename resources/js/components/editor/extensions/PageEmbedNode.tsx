@@ -18,7 +18,7 @@ function PageEmbedView({ node }: NodeViewProps) {
     const { pageUrlFor } = useDocEditorContext();
     const pageId = Number(node.attrs.page_id);
     return (
-        <NodeViewWrapper className="not-prose" contentEditable={false}>
+        <NodeViewWrapper as="span" className="not-prose inline-flex max-w-full align-middle" contentEditable={false}>
             <PageEmbedCard href={pageUrlFor(pageId)} title={String(node.attrs.title ?? '')} />
         </NodeViewWrapper>
     );
@@ -26,7 +26,8 @@ function PageEmbedView({ node }: NodeViewProps) {
 
 export const PageEmbedNode = Node.create({
     name: 'pageEmbed',
-    group: 'block',
+    group: 'inline',
+    inline: true,
     atom: true,
     selectable: true,
     draggable: true,
@@ -45,10 +46,13 @@ export const PageEmbedNode = Node.create({
         };
     },
     parseHTML() {
-        return [{ tag: 'div[data-page-embed]' }];
+        return [{ tag: 'span[data-page-embed]' }, { tag: 'div[data-page-embed]' }];
     },
-    renderHTML({ HTMLAttributes }) {
-        return ['div', mergeAttributes({ 'data-page-embed': 'true' }, HTMLAttributes)];
+    renderHTML({ HTMLAttributes, node }) {
+        return ['span', mergeAttributes({ 'data-page-embed': 'true' }, HTMLAttributes), String(node.attrs.title ?? '')];
+    },
+    renderText({ node }) {
+        return String(node.attrs.title ?? '');
     },
     addNodeView() {
         return ReactNodeViewRenderer(PageEmbedView);

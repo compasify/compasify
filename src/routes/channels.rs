@@ -2,13 +2,17 @@ use laravel::broadcast::{Channels, Member};
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::models::{ImportJob, ImportJobPolicy, Issue, IssuePolicy, Page, PagePolicy, Project, ProjectPolicy, User};
+use crate::models::{
+    ImportJob, ImportJobPolicy, Issue, IssuePolicy, Page, PageImportBatch, PageImportBatchPolicy, PagePolicy, Project,
+    ProjectPolicy, User,
+};
 
 pub fn routes(channel: &mut Channels) {
     channel.presence("issues.{issue}", issue_presence);
     channel.private("issues.{issue}", issue_private);
     channel.presence("pages.{page}", page_presence);
     channel.private("pages.{page}", page_private);
+    channel.private("doc-imports.{page_import_batch}", doc_import_private);
     channel.private("users.{user}", user_private);
     channel.presence("projects.{project}.board", board_presence);
     channel.private("projects.{project}.board", board_private);
@@ -78,4 +82,8 @@ async fn board_private(project: Project, user: Authenticated<User>) -> laravel::
 
 async fn import_private(import: ImportJob, user: Authenticated<User>) -> laravel::Result<bool> {
     user.can(ImportJobPolicy::view, &import).await
+}
+
+async fn doc_import_private(page_import_batch: PageImportBatch, user: Authenticated<User>) -> laravel::Result<bool> {
+    user.can(PageImportBatchPolicy::view, &page_import_batch).await
 }

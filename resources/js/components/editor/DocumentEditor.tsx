@@ -7,6 +7,7 @@ import { TableHeader } from '@tiptap/extension-table-header';
 import { TableRow } from '@tiptap/extension-table-row';
 import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
+import { closeHistory } from '@tiptap/pm/history';
 import { NodeSelection, PluginKey } from '@tiptap/pm/state';
 import { type Editor, EditorContent, Extension, useEditor, useEditorState } from '@tiptap/react';
 import { BubbleMenu } from '@tiptap/react/menus';
@@ -19,7 +20,9 @@ import {
     Code,
     Code2,
     Columns3,
+    Copy,
     FilePlus2,
+    GitBranch,
     Heading1,
     Heading2,
     Heading3,
@@ -34,8 +37,10 @@ import {
     Paperclip,
     Quote,
     Rows3,
+    Sigma,
     Strikethrough,
     Table as TableIcon,
+    Tag,
     Trash2,
 } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
@@ -49,14 +54,22 @@ import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { type TranslationKey, useTranslation } from '@/i18n';
 import { docsUpload } from '@/lib/docsApi';
+import { looksLikeMarkdown, markdownToTipTap, normalizeDocContent, tipTapSliceToMarkdown } from '@/lib/markdownAst';
 import type { IssueSearchItem, PageAssetDto, PageTreeItem, TipTapDoc } from '@/types/docs';
+import { BlockDragHandleExtension } from './extensions/BlockDragHandleExtension';
 import { CALLOUT_DEFAULT_ICONS, CalloutNode } from './extensions/CalloutNode';
 import { CommentHighlightMark } from './extensions/CommentHighlightMark';
+import { FootnoteDefinitionNode, FootnoteReferenceNode } from './extensions/FootnoteNodes';
 import { IssueEmbedNode } from './extensions/IssueEmbedNode';
+import { MarkdownClipboardPlugin } from './extensions/MarkdownClipboardPlugin';
+import { MarkdownInputRules } from './extensions/MarkdownInputRules';
+import { MathBlockNode, MathInlineNode } from './extensions/MathNodes';
 import { MediaEmbedNode } from './extensions/MediaEmbedNode';
 import { PageEmbedNode } from './extensions/PageEmbedNode';
+import { StatusBadgeNode } from './extensions/StatusBadgeNode';
 import { HeadingIdsExtension, TocBlockNode } from './extensions/TocBlockNode';
 import { ToggleBlockNode } from './extensions/ToggleBlockNode';
+import { WikiLinkSuggestion } from './extensions/WikiLinkSuggestion';
 import {
     createSuggestionRenderer,
     CustomMention,
@@ -73,6 +86,11 @@ import {
 
 const MAX_ASSET_BYTES = 16 * 1024 * 1024;
 const PLAIN_LANGUAGE = 'plaintext';
+
+function isSimpleHtmlWrapper(html: string): boolean {
+    if (!html.trim()) return true;
+    return !/<(h[1-6]|table|ul|ol|li|blockquote|strong|b|em|i|a\s|img)\b/i.test(html);
+}
 
 export type DocumentEditorSelection = { from: number; to: number; text: string };
 
@@ -234,6 +252,7 @@ export function DocumentEditor({
     pages,
     canComment,
     canCreateIssue,
+    focusMode = false,
     onChange,
     onEditorReady,
     onAddComment,
@@ -247,6 +266,7 @@ export function DocumentEditor({
     pages: PageTreeItem[];
     canComment: boolean;
     canCreateIssue: boolean;
+    focusMode?: boolean;
     onChange: (doc: TipTapDoc) => void;
     onEditorReady?: (editor: Editor | null) => void;
     onAddComment?: (selection: DocumentEditorSelection) => void;
@@ -261,8 +281,26 @@ export function DocumentEditor({
     const imageInputRef = useRef<HTMLInputElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [pagePickerOpen, setPagePickerOpen] = useState(false);
-    const callbacks = useRef({ onChange, onCommentAnchorClick, onAssetUploaded, pageId });
-    callbacks.current = { onChange, onCommentAnchorClick, onAssetUploaded, pageId };
+    const plainPasteRef = useRef(false);
+    const plainPasteTimerRef = useRef<number | null>(null);
+    const pagesRef = useRef(pages);
+    pagesRef.current = pages;
+    const callbacks = useRef({
+        onChange,
+        onAddComment,
+        onCommentAnchorClick,
+        onAssetUploaded,
+        pageId,
+        canComment,
+    });
+    callbacks.current = {
+        onChange,
+        onAddComment,
+        onCommentAnchorClick,
+        onAssetUploaded,
+        pageId,
+        canComment,
+    };
 
     const uploadFiles = async (files: File[]) => {
         for (const file of files) {
@@ -394,6 +432,37 @@ export function DocumentEditor({
                     setPagePickerOpen(true);
                 },
             },
+            {
+                id: 'statusBadge',
+                titleKey: 'docs.editor.cmdStatusBadge',
+                descriptionKey: 'docs.editor.cmdStatusBadgeDesc',
+                command: (editor, range) =>
+                    editor
+                        .chain()
+                        .focus()
+                        .deleteRange(range)
+                        .insertContent({ type: 'statusBadge', attrs: { label: 'In Progress', color: 'blue' } })
+                        .run(),
+            },
+            {
+                id: 'mathBlock',
+                titleKey: 'docs.editor.cmdMathBlock',
+                descriptionKey: 'docs.editor.cmdMathBlockDesc',
+                command: (editor, range) =>
+                    editor
+                        .chain()
+                        .focus()
+                        .deleteRange(range)
+                        .insertContent({ type: 'mathBlock', attrs: { latex: '' } })
+                        .run(),
+            },
+            {
+                id: 'mermaid',
+                titleKey: 'docs.editor.cmdMermaid',
+                descriptionKey: 'docs.editor.cmdMermaidDesc',
+                command: (editor, range) =>
+                    editor.chain().focus().deleteRange(range).setCodeBlock({ language: 'mermaid' }).run(),
+            },
         ];
     }, []);
     const slashItemsRef = useRef(slashItems);
@@ -424,8 +493,20 @@ export function DocumentEditor({
             IssueEmbedNode,
             PageEmbedNode,
             MediaEmbedNode,
+            StatusBadgeNode,
+            MathInlineNode,
+            MathBlockNode,
+            FootnoteReferenceNode,
+            FootnoteDefinitionNode,
             CommentHighlightMark,
             HeadingIdsExtension,
+            MarkdownInputRules,
+            MarkdownClipboardPlugin,
+            BlockDragHandleExtension.configure({
+                getTranslate: () => tRef.current,
+                canComment: () => callbacks.current.canComment,
+                onAddComment: (sel) => callbacks.current.onAddComment?.(sel),
+            }),
             CustomMention.configure({
                 HTMLAttributes: { class: 'tiptap-mention' },
                 suggestion: mentionSuggestion,
@@ -435,8 +516,12 @@ export function DocumentEditor({
                 getItems: () => slashItemsRef.current,
             }),
             IssueSuggestionExtension,
+            WikiLinkSuggestion.configure({
+                getCurrentPageId: () => callbacks.current.pageId,
+                getLocalPages: () => pagesRef.current,
+            }),
         ],
-        content: initialContent ?? { type: 'doc', content: [{ type: 'paragraph' }] },
+        content: normalizeDocContent(initialContent),
         onUpdate: ({ editor: ed }) => {
             callbacks.current.onChange(ed.getJSON() as TipTapDoc);
         },
@@ -444,6 +529,16 @@ export function DocumentEditor({
             attributes: {
                 class: 'tiptap-prose doc-prose focus:outline-none min-h-[50vh] pb-32',
                 'data-testid': 'doc-editor-content',
+            },
+            handleKeyDown: (_view, event) => {
+                if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'v') {
+                    plainPasteRef.current = true;
+                    if (plainPasteTimerRef.current !== null) window.clearTimeout(plainPasteTimerRef.current);
+                    plainPasteTimerRef.current = window.setTimeout(() => {
+                        plainPasteRef.current = false;
+                    }, 1500);
+                }
+                return false;
             },
             handleClick: (_view, _pos, event) => {
                 const target = event.target as HTMLElement | null;
@@ -454,19 +549,41 @@ export function DocumentEditor({
                 }
                 return false;
             },
-            handlePaste: (_view, event) => {
+            handlePaste: (view, event) => {
                 const ed = editorRef.current;
                 if (!ed?.isEditable) return false;
+
+                if (plainPasteRef.current) {
+                    plainPasteRef.current = false;
+                    if (plainPasteTimerRef.current !== null) {
+                        window.clearTimeout(plainPasteTimerRef.current);
+                        plainPasteTimerRef.current = null;
+                    }
+                    const raw = event.clipboardData?.getData('text/plain') ?? '';
+                    if (raw) {
+                        event.preventDefault();
+                        const { from, to } = view.state.selection;
+                        view.dispatch(view.state.tr.insertText(raw, from, to));
+                        return true;
+                    }
+                    return false;
+                }
+
                 const files = Array.from(event.clipboardData?.files ?? []);
                 if (files.length > 0) {
                     event.preventDefault();
                     void uploadRef.current(files);
                     return true;
                 }
-                const pastedText = event.clipboardData?.getData('text/plain')?.trim() ?? '';
-                if (pastedText && isSmartLinkCandidate(pastedText)) {
+
+                const insideCodeBlock = view.state.selection.$from.parent.type.name === 'codeBlock';
+                if (insideCodeBlock) return false;
+
+                const rawPlain = event.clipboardData?.getData('text/plain') ?? '';
+                const trimmedText = rawPlain.trim();
+                if (trimmedText && isSmartLinkCandidate(trimmedText)) {
                     event.preventDefault();
-                    void resolveSmartLink(pastedText).then((meta) => {
+                    void resolveSmartLink(trimmedText).then((meta) => {
                         const current = editorRef.current;
                         if (!current) return;
                         if (meta) {
@@ -488,11 +605,91 @@ export function DocumentEditor({
                                 })
                                 .run();
                         } else {
-                            current.chain().focus().insertContent(pastedText).run();
+                            current.chain().focus().insertContent(trimmedText).run();
                         }
                     });
                     return true;
                 }
+
+                const htmlText = event.clipboardData?.getData('text/html') ?? '';
+                if (rawPlain && isSimpleHtmlWrapper(htmlText) && looksLikeMarkdown(rawPlain)) {
+                    event.preventDefault();
+                    const { state } = view;
+                    const { from, to } = state.selection;
+                    const $from = state.doc.resolve(from);
+                    const emptyPara =
+                        from === to && $from.parent.type.name === 'paragraph' && $from.parent.textContent.length === 0;
+                    const lines = rawPlain.split(/\r?\n/);
+                    const paraType = state.schema.nodes.paragraph;
+
+                    // Step 1: Insert raw plain text (separate undo step)
+                    let replaceStart = from;
+                    let replaceEnd = to;
+                    const tr1 = state.tr;
+                    if (lines.length > 1 && paraType) {
+                        const plainNodes = lines.map((line) =>
+                            paraType.create(null, line ? state.schema.text(line) : null),
+                        );
+                        if (emptyPara) {
+                            replaceStart = $from.before($from.depth);
+                            replaceEnd = $from.after($from.depth);
+                        }
+                        tr1.replaceWith(replaceStart, replaceEnd, plainNodes);
+                    } else {
+                        tr1.insertText(rawPlain, from, to);
+                    }
+                    const insertedFrom = tr1.mapping.maps[0].map(replaceStart, -1);
+                    const insertedTo = tr1.mapping.maps[0].map(replaceEnd, 1);
+                    view.dispatch(tr1);
+                    view.dispatch(closeHistory(view.state.tr));
+
+                    // Step 2: Convert inserted plain text into rich TipTap Markdown nodes
+                    const parsedDoc = markdownToTipTap(rawPlain);
+                    const rawNodes = Array.isArray(parsedDoc.content) ? parsedDoc.content : [];
+                    const pmNodes = rawNodes
+                        .map((n) => {
+                            try {
+                                return view.state.schema.nodeFromJSON(n);
+                            } catch {
+                                return null;
+                            }
+                        })
+                        .filter((n): n is NonNullable<typeof n> => n !== null);
+
+                    if (pmNodes.length > 0) {
+                        let tr2 = view.state.tr;
+                        if (
+                            lines.length === 1 &&
+                            !emptyPara &&
+                            pmNodes.length === 1 &&
+                            pmNodes[0].type.name === 'paragraph'
+                        ) {
+                            tr2 = tr2.replaceWith(insertedFrom, insertedTo, pmNodes[0].content);
+                        } else if (lines.length === 1 && emptyPara) {
+                            const $cur = view.state.doc.resolve(insertedFrom);
+                            tr2 = tr2.replaceWith($cur.before($cur.depth), $cur.after($cur.depth), pmNodes);
+                        } else {
+                            tr2 = tr2.replaceWith(
+                                insertedFrom,
+                                Math.min(insertedTo, view.state.doc.content.size),
+                                pmNodes,
+                            );
+                        }
+                        tr2.scrollIntoView();
+                        view.dispatch(tr2);
+
+                        toast(tRef.current('docs.editor.smartPasteApplied'), {
+                            action: {
+                                label: tRef.current('docs.editor.smartPasteUndo'),
+                                onClick: () => {
+                                    editorRef.current?.chain().focus().undo().run();
+                                },
+                            },
+                        });
+                    }
+                    return true;
+                }
+
                 return false;
             },
             handleDrop: (_view, event, _slice, moved) => {
@@ -569,7 +766,11 @@ export function DocumentEditor({
     const chain = () => editor.chain().focus();
 
     return (
-        <div className="doc-editor" data-testid="document-editor">
+        <div
+            className={`doc-editor ${focusMode ? 'doc-focus-mode' : ''}`}
+            data-testid="document-editor"
+            data-focus-mode={focusMode ? 'true' : 'false'}
+        >
             {editable && state && (
                 <div
                     className="sticky top-[6.75rem] z-20 -mx-1 mb-4 flex flex-wrap items-center gap-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/95 px-1.5 py-1 shadow-xs backdrop-blur-xs print:hidden"
@@ -720,6 +921,35 @@ export function DocumentEditor({
                     </ToolbarButton>
                     <ToolbarButton label={t('docs.editor.cmdPage')} onClick={() => setPagePickerOpen(true)}>
                         <FilePlus2 className="h-3.5 w-3.5" />
+                    </ToolbarButton>
+                    <ToolbarButton
+                        label={t('docs.editor.cmdStatusBadge')}
+                        testId="toolbar-status-badge"
+                        onClick={() =>
+                            chain()
+                                .insertContent({ type: 'statusBadge', attrs: { label: 'In Progress', color: 'blue' } })
+                                .run()
+                        }
+                    >
+                        <Tag className="h-3.5 w-3.5" />
+                    </ToolbarButton>
+                    <ToolbarButton
+                        label={t('docs.editor.cmdMathBlock')}
+                        testId="toolbar-math-block"
+                        onClick={() =>
+                            chain()
+                                .insertContent({ type: 'mathBlock', attrs: { latex: '' } })
+                                .run()
+                        }
+                    >
+                        <Sigma className="h-3.5 w-3.5" />
+                    </ToolbarButton>
+                    <ToolbarButton
+                        label={t('docs.editor.cmdMermaid')}
+                        testId="toolbar-mermaid"
+                        onClick={() => chain().setCodeBlock({ language: 'mermaid' }).run()}
+                    >
+                        <GitBranch className="h-3.5 w-3.5" />
                     </ToolbarButton>
 
                     {state.codeBlock && (
@@ -882,6 +1112,25 @@ export function DocumentEditor({
                             {t('docs.editor.createIssue')}
                         </Button>
                     )}
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 gap-1 px-2 text-xs"
+                        data-testid="bubble-copy-markdown"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                            const md = tipTapSliceToMarkdown(editor.state.selection.content());
+                            if (!md) return;
+                            void navigator.clipboard?.writeText(md).then(
+                                () => toast.success(t('docs.editor.copiedAsMarkdown')),
+                                () => toast.error(t('docs.editor.copyFailed')),
+                            );
+                        }}
+                    >
+                        <Copy className="h-3.5 w-3.5" />
+                        {t('docs.editor.copySelectionAsMarkdown')}
+                    </Button>
                 </div>
             </BubbleMenu>
 

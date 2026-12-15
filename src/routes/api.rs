@@ -1,5 +1,4 @@
 use laravel::auth::Authenticate;
-#[cfg(feature = "agent-runtime")]
 use laravel::http::middleware::LimitBody;
 use laravel::prelude::*;
 use serde_json::json;
@@ -156,6 +155,15 @@ pub fn routes(route: &mut Router) {
                 route.delete("/webhooks/{webhook}", api_v1::workspace::webhooks_destroy);
 
                 route.post("/projects/{project}/docs", api_v1::docs::project_store);
+                route
+                    .post(
+                        "/projects/{project}/docs/import/preview",
+                        api_v1::docs::import_preview_project,
+                    )
+                    .middleware(LimitBody::bytes(105 * 1024 * 1024));
+                route
+                    .post("/projects/{project}/docs/import", api_v1::docs::import_project)
+                    .middleware(LimitBody::bytes(105 * 1024 * 1024));
                 route.post("/projects/{project}/forms", api_v1::forms::store);
                 route.patch("/projects/{project}/forms/{project_form}", api_v1::forms::update_form);
                 route.delete("/projects/{project}/forms/{project_form}", api_v1::forms::destroy);
@@ -220,6 +228,22 @@ pub fn routes(route: &mut Router) {
             route.middleware(require_oauth_scope("read:docs")).group(|route| {
                 route.get("/pages", api_v1::docs::workspace_index);
                 route.get("/docs/pages", api_v1::docs::workspace_index);
+                route.get("/docs/search", api_v1::docs::search);
+                route.get("/docs/import/{page_import_batch}", api_v1::docs::import_show);
+            });
+
+            route.middleware(require_oauth_scope("write:docs")).group(|route| {
+                route.post("/pages", api_v1::docs::workspace_store);
+                route.post("/docs/pages", api_v1::docs::workspace_store);
+                route
+                    .post("/docs/import/preview", api_v1::docs::import_preview_workspace)
+                    .middleware(LimitBody::bytes(105 * 1024 * 1024));
+                route
+                    .post("/docs/import", api_v1::docs::import_workspace)
+                    .middleware(LimitBody::bytes(105 * 1024 * 1024));
+            });
+
+            route.middleware(require_oauth_scope("read:docs")).group(|route| {
                 route.get("/docs/{page}", api_v1::docs::show);
                 route.get("/docs/{page}/versions", api_v1::docs::versions_index);
                 route.get("/docs/{page}/versions/{page_version}", api_v1::docs::versions_show);
@@ -228,8 +252,6 @@ pub fn routes(route: &mut Router) {
             });
 
             route.middleware(require_oauth_scope("write:docs")).group(|route| {
-                route.post("/pages", api_v1::docs::workspace_store);
-                route.post("/docs/pages", api_v1::docs::workspace_store);
                 route.patch("/docs/{page}", api_v1::docs::update_page);
                 route.delete("/docs/{page}", api_v1::docs::destroy);
                 route.post("/docs/{page}/versions", api_v1::docs::versions_store);

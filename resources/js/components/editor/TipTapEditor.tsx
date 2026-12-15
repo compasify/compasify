@@ -54,11 +54,15 @@ import { Button } from '@/components/ui/button';
 import { type TranslationKey, useTranslation } from '@/i18n';
 import { extractHeadings } from '@/lib/docsApi';
 import { buildUploadHeaders } from '@/lib/http';
+import { normalizeDocContent } from '@/lib/markdownAst';
 import { normalizeTone } from './extensions/CalloutNode';
 import { useDocEditorContext } from './extensions/DocEditorContext';
+import { FootnoteDefinitionNode, FootnoteReferenceNode, FootnoteReferencePill } from './extensions/FootnoteNodes';
 import { LiveIssueEmbed } from './extensions/IssueEmbedNode';
+import { MathBlockCard, MathBlockNode, MathInlineNode, MathInlinePill } from './extensions/MathNodes';
 import { MediaEmbedBlock } from './extensions/MediaEmbedNode';
 import { PageEmbedCard } from './extensions/PageEmbedNode';
+import { normalizeBadgeColor, StatusBadgeNode, StatusBadgePill } from './extensions/StatusBadgeNode';
 import type { IssuePreviewDto, MentionSearchResponse } from '@/types/issue';
 import type { SmartLinkMetadataDto } from '@/types/enterprise-integrations';
 
@@ -609,6 +613,11 @@ export function TipTapEditor({
                 lowlight,
             }),
             SmartLinkNode,
+            StatusBadgeNode,
+            MathInlineNode,
+            MathBlockNode,
+            FootnoteReferenceNode,
+            FootnoteDefinitionNode,
             CustomMention.configure({
                 HTMLAttributes: {
                     class: 'tiptap-mention',
@@ -619,7 +628,7 @@ export function TipTapEditor({
                 getTranslate: () => tRef.current,
             }),
         ],
-        content: value ?? { type: 'doc', content: [{ type: 'paragraph' }] },
+        content: normalizeDocContent(value),
         onUpdate: ({ editor: ed }) => {
             onChange(ed.getJSON() as Record<string, unknown>);
         },
@@ -697,10 +706,11 @@ export function TipTapEditor({
 
     useEffect(() => {
         if (!editor || !value) return;
+        const normalized = normalizeDocContent(value);
         const currentJson = JSON.stringify(editor.getJSON());
-        const nextJson = JSON.stringify(value);
+        const nextJson = JSON.stringify(normalized);
         if (currentJson !== nextJson && !editor.isFocused) {
-            editor.commands.setContent(value, { emitUpdate: false });
+            editor.commands.setContent(normalized, { emitUpdate: false });
         }
     }, [editor, value]);
 
@@ -1146,13 +1156,57 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
                     filename={typeof node.attrs?.filename === 'string' ? node.attrs.filename : ''}
                 />
             );
+        case 'statusBadge':
+            return (
+                <StatusBadgePill
+                    key={idx}
+                    label={typeof node.attrs?.label === 'string' ? node.attrs.label : ''}
+                    color={normalizeBadgeColor(node.attrs?.color)}
+                />
+            );
+        case 'mathInline':
+            return <MathInlinePill key={idx} latex={typeof node.attrs?.latex === 'string' ? node.attrs.latex : ''} />;
+        case 'mathBlock':
+            return <MathBlockCard key={idx} latex={typeof node.attrs?.latex === 'string' ? node.attrs.latex : ''} />;
+        case 'footnoteReference':
+            return <FootnoteReferencePill key={idx} id={typeof node.attrs?.id === 'string' ? node.attrs.id : '1'} />;
+        case 'footnoteDefinition': {
+            const fnId = typeof node.attrs?.id === 'string' ? node.attrs.id : '1';
+            return (
+                <div
+                    key={idx}
+                    id={`fn-${fnId}`}
+                    className="my-1.5 flex items-start gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs"
+                >
+                    <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--accent-fg)]">
+                        [{fnId}]
+                    </span>
+                    <div className="min-w-0 flex-1">{children}</div>
+                </div>
+            );
+        }
         case 'text': {
             let content: React.ReactNode = renderTextWithIssueKeys(node.text ?? '');
             for (const mark of node.marks ?? []) {
                 if (mark.type === 'bold') content = <strong>{content}</strong>;
                 else if (mark.type === 'italic') content = <em>{content}</em>;
                 else if (mark.type === 'strike') content = <s>{content}</s>;
-                else if (mark.type === 'code') {
+                else if (mark.type === 'underline') content = <u>{content}</u>;
+                else if (mark.type === 'link') {
+                    const href = typeof mark.attrs?.href === 'string' ? mark.attrs.href : '';
+                    if (href) {
+                        content = (
+                            <a
+                                href={href}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-[var(--accent-fg)] underline"
+                            >
+                                {content}
+                            </a>
+                        );
+                    }
+                } else if (mark.type === 'code') {
                     content = (
                         <code className="rounded bg-[var(--bg-subtle)] px-1 py-0.5 font-mono text-xs">{content}</code>
                     );

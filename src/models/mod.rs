@@ -27,6 +27,7 @@ mod notification_preference;
 mod oauth_app;
 mod organization;
 mod page;
+mod page_import;
 mod permission_scheme;
 mod personal_api_token;
 mod planning;
@@ -112,6 +113,7 @@ pub use page::{
     PageFavorite, PageLabel, PageLabelAssignment, PageLog, PageLogEntityType, PagePolicy, PageScope, PageShare,
     PageShareRole, PageShareSubjectType, PageTemplate, PageTemplatePolicy, PageVersion, PageVersionReason, ProjectPage,
 };
+pub use page_import::{PageImportBatch, PageImportBatchPolicy, PageRedirect};
 pub use permission_scheme::{
     GranteeType, PermissionScheme, PermissionSchemeFactory, PermissionSchemeGrant, PermissionSchemeGrantFactory,
     ProjectPermission, ProjectRole, ProjectRoleFactory,

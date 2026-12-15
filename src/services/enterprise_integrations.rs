@@ -1,4 +1,5 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::str::FromStr;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -50,6 +51,7 @@ use crate::models::{
     MailIngestConfig, OrgRole, OrganizationMember, Priority, Project, ProjectPermission, Sprint, Status,
     StatusCategory, User, Version,
 };
+use crate::services::file_storage::{self, UploadPolicy};
 use crate::services::jql_executor::JqlExecutor;
 use crate::services::permissions::PermissionService;
 use crate::services::tiptap;
@@ -658,23 +660,27 @@ impl ConfluenceService {
             .await
             .map_err(|err| laravel::Error::msg(err.to_string()))?;
 
+        let settings = file_storage::resolve_settings().await?;
+        let (disk_name, active_disk) = file_storage::active_disk(&settings)?;
+
         let mut batch = create!(ConfluenceImportBatch {
             organization_id: project.organization_id,
             project_id: project.id,
-            confluence_instance_id: inst.id,
+            confluence_instance_id: Some(inst.id),
             space_key,
             started_by: user.id,
             status: "running",
             pages_imported: 0,
+            storage_disk: &disk_name,
         })
         .await?;
 
         let mut drafts = Vec::new();
-        let local_disk = storage::disk("local")?;
 
         for page in pages {
             let mut converted = confluence_storage_to_doc(&page.title, &page.storage_xhtml, &inst.base_url);
             let mut src_replacements: Vec<(String, String)> = Vec::new();
+            let mut blocked_srcs: Vec<(String, String)> = Vec::new();
 
             for (idx, img) in converted.image_refs.iter().enumerate() {
                 let candidate_download: String = if img.is_attachment {
@@ -698,24 +704,28 @@ impl ConfluenceService {
                     && !bytes.is_empty()
                 {
                     let raw_name = img.filename.as_deref().unwrap_or("asset.bin");
-                    let safe_name: String = raw_name
-                        .chars()
-                        .map(|c| {
-                            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
-                                c
-                            } else {
-                                '_'
+                    match file_storage::inspect_magic_bytes(&bytes, raw_name, UploadPolicy::PageAsset) {
+                        Ok(_) => {
+                            let safe_name = sanitize_archive_filename(raw_name);
+                            let asset_filename = format!("{}-{}-{}", page.id, idx, safe_name);
+                            let rel_path = format!("confluence-imports/{}/{}/{}", project.id, batch.id, asset_filename);
+                            if active_disk.put(&rel_path, bytes).await.is_ok() {
+                                let local_url = format!(
+                                    "/projects/{}/confluence/imports/{}/assets/{}",
+                                    project.id, batch.id, asset_filename
+                                );
+                                src_replacements.push((img.src.clone(), local_url));
                             }
-                        })
-                        .collect();
-                    let asset_filename = format!("{}-{}-{}", page.id, idx, safe_name);
-                    let rel_path = format!("confluence-imports/{}/{}/{}", project.id, batch.id, asset_filename);
-                    if local_disk.put(&rel_path, bytes).await.is_ok() {
-                        let local_url = format!(
-                            "/projects/{}/confluence/imports/{}/assets/{}",
-                            project.id, batch.id, asset_filename
-                        );
-                        src_replacements.push((img.src.clone(), local_url));
+                        }
+                        Err(reason) => {
+                            tracing::warn!(
+                                page_id = %page.id,
+                                filename = raw_name,
+                                reason = %reason,
+                                "Blocked unsafe Confluence attachment during import"
+                            );
+                            blocked_srcs.push((img.src.clone(), String::new()));
+                        }
                     }
                 }
             }
@@ -724,6 +734,12 @@ impl ConfluenceService {
                 rewrite_tiptap_image_srcs(&mut converted.tiptap_json, &src_replacements);
                 converted.clean_html = rewrite_html_image_srcs(&converted.clean_html, &src_replacements);
                 converted.markdown = rewrite_markdown_image_srcs(&converted.markdown, &src_replacements);
+            }
+            if !blocked_srcs.is_empty() {
+                rewrite_tiptap_image_srcs(&mut converted.tiptap_json, &blocked_srcs);
+                converted.tiptap_json = tiptap::sanitize_doc_for_page(&converted.tiptap_json);
+                converted.clean_html = tiptap::to_clean_html("", &converted.tiptap_json, true, &HashMap::new());
+                converted.markdown = tiptap::to_markdown_body(&converted.tiptap_json, true, &HashMap::new());
             }
 
             let draft = create!(ImportedDocDraft {
@@ -738,6 +754,257 @@ impl ConfluenceService {
                 content_html: &converted.clean_html,
                 content_markdown: &converted.markdown,
                 content_stripped: &converted.plain_text,
+                created_by: user.id,
+            })
+            .await?;
+            drafts.push(draft);
+        }
+
+        let imported_count = drafts.len() as i32;
+        update!(batch {
+            status: "completed",
+            pages_imported: imported_count,
+        })
+        .await?;
+
+        Ok((batch, drafts))
+    }
+
+    pub async fn import_space_archive(
+        user: &User,
+        project: &Project,
+        zip_bytes: &[u8],
+        space_key_override: Option<&str>,
+    ) -> laravel::Result<(ConfluenceImportBatch, Vec<ImportedDocDraft>)> {
+        let entries = read_bounded_confluence_zip(zip_bytes)?;
+        let entry_map: HashMap<String, Vec<u8>> = entries.into_iter().collect();
+
+        let entities_entry = entry_map.iter().find(|(path, _)| {
+            path.eq_ignore_ascii_case("entities.xml") || path.to_ascii_lowercase().ends_with("/entities.xml")
+        });
+
+        let settings = file_storage::resolve_settings().await?;
+        let (disk_name, active_disk) = file_storage::active_disk(&settings)?;
+
+        if let Some((_xml_path, xml_bytes)) = entities_entry {
+            let xml_str = std::str::from_utf8(xml_bytes).map_err(|_| {
+                laravel::Error::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    std::io::Error::other("Confluence entities.xml must be valid UTF-8."),
+                )
+            })?;
+            let parsed = parse_confluence_entities_xml(xml_str)?;
+            let space_key = space_key_override
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or(parsed.space_key)
+                .unwrap_or_else(|| "SPACE".to_owned());
+
+            let mut batch = create!(ConfluenceImportBatch {
+                organization_id: project.organization_id,
+                project_id: project.id,
+                confluence_instance_id: None::<u64>,
+                space_key: &space_key,
+                started_by: user.id,
+                status: "running",
+                pages_imported: 0,
+                storage_disk: &disk_name,
+            })
+            .await?;
+
+            let mut drafts = Vec::new();
+            for page in parsed.pages {
+                let mut converted = confluence_storage_to_doc(&page.title, &page.storage_xhtml, "");
+                let mut src_replacements: Vec<(String, String)> = Vec::new();
+                let mut blocked_srcs: Vec<(String, String)> = Vec::new();
+
+                for (idx, img) in converted.image_refs.iter().enumerate() {
+                    if !img.is_attachment {
+                        continue;
+                    }
+                    let Some(fname) = img.filename.as_deref() else {
+                        continue;
+                    };
+                    let att_id = page
+                        .attachments
+                        .iter()
+                        .find(|a| a.filename.eq_ignore_ascii_case(fname))
+                        .map(|a| a.id.as_str());
+                    if let Some(att_bytes) = find_confluence_archive_attachment(&entry_map, &page.id, att_id, fname) {
+                        match file_storage::inspect_magic_bytes(att_bytes, fname, UploadPolicy::PageAsset) {
+                            Ok(_) => {
+                                let safe_name = sanitize_archive_filename(fname);
+                                let asset_filename = format!("{}-{}-{}", page.id, idx, safe_name);
+                                let rel_path =
+                                    format!("confluence-imports/{}/{}/{}", project.id, batch.id, asset_filename);
+                                if active_disk.put(&rel_path, att_bytes.to_vec()).await.is_ok() {
+                                    let local_url = format!(
+                                        "/projects/{}/confluence/imports/{}/assets/{}",
+                                        project.id, batch.id, asset_filename
+                                    );
+                                    src_replacements.push((img.src.clone(), local_url));
+                                }
+                            }
+                            Err(reason) => {
+                                tracing::warn!(
+                                    page_id = %page.id,
+                                    filename = fname,
+                                    reason = %reason,
+                                    "Blocked unsafe Confluence archive attachment"
+                                );
+                                blocked_srcs.push((img.src.clone(), String::new()));
+                            }
+                        }
+                    }
+                }
+
+                if !src_replacements.is_empty() {
+                    rewrite_tiptap_image_srcs(&mut converted.tiptap_json, &src_replacements);
+                    converted.clean_html = rewrite_html_image_srcs(&converted.clean_html, &src_replacements);
+                    converted.markdown = rewrite_markdown_image_srcs(&converted.markdown, &src_replacements);
+                }
+                if !blocked_srcs.is_empty() {
+                    rewrite_tiptap_image_srcs(&mut converted.tiptap_json, &blocked_srcs);
+                    converted.tiptap_json = tiptap::sanitize_doc_for_page(&converted.tiptap_json);
+                    converted.clean_html = tiptap::to_clean_html("", &converted.tiptap_json, true, &HashMap::new());
+                    converted.markdown = tiptap::to_markdown_body(&converted.tiptap_json, true, &HashMap::new());
+                }
+
+                let source_url = format!("/confluence-archive/{space_key}/{}", page.id);
+                let draft = create!(ImportedDocDraft {
+                    organization_id: project.organization_id,
+                    project_id: project.id,
+                    batch_id: batch.id,
+                    external_page_id: &page.id,
+                    parent_external_id: page.parent_id.as_deref(),
+                    title: &page.title,
+                    source_url: &source_url,
+                    content_json: converted.tiptap_json,
+                    content_html: &converted.clean_html,
+                    content_markdown: &converted.markdown,
+                    content_stripped: &converted.plain_text,
+                    created_by: user.id,
+                })
+                .await?;
+                drafts.push(draft);
+            }
+
+            let imported_count = drafts.len() as i32;
+            update!(batch {
+                status: "completed",
+                pages_imported: imported_count,
+            })
+            .await?;
+            return Ok((batch, drafts));
+        }
+
+        // Fallback: Confluence HTML export (.html / index.html)
+        let mut html_paths: Vec<String> = entry_map
+            .keys()
+            .filter(|p| {
+                let lower = p.to_ascii_lowercase();
+                lower.ends_with(".html") || lower.ends_with(".htm")
+            })
+            .cloned()
+            .collect();
+        html_paths.sort();
+        if html_paths.is_empty() {
+            return Err(laravel::Error::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                std::io::Error::other("Archive does not contain Confluence entities.xml or HTML pages."),
+            ));
+        }
+        if html_paths.len() > 1 {
+            html_paths.retain(|p| !p.eq_ignore_ascii_case("index.html"));
+        }
+
+        let space_key = space_key_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("HTML")
+            .to_owned();
+
+        let mut batch = create!(ConfluenceImportBatch {
+            organization_id: project.organization_id,
+            project_id: project.id,
+            confluence_instance_id: None::<u64>,
+            space_key: &space_key,
+            started_by: user.id,
+            status: "running",
+            pages_imported: 0,
+            storage_disk: &disk_name,
+        })
+        .await?;
+
+        let mut drafts = Vec::new();
+        for (page_idx, html_path) in html_paths.iter().enumerate() {
+            let Some(html_bytes) = entry_map.get(html_path) else {
+                continue;
+            };
+            let Ok(html_str) = std::str::from_utf8(html_bytes) else {
+                continue;
+            };
+            let parsed = tiptap::html_to_doc(html_str, &tiptap::ImportLinkContext::default());
+            let mut doc = parsed.doc;
+            let base_dir = html_path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+            let mut placeholder_replacements: Vec<(String, String)> = Vec::new();
+
+            for (asset_idx, link) in parsed.unresolved_links.iter().enumerate() {
+                if let tiptap::UnresolvedLinkKind::RelativeAsset { path, .. } = &link.kind
+                    && let Some(resolved_zip_path) = resolve_relative_zip_path(base_dir, path)
+                    && let Some(asset_bytes) = entry_map.get(&resolved_zip_path)
+                {
+                    let fname = resolved_zip_path.rsplit('/').next().unwrap_or("asset.bin");
+                    if file_storage::inspect_magic_bytes(asset_bytes, fname, UploadPolicy::PageAsset).is_ok() {
+                        let safe_name = sanitize_archive_filename(fname);
+                        let asset_filename = format!("html-{page_idx}-{asset_idx}-{safe_name}");
+                        let rel_path = format!("confluence-imports/{}/{}/{}", project.id, batch.id, asset_filename);
+                        if active_disk.put(&rel_path, asset_bytes.clone()).await.is_ok() {
+                            let local_url = format!(
+                                "/projects/{}/confluence/imports/{}/assets/{}",
+                                project.id, batch.id, asset_filename
+                            );
+                            placeholder_replacements.push((link.placeholder_token.clone(), local_url));
+                        }
+                    }
+                }
+            }
+
+            if !placeholder_replacements.is_empty() {
+                rewrite_tiptap_image_srcs(&mut doc, &placeholder_replacements);
+            }
+            let doc = tiptap::sanitize_doc_for_page(&doc);
+            let clean_html = tiptap::to_clean_html("", &doc, true, &HashMap::new());
+            let markdown = tiptap::to_markdown_body(&doc, true, &HashMap::new());
+            let plain_text = tiptap::extract_text(&doc);
+            let title = parsed
+                .inferred_title
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| {
+                    html_path
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or("Untitled")
+                        .trim_end_matches(".html")
+                        .trim_end_matches(".htm")
+                        .to_owned()
+                });
+            let external_id = format!("html-{page_idx}");
+            let source_url = format!("/confluence-archive/{space_key}/{html_path}");
+
+            let draft = create!(ImportedDocDraft {
+                organization_id: project.organization_id,
+                project_id: project.id,
+                batch_id: batch.id,
+                external_page_id: &external_id,
+                parent_external_id: None::<&str>,
+                title: &title,
+                source_url: &source_url,
+                content_json: doc,
+                content_html: &clean_html,
+                content_markdown: &markdown,
+                content_stripped: &plain_text,
                 created_by: user.id,
             })
             .await?;
@@ -950,6 +1217,509 @@ fn xml_escape(raw: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
+}
+
+const CONFLUENCE_MAX_ZIP_ENTRIES: usize = 1_000;
+const CONFLUENCE_MAX_UNCOMPRESSED_BYTES: usize = 100 * 1024 * 1024;
+const CONFLUENCE_MAX_SINGLE_FILE_BYTES: usize = 10 * 1024 * 1024;
+const CONFLUENCE_MAX_ZIP_RATIO: u64 = 100;
+const CONFLUENCE_MAX_XML_DEPTH: usize = 64;
+const CONFLUENCE_MAX_XML_NODES: usize = 100_000;
+
+fn sanitize_archive_filename(raw_name: &str) -> String {
+    let clean: String = raw_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if clean.is_empty() {
+        "asset.bin".to_owned()
+    } else {
+        clean
+    }
+}
+
+fn unprocessable(msg: impl Into<String>) -> laravel::Error {
+    laravel::Error::new(StatusCode::UNPROCESSABLE_ENTITY, std::io::Error::other(msg.into()))
+}
+
+fn validate_safe_zip_entry_path(raw: &str) -> laravel::Result<String> {
+    if raw.is_empty() || raw.contains('\0') || raw.chars().any(char::is_control) {
+        return Err(unprocessable(
+            "Archive contains invalid control characters in entry path.",
+        ));
+    }
+    if raw.starts_with('/') || raw.starts_with('\\') || raw.contains('\\') {
+        return Err(unprocessable("Archive contains an unsafe absolute or backslash path."));
+    }
+    let parts: Vec<&str> = raw.split('/').filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() {
+        return Err(unprocessable("Archive contains an empty entry path."));
+    }
+    if let Some(first) = parts.first()
+        && first.len() == 2
+        && first.as_bytes()[0].is_ascii_alphabetic()
+        && first.as_bytes()[1] == b':'
+    {
+        return Err(unprocessable("Archive contains a forbidden drive-prefixed path."));
+    }
+    if parts.iter().any(|p| *p == ".." || *p == ".") {
+        return Err(unprocessable("Archive contains forbidden path traversal segments."));
+    }
+    Ok(parts.join("/"))
+}
+
+fn is_ignored_archive_entry(path: &str) -> bool {
+    path == "__MACOSX"
+        || path.starts_with("__MACOSX/")
+        || path.split('/').any(|seg| seg == ".DS_Store" || seg == "Thumbs.db")
+}
+
+fn read_bounded_confluence_zip(zip_bytes: &[u8]) -> laravel::Result<Vec<(String, Vec<u8>)>> {
+    let cursor = std::io::Cursor::new(zip_bytes);
+    let mut archive = zip::ZipArchive::new(cursor).map_err(|_| unprocessable("Invalid or corrupted ZIP archive."))?;
+    if archive.len() > CONFLUENCE_MAX_ZIP_ENTRIES {
+        return Err(unprocessable(format!(
+            "Archive exceeds the maximum limit of {CONFLUENCE_MAX_ZIP_ENTRIES} entries."
+        )));
+    }
+
+    let mut total_uncompressed: usize = 0;
+    let mut entries = Vec::new();
+
+    for i in 0..archive.len() {
+        let mut file = archive
+            .by_index(i)
+            .map_err(|_| unprocessable("Failed to read entry from ZIP archive."))?;
+        if let Some(mode) = file.unix_mode()
+            && (mode & 0o170000) == 0o120000
+        {
+            return Err(unprocessable("Archive contains forbidden symlinks."));
+        }
+        let raw_name = file.name().to_owned();
+        if file.is_dir() || raw_name.ends_with('/') {
+            validate_safe_zip_entry_path(raw_name.trim_end_matches('/'))?;
+            continue;
+        }
+        let clean_path = validate_safe_zip_entry_path(&raw_name)?;
+        if is_ignored_archive_entry(&clean_path) {
+            continue;
+        }
+
+        let declared_size = file.size();
+        if declared_size > CONFLUENCE_MAX_SINGLE_FILE_BYTES as u64 {
+            return Err(unprocessable("Archive entry exceeds the 10 MB per-file limit."));
+        }
+        let compressed_size = file.compressed_size();
+        if file.compression() != zip::CompressionMethod::Stored
+            && ((compressed_size == 0 && declared_size > 0)
+                || declared_size > compressed_size.saturating_mul(CONFLUENCE_MAX_ZIP_RATIO))
+        {
+            return Err(unprocessable("Archive entry exceeds safe compression ratio."));
+        }
+
+        let mut buf = Vec::with_capacity((declared_size as usize).min(64 * 1024));
+        let mut chunk = [0_u8; 8192];
+        loop {
+            let n = file
+                .read(&mut chunk)
+                .map_err(|_| unprocessable("Failed to decompress ZIP archive entry."))?;
+            if n == 0 {
+                break;
+            }
+            if buf.len() + n > CONFLUENCE_MAX_SINGLE_FILE_BYTES {
+                return Err(unprocessable("Archive entry exceeds the 10 MB per-file limit."));
+            }
+            total_uncompressed = total_uncompressed
+                .checked_add(n)
+                .ok_or_else(|| unprocessable("Archive exceeds total uncompressed size limit."))?;
+            if total_uncompressed > CONFLUENCE_MAX_UNCOMPRESSED_BYTES {
+                return Err(unprocessable("Archive exceeds the 100 MB total uncompressed limit."));
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        }
+
+        if file.compression() != zip::CompressionMethod::Stored
+            && ((compressed_size == 0 && !buf.is_empty())
+                || (buf.len() as u64) > compressed_size.saturating_mul(CONFLUENCE_MAX_ZIP_RATIO))
+        {
+            return Err(unprocessable("Archive entry exceeds safe compression ratio."));
+        }
+
+        entries.push((clean_path, buf));
+    }
+
+    // Strip common single top-level wrapper folder when all files live under it.
+    if !entries.is_empty() && entries.iter().all(|(p, _)| p.contains('/')) {
+        let first_seg = entries[0].0.split('/').next().unwrap_or("");
+        if !first_seg.is_empty()
+            && entries
+                .iter()
+                .all(|(p, _)| p.starts_with(first_seg) && p.as_bytes().get(first_seg.len()) == Some(&b'/'))
+        {
+            let prefix_len = first_seg.len() + 1;
+            entries = entries
+                .into_iter()
+                .map(|(p, b)| (p[prefix_len..].to_owned(), b))
+                .collect();
+        }
+    }
+
+    Ok(entries)
+}
+
+fn resolve_relative_zip_path(base_dir: &str, raw_rel: &str) -> Option<String> {
+    let clean_rel = raw_rel.split(['?', '#']).next()?.trim().replace('\\', "/");
+    if clean_rel.is_empty() || clean_rel.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = if base_dir.is_empty() {
+        Vec::new()
+    } else {
+        base_dir.split('/').filter(|s| !s.is_empty()).collect()
+    };
+    for seg in clean_rel.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            s => parts.push(s),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+struct ParsedEntitiesAttachment {
+    id: String,
+    filename: String,
+    page_id: Option<String>,
+}
+
+struct ParsedEntitiesBody {
+    id: String,
+    body_type: Option<String>,
+    body: String,
+    page_id: Option<String>,
+}
+
+struct ParsedEntitiesPage {
+    id: String,
+    title: String,
+    parent_id: Option<String>,
+    storage_xhtml: String,
+    attachments: Vec<ParsedEntitiesAttachment>,
+}
+
+struct ParsedConfluenceSpaceXml {
+    space_key: Option<String>,
+    pages: Vec<ParsedEntitiesPage>,
+}
+
+fn parse_confluence_entities_xml(xml: &str) -> laravel::Result<ParsedConfluenceSpaceXml> {
+    use quick_xml::escape::resolve_predefined_entity;
+    use quick_xml::events::Event;
+    use quick_xml::{Reader, XmlVersion};
+
+    #[derive(Default)]
+    struct RawObject {
+        class: String,
+        id: String,
+        title: String,
+        content_status: String,
+        space_key: String,
+        parent_id: Option<String>,
+        page_ref_id: Option<String>,
+        body_type: Option<String>,
+        body: String,
+        file_name: String,
+        body_content_ids: Vec<String>,
+        attachment_ids: Vec<String>,
+    }
+
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(false);
+
+    let mut depth: usize = 0;
+    let mut nodes: usize = 0;
+    let mut current_obj: Option<RawObject> = None;
+    let mut prop_name: Option<String> = None;
+    let mut prop_class: Option<String> = None;
+    let mut collection_name: Option<String> = None;
+    let mut element_class: Option<String> = None;
+    let mut reading_id = false;
+    let mut text_buf = String::new();
+
+    let mut space_keys: Vec<String> = Vec::new();
+    let mut raw_pages: Vec<RawObject> = Vec::new();
+    let mut bodies: HashMap<String, ParsedEntitiesBody> = HashMap::new();
+    let mut attachments: HashMap<String, ParsedEntitiesAttachment> = HashMap::new();
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                depth += 1;
+                nodes += 1;
+                if depth > CONFLUENCE_MAX_XML_DEPTH || nodes > CONFLUENCE_MAX_XML_NODES {
+                    return Err(unprocessable(
+                        "Confluence entities.xml exceeds XML depth or node limits.",
+                    ));
+                }
+                let local = e.local_name().as_ref().to_owned();
+                let attr = |key: &str| -> Option<String> {
+                    e.attributes()
+                        .flatten()
+                        .find(|a| a.key.as_ref() == key)
+                        .and_then(|a| a.normalized_value(XmlVersion::Implicit1_0).ok())
+                        .map(|v| v.into_owned())
+                };
+                match local.as_str() {
+                    "object" if current_obj.is_none() => {
+                        current_obj = Some(RawObject {
+                            class: attr("class").unwrap_or_default(),
+                            ..Default::default()
+                        });
+                    }
+                    "property" if current_obj.is_some() => {
+                        prop_name = attr("name");
+                        prop_class = attr("class");
+                        text_buf.clear();
+                    }
+                    "collection" if current_obj.is_some() => {
+                        collection_name = attr("name");
+                    }
+                    "element" if current_obj.is_some() && collection_name.is_some() => {
+                        element_class = attr("class");
+                    }
+                    "id" if current_obj.is_some() => {
+                        reading_id = true;
+                        text_buf.clear();
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::Empty(_)) => {
+                nodes += 1;
+                if nodes > CONFLUENCE_MAX_XML_NODES {
+                    return Err(unprocessable("Confluence entities.xml exceeds XML node limits."));
+                }
+            }
+            Ok(Event::Text(e)) => {
+                if current_obj.is_some() && (reading_id || prop_name.is_some()) {
+                    text_buf.push_str(e.xml_content(XmlVersion::Implicit1_0).as_ref());
+                }
+            }
+            Ok(Event::GeneralRef(e)) => {
+                if current_obj.is_some() && (reading_id || prop_name.is_some()) {
+                    if let Ok(Some(ch)) = e.resolve_char_ref() {
+                        text_buf.push(ch);
+                    } else if let Some(rep) = resolve_predefined_entity(e.as_ref()) {
+                        text_buf.push_str(rep);
+                    } else {
+                        text_buf.push('&');
+                        text_buf.push_str(e.as_ref());
+                        text_buf.push(';');
+                    }
+                }
+            }
+            Ok(Event::CData(e)) => {
+                if current_obj.is_some() && prop_name.is_some() {
+                    text_buf.push_str(e.as_ref());
+                }
+            }
+            Ok(Event::End(e)) => {
+                let local = e.local_name().as_ref().to_owned();
+                if let Some(obj) = current_obj.as_mut() {
+                    match local.as_str() {
+                        "id" if reading_id => {
+                            let val = text_buf.trim().to_owned();
+                            if !val.is_empty() {
+                                if collection_name.as_deref() == Some("bodyContents")
+                                    && element_class.as_deref() == Some("BodyContent")
+                                {
+                                    obj.body_content_ids.push(val);
+                                } else if collection_name.as_deref() == Some("attachments")
+                                    && element_class.as_deref() == Some("Attachment")
+                                {
+                                    obj.attachment_ids.push(val);
+                                } else if prop_name.as_deref() == Some("parent")
+                                    && prop_class.as_deref() == Some("Page")
+                                {
+                                    obj.parent_id = Some(val);
+                                } else if prop_name.as_deref() == Some("content") {
+                                    obj.page_ref_id = Some(val);
+                                } else if prop_name.is_none() && collection_name.is_none() && obj.id.is_empty() {
+                                    obj.id = val;
+                                }
+                            }
+                            reading_id = false;
+                            text_buf.clear();
+                        }
+                        "element" => {
+                            element_class = None;
+                        }
+                        "collection" => {
+                            collection_name = None;
+                        }
+                        "property" => {
+                            if let Some(pname) = prop_name.take() {
+                                let val = std::mem::take(&mut text_buf);
+                                match pname.as_str() {
+                                    "title" => obj.title = val.trim().to_owned(),
+                                    "key" => obj.space_key = val.trim().to_owned(),
+                                    "contentStatus" => obj.content_status = val.trim().to_owned(),
+                                    "bodyType" => obj.body_type = Some(val.trim().to_owned()),
+                                    "body" => obj.body = val,
+                                    "fileName" | "filename" => obj.file_name = val.trim().to_owned(),
+                                    _ => {}
+                                }
+                            }
+                            prop_class = None;
+                        }
+                        "object" if depth == 2 => {
+                            let finished = current_obj.take().expect("checked Some");
+                            match finished.class.as_str() {
+                                "Space" if !finished.space_key.is_empty() => {
+                                    space_keys.push(finished.space_key);
+                                }
+                                "Page" => raw_pages.push(finished),
+                                "BodyContent" if !finished.id.is_empty() => {
+                                    bodies.insert(
+                                        finished.id.clone(),
+                                        ParsedEntitiesBody {
+                                            id: finished.id,
+                                            body_type: finished.body_type,
+                                            body: finished.body,
+                                            page_id: finished.page_ref_id,
+                                        },
+                                    );
+                                }
+                                "Attachment" if !finished.id.is_empty() => {
+                                    let fname = if !finished.file_name.is_empty() {
+                                        finished.file_name
+                                    } else {
+                                        finished.title
+                                    };
+                                    if !fname.is_empty() {
+                                        attachments.insert(
+                                            finished.id.clone(),
+                                            ParsedEntitiesAttachment {
+                                                id: finished.id,
+                                                filename: fname,
+                                                page_id: finished.page_ref_id,
+                                            },
+                                        );
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                depth = depth.saturating_sub(1);
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => return Err(unprocessable("Malformed Confluence entities.xml file.")),
+            _ => {}
+        }
+    }
+
+    let mut pages = Vec::new();
+    for rp in raw_pages {
+        if rp.id.is_empty() || rp.title.is_empty() {
+            continue;
+        }
+        if !rp.content_status.is_empty() && !rp.content_status.eq_ignore_ascii_case("current") {
+            continue;
+        }
+
+        let mut candidate_bodies: Vec<&ParsedEntitiesBody> =
+            rp.body_content_ids.iter().filter_map(|bid| bodies.get(bid)).collect();
+        for b in bodies.values() {
+            if b.page_id.as_deref() == Some(rp.id.as_str()) && !candidate_bodies.iter().any(|eb| eb.id == b.id) {
+                candidate_bodies.push(b);
+            }
+        }
+        let chosen_body = candidate_bodies
+            .iter()
+            .find(|b| b.body_type.as_deref() == Some("2"))
+            .or_else(|| candidate_bodies.first())
+            .map(|b| b.body.clone())
+            .unwrap_or_else(|| rp.body.clone());
+
+        let mut page_atts = Vec::new();
+        for aid in &rp.attachment_ids {
+            if let Some(att) = attachments.get(aid) {
+                page_atts.push(ParsedEntitiesAttachment {
+                    id: att.id.clone(),
+                    filename: att.filename.clone(),
+                    page_id: Some(rp.id.clone()),
+                });
+            }
+        }
+        for att in attachments.values() {
+            if att.page_id.as_deref() == Some(rp.id.as_str()) && !page_atts.iter().any(|a| a.id == att.id) {
+                page_atts.push(ParsedEntitiesAttachment {
+                    id: att.id.clone(),
+                    filename: att.filename.clone(),
+                    page_id: Some(rp.id.clone()),
+                });
+            }
+        }
+
+        pages.push(ParsedEntitiesPage {
+            id: rp.id,
+            title: rp.title,
+            parent_id: rp.parent_id,
+            storage_xhtml: chosen_body,
+            attachments: page_atts,
+        });
+    }
+
+    Ok(ParsedConfluenceSpaceXml {
+        space_key: space_keys.into_iter().next(),
+        pages,
+    })
+}
+
+fn find_confluence_archive_attachment<'a>(
+    entries: &'a HashMap<String, Vec<u8>>,
+    page_id: &str,
+    attachment_id: Option<&str>,
+    filename: &str,
+) -> Option<&'a [u8]> {
+    if let Some(att_id) = attachment_id {
+        let prefix = format!("attachments/{page_id}/{att_id}/");
+        let mut versioned: Vec<(&String, &Vec<u8>)> = entries
+            .iter()
+            .filter(|(p, _)| p.starts_with(&prefix) || **p == format!("attachments/{page_id}/{att_id}"))
+            .collect();
+        versioned.sort_by(|a, b| b.0.cmp(a.0));
+        if let Some((_, bytes)) = versioned.first() {
+            return Some(bytes.as_slice());
+        }
+    }
+
+    let by_page_fname = format!("attachments/{page_id}/{filename}");
+    if let Some(bytes) = entries.get(&by_page_fname) {
+        return Some(bytes.as_slice());
+    }
+
+    let lower_fname = filename.to_ascii_lowercase();
+    entries
+        .iter()
+        .find(|(p, _)| {
+            p.rsplit('/')
+                .next()
+                .is_some_and(|base| base.to_ascii_lowercase() == lower_fname)
+        })
+        .map(|(_, b)| b.as_slice())
 }
 
 // ---------------------------------------------------------------------------

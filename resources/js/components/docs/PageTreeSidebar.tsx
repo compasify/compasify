@@ -9,10 +9,17 @@ import {
     useSensors,
 } from '@dnd-kit/core';
 import { Link, router } from '@inertiajs/react';
-import { ChevronRight, FileText, Home, Lock, Plus, Search, Star, EyeOff } from 'lucide-react';
+import { ChevronRight, EyeOff, FileText, Home, Lock, MoreHorizontal, Plus, Search, Star, Upload } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { isSupportedDocsImportFile, PageImportModal } from '@/components/docs/PageImportModal';
 import { Button } from '@/components/ui/button';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
@@ -74,6 +81,7 @@ function TreeRow({
     onToggle,
     canCreate,
     onCreateChild,
+    onImportInto,
     dropTarget,
     draggingId,
 }: {
@@ -84,6 +92,7 @@ function TreeRow({
     onToggle: (id: number) => void;
     canCreate: boolean;
     onCreateChild: (parentId: number) => void;
+    onImportInto: (parentId: number) => void;
     dropTarget: { id: number; mode: DropMode } | null;
     draggingId: number | null;
 }) {
@@ -147,20 +156,48 @@ function TreeRow({
                 )}
                 {node.is_locked && <Lock className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />}
                 {canCreate && !node.archived_at && (
-                    <Tooltip>
-                        <TooltipTrigger asChild>
-                            <button
-                                type="button"
-                                aria-label={t('docs.tree.addSubPage')}
-                                data-testid={`page-tree-add-child-${node.id}`}
-                                onClick={() => onCreateChild(node.id)}
-                                className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded opacity-0 hover:bg-[var(--bg-subtle)] focus:opacity-100 group-hover:opacity-100"
-                            >
-                                <Plus className="h-3.5 w-3.5" />
-                            </button>
-                        </TooltipTrigger>
-                        <TooltipContent>{t('docs.tree.addSubPage')}</TooltipContent>
-                    </Tooltip>
+                    <div className="flex shrink-0 items-center opacity-0 focus-within:opacity-100 group-hover:opacity-100">
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <button
+                                    type="button"
+                                    aria-label={t('docs.tree.addSubPage')}
+                                    data-testid={`page-tree-add-child-${node.id}`}
+                                    onClick={() => onCreateChild(node.id)}
+                                    className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-[var(--bg-subtle)]"
+                                >
+                                    <Plus className="h-3.5 w-3.5" />
+                                </button>
+                            </TooltipTrigger>
+                            <TooltipContent>{t('docs.tree.addSubPage')}</TooltipContent>
+                        </Tooltip>
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <button
+                                    type="button"
+                                    aria-label={t('docs.header.more')}
+                                    data-testid={`page-tree-menu-${node.id}`}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-[var(--bg-subtle)]"
+                                >
+                                    <MoreHorizontal className="h-3.5 w-3.5" />
+                                </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-44">
+                                <DropdownMenuItem onSelect={() => onCreateChild(node.id)}>
+                                    <Plus className="h-3.5 w-3.5" />
+                                    {t('docs.tree.addSubPage')}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                    onSelect={() => onImportInto(node.id)}
+                                    data-testid={`page-tree-import-into-${node.id}`}
+                                >
+                                    <Upload className="h-3.5 w-3.5" />
+                                    {t('docs.tree.importIntoSection')}
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    </div>
                 )}
             </div>
             {isOpen && node.children.length > 0 && (
@@ -175,6 +212,7 @@ function TreeRow({
                             onToggle={onToggle}
                             canCreate={canCreate}
                             onCreateChild={onCreateChild}
+                            onImportInto={onImportInto}
                             dropTarget={dropTarget}
                             draggingId={draggingId}
                         />
@@ -223,6 +261,12 @@ export function PageTreeSidebar({
     const [archived, setArchived] = useState<PageTreeItem[] | null>(null);
     const [draggingId, setDraggingId] = useState<number | null>(null);
     const [dropTarget, setDropTarget] = useState<{ id: number; mode: DropMode } | null>(null);
+    const [fileDragOver, setFileDragOver] = useState(false);
+    const [importState, setImportState] = useState<{
+        open: boolean;
+        parentId: number | null;
+        file: File | null;
+    }>({ open: false, parentId: null, file: null });
     const [expanded, setExpanded] = useState<Set<number>>(() => {
         const initial = new Set<number>();
         if (activePageId) {
@@ -348,12 +392,53 @@ export function PageTreeSidebar({
         { key: 'archived', label: t('docs.tree.filterArchived') },
     ];
 
+    const hasFileDrag = (e: React.DragEvent) => canCreate && Array.from(e.dataTransfer?.types ?? []).includes('Files');
+
     return (
         <aside
             data-testid="page-tree-sidebar"
             data-print-hidden
-            className="flex max-h-[50dvh] w-full shrink-0 flex-col self-start border-b border-[var(--border-default)] bg-[var(--bg-surface)] md:sticky md:top-14 md:h-[calc(100dvh-3.5rem)] md:max-h-none md:w-64 md:border-r md:border-b-0"
+            onDragEnter={(e) => {
+                if (!hasFileDrag(e)) return;
+                e.preventDefault();
+                setFileDragOver(true);
+            }}
+            onDragOver={(e) => {
+                if (!hasFileDrag(e)) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'copy';
+                if (!fileDragOver) setFileDragOver(true);
+            }}
+            onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setFileDragOver(false);
+                }
+            }}
+            onDrop={(e) => {
+                if (!hasFileDrag(e)) return;
+                e.preventDefault();
+                setFileDragOver(false);
+                const dropped = e.dataTransfer.files?.[0];
+                if (!dropped) return;
+                if (!isSupportedDocsImportFile(dropped)) {
+                    toast.error(t('docs.import.unsupportedType'));
+                    return;
+                }
+                setImportState({ open: true, parentId: null, file: dropped });
+            }}
+            className={`relative flex max-h-[50dvh] w-full shrink-0 flex-col self-start border-b border-[var(--border-default)] bg-[var(--bg-surface)] md:sticky md:top-14 md:h-[calc(100dvh-3.5rem)] md:max-h-none md:w-64 md:border-r md:border-b-0 ${
+                fileDragOver ? 'ring-2 ring-inset ring-[var(--accent-primary)]' : ''
+            }`}
         >
+            {fileDragOver && (
+                <div
+                    data-testid="page-tree-file-dropzone"
+                    className="pointer-events-none absolute inset-2 z-20 flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-[var(--accent-primary)] bg-[var(--accent-subtle)]/90 px-3 text-center text-xs font-medium text-[var(--accent-fg)]"
+                >
+                    <Upload className="h-5 w-5" />
+                    <span>{t('docs.tree.dropFilesHint')}</span>
+                </div>
+            )}
             <div className="space-y-2 border-b border-[var(--border-subtle)] p-3">
                 <Link
                     href={indexUrl}
@@ -463,6 +548,7 @@ export function PageTreeSidebar({
                                     onToggle={toggle}
                                     canCreate={canCreate}
                                     onCreateChild={(parentId) => onCreatePage(parentId)}
+                                    onImportInto={(parentId) => setImportState({ open: true, parentId, file: null })}
                                     dropTarget={dropTarget}
                                     draggingId={draggingId}
                                 />
@@ -472,6 +558,17 @@ export function PageTreeSidebar({
                     </DndContext>
                 )}
             </div>
+
+            {canCreate && (
+                <PageImportModal
+                    open={importState.open}
+                    onOpenChange={(open) => setImportState((prev) => ({ ...prev, open }))}
+                    space={space}
+                    tree={tree}
+                    initialParentId={importState.parentId}
+                    initialFile={importState.file}
+                />
+            )}
         </aside>
     );
 }

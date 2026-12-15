@@ -3,8 +3,13 @@ import {
     Archive,
     ArchiveRestore,
     ChevronRight,
+    Code2,
+    Columns2,
     Copy,
     Download,
+    Eye,
+    FileCode2,
+    Focus,
     FolderInput,
     LayoutTemplate,
     Lock,
@@ -29,7 +34,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { docsIndexUrl } from '@/lib/docsApi';
-import type { DocsPermissions, DocsSpace, PageDto, PageTreeItem } from '@/types/docs';
+import type { DocEditorViewMode, DocsPermissions, DocsSpace, PageDto, PageTreeItem } from '@/types/docs';
 import { ancestorsOf } from './PageTreeSidebar';
 import { PresenceSyncBar, type SyncStatus } from './PresenceSyncBar';
 
@@ -78,6 +83,10 @@ export function PageHeader({
     commentCount,
     paneOpen,
     fullWidth,
+    viewMode = 'rich',
+    focusMode = false,
+    onViewModeChange,
+    onToggleFocusMode,
     onTogglePane,
     onToggleFavorite,
     onToggleLock,
@@ -90,6 +99,7 @@ export function PageHeader({
     onExport,
     onToggleFullWidth,
     onCopyLink,
+    onCopyMarkdown,
 }: {
     space: DocsSpace;
     page: PageDto;
@@ -101,6 +111,10 @@ export function PageHeader({
     commentCount: number;
     paneOpen: boolean;
     fullWidth: boolean;
+    viewMode?: DocEditorViewMode;
+    focusMode?: boolean;
+    onViewModeChange?: (mode: DocEditorViewMode) => void;
+    onToggleFocusMode?: () => void;
     onTogglePane: () => void;
     onToggleFavorite: () => void;
     onToggleLock: () => void;
@@ -113,6 +127,7 @@ export function PageHeader({
     onExport: () => void;
     onToggleFullWidth: () => void;
     onCopyLink: () => void;
+    onCopyMarkdown?: () => void;
 }) {
     const { t } = useTranslation();
     const ancestors = ancestorsOf(tree, page.id);
@@ -168,7 +183,69 @@ export function PageHeader({
 
             <PresenceSyncBar pageId={page.id} status={syncStatus} currentUserId={currentUserId} />
 
+            {onViewModeChange && (
+                <div
+                    role="group"
+                    aria-label={t('docs.header.viewMode')}
+                    data-testid="doc-view-mode-switcher"
+                    className="hidden items-center rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] p-0.5 sm:inline-flex"
+                >
+                    <button
+                        type="button"
+                        onClick={() => onViewModeChange('rich')}
+                        data-testid="view-mode-rich"
+                        aria-pressed={viewMode === 'rich'}
+                        className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                            viewMode === 'rich'
+                                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xs'
+                                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        }`}
+                    >
+                        <Eye className="h-3 w-3" />
+                        <span>{t('docs.header.modeRich')}</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => onViewModeChange('source')}
+                        data-testid="view-mode-source"
+                        aria-pressed={viewMode === 'source'}
+                        className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                            viewMode === 'source'
+                                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xs'
+                                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        }`}
+                    >
+                        <Code2 className="h-3 w-3" />
+                        <span>{t('docs.header.modeSource')}</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => onViewModeChange('split')}
+                        data-testid="view-mode-split"
+                        aria-pressed={viewMode === 'split'}
+                        className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                            viewMode === 'split'
+                                ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xs'
+                                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                        }`}
+                    >
+                        <Columns2 className="h-3 w-3" />
+                        <span>{t('docs.header.modeSplit')}</span>
+                    </button>
+                </div>
+            )}
+
             <div className="flex shrink-0 items-center gap-0.5">
+                {onToggleFocusMode && (
+                    <IconAction
+                        label={focusMode ? t('docs.header.exitFocusMode') : t('docs.header.focusMode')}
+                        onClick={onToggleFocusMode}
+                        active={focusMode}
+                        testId="page-focus-mode-toggle"
+                    >
+                        <Focus className="h-4 w-4" />
+                    </IconAction>
+                )}
                 <IconAction
                     label={page.is_favorite ? t('docs.header.unfavorite') : t('docs.header.favorite')}
                     onClick={onToggleFavorite}
@@ -229,6 +306,29 @@ export function PageHeader({
                         </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-56">
+                        {onViewModeChange && (
+                            <div className="sm:hidden">
+                                <DropdownMenuItem onSelect={() => onViewModeChange('rich')}>
+                                    <Eye className="h-3.5 w-3.5" />
+                                    {t('docs.header.modeRich')}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => onViewModeChange('source')}>
+                                    <Code2 className="h-3.5 w-3.5" />
+                                    {t('docs.header.modeSource')}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem onSelect={() => onViewModeChange('split')}>
+                                    <Columns2 className="h-3.5 w-3.5" />
+                                    {t('docs.header.modeSplit')}
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                            </div>
+                        )}
+                        {onToggleFocusMode && (
+                            <DropdownMenuItem onSelect={onToggleFocusMode} data-testid="page-menu-focus-mode">
+                                <Focus className="h-3.5 w-3.5" />
+                                {focusMode ? t('docs.header.exitFocusMode') : t('docs.header.focusMode')}
+                            </DropdownMenuItem>
+                        )}
                         {permissions.canEdit && (
                             <DropdownMenuItem onSelect={onToggleFullWidth} data-testid="page-toggle-full-width">
                                 {fullWidth ? (
@@ -237,6 +337,12 @@ export function PageHeader({
                                     <Maximize2 className="h-3.5 w-3.5" />
                                 )}
                                 {fullWidth ? t('docs.header.standardWidth') : t('docs.header.fullWidth')}
+                            </DropdownMenuItem>
+                        )}
+                        {onCopyMarkdown && (
+                            <DropdownMenuItem onSelect={onCopyMarkdown} data-testid="page-copy-markdown">
+                                <FileCode2 className="h-3.5 w-3.5" />
+                                {t('docs.header.copyMarkdown')}
                             </DropdownMenuItem>
                         )}
                         <DropdownMenuItem onSelect={onCopyLink}>

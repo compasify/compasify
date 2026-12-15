@@ -48,6 +48,14 @@ export function useJiraShortcuts({
                 return;
             }
 
+            // Cmd/Ctrl + / always opens Keyboard Shortcuts (even inside inputs)
+            if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === '/' || e.code === 'Slash')) {
+                e.preventDefault();
+                chordRef.current = null;
+                onOpenShortcuts();
+                return;
+            }
+
             // Never fire single-key or chord shortcuts inside editable elements
             if (isEditableTarget(e.target)) {
                 return;

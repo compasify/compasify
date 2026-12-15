@@ -93,13 +93,15 @@ pub struct ConfluenceImportBatch {
     pub id: u64,
     pub organization_id: u64,
     pub project_id: u64,
-    pub confluence_instance_id: u64,
+    pub confluence_instance_id: Option<u64>,
     pub space_key: String,
     pub started_by: u64,
     #[default]
     pub status: String,
     #[default]
     pub pages_imported: i32,
+    #[default]
+    pub storage_disk: String,
     pub error_message: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -109,7 +111,7 @@ pub struct ConfluenceImportBatch {
     #[belongs_to]
     pub project: BelongsTo<Project>,
     #[belongs_to]
-    pub confluence_instance: BelongsTo<ConfluenceInstance>,
+    pub confluence_instance: BelongsTo<Option<ConfluenceInstance>>,
     #[belongs_to(foreign_key = "started_by")]
     pub starter: BelongsTo<User>,
     #[has_many(foreign_key = "batch_id")]

@@ -94,6 +94,14 @@ pub struct ConfluenceImageRef {
     pub is_attachment: bool,
 }
 
+/// Internal Confluence page link (`<ac:link><ri:page .../></ac:link>`) discovered during conversion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfluencePageLinkRef {
+    pub space_key: String,
+    pub title: String,
+    pub placeholder_href: String,
+}
+
 /// Multi-format converted representation of a Confluence Storage XHTML document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConvertedConfluenceDoc {
@@ -103,4 +111,6 @@ pub struct ConvertedConfluenceDoc {
     pub markdown: String,
     pub plain_text: String,
     pub image_refs: Vec<ConfluenceImageRef>,
+    #[serde(default)]
+    pub page_links: Vec<ConfluencePageLinkRef>,
 }

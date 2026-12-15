@@ -4,7 +4,6 @@ use laravel::auth::Access;
 use laravel::broadcast;
 use laravel::db;
 use laravel::model::{create, update};
-use laravel::storage;
 use laravel::time::Timestamp;
 use laravel::validation::invalid;
 use serde::Serialize;
@@ -12,10 +11,11 @@ use serde_json::{Value, json};
 
 use crate::events::{PageContentSynced, UserNotificationCreated};
 use crate::models::{
-    ImportedDocDraft, Issue, IssueKeyRedirect, IssuePolicy, Notification, Page, PageAccess, PageAsset, PageAssetKind,
-    PageFavorite, PageLabel, PageLabelAssignment, PageLog, PageLogEntityType, PagePolicy, PageScope, PageTemplate,
-    PageVersion, PageVersionReason, Project, ProjectPage, ProjectPolicy, User,
+    ConfluenceImportBatch, ImportedDocDraft, Issue, IssueKeyRedirect, IssuePolicy, Notification, Page, PageAccess,
+    PageAsset, PageAssetKind, PageFavorite, PageLabel, PageLabelAssignment, PageLog, PageLogEntityType, PagePolicy,
+    PageScope, PageTemplate, PageVersion, PageVersionReason, Project, ProjectPage, ProjectPolicy, User,
 };
+use crate::services::file_storage::{self, UploadPolicy, UploadRejection};
 use crate::services::page_search::{DocsVisibility, project_ids_for_pages};
 use crate::services::tiptap;
 use crate::support::lexorank;
@@ -23,6 +23,7 @@ use crate::support::lexorank;
 const AUTO_SNAPSHOT_INTERVAL_SECS: i64 = 300;
 const MAJOR_EDIT_CHAR_DELTA: usize = 200;
 const BROADCAST_CONTENT_LIMIT: usize = 8 * 1024;
+pub const MAX_REDIRECT_HOPS: usize = 16;
 
 pub struct NewPage<'a> {
     pub organization_id: u64,
@@ -158,7 +159,7 @@ pub async fn ensure_valid_parent(
     Ok(parent)
 }
 
-async fn next_sibling_rank(
+pub(crate) async fn next_sibling_rank(
     organization_id: u64,
     scope: PageScope,
     project_id: Option<u64>,
@@ -171,7 +172,7 @@ async fn next_sibling_rank(
     })
 }
 
-async fn sibling_ranks(
+pub(crate) async fn sibling_ranks(
     organization_id: u64,
     scope: PageScope,
     project_id: Option<u64>,
@@ -197,6 +198,7 @@ async fn sibling_ranks(
          WHERE p.organization_id = {oid}
            AND p.scope = {scope_str}
            AND p.deleted_at IS NULL
+           AND p.moved_to_page_id IS NULL
            AND p.id <> {exclude}
            AND p.parent_id IS NOT DISTINCT FROM {parent}::bigint
            AND pp.project_id IS NOT DISTINCT FROM {project}::bigint
@@ -723,8 +725,12 @@ pub async fn tree_items(
         PageScope::Workspace
     };
 
-    let mut query = Page::query()
-        .filter(Page::organization_id.eq(organization_id) & Page::scope.eq(scope) & Page::deleted_at.is_null());
+    let mut query = Page::query().filter(
+        Page::organization_id.eq(organization_id)
+            & Page::scope.eq(scope)
+            & Page::deleted_at.is_null()
+            & Page::moved_to_page_id.is_null(),
+    );
     if !include_archived {
         query = query.filter(Page::archived_at.is_null());
     }
@@ -842,6 +848,10 @@ pub struct MoveTarget {
 
 /// Moves a page (and its whole subtree) under a new parent or into another project / the workspace, re-ranking among siblings.
 pub async fn move_page(page: &Page, target: MoveTarget) -> laravel::Result<Page> {
+    move_page_with_actor(page, target, None).await
+}
+
+pub async fn move_page_with_actor(page: &Page, target: MoveTarget, actor_id: Option<u64>) -> laravel::Result<Page> {
     if let Some(parent_id) = target.parent_id {
         ensure_valid_parent(
             page.organization_id,
@@ -873,6 +883,10 @@ pub async fn move_page(page: &Page, target: MoveTarget) -> laravel::Result<Page>
     let parent = target.parent_id.map(|id| id as i64);
     let now: Timestamp = laravel::now().into();
     let organization_id = page.organization_id;
+    let org_id_i64 = organization_id as i64;
+    let src_proj_i64 = current_project_id.map(|id| id as i64);
+    let dst_proj_i64 = target.project_id.map(|id| id as i64);
+    let actor_i64 = actor_id.map(|id| id as i64);
 
     db::transaction(async |_| {
         db::query!(
@@ -899,12 +913,99 @@ pub async fn move_page(page: &Page, target: MoveTarget) -> laravel::Result<Page>
                     .await?;
                 }
             }
+            for id in &ids {
+                let page_id_i64 = *id;
+                db::query!(
+                    "INSERT INTO page_redirects
+                     (organization_id, source_page_id, source_project_id, target_page_id, target_project_id, created_by_id, created_at)
+                     VALUES ({org_id_i64}, {page_id_i64}, {src_proj_i64}::bigint, {page_id_i64}, {dst_proj_i64}::bigint, {actor_i64}::bigint, {now})"
+                )
+                .insert()
+                .await?;
+            }
         }
         Ok(())
     })
     .await?;
 
     Page::find_or_fail(page.id).await
+}
+
+/// Replaces `source` with a redirect stub pointing to `target`, enforcing cycle protection up to `MAX_REDIRECT_HOPS`.
+pub async fn redirect_page(source: &Page, target: &Page, actor_id: u64) -> laravel::Result<Page> {
+    if source.organization_id != target.organization_id {
+        return Err(laravel::abort(404));
+    }
+    if source.id == target.id {
+        invalid!(target_page_id => "Redirect would create a cycle.");
+    }
+
+    const MAX_REDIRECT_CYCLE_SCAN_HOPS: usize = 1_024;
+    let mut seen = HashSet::new();
+    seen.insert(source.id);
+    let mut cursor = Some(target.id);
+    for _ in 0..MAX_REDIRECT_CYCLE_SCAN_HOPS {
+        let Some(curr_id) = cursor else {
+            break;
+        };
+        if !seen.insert(curr_id) {
+            invalid!(target_page_id => "Redirect would create a cycle.");
+        }
+        let next_page = Page::find(curr_id).await?;
+        cursor = match next_page.and_then(|p| p.moved_to_page_id) {
+            Some(next_id) => Some(next_id),
+            None => {
+                let oid = source.organization_id as i64;
+                let sid = curr_id as i64;
+                #[derive(db::FromRow)]
+                struct RedirectTargetRow {
+                    target_page_id: i64,
+                }
+                db::query!(
+                    "SELECT target_page_id
+                     FROM page_redirects
+                     WHERE organization_id = {oid} AND source_page_id = {sid} AND target_page_id <> {sid}
+                     ORDER BY created_at DESC, id DESC
+                     LIMIT 1"
+                )
+                .select_one_as::<RedirectTargetRow>()
+                .await?
+                .map(|r| r.target_page_id as u64)
+            }
+        };
+    }
+    if cursor.is_some() {
+        invalid!(target_page_id => "Redirect chain is too deep or contains a cycle.");
+    }
+
+    let source_project_id = source.project_id().await?.map(|id| id as i64);
+    let target_project_id = target.project_id().await?.map(|id| id as i64);
+    let org_id_i64 = source.organization_id as i64;
+    let source_id_i64 = source.id as i64;
+    let target_id_i64 = target.id as i64;
+    let actor_i64 = actor_id as i64;
+    let now: Timestamp = laravel::now().into();
+
+    db::transaction(async |_| {
+        db::query!(
+            "UPDATE pages
+             SET moved_to_page_id = {target_id_i64}, moved_to_project_id = {target_project_id}::bigint, updated_at = {now}
+             WHERE id = {source_id_i64}"
+        )
+        .update()
+        .await?;
+        db::query!(
+            "INSERT INTO page_redirects
+             (organization_id, source_page_id, source_project_id, target_page_id, target_project_id, created_by_id, created_at)
+             VALUES ({org_id_i64}, {source_id_i64}, {source_project_id}::bigint, {target_id_i64}, {target_project_id}::bigint, {actor_i64}, {now})"
+        )
+        .insert()
+        .await?;
+        Ok(())
+    })
+    .await?;
+
+    Page::find_or_fail(source.id).await
 }
 
 async fn rank_between_siblings(
@@ -989,43 +1090,59 @@ pub async fn notify_mentions(page: &Page, actor: &User, user_ids: &[u64], excerp
     Ok(())
 }
 
-pub async fn store_asset_bytes(
+pub async fn try_store_asset_bytes(
     page: &Page,
     uploader_id: u64,
     filename: &str,
-    mime_type: &str,
     bytes: &[u8],
-) -> laravel::Result<PageAsset> {
-    let safe_name: String = filename
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let path = format!("pages/{}/{}_{}", page.id, laravel::str::random(12), safe_name);
+) -> laravel::Result<Result<PageAsset, UploadRejection>> {
+    let dir = format!("pages/{}", page.id);
     db::transaction(async |_| {
         crate::actions::sync::snapshot::fence::page_file(page).await?;
-        storage::disk("local")?.put(&path, bytes).await?;
+        let stored = match file_storage::store_validated_bytes(
+            page.organization_id,
+            &dir,
+            None,
+            filename,
+            bytes,
+            UploadPolicy::PageAsset,
+        )
+        .await?
+        {
+            Ok(stored) => stored,
+            Err(rejection) => return Ok(Err(rejection)),
+        };
 
-        create!(PageAsset {
+        let asset = create!(PageAsset {
             organization_id: page.organization_id,
             page_id: page.id,
             uploader_id,
             filename,
-            storage_disk: "local",
-            storage_path: &path,
-            mime_type,
-            size_bytes: bytes.len() as i64,
-            kind: PageAssetKind::from_mime(mime_type),
+            storage_disk: &stored.storage_disk,
+            storage_path: &stored.storage_path,
+            mime_type: &stored.mime_type,
+            size_bytes: stored.size_bytes,
+            kind: PageAssetKind::from_mime(&stored.mime_type),
             created_at: laravel::now(),
         })
-        .await
+        .await?;
+
+        Ok(Ok(asset))
     })
     .await
+}
+
+pub async fn store_asset_bytes(
+    page: &Page,
+    uploader_id: u64,
+    filename: &str,
+    _mime_type: &str,
+    bytes: &[u8],
+) -> laravel::Result<PageAsset> {
+    match try_store_asset_bytes(page, uploader_id, filename, bytes).await? {
+        Ok(asset) => Ok(asset),
+        Err(rejection) => invalid!(file => rejection.message),
+    }
 }
 
 /// Promotes a Confluence import draft into a project doc, copying its imported images into page assets.
@@ -1063,10 +1180,25 @@ pub async fn promote_confluence_draft(
     )
     .await?;
 
+    let batch_disk = ConfluenceImportBatch::find(draft.batch_id)
+        .await?
+        .map(|b| b.storage_disk)
+        .filter(|d| !d.trim().is_empty())
+        .unwrap_or_else(|| "local".to_owned());
+
     let mut doc = page.content_json.clone();
     let prefix = format!("/projects/{}/confluence/imports/", draft.project_id);
     let mut rewrote = false;
-    migrate_import_images(&mut doc, &prefix, draft.project_id, &page, actor.id, &mut rewrote).await?;
+    migrate_import_images(
+        &mut doc,
+        &prefix,
+        draft.project_id,
+        &batch_disk,
+        &page,
+        actor.id,
+        &mut rewrote,
+    )
+    .await?;
     if !rewrote {
         return Ok((page, true));
     }
@@ -1085,6 +1217,7 @@ pub async fn promote_confluence_draft(
     db::query!("UPDATE page_versions SET content_json = {doc}, content_html = {html} WHERE page_id = {pid}")
         .update()
         .await?;
+    sync_page_logs(&page, &doc, actor.id).await?;
     Ok((page, true))
 }
 
@@ -1092,6 +1225,7 @@ async fn migrate_import_images(
     node: &mut Value,
     prefix: &str,
     source_project_id: u64,
+    batch_disk: &str,
     page: &Page,
     actor_id: u64,
     rewrote: &mut bool,
@@ -1106,13 +1240,25 @@ async fn migrate_import_images(
             && !filename.contains("..")
         {
             let source = format!("confluence-imports/{source_project_id}/{batch_id}/{filename}");
-            let disk = storage::disk("local")?;
+            let disk = file_storage::disk_for_stored(batch_disk).await?;
             if disk.exists(&source).await? {
                 let bytes = disk.get(&source).await?;
-                let mime = mime_for(filename);
-                let asset = store_asset_bytes(page, actor_id, filename, mime, &bytes).await?;
-                node["attrs"]["src"] = json!(asset.url());
-                *rewrote = true;
+                match try_store_asset_bytes(page, actor_id, filename, &bytes).await? {
+                    Ok(asset) => {
+                        node["attrs"]["src"] = json!(asset.url());
+                        *rewrote = true;
+                    }
+                    Err(rejection) => {
+                        tracing::warn!(
+                            page_id = page.id,
+                            filename,
+                            reason = %rejection.message,
+                            "Skipped rejected Confluence import asset"
+                        );
+                        node["attrs"]["src"] = json!("");
+                        *rewrote = true;
+                    }
+                }
             }
         }
     }
@@ -1123,6 +1269,7 @@ async fn migrate_import_images(
                 child,
                 prefix,
                 source_project_id,
+                batch_disk,
                 page,
                 actor_id,
                 rewrote,
@@ -1131,21 +1278,6 @@ async fn migrate_import_images(
         }
     }
     Ok(())
-}
-
-fn mime_for(filename: &str) -> &'static str {
-    let lower = filename.to_ascii_lowercase();
-    match lower.rsplit('.').next().unwrap_or_default() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "svg" => "image/svg+xml",
-        "mp4" => "video/mp4",
-        "webm" => "video/webm",
-        "pdf" => "application/pdf",
-        _ => "application/octet-stream",
-    }
 }
 
 pub async fn promote_confluence_batch(
@@ -1205,11 +1337,104 @@ pub async fn promote_confluence_batch(
             .await?;
     }
 
+    let mut pages_by_title: HashMap<String, String> = HashMap::new();
+    for page in by_external.values() {
+        pages_by_title
+            .entry(page.title.trim().to_ascii_lowercase())
+            .or_insert_with(|| page.url_for(Some(project.id)));
+    }
+
     let ids: Vec<u64> = drafts
         .iter()
         .filter_map(|d| by_external.get(&d.external_page_id).map(|p| p.id))
         .collect();
-    Page::query().filter(Page::id.is_in(&ids)).get().await
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut promoted = Page::query().filter(Page::id.is_in(&ids)).get().await?;
+    for page in &mut promoted {
+        let mut doc = page.content_json.clone();
+        let mut rewrote = false;
+        rewrite_confluence_page_links(&mut doc, &pages_by_title, &mut rewrote);
+        if rewrote {
+            let clean_doc = tiptap::sanitize_doc_for_page(&doc);
+            let html = tiptap::to_clean_html("", &clean_doc, true, &HashMap::new());
+            let stripped = tiptap::extract_text(&clean_doc);
+            let pid = page.id as i64;
+            update!(page {
+                content_json: clean_doc.clone(),
+                content_html: &html,
+                content_stripped: Some(stripped.as_str()),
+            })
+            .await?;
+            db::query!(
+                "UPDATE page_versions SET content_json = {clean_doc}, content_html = {html} WHERE page_id = {pid}"
+            )
+            .update()
+            .await?;
+            sync_page_logs(page, &clean_doc, actor.id).await?;
+        } else {
+            sync_page_logs(page, &doc, actor.id).await?;
+        }
+    }
+
+    Ok(promoted)
+}
+
+fn rewrite_confluence_page_links(node: &mut Value, by_title: &HashMap<String, String>, rewrote: &mut bool) {
+    if let Some(marks) = node.get_mut("marks").and_then(Value::as_array_mut) {
+        for mark in marks {
+            if mark.get("type").and_then(Value::as_str) == Some("link")
+                && let Some(href) = mark.pointer("/attrs/href").and_then(Value::as_str).map(str::to_owned)
+                && let Some(title) = extract_confluence_display_title(&href)
+                && let Some(target_url) = by_title.get(&title.to_ascii_lowercase())
+            {
+                mark["attrs"]["href"] = json!(target_url);
+                *rewrote = true;
+            }
+        }
+    }
+
+    if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
+        for child in children {
+            rewrite_confluence_page_links(child, by_title, rewrote);
+        }
+    }
+}
+
+fn extract_confluence_display_title(href: &str) -> Option<String> {
+    let trimmed = href.trim();
+    let path = if let Some(idx) = trimmed.find("://") {
+        let rest = &trimmed[idx + 3..];
+        &rest[rest.find('/')?..]
+    } else {
+        trimmed
+    };
+    let path_only = path.split(['?', '#']).next()?;
+    let parts: Vec<&str> = path_only.trim_start_matches('/').split('/').collect();
+    if let ["display", _space, raw_title] = parts.as_slice() {
+        let decoded: String = url::form_urlencoded::parse(raw_title.as_bytes())
+            .map(|(k, v)| {
+                if v.is_empty() {
+                    k.into_owned()
+                } else {
+                    format!("{k}={v}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("&");
+        let title = if decoded.is_empty() {
+            raw_title.replace('+', " ")
+        } else {
+            decoded
+        };
+        let clean = title.trim().to_owned();
+        if !clean.is_empty() {
+            return Some(clean);
+        }
+    }
+    None
 }
 
 pub async fn ensure_system_templates() -> laravel::Result<()> {

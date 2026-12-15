@@ -13,5 +13,5 @@ pub use plugin::{
 };
 pub use types::{
     ConfluenceAttachmentRef, ConfluenceAuthMode, ConfluenceConfig, ConfluenceConnectionReport, ConfluenceImageRef,
-    ConfluencePageDetail, ConfluenceSpace, ConvertedConfluenceDoc,
+    ConfluencePageDetail, ConfluencePageLinkRef, ConfluenceSpace, ConvertedConfluenceDoc,
 };

@@ -147,15 +147,11 @@ export default function ReleaseShow({
         if (creatingDoc) return;
         setCreatingDoc(true);
         const markdown = notesDraft.trim() || buildGeneratedMarkdown();
-        const paragraphs = markdown.split(/\r?\n/).map((line) => ({
-            type: 'paragraph',
-            content: line ? [{ type: 'text', text: line }] : [],
-        }));
         router.post(
             `/projects/${project.id}/docs`,
             {
                 title: `${project.key} — ${version.name} ${t('agile.releases.releaseNotes')}`,
-                content_json: { type: 'doc', content: paragraphs },
+                content_markdown: markdown,
             } as never,
             {
                 onFinish: () => setCreatingDoc(false),

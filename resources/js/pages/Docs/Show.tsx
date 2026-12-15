@@ -2,7 +2,7 @@ import { Head, router, usePage } from '@inertiajs/react';
 import { useEcho } from '@laravel/echo-react';
 import type { Editor } from '@tiptap/react';
 import { AlertTriangle, Archive, Lock, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AssetsTab } from '@/components/docs/AssetsTab';
 import { ConvertSelectionToIssueModal, type ConvertedIssue } from '@/components/docs/ConvertSelectionToIssueModal';
@@ -14,6 +14,7 @@ import { OutlineTab } from '@/components/docs/OutlineTab';
 import { PageBannerTitle } from '@/components/docs/PageBannerTitle';
 import { PageCommentsDrawer, type PendingAnchor } from '@/components/docs/PageCommentsDrawer';
 import { PageHeader } from '@/components/docs/PageHeader';
+import { PageImportModal } from '@/components/docs/PageImportModal';
 import type { SyncStatus } from '@/components/docs/PresenceSyncBar';
 import { PANE_TABS, type PaneTab, RightNavigationPane } from '@/components/docs/RightNavigationPane';
 import { SharePageModal } from '@/components/docs/SharePageModal';
@@ -35,24 +36,31 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { docsIndexUrl, docsRequest, extractHeadings } from '@/lib/docsApi';
+import { markdownToTipTap, normalizeDocContent, tipTapToMarkdown } from '@/lib/markdownAst';
 import type { SharedPageProps } from '@/types/auth';
-import type {
-    DocHeading,
-    DocIssuePreview,
-    DocsShowPayload,
-    PageCommentChangedPayload,
-    PageCommentDto,
-    PageContentSyncedPayload,
-    PageDto,
-    PageMetadataUpdatedPayload,
-    PageTemplateDto,
-    SaveContentConflict,
-    SaveContentOk,
-    TipTapDoc,
+import {
+    DOCS_COMMAND_ACTIONS_EVENT,
+    type DocEditorViewMode,
+    type DocHeading,
+    type DocIssuePreview,
+    type DocsCommandAction,
+    type DocsShowPayload,
+    type PageCommentChangedPayload,
+    type PageCommentDto,
+    type PageContentSyncedPayload,
+    type PageDto,
+    type PageMetadataUpdatedPayload,
+    type PageTemplateDto,
+    type SaveContentConflict,
+    type SaveContentOk,
+    type TipTapDoc,
 } from '@/types/docs';
+
+const MarkdownSourceEditor = lazy(() => import('@/components/editor/MarkdownSourceEditor'));
 
 const AUTOSAVE_DELAY = 800;
 const OFFLINE_RETRY_DELAY = 5000;
@@ -90,10 +98,16 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const space = docs.space;
     const indexUrl = docsIndexUrl(space.scope, space.project?.id ?? null);
     const { createPage } = useCreatePage(space);
+    const createPageRef = useRef(createPage);
+    createPageRef.current = createPage;
 
     const [page, setPage] = useState<PageDto>(docs.page);
     const [tree, setTree] = useState(docs.tree);
     const [title, setTitle] = useState(docs.page.title);
+    const [viewMode, setViewMode] = useState<DocEditorViewMode>('rich');
+    const [sourceMarkdown, setSourceMarkdown] = useState('');
+    const [focusMode, setFocusMode] = useState(false);
+    const [importOpen, setImportOpen] = useState(false);
     const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
     const [blocked, setBlocked] = useState<BlockedState | null>(null);
     const [conflict, setConflict] = useState<SaveContentConflict | null>(null);
@@ -138,6 +152,11 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const pendingRef = useRef(false);
     const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const sourceSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const sourcePendingSyncRef = useRef(false);
+    const latestSourceRef = useRef('');
+    const viewModeRef = useRef<DocEditorViewMode>('rich');
+    viewModeRef.current = viewMode;
 
     const canEdit = permissions.canEdit && !page.is_locked && !page.archived_at && blocked?.kind !== 'denied';
     const canEditRef = useRef(canEdit);
@@ -215,6 +234,16 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         }
         const ed = editorRef.current;
         if (!ed || !canEditRef.current) return;
+        if (sourcePendingSyncRef.current) {
+            if (sourceSyncTimerRef.current) {
+                clearTimeout(sourceSyncTimerRef.current);
+                sourceSyncTimerRef.current = null;
+            }
+            const converted = normalizeDocContent(markdownToTipTap(latestSourceRef.current));
+            ed.commands.setContent(converted, { emitUpdate: false });
+            setHeadings(extractHeadings(converted));
+            sourcePendingSyncRef.current = false;
+        }
         if (savingRef.current) {
             pendingRef.current = true;
             return;
@@ -298,13 +327,83 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             window.removeEventListener('beforeunload', onBeforeUnload);
             if (timerRef.current) clearTimeout(timerRef.current);
             if (retryRef.current) clearTimeout(retryRef.current);
+            if (sourceSyncTimerRef.current) clearTimeout(sourceSyncTimerRef.current);
             if (dirtyRef.current && canEditRef.current) void flushRef.current();
         };
     }, []);
 
+    const syncSourceToEditor = useCallback((markdown: string) => {
+        const converted = normalizeDocContent(markdownToTipTap(markdown));
+        const ed = editorRef.current;
+        if (ed) {
+            ed.commands.setContent(converted, { emitUpdate: false });
+        }
+        setHeadings(extractHeadings(converted));
+        sourcePendingSyncRef.current = false;
+    }, []);
+
+    const flushPendingSourceSync = useCallback(() => {
+        if (!sourcePendingSyncRef.current) return;
+        if (sourceSyncTimerRef.current) {
+            clearTimeout(sourceSyncTimerRef.current);
+            sourceSyncTimerRef.current = null;
+        }
+        syncSourceToEditor(latestSourceRef.current);
+    }, [syncSourceToEditor]);
+
+    const handleViewModeChange = useCallback(
+        (nextMode: DocEditorViewMode) => {
+            if (nextMode === viewModeRef.current) return;
+            if (viewModeRef.current === 'rich') {
+                const currentDoc = (editorRef.current?.getJSON() as TipTapDoc | undefined) ?? page.content_json;
+                const md = tipTapToMarkdown(currentDoc);
+                latestSourceRef.current = md;
+                sourcePendingSyncRef.current = false;
+                setSourceMarkdown(md);
+            } else {
+                flushPendingSourceSync();
+            }
+            setViewMode(nextMode);
+        },
+        [flushPendingSourceSync, page.content_json],
+    );
+
+    const handleSourceChange = useCallback(
+        (nextMd: string) => {
+            setSourceMarkdown(nextMd);
+            latestSourceRef.current = nextMd;
+            if (!canEditRef.current) return;
+            sourcePendingSyncRef.current = true;
+            dirtyRef.current = true;
+            if (sourceSyncTimerRef.current) clearTimeout(sourceSyncTimerRef.current);
+            sourceSyncTimerRef.current = setTimeout(() => {
+                syncSourceToEditor(nextMd);
+                schedule();
+            }, 180);
+        },
+        [schedule, syncSourceToEditor],
+    );
+
+    const handleCopyMarkdown = useCallback(async () => {
+        flushPendingSourceSync();
+        const currentDoc = (editorRef.current?.getJSON() as TipTapDoc | undefined) ?? page.content_json;
+        const md = tipTapToMarkdown(currentDoc, { clean: true });
+        try {
+            await navigator.clipboard.writeText(md);
+            toast.success(t('docs.header.copiedMarkdown'));
+        } catch {
+            toast.error(t('docs.editor.copyFailed'));
+        }
+    }, [flushPendingSourceSync, page.content_json, t]);
+
     const handleEditorChange = useCallback(
         (doc: TipTapDoc) => {
             setHeadings(extractHeadings(doc));
+            if (viewModeRef.current === 'split') {
+                const md = tipTapToMarkdown(doc);
+                latestSourceRef.current = md;
+                setSourceMarkdown(md);
+            }
             if (!canEditRef.current) return;
             dirtyRef.current = true;
             schedule();
@@ -322,10 +421,11 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
 
     const applyContent = useCallback(
         (doc: TipTapDoc | null, nextTitle: string, version: number, nextLinks?: DocsShowPayload['links']) => {
+            const normalizedDoc = normalizeDocContent(doc);
             const ed = editorRef.current;
             const scrollY = typeof window !== 'undefined' ? window.scrollY : 0;
             if (ed) {
-                ed.commands.setContent(doc ?? { type: 'doc', content: [{ type: 'paragraph' }] }, { emitUpdate: false });
+                ed.commands.setContent(normalizedDoc, { emitUpdate: false });
             }
             if (typeof window !== 'undefined') window.scrollTo({ top: scrollY });
             setTitle(nextTitle);
@@ -335,7 +435,13 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             updateLinks(nextLinks ?? null);
             if (!nextLinks) void refreshLinks(version);
             dirtyRef.current = false;
-            setHeadings(extractHeadings(doc));
+            sourcePendingSyncRef.current = false;
+            if (viewModeRef.current !== 'rich') {
+                const md = tipTapToMarkdown(normalizedDoc);
+                latestSourceRef.current = md;
+                setSourceMarkdown(md);
+            }
+            setHeadings(extractHeadings(normalizedDoc));
             setRemoteNewer(null);
             setConflict(null);
             setSyncStatus('saved');
@@ -632,7 +738,138 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     );
 
     const openComments = comments.filter((c) => !c.parent_comment_id && !c.resolved_at).length;
-    const contentWidth = fullWidth ? 'max-w-none px-4 sm:px-8' : 'mx-auto max-w-3xl px-4 sm:px-8';
+    const isWide = fullWidth || viewMode === 'split' || focusMode;
+    const contentWidth = isWide ? 'max-w-none px-4 sm:px-8' : 'mx-auto max-w-3xl px-4 sm:px-8';
+
+    useEffect(() => {
+        if (typeof document === 'undefined') return;
+        if (focusMode) {
+            document.body.dataset.docFocusMode = 'true';
+        } else {
+            delete document.body.dataset.docFocusMode;
+        }
+        return () => {
+            delete document.body.dataset.docFocusMode;
+        };
+    }, [focusMode]);
+
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+                e.preventDefault();
+                setFocusMode((prev) => !prev);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, []);
+
+    const patchMetaRef = useRef(patchMeta);
+    patchMetaRef.current = patchMeta;
+    const copyMarkdownRef = useRef(handleCopyMarkdown);
+    copyMarkdownRef.current = handleCopyMarkdown;
+    const viewModeHandlerRef = useRef(handleViewModeChange);
+    viewModeHandlerRef.current = handleViewModeChange;
+
+    useEffect(() => {
+        const actions: DocsCommandAction[] = [
+            ...(permissions.canCreate
+                ? [
+                      {
+                          id: 'docs-new-subpage',
+                          label: t('commandPalette.docsNewSubPage'),
+                          icon: 'file-plus' as const,
+                          onSelect: () => void createPageRef.current({ parentId: page.id }),
+                      },
+                  ]
+                : []),
+            {
+                id: 'docs-mode-rich',
+                label: t('commandPalette.docsModeRich'),
+                icon: 'eye',
+                onSelect: () => viewModeHandlerRef.current('rich'),
+            },
+            {
+                id: 'docs-mode-source',
+                label: t('commandPalette.docsModeSource'),
+                icon: 'code',
+                onSelect: () => viewModeHandlerRef.current('source'),
+            },
+            {
+                id: 'docs-mode-split',
+                label: t('commandPalette.docsModeSplit'),
+                icon: 'columns',
+                onSelect: () => viewModeHandlerRef.current('split'),
+            },
+            {
+                id: 'docs-toggle-focus',
+                label: t('commandPalette.docsToggleFocusMode'),
+                shortcut: '⌘⇧F',
+                icon: 'focus',
+                onSelect: () => setFocusMode((prev) => !prev),
+            },
+            ...(canEdit
+                ? [
+                      {
+                          id: 'docs-toggle-full-width',
+                          label: t('commandPalette.docsToggleFullWidth'),
+                          icon: 'maximize' as const,
+                          onSelect: () =>
+                              void patchMetaRef.current({
+                                  view_props: { ...page.view_props, full_width: !fullWidth },
+                              }),
+                      },
+                  ]
+                : []),
+            {
+                id: 'docs-copy-markdown',
+                label: t('commandPalette.docsCopyMarkdown'),
+                icon: 'copy',
+                onSelect: () => void copyMarkdownRef.current(),
+            },
+            ...(permissions.canCreate
+                ? [
+                      {
+                          id: 'docs-import',
+                          label: t('commandPalette.docsImport'),
+                          icon: 'upload' as const,
+                          onSelect: () => setImportOpen(true),
+                      },
+                  ]
+                : []),
+            {
+                id: 'docs-export',
+                label: t('commandPalette.docsExport'),
+                icon: 'download',
+                onSelect: () => setExportOpen(true),
+            },
+            {
+                id: 'docs-share',
+                label: t('commandPalette.docsShare'),
+                icon: 'share',
+                onSelect: () => setShareOpen(true),
+            },
+            {
+                id: 'docs-history',
+                label: t('commandPalette.docsHistory'),
+                icon: 'history',
+                onSelect: () => {
+                    setFocusMode(false);
+                    setPaneTabState('versions');
+                    setPaneOpen(true);
+                    writePaneTab('versions');
+                },
+            },
+        ];
+
+        (window as unknown as Record<string, unknown>).__compasifyDocsCommandActions = actions;
+        window.dispatchEvent(new CustomEvent(DOCS_COMMAND_ACTIONS_EVENT, { detail: actions }));
+
+        return () => {
+            (window as unknown as Record<string, unknown>).__compasifyDocsCommandActions = [];
+            window.dispatchEvent(new CustomEvent(DOCS_COMMAND_ACTIONS_EVENT, { detail: [] }));
+        };
+    }, [canEdit, fullWidth, page.id, page.view_props, permissions.canCreate, t]);
 
     return (
         <DocsLayout
@@ -658,6 +895,10 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                             commentCount={openComments}
                             paneOpen={paneOpen}
                             fullWidth={fullWidth}
+                            viewMode={viewMode}
+                            focusMode={focusMode}
+                            onViewModeChange={handleViewModeChange}
+                            onToggleFocusMode={() => setFocusMode((prev) => !prev)}
                             onTogglePane={togglePane}
                             onToggleFavorite={() => void toggleFavorite()}
                             onToggleLock={() => void toggleLock()}
@@ -675,6 +916,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                 void patchMeta({ view_props: { ...page.view_props, full_width: !fullWidth } })
                             }
                             onCopyLink={() => void copyLink()}
+                            onCopyMarkdown={() => void handleCopyMarkdown()}
                         />
 
                         <div className={`${contentWidth} space-y-2 pt-2`} data-print-hidden>
@@ -826,28 +1068,53 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                 onIconChange={(emoji) => void patchMeta({ icon_emoji: emoji })}
                                 onCoverChange={(color) => void patchMeta({ cover_color: color })}
                             />
-                            <div className="mt-4">
-                                <DocumentEditor
-                                    pageId={page.id}
-                                    initialContent={docs.page.content_json}
-                                    editable={canEdit}
-                                    pages={tree}
-                                    canComment={permissions.canComment}
-                                    canCreateIssue={canEdit}
-                                    onChange={handleEditorChange}
-                                    onEditorReady={(ed) => {
-                                        editorRef.current = ed;
-                                    }}
-                                    onAddComment={handleAddComment}
-                                    onCreateIssue={(sel) => setConvertSelection(sel)}
-                                    onCommentAnchorClick={focusThread}
-                                    onAssetUploaded={(asset) => setAssets((prev) => [asset, ...prev])}
-                                />
+                            <div
+                                className={`mt-4 ${
+                                    viewMode === 'split' ? 'grid grid-cols-1 items-start gap-4 lg:grid-cols-2' : ''
+                                }`}
+                            >
+                                {viewMode !== 'rich' && (
+                                    <Suspense
+                                        fallback={
+                                            <div className="space-y-2 rounded-lg border border-[var(--border-default)] p-4">
+                                                <Skeleton className="h-6 w-48" />
+                                                <Skeleton className="h-64 w-full" />
+                                            </div>
+                                        }
+                                    >
+                                        <MarkdownSourceEditor
+                                            value={sourceMarkdown}
+                                            onChange={handleSourceChange}
+                                            editable={canEdit}
+                                            pages={tree}
+                                            currentPageId={page.id}
+                                        />
+                                    </Suspense>
+                                )}
+                                <div className={viewMode === 'source' ? 'hidden' : 'min-w-0'}>
+                                    <DocumentEditor
+                                        pageId={page.id}
+                                        initialContent={docs.page.content_json}
+                                        editable={canEdit}
+                                        pages={tree}
+                                        canComment={permissions.canComment}
+                                        canCreateIssue={canEdit}
+                                        focusMode={focusMode}
+                                        onChange={handleEditorChange}
+                                        onEditorReady={(ed) => {
+                                            editorRef.current = ed;
+                                        }}
+                                        onAddComment={handleAddComment}
+                                        onCreateIssue={(sel) => setConvertSelection(sel)}
+                                        onCommentAnchorClick={focusThread}
+                                        onAssetUploaded={(asset) => setAssets((prev) => [asset, ...prev])}
+                                    />
+                                </div>
                             </div>
                         </div>
                     </div>
 
-                    {paneOpen && (
+                    {paneOpen && !focusMode && (
                         <RightNavigationPane
                             tab={paneTab}
                             onTabChange={setPaneTab}
@@ -926,6 +1193,14 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             <MovePageModal open={moveOpen} onOpenChange={setMoveOpen} page={page} currentTree={tree} />
 
             <ExportPageModal open={exportOpen} onOpenChange={setExportOpen} pageId={page.id} />
+
+            <PageImportModal
+                open={importOpen}
+                onOpenChange={setImportOpen}
+                space={space}
+                tree={tree}
+                initialParentId={page.id}
+            />
 
             <ConvertSelectionToIssueModal
                 open={convertSelection !== null}

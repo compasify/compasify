@@ -1,13 +1,19 @@
 import { Head, Link } from '@inertiajs/react';
-import { BookOpen, Clock, EyeOff, FileText, LayoutTemplate, Lock, Plus, Star } from 'lucide-react';
-import { useState } from 'react';
+import { BookOpen, Clock, EyeOff, FileText, LayoutTemplate, Lock, Plus, Star, Upload } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { DocsLayout } from '@/components/docs/DocsLayout';
+import { PageImportModal } from '@/components/docs/PageImportModal';
 import { TemplateCard, TemplateGalleryModal } from '@/components/docs/TemplateGalleryModal';
 import { useCreatePage } from '@/components/docs/useCreatePage';
 import { ProjectAvatar } from '@/components/icons/JiraIcons';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
-import type { DocsIndexPayload, PageTreeItem } from '@/types/docs';
+import {
+    DOCS_COMMAND_ACTIONS_EVENT,
+    type DocsCommandAction,
+    type DocsIndexPayload,
+    type PageTreeItem,
+} from '@/types/docs';
 
 function PageCard({ page }: { page: PageTreeItem }) {
     const { t, locale } = useTranslation();
@@ -45,10 +51,37 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
     const { t } = useTranslation();
     const { space, tree, recent, templates, canCreate } = docs;
     const { createPage, creating } = useCreatePage(space);
+    const createPageRef = useRef(createPage);
+    createPageRef.current = createPage;
     const [galleryOpen, setGalleryOpen] = useState(false);
+    const [importOpen, setImportOpen] = useState(false);
     const favorites = tree.filter((p) => p.is_favorite && !p.archived_at);
     const isProject = space.scope === 'project' && space.project;
     const title = isProject ? t('docs.projectDocsOf', { name: space.project!.name }) : t('docs.workspaceDocs');
+
+    useEffect(() => {
+        if (!canCreate) return;
+        const actions: DocsCommandAction[] = [
+            {
+                id: 'docs-new-page',
+                label: t('docs.newPage'),
+                icon: 'file-plus',
+                onSelect: () => void createPageRef.current(),
+            },
+            {
+                id: 'docs-import',
+                label: t('commandPalette.docsImport'),
+                icon: 'upload',
+                onSelect: () => setImportOpen(true),
+            },
+        ];
+        (window as unknown as Record<string, unknown>).__compasifyDocsCommandActions = actions;
+        window.dispatchEvent(new CustomEvent(DOCS_COMMAND_ACTIONS_EVENT, { detail: actions }));
+        return () => {
+            (window as unknown as Record<string, unknown>).__compasifyDocsCommandActions = [];
+            window.dispatchEvent(new CustomEvent(DOCS_COMMAND_ACTIONS_EVENT, { detail: [] }));
+        };
+    }, [canCreate, t]);
 
     return (
         <DocsLayout
@@ -85,7 +118,16 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                             </div>
                         </div>
                         {canCreate && (
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={() => setImportOpen(true)}
+                                    data-testid="docs-import-button"
+                                >
+                                    <Upload className="h-4 w-4" />
+                                    {t('docs.header.importDocs')}
+                                </Button>
                                 <Button
                                     type="button"
                                     variant="outline"
@@ -191,6 +233,8 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                 onBlankPage={() => void createPage()}
                 onUseTemplate={(tp) => void createPage({ templateId: tp.id })}
             />
+
+            <PageImportModal open={importOpen} onOpenChange={setImportOpen} space={space} tree={tree} />
         </DocsLayout>
     );
 }

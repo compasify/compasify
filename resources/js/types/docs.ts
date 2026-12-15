@@ -301,3 +301,110 @@ export interface IssueSearchItem {
     issue_type: IssueTypeDto | string | null;
     url: string;
 }
+
+export interface PageSearchItem {
+    id: number;
+    title: string;
+    icon_emoji: string | null;
+    scope: PageScope;
+    project_id: number | null;
+    project_key: string | null;
+    access: PageAccess;
+    url: string;
+    updated_at?: string;
+}
+
+export type StatusBadgeColor = 'neutral' | 'blue' | 'green' | 'yellow' | 'red' | 'purple';
+
+export type DocEditorViewMode = 'rich' | 'source' | 'split';
+
+export type ImportSourceFormat = 'markdown' | 'html' | 'docx' | 'zip' | 'confluence_archive';
+
+export type ImportConflictStrategy = 'skip' | 'overwrite' | 'create_copy';
+
+export type ImportBatchStatus = 'preview' | 'pending' | 'running' | 'completed' | 'failed';
+
+export type ImportWarning = string | { code?: string; path?: string | null; message: string };
+
+export interface ImportPreviewNode {
+    temp_id: string;
+    parent_temp_id: string | null;
+    title: string;
+    source_path: string;
+    conflict: 'none' | 'exists';
+    existing_page_id: number | null;
+    warnings: ImportWarning[];
+}
+
+export interface ImportPreviewResponse {
+    batch_id: number;
+    source_format?: ImportSourceFormat;
+    total_pages: number;
+    assets_count: number;
+    tree: ImportPreviewNode[];
+    warnings: ImportWarning[];
+}
+
+export interface ImportCreatedPage {
+    id: number;
+    title: string;
+    parent_id: number | null;
+    url: string;
+    action?: 'created' | 'updated' | 'skipped';
+}
+
+export interface ImportSummary {
+    batch_id: number;
+    status: 'completed' | 'failed';
+    created: number;
+    updated: number;
+    skipped: number;
+    assets_stored: number;
+    pages: ImportCreatedPage[];
+    warnings: ImportWarning[];
+}
+
+export interface ImportBatchAcceptedResponse {
+    batch_id: number;
+    status: 'pending' | 'running';
+    total_pages: number;
+    channel: string;
+}
+
+export interface ImportBatchProgress {
+    batch_id: number;
+    status: ImportBatchStatus;
+    processed_pages: number;
+    total_pages: number;
+    created_count: number;
+    updated_count: number;
+    skipped_count: number;
+    assets_count?: number;
+    warnings: ImportWarning[];
+    summary?: ImportSummary | null;
+    error_message?: string | null;
+}
+
+export type DocsCommandIconKey =
+    | 'file-plus'
+    | 'eye'
+    | 'code'
+    | 'columns'
+    | 'focus'
+    | 'maximize'
+    | 'copy'
+    | 'upload'
+    | 'download'
+    | 'share'
+    | 'history';
+
+export interface DocsCommandAction {
+    id: string;
+    label: string;
+    shortcut?: string;
+    icon?: DocsCommandIconKey;
+    disabled?: boolean;
+    onSelect: () => void;
+}
+
+export const DOCS_COMMAND_ACTIONS_EVENT = 'compasify:docs-command-actions';

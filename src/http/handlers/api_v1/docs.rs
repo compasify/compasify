@@ -4,24 +4,40 @@ use laravel::db;
 use laravel::http::Created;
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::validation::{Sometimes, Valid, invalid};
+use laravel::validation::{Sometimes, Valid, ValidRequest, invalid};
 use serde_json::{Value, json};
 
 use crate::actions::issues::create::{CreateIssueParams, create_user_issue, resolve_mentioned_targets};
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::events::{PageCommentChanged, PageMetadataUpdated};
 use crate::http::guards;
-use crate::http::handlers::pages::{comment_dto, comments_for, version_summary, versions_for};
-use crate::models::{
-    IssueType, Page, PageAccess, PageComment, PageCommentPolicy, PageCommentReaction, PageLog, PageLogEntityType,
-    PagePolicy, PageVersion, PageVersionReason, Project, ProjectPolicy, User,
+use crate::http::handlers::page_imports::{self, PreviewDocsImportInput, StoreDocsImportInput};
+use crate::http::handlers::pages::{
+    build_import_link_context, comment_dto, comments_for, version_summary, versions_for,
 };
+use crate::models::{
+    IssueType, Page, PageAccess, PageComment, PageCommentPolicy, PageCommentReaction, PageImportBatch, PageLog,
+    PageLogEntityType, PagePolicy, PageVersion, PageVersionReason, Project, ProjectPolicy, User,
+};
+use crate::services::page_search::PageSearchService;
 use crate::services::{docs, tiptap};
 
 #[laravel::query]
 pub struct ApiDocsIndexQuery {
     #[default]
     pub archived: bool,
+}
+
+#[laravel::query]
+pub struct ApiDocsSearchQuery {
+    #[default]
+    pub q: String,
+    #[default = 10]
+    #[validate(min_value(1), max_value(50))]
+    pub limit: usize,
+    #[default]
+    pub archived: bool,
+    pub project_id: Option<u64>,
 }
 
 #[laravel::input]
@@ -37,6 +53,8 @@ pub struct ApiStorePageInput {
     #[validate(max_length(16))]
     pub access: Option<String>,
     pub content_json: Option<Value>,
+    pub content_markdown: Option<String>,
+    pub content_html: Option<String>,
     pub content_text: Option<String>,
 }
 
@@ -52,6 +70,8 @@ pub struct ApiUpdatePageInput {
     #[validate(max_length(16))]
     pub access: Sometimes<String>,
     pub content_json: Sometimes<Value>,
+    pub content_markdown: Sometimes<String>,
+    pub content_html: Sometimes<String>,
     pub content_text: Sometimes<String>,
     pub expected_version: Option<i32>,
 }
@@ -182,6 +202,19 @@ async fn create_page_from_api(
     project: Option<&Project>,
     form: ApiStorePageInput,
 ) -> laravel::Result<Page> {
+    let provided_formats = [
+        form.content_json.is_some(),
+        form.content_markdown.is_some(),
+        form.content_html.is_some(),
+        form.content_text.is_some(),
+    ]
+    .into_iter()
+    .filter(|b| *b)
+    .count();
+    if provided_formats > 1 {
+        invalid!(content_json => "Provide only one of content_json, content_markdown, content_html, or content_text.");
+    }
+
     let access = parse_access(form.access.as_deref().unwrap_or("public"))?;
     if let Some(parent_id) = form.parent_id {
         let parent = Page::find(parent_id).await?.or_abort(422)?;
@@ -189,10 +222,28 @@ async fn create_page_from_api(
             invalid!(parent_id => "The selected parent page does not exist.");
         }
     }
-    let content_json = match (form.content_json, form.content_text) {
-        (Some(doc), _) => Some(doc),
-        (None, Some(text)) if !text.trim().is_empty() => Some(tiptap::plain_text_to_doc(&text)),
-        _ => None,
+
+    let mut title = form.title.filter(|t| !t.trim().is_empty());
+    let content_json = if let Some(doc) = form.content_json {
+        Some(doc)
+    } else if let Some(markdown) = form.content_markdown {
+        let ctx = build_import_link_context(organization_id).await?;
+        let parsed = tiptap::markdown_to_doc(&markdown, &ctx);
+        if title.is_none() {
+            title = parsed.inferred_title;
+        }
+        Some(parsed.doc)
+    } else if let Some(html) = form.content_html {
+        let ctx = build_import_link_context(organization_id).await?;
+        let parsed = tiptap::html_to_doc(&html, &ctx);
+        if title.is_none() {
+            title = parsed.inferred_title;
+        }
+        Some(parsed.doc)
+    } else if let Some(text) = form.content_text.filter(|t| !t.trim().is_empty()) {
+        Some(tiptap::plain_text_to_doc(&text))
+    } else {
+        None
     };
 
     docs::create_page(
@@ -201,7 +252,7 @@ async fn create_page_from_api(
             organization_id,
             project,
             parent_id: form.parent_id,
-            title: form.title.unwrap_or_default(),
+            title: title.unwrap_or_default(),
             icon_emoji: form.icon_emoji.filter(|s| !s.trim().is_empty()),
             cover_color: form.cover_color.filter(|s| !s.trim().is_empty()),
             access,
@@ -210,6 +261,64 @@ async fn create_page_from_api(
         },
     )
     .await
+}
+
+pub async fn search(
+    Authenticated(mut user): Authenticated<User>,
+    Query(query): Query<ApiDocsSearchQuery>,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    let allowed_projects = guards::token_allowed_project_ids(&request).map(|ids| ids.to_vec());
+    let mut hits = PageSearchService::search(&user, org.id, &query.q, query.limit * 2, query.archived).await?;
+    if let Some(allowed) = allowed_projects {
+        hits.retain(|hit| hit.project_id.is_some_and(|pid| allowed.contains(&pid)));
+    }
+    if let Some(pid) = query.project_id {
+        hits.retain(|hit| hit.project_id == Some(pid));
+    }
+    hits.truncate(query.limit);
+    Ok(Json(json!({ "pages": hits })))
+}
+
+pub async fn import_preview_workspace(auth: Authenticated<User>, request: Request) -> laravel::Result<Response> {
+    page_imports::api_preview_workspace(auth, request).await
+}
+
+pub async fn import_preview_project(
+    auth: Authenticated<User>,
+    project: Project,
+    input: ValidRequest<PreviewDocsImportInput>,
+) -> laravel::Result<Response> {
+    page_imports::api_preview_project(auth, project, input).await
+}
+
+pub async fn import_workspace(auth: Authenticated<User>, request: Request) -> laravel::Result<Response> {
+    page_imports::api_store_workspace(auth, request).await
+}
+
+pub async fn import_project(
+    auth: Authenticated<User>,
+    project: Project,
+    input: ValidRequest<StoreDocsImportInput>,
+) -> laravel::Result<Response> {
+    page_imports::api_store_project(auth, project, input).await
+}
+
+pub async fn import_show(
+    Authenticated(user): Authenticated<User>,
+    page_import_batch: PageImportBatch,
+    request: Request,
+) -> laravel::Result<Response> {
+    if let Some(allowed) = guards::token_allowed_project_ids(&request)
+        && page_import_batch.project_id.is_none_or(|pid| !allowed.contains(&pid))
+    {
+        return Err(laravel::abort_with(
+            403,
+            "API token is not authorized for this import batch.",
+        ));
+    }
+    page_imports::api_show(Authenticated(user), page_import_batch).await
 }
 
 pub async fn show(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Json<Value>> {
@@ -243,9 +352,35 @@ pub async fn update_page(
     }
     user.authorize(PagePolicy::update, &page).await?;
 
-    let content_doc = match (form.content_json, form.content_text) {
-        (Sometimes::Present(doc), _) => Some(doc),
-        (_, Sometimes::Present(text)) => Some(tiptap::plain_text_to_doc(&text)),
+    let provided_formats = [
+        matches!(form.content_json, Sometimes::Present(_)),
+        matches!(form.content_markdown, Sometimes::Present(_)),
+        matches!(form.content_html, Sometimes::Present(_)),
+        matches!(form.content_text, Sometimes::Present(_)),
+    ]
+    .into_iter()
+    .filter(|b| *b)
+    .count();
+    if provided_formats > 1 {
+        invalid!(content_json => "Provide only one of content_json, content_markdown, content_html, or content_text.");
+    }
+
+    let content_doc = match (
+        form.content_json,
+        form.content_markdown,
+        form.content_html,
+        form.content_text,
+    ) {
+        (Sometimes::Present(doc), _, _, _) => Some(doc),
+        (_, Sometimes::Present(markdown), _, _) => {
+            let ctx = build_import_link_context(page.organization_id).await?;
+            Some(tiptap::markdown_to_doc(&markdown, &ctx).doc)
+        }
+        (_, _, Sometimes::Present(html), _) => {
+            let ctx = build_import_link_context(page.organization_id).await?;
+            Some(tiptap::html_to_doc(&html, &ctx).doc)
+        }
+        (_, _, _, Sometimes::Present(text)) => Some(tiptap::plain_text_to_doc(&text)),
         _ => None,
     };
 

@@ -13,12 +13,12 @@ use crate::http::handlers::{
     issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, jira_sync, jql_autocomplete, managed_apps,
     mentions, my_tasks, notification_preferences, notification_schemes, notifications, oauth_server,
     onboarding_checklists, organization_logos, organization_switches, organizations, page_assets, page_comments,
-    page_exports, page_issue_links, page_versions, pages, permission_schemes, planning, profile, profile_locales,
-    project_apps, project_archived_issues, project_archives, project_calendar, project_favorites, project_feedback,
-    project_forms, project_memories, project_roles, project_settings, project_shares, project_shortcuts, project_teams,
-    project_templates, project_view_configs, project_views, projects, public_forms, quick_search, redmine_sync,
-    releases, reports, saved_filters, setup, sprint_completions, sprint_starts, sprints, sync_wizard, system_settings,
-    table_views, teams, trash, webhooks, welcome, workflow_schemes, workflows, your_work,
+    page_exports, page_imports, page_issue_links, page_versions, pages, permission_schemes, planning, profile,
+    profile_locales, project_apps, project_archived_issues, project_archives, project_calendar, project_favorites,
+    project_feedback, project_forms, project_memories, project_roles, project_settings, project_shares,
+    project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects, public_forms,
+    quick_search, redmine_sync, releases, reports, saved_filters, setup, sprint_completions, sprint_starts, sprints,
+    sync_wizard, system_settings, table_views, teams, trash, webhooks, welcome, workflow_schemes, workflows, your_work,
 };
 
 pub fn routes(route: &mut Router) {
@@ -792,6 +792,12 @@ pub fn routes(route: &mut Router) {
             "/projects/{project}/confluence/import",
             enterprise_integrations::import_confluence_pages,
         );
+        route
+            .post(
+                "/projects/{project}/confluence/import-archive",
+                enterprise_integrations::import_confluence_archive,
+            )
+            .middleware(laravel::http::middleware::LimitBody::bytes(105 * 1024 * 1024));
 
         route.get(
             "/projects/{project}/deployments",
@@ -883,6 +889,14 @@ pub fn routes(route: &mut Router) {
         route.get("/docs/templates", pages::templates_index);
         route.delete("/docs/templates/{page_template}", pages::destroy_template);
         route.get("/docs/issue-search", page_issue_links::search_issues);
+        route.get("/docs/page-search", pages::search_pages);
+        route
+            .post("/docs/import/preview", page_imports::preview_workspace)
+            .middleware(laravel::http::middleware::LimitBody::bytes(105 * 1024 * 1024));
+        route
+            .post("/docs/import", page_imports::store_workspace)
+            .middleware(laravel::http::middleware::LimitBody::bytes(105 * 1024 * 1024));
+        route.get("/docs/import/{page_import_batch}", page_imports::show);
         route.post(
             "/docs/comments/{page_comment}/reactions",
             page_comments::toggle_reaction,
@@ -898,6 +912,7 @@ pub fn routes(route: &mut Router) {
         route.post("/docs/{page}/favorite", pages::favorite);
         route.delete("/docs/{page}/favorite", pages::unfavorite);
         route.patch("/docs/{page}/move", pages::move_page);
+        route.post("/docs/{page}/redirect", pages::redirect_page);
         route.patch("/docs/{page}/access", pages::update_access);
         route.post("/docs/{page}/shares", pages::store_share);
         route.delete("/docs/{page}/shares/{page_share}", pages::destroy_share);
@@ -980,6 +995,12 @@ pub fn routes(route: &mut Router) {
         route.get("/projects/{project}/table-views", table_views::index);
         route.post("/projects/{project}/table-views", table_views::store);
         route.patch("/projects/{project}/table-views/{table_view}", table_views::update);
+        route
+            .post("/projects/{project}/docs/import/preview", page_imports::preview_project)
+            .middleware(laravel::http::middleware::LimitBody::bytes(105 * 1024 * 1024));
+        route
+            .post("/projects/{project}/docs/import", page_imports::store_project)
+            .middleware(laravel::http::middleware::LimitBody::bytes(105 * 1024 * 1024));
         route.delete("/projects/{project}/table-views/{table_view}", table_views::destroy);
 
         route.get("/projects/{project}/calendar", project_calendar::show);

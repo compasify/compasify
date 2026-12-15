@@ -1,7 +1,20 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { BookOpen, Check, Copy, Download, ExternalLink, FileText, FileUp, Plus, Search, Trash2 } from 'lucide-react';
+import {
+    BookOpen,
+    Check,
+    Copy,
+    Download,
+    ExternalLink,
+    FileArchive,
+    FileText,
+    FileUp,
+    Plus,
+    Search,
+    Trash2,
+} from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { PageImportModal } from '@/components/docs/PageImportModal';
 import { TipTapRenderer } from '@/components/editor/TipTapEditor';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { Badge } from '@/components/ui/badge';
@@ -71,6 +84,7 @@ export default function ProjectConfluence({
 
     // Import dialog
     const [importOpen, setImportOpen] = useState(false);
+    const [archiveImportOpen, setArchiveImportOpen] = useState(false);
     const [importInstanceId, setImportInstanceId] = useState(selectedInstanceId);
     const [importSpaceKey, setImportSpaceKey] = useState(spaceMappings[0]?.space_key ?? '');
     const [importing, setImporting] = useState(false);
@@ -226,23 +240,34 @@ export default function ProjectConfluence({
                         </p>
                     </div>
                     {canAdminister && (
-                        <Button
-                            type="button"
-                            onClick={() => {
-                                setImportInstanceId(
-                                    selectedInstanceId ||
-                                        (confluenceInstances[0]?.id ? String(confluenceInstances[0].id) : ''),
-                                );
-                                setImportSpaceKey(spaceMappings[0]?.space_key ?? '');
-                                setImportError(null);
-                                setImportOpen(true);
-                            }}
-                            disabled={confluenceInstances.length === 0}
-                            data-testid="open-confluence-import-btn"
-                        >
-                            <Download className="mr-1.5 h-4 w-4" />
-                            {t('enterpriseIntegrations.confluence.importButton')}
-                        </Button>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setArchiveImportOpen(true)}
+                                data-testid="open-confluence-archive-import-btn"
+                            >
+                                <FileArchive className="mr-1.5 h-4 w-4" />
+                                {t('docs.import.confluenceArchiveMode')}
+                            </Button>
+                            <Button
+                                type="button"
+                                onClick={() => {
+                                    setImportInstanceId(
+                                        selectedInstanceId ||
+                                            (confluenceInstances[0]?.id ? String(confluenceInstances[0].id) : ''),
+                                    );
+                                    setImportSpaceKey(spaceMappings[0]?.space_key ?? '');
+                                    setImportError(null);
+                                    setImportOpen(true);
+                                }}
+                                disabled={confluenceInstances.length === 0}
+                                data-testid="open-confluence-import-btn"
+                            >
+                                <Download className="mr-1.5 h-4 w-4" />
+                                {t('enterpriseIntegrations.confluence.importButton')}
+                            </Button>
+                        </div>
                     )}
                 </div>
 
@@ -709,6 +734,22 @@ export default function ProjectConfluence({
                     )}
                 </DialogContent>
             </Dialog>
+            {/* Offline Space Archive Importer */}
+            <PageImportModal
+                open={archiveImportOpen}
+                onOpenChange={setArchiveImportOpen}
+                mode="confluence_archive"
+                space={{
+                    scope: 'project',
+                    project: {
+                        id: project.id,
+                        key: project.key,
+                        name: project.name,
+                        avatar_color: project.avatar_color,
+                        avatar_url: project.avatar_url,
+                    },
+                }}
+            />
         </ProjectLayout>
     );
 }

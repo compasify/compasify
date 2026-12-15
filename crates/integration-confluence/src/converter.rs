@@ -1,14 +1,18 @@
 use serde_json::{Value, json};
 use xmlparser::{ElementEnd, Token, Tokenizer};
 
-use crate::types::{ConfluenceImageRef, ConvertedConfluenceDoc};
+use crate::types::{ConfluenceImageRef, ConfluencePageLinkRef, ConvertedConfluenceDoc};
+
+pub const MAX_XML_DEPTH: usize = 64;
+pub const MAX_XML_NODES: usize = 100_000;
 
 /// Converts Confluence Storage XHTML into TipTap ProseMirror JSON, clean sanitized HTML,
-/// Markdown, plain text, and extracted image/attachment references.
+/// Markdown, plain text, and extracted image/attachment and page link references.
 pub fn confluence_storage_to_doc(title: &str, storage_xhtml: &str, base_url: &str) -> ConvertedConfluenceDoc {
     let base_trimmed = base_url.trim().trim_end_matches('/');
     let mut image_refs = Vec::new();
-    let blocks = parse_storage_blocks(storage_xhtml, base_trimmed, &mut image_refs);
+    let mut page_links = Vec::new();
+    let blocks = parse_storage_blocks(storage_xhtml, base_trimmed, &mut image_refs, &mut page_links);
 
     let tiptap_json = render_tiptap_doc(&blocks);
     let clean_html = render_clean_html(&blocks);
@@ -22,6 +26,7 @@ pub fn confluence_storage_to_doc(title: &str, storage_xhtml: &str, base_url: &st
         markdown,
         plain_text,
         image_refs,
+        page_links,
     }
 }
 
@@ -361,6 +366,8 @@ enum InlineNode {
     Text { text: String, marks: Vec<InlineMark> },
     HardBreak,
     Image { src: String, alt: Option<String> },
+    StatusBadge { label: String, color: String },
+    JiraIssue { key: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -402,6 +409,12 @@ enum BlockNode {
         title: Option<String>,
         blocks: Vec<BlockNode>,
     },
+    Toggle {
+        title: String,
+        open: bool,
+        blocks: Vec<BlockNode>,
+    },
+    Toc,
     CodeBlock {
         language: Option<String>,
         code: String,
@@ -448,10 +461,17 @@ impl RawElement {
     }
 }
 
+struct ParseContext<'a> {
+    base_url: &'a str,
+    image_refs: &'a mut Vec<ConfluenceImageRef>,
+    page_links: &'a mut Vec<ConfluencePageLinkRef>,
+}
+
 fn parse_storage_blocks(
     storage_xhtml: &str,
     base_url: &str,
     image_refs: &mut Vec<ConfluenceImageRef>,
+    page_links: &mut Vec<ConfluencePageLinkRef>,
 ) -> Vec<BlockNode> {
     let trimmed = storage_xhtml.trim();
     if trimmed.is_empty() {
@@ -467,10 +487,17 @@ fn parse_storage_blocks(
     let mut current_tag: Option<String> = None;
     let mut current_attrs: Vec<(String, String)> = Vec::new();
     let mut had_error = false;
+    let mut limit_exceeded = false;
+    let mut node_count: usize = 0;
 
     for token_res in Tokenizer::from(wrapped.as_str()) {
         match token_res {
             Ok(Token::ElementStart { prefix, local, .. }) => {
+                node_count += 1;
+                if node_count > MAX_XML_NODES || stack.len() >= MAX_XML_DEPTH {
+                    limit_exceeded = true;
+                    break;
+                }
                 let tag = format_qname(prefix.as_str(), local.as_str());
                 current_tag = Some(tag);
                 current_attrs.clear();
@@ -484,6 +511,10 @@ fn parse_storage_blocks(
             Ok(Token::ElementEnd { end, .. }) => match end {
                 ElementEnd::Open => {
                     if let Some(tag) = current_tag.take() {
+                        if stack.len() >= MAX_XML_DEPTH {
+                            limit_exceeded = true;
+                            break;
+                        }
                         stack.push(RawElement {
                             tag,
                             attrs: std::mem::take(&mut current_attrs),
@@ -512,8 +543,13 @@ fn parse_storage_blocks(
                                 parent.children.push(RawNode::Element(popped));
                             } else {
                                 // Closed root element
+                                let mut ctx = ParseContext {
+                                    base_url,
+                                    image_refs,
+                                    page_links,
+                                };
                                 let mut blocks = Vec::new();
-                                convert_children_to_blocks(&popped.children, base_url, image_refs, &mut blocks);
+                                convert_children_to_blocks(&popped.children, 0, &mut ctx, &mut blocks);
                                 return blocks;
                             }
                         }
@@ -521,6 +557,11 @@ fn parse_storage_blocks(
                 }
             },
             Ok(Token::Text { text }) => {
+                node_count += 1;
+                if node_count > MAX_XML_NODES {
+                    limit_exceeded = true;
+                    break;
+                }
                 if let Some(parent) = stack.last_mut() {
                     let decoded = decode_entities(text.as_str());
                     if !decoded.is_empty() {
@@ -529,6 +570,11 @@ fn parse_storage_blocks(
                 }
             }
             Ok(Token::Cdata { text, .. }) => {
+                node_count += 1;
+                if node_count > MAX_XML_NODES {
+                    limit_exceeded = true;
+                    break;
+                }
                 if let Some(parent) = stack.last_mut() {
                     parent.children.push(RawNode::Cdata(text.as_str().to_owned()));
                 }
@@ -541,6 +587,10 @@ fn parse_storage_blocks(
         }
     }
 
+    if limit_exceeded {
+        return Vec::new();
+    }
+
     // Unwind any remaining open elements gracefully
     while stack.len() > 1 {
         let popped = stack.pop().expect("len > 1");
@@ -550,8 +600,13 @@ fn parse_storage_blocks(
     }
 
     if let Some(root) = stack.pop() {
+        let mut ctx = ParseContext {
+            base_url,
+            image_refs,
+            page_links,
+        };
         let mut blocks = Vec::new();
-        convert_children_to_blocks(&root.children, base_url, image_refs, &mut blocks);
+        convert_children_to_blocks(&root.children, 0, &mut ctx, &mut blocks);
         if !blocks.is_empty() || !had_error {
             return blocks;
         }
@@ -824,12 +879,10 @@ fn strip_tags_fallback(raw: &str) -> String {
 // RawElement Tree -> BlockNode / InlineNode AST
 // ---------------------------------------------------------------------------
 
-fn convert_children_to_blocks(
-    nodes: &[RawNode],
-    base_url: &str,
-    image_refs: &mut Vec<ConfluenceImageRef>,
-    out: &mut Vec<BlockNode>,
-) {
+fn convert_children_to_blocks(nodes: &[RawNode], depth: usize, ctx: &mut ParseContext<'_>, out: &mut Vec<BlockNode>) {
+    if depth > MAX_XML_DEPTH {
+        return;
+    }
     let mut inline_buf: Vec<InlineNode> = Vec::new();
     let flush_inlines = |buf: &mut Vec<InlineNode>, blocks: &mut Vec<BlockNode>| {
         let trimmed = trim_edge_whitespace_inlines(std::mem::take(buf));
@@ -849,16 +902,28 @@ fn convert_children_to_blocks(
                 if is_ignored_tag(&el.tag) {
                     continue;
                 }
-                if is_inline_tag(&el.tag) {
-                    collect_inlines_from_element(el, &[], base_url, image_refs, &mut inline_buf);
+                if is_inline_tag(&el.tag) || is_inline_macro(el) {
+                    collect_inlines_from_element(el, depth + 1, &[], ctx, &mut inline_buf);
                 } else {
                     flush_inlines(&mut inline_buf, out);
-                    convert_block_element(el, base_url, image_refs, out);
+                    convert_block_element(el, depth + 1, ctx, out);
                 }
             }
         }
     }
     flush_inlines(&mut inline_buf, out);
+}
+
+fn is_inline_macro(el: &RawElement) -> bool {
+    if el.tag != "ac:structured-macro" {
+        return false;
+    }
+    let macro_name = el
+        .attr("ac:name")
+        .or_else(|| el.attr("name"))
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(macro_name.as_str(), "status" | "jira")
 }
 
 fn is_ignored_tag(tag: &str) -> bool {
@@ -891,23 +956,21 @@ fn is_inline_tag(tag: &str) -> bool {
     )
 }
 
-fn convert_block_element(
-    el: &RawElement,
-    base_url: &str,
-    image_refs: &mut Vec<ConfluenceImageRef>,
-    out: &mut Vec<BlockNode>,
-) {
+fn convert_block_element(el: &RawElement, depth: usize, ctx: &mut ParseContext<'_>, out: &mut Vec<BlockNode>) {
+    if depth > MAX_XML_DEPTH {
+        return;
+    }
     match el.tag.as_str() {
         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
             let level = el.tag[1..].parse::<u8>().unwrap_or(1).clamp(1, 6);
             let mut inlines = Vec::new();
-            collect_inlines_from_children(&el.children, &[], base_url, image_refs, &mut inlines);
+            collect_inlines_from_children(&el.children, depth + 1, &[], ctx, &mut inlines);
             let inlines = trim_edge_whitespace_inlines(inlines);
             out.push(BlockNode::Heading { level, inlines });
         }
         "p" => {
             let mut inlines = Vec::new();
-            collect_inlines_from_children(&el.children, &[], base_url, image_refs, &mut inlines);
+            collect_inlines_from_children(&el.children, depth + 1, &[], ctx, &mut inlines);
             let inlines = trim_edge_whitespace_inlines(inlines);
             out.push(BlockNode::Paragraph { inlines });
         }
@@ -916,7 +979,7 @@ fn convert_block_element(
         }
         "blockquote" => {
             let mut inner = Vec::new();
-            convert_children_to_blocks(&el.children, base_url, image_refs, &mut inner);
+            convert_children_to_blocks(&el.children, depth + 1, ctx, &mut inner);
             if inner.is_empty() {
                 inner.push(BlockNode::Paragraph { inlines: Vec::new() });
             }
@@ -927,48 +990,46 @@ fn convert_block_element(
             out.push(BlockNode::CodeBlock { language: None, code });
         }
         "ul" => {
-            let items = collect_list_items(&el.children, base_url, image_refs);
+            let items = collect_list_items(&el.children, depth + 1, ctx);
             if !items.is_empty() {
                 out.push(BlockNode::BulletList { items });
             }
         }
         "ol" => {
-            let items = collect_list_items(&el.children, base_url, image_refs);
+            let items = collect_list_items(&el.children, depth + 1, ctx);
             if !items.is_empty() {
                 out.push(BlockNode::OrderedList { items });
             }
         }
         "ac:task-list" => {
-            let items = collect_task_items(&el.children, base_url, image_refs);
+            let items = collect_task_items(&el.children, depth + 1, ctx);
             if !items.is_empty() {
                 out.push(BlockNode::TaskList { items });
             }
         }
         "table" => {
-            let rows = collect_table_rows(&el.children, base_url, image_refs);
+            let rows = collect_table_rows(&el.children, depth + 1, ctx);
             if !rows.is_empty() {
                 out.push(BlockNode::Table { rows });
             }
         }
         "ac:structured-macro" => {
-            convert_structured_macro(el, base_url, image_refs, out);
+            convert_structured_macro(el, depth + 1, ctx, out);
         }
         "div" | "section" | "article" | "header" | "footer" | "main" | "ac:layout" | "ac:layout-section"
         | "ac:layout-cell" | "ac:rich-text-body" => {
-            convert_children_to_blocks(&el.children, base_url, image_refs, out);
+            convert_children_to_blocks(&el.children, depth + 1, ctx, out);
         }
         _ => {
-            convert_children_to_blocks(&el.children, base_url, image_refs, out);
+            convert_children_to_blocks(&el.children, depth + 1, ctx, out);
         }
     }
 }
 
-fn convert_structured_macro(
-    el: &RawElement,
-    base_url: &str,
-    image_refs: &mut Vec<ConfluenceImageRef>,
-    out: &mut Vec<BlockNode>,
-) {
+fn convert_structured_macro(el: &RawElement, depth: usize, ctx: &mut ParseContext<'_>, out: &mut Vec<BlockNode>) {
+    if depth > MAX_XML_DEPTH {
+        return;
+    }
     let macro_name = el
         .attr("ac:name")
         .or_else(|| el.attr("name"))
@@ -977,6 +1038,7 @@ fn convert_structured_macro(
 
     let mut language: Option<String> = None;
     let mut title: Option<String> = None;
+    let mut open_param: Option<bool> = None;
     let mut plain_body: Option<String> = None;
     let mut rich_body_nodes: Vec<RawNode> = Vec::new();
 
@@ -994,6 +1056,7 @@ fn convert_structured_macro(
                         match pname.as_str() {
                             "language" | "lang" => language = Some(val),
                             "title" => title = Some(val),
+                            "open" => open_param = Some(val.eq_ignore_ascii_case("true")),
                             _ => {}
                         }
                     }
@@ -1013,7 +1076,7 @@ fn convert_structured_macro(
         "code" | "noformat" => {
             let code = plain_body.unwrap_or_else(|| {
                 let mut tmp = Vec::new();
-                convert_children_to_blocks(&rich_body_nodes, base_url, image_refs, &mut tmp);
+                convert_children_to_blocks(&rich_body_nodes, depth + 1, ctx, &mut tmp);
                 render_plain_text(&tmp)
             });
             out.push(BlockNode::CodeBlock { language, code });
@@ -1021,7 +1084,7 @@ fn convert_structured_macro(
         "info" | "warning" | "note" | "tip" | "panel" => {
             let mut inner = Vec::new();
             if !rich_body_nodes.is_empty() {
-                convert_children_to_blocks(&rich_body_nodes, base_url, image_refs, &mut inner);
+                convert_children_to_blocks(&rich_body_nodes, depth + 1, ctx, &mut inner);
             } else if let Some(text) = plain_body {
                 inner.push(BlockNode::Paragraph {
                     inlines: vec![InlineNode::Text {
@@ -1039,9 +1102,36 @@ fn convert_structured_macro(
                 blocks: inner,
             });
         }
+        "expand" => {
+            let mut inner = Vec::new();
+            if !rich_body_nodes.is_empty() {
+                convert_children_to_blocks(&rich_body_nodes, depth + 1, ctx, &mut inner);
+            } else if let Some(text) = plain_body {
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    inner.push(BlockNode::Paragraph {
+                        inlines: vec![InlineNode::Text {
+                            text: trimmed.to_owned(),
+                            marks: Vec::new(),
+                        }],
+                    });
+                }
+            }
+            if inner.is_empty() {
+                inner.push(BlockNode::Paragraph { inlines: Vec::new() });
+            }
+            out.push(BlockNode::Toggle {
+                title: title.unwrap_or_else(|| "Click here to expand...".to_owned()),
+                open: open_param.unwrap_or(false),
+                blocks: inner,
+            });
+        }
+        "toc" => {
+            out.push(BlockNode::Toc);
+        }
         _ => {
             if !rich_body_nodes.is_empty() {
-                convert_children_to_blocks(&rich_body_nodes, base_url, image_refs, out);
+                convert_children_to_blocks(&rich_body_nodes, depth + 1, ctx, out);
             } else if let Some(text) = plain_body {
                 let trimmed = text.trim();
                 if !trimmed.is_empty() {
@@ -1057,14 +1147,17 @@ fn convert_structured_macro(
     }
 }
 
-fn collect_list_items(nodes: &[RawNode], base_url: &str, image_refs: &mut Vec<ConfluenceImageRef>) -> Vec<ListItem> {
+fn collect_list_items(nodes: &[RawNode], depth: usize, ctx: &mut ParseContext<'_>) -> Vec<ListItem> {
+    if depth > MAX_XML_DEPTH {
+        return Vec::new();
+    }
     let mut items = Vec::new();
     for node in nodes {
         if let RawNode::Element(el) = node
             && el.tag == "li"
         {
             let mut blocks = Vec::new();
-            convert_children_to_blocks(&el.children, base_url, image_refs, &mut blocks);
+            convert_children_to_blocks(&el.children, depth + 1, ctx, &mut blocks);
             if blocks.is_empty() {
                 blocks.push(BlockNode::Paragraph { inlines: Vec::new() });
             }
@@ -1074,7 +1167,10 @@ fn collect_list_items(nodes: &[RawNode], base_url: &str, image_refs: &mut Vec<Co
     items
 }
 
-fn collect_task_items(nodes: &[RawNode], base_url: &str, image_refs: &mut Vec<ConfluenceImageRef>) -> Vec<TaskItem> {
+fn collect_task_items(nodes: &[RawNode], depth: usize, ctx: &mut ParseContext<'_>) -> Vec<TaskItem> {
+    if depth > MAX_XML_DEPTH {
+        return Vec::new();
+    }
     let mut items = Vec::new();
     for node in nodes {
         if let RawNode::Element(el) = node
@@ -1097,7 +1193,7 @@ fn collect_task_items(nodes: &[RawNode], base_url: &str, image_refs: &mut Vec<Co
                 }
             }
             let mut blocks = Vec::new();
-            convert_children_to_blocks(&body_nodes, base_url, image_refs, &mut blocks);
+            convert_children_to_blocks(&body_nodes, depth + 1, ctx, &mut blocks);
             if blocks.is_empty() {
                 blocks.push(BlockNode::Paragraph { inlines: Vec::new() });
             }
@@ -1107,13 +1203,16 @@ fn collect_task_items(nodes: &[RawNode], base_url: &str, image_refs: &mut Vec<Co
     items
 }
 
-fn collect_table_rows(nodes: &[RawNode], base_url: &str, image_refs: &mut Vec<ConfluenceImageRef>) -> Vec<TableRow> {
+fn collect_table_rows(nodes: &[RawNode], depth: usize, ctx: &mut ParseContext<'_>) -> Vec<TableRow> {
+    if depth > MAX_XML_DEPTH {
+        return Vec::new();
+    }
     let mut rows = Vec::new();
     for node in nodes {
         if let RawNode::Element(el) = node {
             match el.tag.as_str() {
                 "thead" | "tbody" | "tfoot" => {
-                    rows.extend(collect_table_rows(&el.children, base_url, image_refs));
+                    rows.extend(collect_table_rows(&el.children, depth + 1, ctx));
                 }
                 "tr" => {
                     let mut cells = Vec::new();
@@ -1123,7 +1222,7 @@ fn collect_table_rows(nodes: &[RawNode], base_url: &str, image_refs: &mut Vec<Co
                         {
                             let is_header = cel.tag == "th";
                             let mut blocks = Vec::new();
-                            convert_children_to_blocks(&cel.children, base_url, image_refs, &mut blocks);
+                            convert_children_to_blocks(&cel.children, depth + 1, ctx, &mut blocks);
                             if blocks.is_empty() {
                                 blocks.push(BlockNode::Paragraph { inlines: Vec::new() });
                             }
@@ -1143,17 +1242,20 @@ fn collect_table_rows(nodes: &[RawNode], base_url: &str, image_refs: &mut Vec<Co
 
 fn collect_inlines_from_children(
     nodes: &[RawNode],
+    depth: usize,
     marks: &[InlineMark],
-    base_url: &str,
-    image_refs: &mut Vec<ConfluenceImageRef>,
+    ctx: &mut ParseContext<'_>,
     out: &mut Vec<InlineNode>,
 ) {
+    if depth > MAX_XML_DEPTH {
+        return;
+    }
     for node in nodes {
         match node {
             RawNode::Text(t) | RawNode::Cdata(t) => push_normalized_text(out, t, marks),
             RawNode::Element(el) => {
                 if !is_ignored_tag(&el.tag) {
-                    collect_inlines_from_element(el, marks, base_url, image_refs, out);
+                    collect_inlines_from_element(el, depth + 1, marks, ctx, out);
                 }
             }
         }
@@ -1162,48 +1264,51 @@ fn collect_inlines_from_children(
 
 fn collect_inlines_from_element(
     el: &RawElement,
+    depth: usize,
     marks: &[InlineMark],
-    base_url: &str,
-    image_refs: &mut Vec<ConfluenceImageRef>,
+    ctx: &mut ParseContext<'_>,
     out: &mut Vec<InlineNode>,
 ) {
+    if depth > MAX_XML_DEPTH {
+        return;
+    }
     match el.tag.as_str() {
         "br" => out.push(InlineNode::HardBreak),
         "strong" | "b" => {
             let next = push_mark(marks, InlineMark::Bold);
-            collect_inlines_from_children(&el.children, &next, base_url, image_refs, out);
+            collect_inlines_from_children(&el.children, depth + 1, &next, ctx, out);
         }
         "em" | "i" => {
             let next = push_mark(marks, InlineMark::Italic);
-            collect_inlines_from_children(&el.children, &next, base_url, image_refs, out);
+            collect_inlines_from_children(&el.children, depth + 1, &next, ctx, out);
         }
         "s" | "del" | "strike" => {
             let next = push_mark(marks, InlineMark::Strike);
-            collect_inlines_from_children(&el.children, &next, base_url, image_refs, out);
+            collect_inlines_from_children(&el.children, depth + 1, &next, ctx, out);
         }
         "code" | "tt" | "kbd" => {
             let next = push_mark(marks, InlineMark::Code);
-            collect_inlines_from_children(&el.children, &next, base_url, image_refs, out);
+            collect_inlines_from_children(&el.children, depth + 1, &next, ctx, out);
         }
         "a" => {
             let raw_href = el.attr("href").unwrap_or("").trim();
-            if let Some(safe_href) = resolve_safe_url(base_url, raw_href) {
+            if let Some(safe_href) = resolve_safe_url(ctx.base_url, raw_href) {
                 let title = el.attr("title").map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
                 let next = push_mark(marks, InlineMark::Link { href: safe_href, title });
-                collect_inlines_from_children(&el.children, &next, base_url, image_refs, out);
+                collect_inlines_from_children(&el.children, depth + 1, &next, ctx, out);
             } else {
-                collect_inlines_from_children(&el.children, marks, base_url, image_refs, out);
+                collect_inlines_from_children(&el.children, depth + 1, marks, ctx, out);
             }
         }
         "img" => {
             let raw_src = el.attr("src").unwrap_or("").trim();
-            if let Some(src) = resolve_safe_url(base_url, raw_src) {
+            if let Some(src) = resolve_safe_url(ctx.base_url, raw_src) {
                 let alt = el
                     .attr("alt")
                     .or_else(|| el.attr("title"))
                     .map(|s| s.trim().to_owned())
                     .filter(|s| !s.is_empty());
-                image_refs.push(ConfluenceImageRef {
+                ctx.image_refs.push(ConfluenceImageRef {
                     src: src.clone(),
                     filename: None,
                     alt: alt.clone(),
@@ -1227,10 +1332,10 @@ fn collect_inlines_from_element(
                             if let Some(filename) = cel.attr("ri:filename").map(str::trim).filter(|s| !s.is_empty()) {
                                 let encoded =
                                     url::form_urlencoded::byte_serialize(filename.as_bytes()).collect::<String>();
-                                let src = if base_url.is_empty() {
+                                let src = if ctx.base_url.is_empty() {
                                     format!("/download/attachments/{encoded}")
                                 } else {
-                                    format!("{base_url}/download/attachments/{encoded}")
+                                    format!("{}/download/attachments/{encoded}", ctx.base_url)
                                 };
                                 resolved = Some(ConfluenceImageRef {
                                     src,
@@ -1242,7 +1347,7 @@ fn collect_inlines_from_element(
                         }
                         "ri:url" => {
                             if let Some(raw) = cel.attr("ri:value").map(str::trim)
-                                && let Some(src) = resolve_safe_url(base_url, raw)
+                                && let Some(src) = resolve_safe_url(ctx.base_url, raw)
                             {
                                 resolved = Some(ConfluenceImageRef {
                                     src,
@@ -1261,7 +1366,7 @@ fn collect_inlines_from_element(
                     src: img_ref.src.clone(),
                     alt: img_ref.alt.clone(),
                 });
-                image_refs.push(img_ref);
+                ctx.image_refs.push(img_ref);
             }
         }
         "ac:link" => {
@@ -1294,22 +1399,109 @@ fn collect_inlines_from_element(
             let display = label
                 .or_else(|| page_title.clone())
                 .unwrap_or_else(|| "Confluence Page".to_owned());
-            if let (Some(pt), Some(sk)) = (page_title, space_key) {
+            if let Some(pt) = page_title {
+                let sk = space_key.unwrap_or_default();
                 let encoded_title = url::form_urlencoded::byte_serialize(pt.as_bytes()).collect::<String>();
-                let encoded_space = url::form_urlencoded::byte_serialize(sk.as_bytes()).collect::<String>();
-                let href = if base_url.is_empty() {
+                let encoded_space = if sk.is_empty() {
+                    "_".to_owned()
+                } else {
+                    url::form_urlencoded::byte_serialize(sk.as_bytes()).collect::<String>()
+                };
+                let href = if ctx.base_url.is_empty() {
                     format!("/display/{encoded_space}/{encoded_title}")
                 } else {
-                    format!("{base_url}/display/{encoded_space}/{encoded_title}")
+                    format!("{}/display/{encoded_space}/{encoded_title}", ctx.base_url)
                 };
+                ctx.page_links.push(ConfluencePageLinkRef {
+                    space_key: sk,
+                    title: pt,
+                    placeholder_href: href.clone(),
+                });
                 let next = push_mark(marks, InlineMark::Link { href, title: None });
                 push_normalized_text(out, &display, &next);
             } else {
                 push_normalized_text(out, &display, marks);
             }
         }
-        _ => collect_inlines_from_children(&el.children, marks, base_url, image_refs, out),
+        "ac:structured-macro" => {
+            let macro_name = el
+                .attr("ac:name")
+                .or_else(|| el.attr("name"))
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let mut params: Vec<(String, String)> = Vec::new();
+            for child in &el.children {
+                if let RawNode::Element(cel) = child
+                    && cel.tag == "ac:parameter"
+                {
+                    let pname = cel
+                        .attr("ac:name")
+                        .or_else(|| cel.attr("name"))
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let val = collect_raw_text(&cel.children).trim().to_owned();
+                    params.push((pname, val));
+                }
+            }
+            let param = |name: &str| {
+                params
+                    .iter()
+                    .find(|(k, _)| k == name)
+                    .map(|(_, v)| v.as_str())
+                    .unwrap_or("")
+            };
+            match macro_name.as_str() {
+                "status" => {
+                    let label: String = param("title").trim().chars().take(64).collect();
+                    if !label.is_empty() {
+                        let color = match param("colour").trim().to_ascii_lowercase().as_str() {
+                            "green" => "green",
+                            "yellow" => "yellow",
+                            "red" => "red",
+                            "blue" => "blue",
+                            "purple" => "purple",
+                            _ => match param("color").trim().to_ascii_lowercase().as_str() {
+                                "green" => "green",
+                                "yellow" => "yellow",
+                                "red" => "red",
+                                "blue" => "blue",
+                                "purple" => "purple",
+                                _ => "neutral",
+                            },
+                        };
+                        out.push(InlineNode::StatusBadge {
+                            label,
+                            color: color.to_owned(),
+                        });
+                    }
+                }
+                "jira" => {
+                    let raw_key = param("key").trim().to_ascii_uppercase();
+                    if is_valid_issue_key(&raw_key) {
+                        out.push(InlineNode::JiraIssue { key: raw_key });
+                    } else {
+                        let fallback = param("jqlquery").trim();
+                        if !fallback.is_empty() {
+                            push_normalized_text(out, fallback, marks);
+                        }
+                    }
+                }
+                _ => collect_inlines_from_children(&el.children, depth + 1, marks, ctx, out),
+            }
+        }
+        _ => collect_inlines_from_children(&el.children, depth + 1, marks, ctx, out),
     }
+}
+
+fn is_valid_issue_key(candidate: &str) -> bool {
+    let Some((prefix, num)) = candidate.split_once('-') else {
+        return false;
+    };
+    (2..=10).contains(&prefix.len())
+        && prefix.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        && prefix.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+        && !num.is_empty()
+        && num.chars().all(|c| c.is_ascii_digit())
 }
 
 fn push_mark(marks: &[InlineMark], mark: InlineMark) -> Vec<InlineMark> {
@@ -1466,24 +1658,47 @@ fn render_tiptap_block(block: &BlockNode) -> Value {
             json!({ "type": "blockquote", "content": content })
         }
         BlockNode::Callout { kind, title, blocks } => {
-            let mut content = Vec::new();
-            let label = match title.as_deref() {
-                Some(t) if !t.is_empty() => format!("[{}] {}", kind.to_ascii_uppercase(), t),
-                _ => format!("[{}]", kind.to_ascii_uppercase()),
+            let (tone, icon) = match kind.to_ascii_lowercase().as_str() {
+                "warning" => ("warning", "⚠️"),
+                "tip" => ("success", "💡"),
+                "note" => ("neutral", "📝"),
+                _ => ("info", "ℹ️"),
             };
-            content.push(json!({
-                "type": "paragraph",
-                "content": [{
-                    "type": "text",
-                    "text": label,
-                    "marks": [{ "type": "bold" }]
-                }]
-            }));
+            let mut content = Vec::new();
+            if let Some(t) = title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                content.push(json!({
+                    "type": "paragraph",
+                    "content": [{
+                        "type": "text",
+                        "text": t,
+                        "marks": [{ "type": "bold" }]
+                    }]
+                }));
+            }
             for b in blocks {
                 content.push(render_tiptap_block(b));
             }
-            json!({ "type": "blockquote", "content": content })
+            if content.is_empty() {
+                content.push(json!({ "type": "paragraph" }));
+            }
+            json!({
+                "type": "callout",
+                "attrs": { "tone": tone, "icon": icon },
+                "content": content
+            })
         }
+        BlockNode::Toggle { title, open, blocks } => {
+            let mut content: Vec<Value> = blocks.iter().map(render_tiptap_block).collect();
+            if content.is_empty() {
+                content.push(json!({ "type": "paragraph" }));
+            }
+            json!({
+                "type": "toggleBlock",
+                "attrs": { "title": title, "open": open },
+                "content": content
+            })
+        }
+        BlockNode::Toc => json!({ "type": "tocBlock" }),
         BlockNode::CodeBlock { language, code } => {
             let attrs = json!({ "language": language });
             if code.is_empty() {
@@ -1568,6 +1783,20 @@ fn render_tiptap_inlines(inlines: &[InlineNode]) -> Vec<Value> {
                     "alt": alt
                 }
             }),
+            InlineNode::StatusBadge { label, color } => json!({
+                "type": "statusBadge",
+                "attrs": {
+                    "label": label,
+                    "color": color
+                }
+            }),
+            InlineNode::JiraIssue { key } => json!({
+                "type": "issueEmbed",
+                "attrs": {
+                    "issue_id": null,
+                    "issue_key": key
+                }
+            }),
             InlineNode::Text { text, marks } => {
                 if marks.is_empty() {
                     json!({ "type": "text", "text": text })
@@ -1644,6 +1873,23 @@ fn render_html_block(block: &BlockNode, out: &mut String) {
                 render_html_block(b, out);
             }
             out.push_str("</div>");
+        }
+        BlockNode::Toggle { title, open, blocks } => {
+            if *open {
+                out.push_str("<details open>");
+            } else {
+                out.push_str("<details>");
+            }
+            out.push_str("<summary>");
+            out.push_str(&escape_xml(title));
+            out.push_str("</summary>");
+            for b in blocks {
+                render_html_block(b, out);
+            }
+            out.push_str("</details>");
+        }
+        BlockNode::Toc => {
+            out.push_str(r#"<nav class="toc" data-toc-block="true"></nav>"#);
         }
         BlockNode::CodeBlock { language, code } => {
             if let Some(lang) = language.as_deref().filter(|s| !s.is_empty()) {
@@ -1722,6 +1968,20 @@ fn render_html_inlines(inlines: &[InlineNode], out: &mut String) {
                     out.push('"');
                 }
                 out.push_str(" />");
+            }
+            InlineNode::StatusBadge { label, color } => {
+                let safe_color = escape_xml_attr(color);
+                out.push_str(&format!(
+                    r#"<span class="status-badge status-badge-{safe_color}" data-status-badge="true" data-color="{safe_color}">{}</span>"#,
+                    escape_xml(label)
+                ));
+            }
+            InlineNode::JiraIssue { key } => {
+                let safe_key = escape_xml_attr(key);
+                out.push_str(&format!(
+                    r#"<span class="issue-embed" data-issue-key="{safe_key}">{}</span>"#,
+                    escape_xml(key)
+                ));
             }
             InlineNode::Text { text, marks } => {
                 let mut wrapped = escape_xml(text);
@@ -1803,6 +2063,22 @@ fn render_markdown_block(block: &BlockNode, indent: usize) -> String {
                 .collect::<Vec<_>>()
                 .join("\n")
         }
+        BlockNode::Toggle { title, open, blocks } => {
+            let open_attr = if *open { " open" } else { "" };
+            let body = render_markdown(blocks);
+            if body.is_empty() {
+                format!(
+                    "<details{open_attr}>\n<summary>{}</summary>\n</details>",
+                    escape_xml(title)
+                )
+            } else {
+                format!(
+                    "<details{open_attr}>\n<summary>{}</summary>\n\n{body}\n\n</details>",
+                    escape_xml(title)
+                )
+            }
+        }
+        BlockNode::Toc => "[[toc]]".to_owned(),
         BlockNode::CodeBlock { language, code } => {
             let lang = language.as_deref().unwrap_or("");
             format!("```{lang}\n{code}\n```")
@@ -1903,6 +2179,12 @@ fn render_markdown_inlines(inlines: &[InlineNode]) -> String {
                 let alt_str = alt.as_deref().unwrap_or("");
                 out.push_str(&format!("![{alt_str}]({src})"));
             }
+            InlineNode::StatusBadge { label, color } => {
+                out.push_str(&format!("[status:{color}|{label}]"));
+            }
+            InlineNode::JiraIssue { key } => {
+                out.push_str(&format!("[[issue:{key}]]"));
+            }
             InlineNode::Text { text, marks } => {
                 let mut wrapped = text.clone();
                 for mark in marks {
@@ -1967,6 +2249,16 @@ fn collect_plain_text_block(block: &BlockNode, out: &mut String) {
                 collect_plain_text_block(b, out);
             }
         }
+        BlockNode::Toggle { title, blocks, .. } => {
+            if !title.is_empty() {
+                out.push_str(title);
+                ensure_newline(out);
+            }
+            for b in blocks {
+                collect_plain_text_block(b, out);
+            }
+        }
+        BlockNode::Toc => {}
         BlockNode::CodeBlock { code, .. } => {
             out.push_str(code);
             ensure_newline(out);
@@ -2014,6 +2306,14 @@ fn collect_plain_text_inlines(inlines: &[InlineNode], out: &mut String) {
                     out.push_str(alt_text.trim());
                 }
             }
+            InlineNode::StatusBadge { label, .. } => {
+                if !label.trim().is_empty() {
+                    out.push_str(label.trim());
+                }
+            }
+            InlineNode::JiraIssue { key } => {
+                out.push_str(key);
+            }
             InlineNode::Text { text, .. } => out.push_str(text),
         }
     }
@@ -2059,5 +2359,57 @@ fn push_xml_escaped_char(out: &mut String, ch: char) {
         '>' => out.push_str("&gt;"),
         '"' => out.push_str("&quot;"),
         _ => out.push(ch),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_native_callout_toggle_toc_status_jira_and_page_links() {
+        let storage = r#"
+<ac:structured-macro ac:name="toc" />
+<ac:structured-macro ac:name="warning"><ac:parameter ac:name="title">Heads up</ac:parameter><ac:rich-text-body><p>Check <ac:structured-macro ac:name="status"><ac:parameter ac:name="title">BETA</ac:parameter><ac:parameter ac:name="colour">Yellow</ac:parameter></ac:structured-macro> and <ac:structured-macro ac:name="jira"><ac:parameter ac:name="key">ENG-42</ac:parameter></ac:structured-macro>.</p></ac:rich-text-body></ac:structured-macro>
+<ac:structured-macro ac:name="expand"><ac:parameter ac:name="title">Details</ac:parameter><ac:rich-text-body><p>Inside toggle with <ac:link><ri:page ri:space-key="ENG" ri:content-title="Target Spec" /><ac:plain-text-link-body><![CDATA[Target Link]]></ac:plain-text-link-body></ac:link>.</p></ac:rich-text-body></ac:structured-macro>
+"#;
+        let doc = confluence_storage_to_doc("Test", storage, "https://wiki.example.com");
+        let content = doc.tiptap_json["content"].as_array().unwrap();
+        assert_eq!(content[0]["type"], "tocBlock");
+        assert_eq!(content[1]["type"], "callout");
+        assert_eq!(content[1]["attrs"]["tone"], "warning");
+        let callout_para = &content[1]["content"][1]["content"];
+        assert!(callout_para.as_array().unwrap().iter().any(|n| {
+            n["type"] == "statusBadge" && n["attrs"]["label"] == "BETA" && n["attrs"]["color"] == "yellow"
+        }));
+        assert!(
+            callout_para
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| { n["type"] == "issueEmbed" && n["attrs"]["issue_key"] == "ENG-42" })
+        );
+        assert_eq!(content[2]["type"], "toggleBlock");
+        assert_eq!(content[2]["attrs"]["title"], "Details");
+        assert_eq!(doc.page_links.len(), 1);
+        assert_eq!(doc.page_links[0].space_key, "ENG");
+        assert_eq!(doc.page_links[0].title, "Target Spec");
+    }
+
+    #[test]
+    fn enforces_max_xml_depth_and_node_limits() {
+        let mut deep = String::new();
+        for _ in 0..80 {
+            deep.push_str("<div>");
+        }
+        deep.push_str("<p>Too deep</p>");
+        for _ in 0..80 {
+            deep.push_str("</div>");
+        }
+        let doc = confluence_storage_to_doc("Deep", &deep, "");
+        assert_eq!(doc.tiptap_json["type"], "doc");
+        assert_eq!(doc.tiptap_json["content"].as_array().unwrap().len(), 1);
+        assert_eq!(doc.tiptap_json["content"][0]["type"], "paragraph");
+        assert!(doc.tiptap_json["content"][0].get("content").is_none());
     }
 }

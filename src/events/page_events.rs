@@ -36,3 +36,17 @@ pub struct PageCommentChanged {
     pub action: String,
     pub anchor_id: Option<String>,
 }
+
+#[derive(Clone, Debug, Event)]
+#[event(broadcast(private = "doc-imports.{batch_id}"))]
+pub struct DocImportProgress {
+    pub batch_id: u64,
+    pub status: String,
+    pub processed_pages: i32,
+    pub total_pages: i32,
+    pub created_count: i32,
+    pub updated_count: i32,
+    pub skipped_count: i32,
+    pub warnings: Value,
+    pub summary: Option<Value>,
+}
