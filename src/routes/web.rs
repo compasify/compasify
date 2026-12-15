@@ -3,19 +3,19 @@ use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_org_domains, admin_user_suspensions,
-    agent_accounts, agent_runtime_settings, api_tokens, audit_logs, auth, automation_rules, backlog, board_columns,
-    board_settings, boards, bulk_issues, collaboration_sync, comment_reactions, components, custom_fields,
-    dashboard_gadgets, dashboards, dev_integrations, editor_uploads, enterprise_integrations, field_screens,
-    filter_subscriptions, goal_key_results, goal_links, goals, groups, importer, invitation_accepts, invitations,
-    issue_archives, issue_attachments, issue_checklists, issue_comments, issue_descriptions, issue_flags, issue_links,
-    issue_moves, issue_navigator, issue_previews, issue_security_schemes, issue_templates, issue_transitions,
-    issue_votes, issue_watchers, issue_worklogs, issues, jira_sync, jql_autocomplete, managed_apps, mentions, my_tasks,
-    notification_preferences, notification_schemes, notifications, oauth_server, onboarding_checklists,
-    organization_logos, organization_switches, organizations, page_assets, page_comments, page_exports,
-    page_issue_links, page_versions, pages, permission_schemes, planning, profile, profile_locales, project_apps,
-    project_archived_issues, project_archives, project_calendar, project_favorites, project_feedback, project_forms,
-    project_memories, project_roles, project_settings, project_shares, project_shortcuts, project_teams,
+    admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_org_domains, admin_overview,
+    admin_user_suspensions, agent_accounts, agent_runtime_settings, api_tokens, audit_logs, auth, automation_rules,
+    backlog, board_columns, board_settings, boards, bulk_issues, collaboration_sync, comment_reactions, components,
+    custom_fields, dashboard_gadgets, dashboards, dev_integrations, editor_uploads, enterprise_integrations,
+    field_screens, filter_subscriptions, goal_key_results, goal_links, goals, groups, importer, invitation_accepts,
+    invitations, issue_archives, issue_attachments, issue_checklists, issue_comments, issue_descriptions, issue_flags,
+    issue_links, issue_moves, issue_navigator, issue_previews, issue_security_schemes, issue_templates,
+    issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, jira_sync, jql_autocomplete, managed_apps,
+    mentions, my_tasks, notification_preferences, notification_schemes, notifications, oauth_server,
+    onboarding_checklists, organization_logos, organization_switches, organizations, page_assets, page_comments,
+    page_exports, page_issue_links, page_versions, pages, permission_schemes, planning, profile, profile_locales,
+    project_apps, project_archived_issues, project_archives, project_calendar, project_favorites, project_feedback,
+    project_forms, project_memories, project_roles, project_settings, project_shares, project_shortcuts, project_teams,
     project_templates, project_view_configs, project_views, projects, public_forms, quick_search, redmine_sync,
     releases, reports, saved_filters, setup, sprint_completions, sprint_starts, sprints, sync_wizard, system_settings,
     table_views, teams, trash, webhooks, welcome, workflow_schemes, workflows, your_work,
@@ -93,6 +93,8 @@ pub fn routes(route: &mut Router) {
             .middleware(Throttle::per_minute(6).bucket("verification-verify"));
 
         route.get("/your-work", your_work::index);
+        route.get("/admin/system/overview", admin_overview::system_index);
+        route.get("/admin/overview", admin_overview::org_index);
         route.get("/admin/system-settings", system_settings::show);
         route.get("/admin/system-apps", managed_apps::system);
         route.post("/admin/system-apps", managed_apps::publish);

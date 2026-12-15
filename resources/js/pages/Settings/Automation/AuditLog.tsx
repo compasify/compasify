@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useTranslation } from '@/i18n';
-import { AppShell } from '@/layouts/AppShell';
+import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { AutomationRuleDto, AutomationRuleRunDto, AutomationRunStatus } from '@/types/automation';
 import type { Project } from '@/types/org';
@@ -14,11 +14,7 @@ function Wrapper({ project, children }: { project: Project | null; children: Rea
     if (project) {
         return <ProjectLayout project={project}>{children}</ProjectLayout>;
     }
-    return (
-        <AppShell>
-            <div className="mx-auto max-w-5xl p-6">{children}</div>
-        </AppShell>
-    );
+    return <OrgAdminLayout maxWidth="max-w-5xl">{children}</OrgAdminLayout>;
 }
 
 function runBadgeVariant(status: AutomationRunStatus): 'success' | 'danger' | 'warning' | 'default' {

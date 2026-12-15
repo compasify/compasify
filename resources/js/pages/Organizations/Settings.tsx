@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
-import { AppShell } from '@/layouts/AppShell';
+import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import type { SharedPageProps } from '@/types/auth';
 import type { Organization } from '@/types/org';
 
@@ -78,7 +78,7 @@ function Settings({ organization, iconUrl, canManage, canCreateOrganization }: O
     };
 
     return (
-        <AppShell>
+        <OrgAdminLayout>
             <Head title={t('orgs.settingsTitle')} />
             <div className="space-y-6">
                 <div>
@@ -269,6 +269,6 @@ function Settings({ organization, iconUrl, canManage, canCreateOrganization }: O
                     )}
                 </div>
             </div>
-        </AppShell>
+        </OrgAdminLayout>
     );
 }

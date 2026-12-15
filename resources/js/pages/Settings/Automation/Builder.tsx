@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
-import { AppShell } from '@/layouts/AppShell';
+import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
 import type { PriorityDto, StatusDto } from '@/types/issue';
@@ -40,11 +40,7 @@ function Wrapper({ project, children }: { project: Project | null; children: Rea
     if (project) {
         return <ProjectLayout project={project}>{children}</ProjectLayout>;
     }
-    return (
-        <AppShell>
-            <div className="mx-auto max-w-5xl p-6">{children}</div>
-        </AppShell>
-    );
+    return <OrgAdminLayout maxWidth="max-w-5xl">{children}</OrgAdminLayout>;
 }
 
 export default function AutomationBuilder({

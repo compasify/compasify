@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { AppShell } from '@/layouts/AppShell';
+import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import { useTranslation } from '@/i18n';
 import type { SharedPageProps } from '@/types/auth';
 import type { CustomFieldDto, FieldScreenDto, FieldScreenSchemeDto, ScreenFieldEntryDto } from '@/types/search';
@@ -139,7 +139,7 @@ export default function AdminFieldScreens() {
     };
 
     return (
-        <AppShell>
+        <OrgAdminLayout>
             <Head title={t('search.admin.fieldScreensTitle')} />
 
             <div className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6">
@@ -389,6 +389,6 @@ export default function AdminFieldScreens() {
                     </div>
                 </DialogContent>
             </Dialog>
-        </AppShell>
+        </OrgAdminLayout>
     );
 }

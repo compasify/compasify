@@ -8,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
-import { AppShell } from '@/layouts/AppShell';
+import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import type { ImportJobDto } from '@/types/automation';
 import type { Organization } from '@/types/org';
 import SyncWizard from './SyncWizard';
@@ -158,7 +158,7 @@ export default function AdminImporter({ jobs: initialJobs }: { organization: Org
     };
 
     return (
-        <AppShell>
+        <OrgAdminLayout>
             <Head title={t('platform.importer.title')} />
             <div className="mx-auto max-w-5xl space-y-6 p-6" data-testid="admin-importer-page">
                 <div>
@@ -255,6 +255,6 @@ export default function AdminImporter({ jobs: initialJobs }: { organization: Org
                     </CardContent>
                 </Card>
             </div>
-        </AppShell>
+        </OrgAdminLayout>
     );
 }

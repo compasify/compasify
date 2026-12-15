@@ -16,7 +16,7 @@ import {
     Server,
     Trash2,
 } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { ManagedApps } from '@/components/integrations/ManagedApps';
 import { CatalogAndAppsTab } from '@/components/integrations/CatalogAndAppsTab';
@@ -48,7 +48,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation } from '@/i18n';
-import { AppShell } from '@/layouts/AppShell';
+import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import type { DevIntegrationDto, DevProvider } from '@/types/automation';
 import type {
     DirectoryConfigDto,
@@ -147,6 +147,23 @@ export default function AdminIntegrations({
     const [showForm, setShowForm] = useState(integrations.length === 0);
     const [deleteTarget, setDeleteTarget] = useState<DevIntegrationDto | null>(null);
 
+    useEffect(() => {
+        function handlePopState() {
+            setActiveTab(getInitialTab());
+        }
+        window.addEventListener('popstate', handlePopState);
+        return () => window.removeEventListener('popstate', handlePopState);
+    }, []);
+
+    const selectTab = (tab: string) => {
+        setActiveTab(tab);
+        if (typeof window !== 'undefined') {
+            const url = new URL(window.location.href);
+            url.searchParams.set('tab', tab);
+            window.history.replaceState(window.history.state, '', url.toString());
+        }
+    };
+
     const resolvedEnvDefaults = ldapEnvDefaults ?? ldapEnvStatus ?? null;
 
     const form = useForm<{
@@ -209,12 +226,12 @@ export default function AdminIntegrations({
     };
 
     return (
-        <AppShell>
+        <OrgAdminLayout activeIntegrationTab={activeTab} onSelectIntegrationTab={selectTab}>
             <Head title={t('integrations.hub.title')} />
-            <div className="mx-auto max-w-6xl space-y-6 p-6" data-testid="admin-integrations-page">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-6" data-testid="admin-integrations-page">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-5">
                     <div>
-                        <h1 className="flex items-center gap-2 text-xl font-bold text-[var(--text-primary)]">
+                        <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight text-[var(--text-primary)]">
                             <Blocks className="h-5 w-5 text-[var(--accent-fg)]" />
                             <span>{t('integrations.hub.title')}</span>
                         </h1>
@@ -222,8 +239,8 @@ export default function AdminIntegrations({
                     </div>
                 </div>
 
-                <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-                    <TabsList className="flex flex-wrap h-auto w-full justify-start gap-1">
+                <Tabs value={activeTab} onValueChange={selectTab} className="w-full">
+                    <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1 md:hidden">
                         <TabsTrigger value="marketplace" className="gap-1.5 text-xs" data-testid="hub-tab-marketplace">
                             <Blocks className="h-3.5 w-3.5" />
                             <span>{t('integrations.hub.tabMarketplace')}</span>
@@ -547,6 +564,6 @@ export default function AdminIntegrations({
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
-        </AppShell>
+        </OrgAdminLayout>
     );
 }

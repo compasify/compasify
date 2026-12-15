@@ -8,7 +8,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
-import { AppShell } from '@/layouts/AppShell';
+import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import type { PaginatedResult } from '@/types/search';
 import type { AuditLogDto } from '@/types/automation';
 import type { Organization } from '@/types/org';
@@ -55,7 +55,7 @@ export default function AdminAuditLog({
     };
 
     return (
-        <AppShell>
+        <OrgAdminLayout>
             <Head title={t('platform.auditLog.title')} />
             <div className="mx-auto max-w-6xl space-y-5 p-6" data-testid="admin-audit-log-page">
                 <div>
@@ -212,6 +212,6 @@ export default function AdminAuditLog({
                     </div>
                 )}
             </div>
-        </AppShell>
+        </OrgAdminLayout>
     );
 }

@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { AppShell } from '@/layouts/AppShell';
+import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import { useTranslation } from '@/i18n';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
 import type { IssueSecuritySchemeDto, SecurityMemberType } from '@/types/search';
@@ -112,7 +112,7 @@ export default function AdminSecuritySchemes() {
     };
 
     return (
-        <AppShell>
+        <OrgAdminLayout>
             <Head title={t('search.admin.securitySchemesTitle')} />
 
             <div className="mx-auto max-w-5xl space-y-5 px-4 py-6 sm:px-6">
@@ -424,6 +424,6 @@ export default function AdminSecuritySchemes() {
                     </div>
                 </DialogContent>
             </Dialog>
-        </AppShell>
+        </OrgAdminLayout>
     );
 }

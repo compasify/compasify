@@ -19,7 +19,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
-import { AppShell } from '@/layouts/AppShell';
+import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import type { WebhookDto } from '@/types/automation';
 import type { Organization, Project } from '@/types/org';
 
@@ -111,7 +111,7 @@ export default function AdminWebhooks({
     };
 
     return (
-        <AppShell>
+        <OrgAdminLayout>
             <Head title={t('platform.webhooks.title')} />
             <div className="mx-auto max-w-5xl space-y-6 p-6" data-testid="admin-webhooks-page">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -364,6 +364,6 @@ export default function AdminWebhooks({
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
-        </AppShell>
+        </OrgAdminLayout>
     );
 }

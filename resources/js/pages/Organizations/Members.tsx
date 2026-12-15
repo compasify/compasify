@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
-import { AppShell } from '@/layouts/AppShell';
+import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import { getInitials } from '@/lib/utils';
 import type { OrgRole, SharedPageProps } from '@/types/auth';
 import type { MemberRow, Organization, OrganizationInvitation } from '@/types/org';
@@ -58,7 +58,7 @@ export default function OrganizationMembers({
     };
 
     return (
-        <AppShell>
+        <OrgAdminLayout>
             <Head title={t('orgs.membersTitle')} />
             <div className="space-y-6">
                 <div>
@@ -213,6 +213,6 @@ export default function OrganizationMembers({
                     </Card>
                 )}
             </div>
-        </AppShell>
+        </OrgAdminLayout>
     );
 }

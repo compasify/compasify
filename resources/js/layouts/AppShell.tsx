@@ -48,10 +48,12 @@ export function openIssueCreate(draft: IssueCreateDraft) {
 export function AppShell({
     children,
     fullBleed = false,
+    hideSidebar = false,
     sidebarProject,
 }: {
     children: ReactNode;
     fullBleed?: boolean | 'viewport';
+    hideSidebar?: boolean;
     sidebarProject?: Project | null;
 }) {
     useTheme();
@@ -107,15 +109,19 @@ export function AppShell({
             >
                 <TopNav
                     project={sidebarProject}
-                    sidebarCollapsed={sidebarCollapsed}
-                    onToggleSidebar={() => {
-                        setSidebarCollapsed(!sidebarCollapsed);
-                        try {
-                            localStorage.setItem('compasify.sidebar.hidden', String(!sidebarCollapsed));
-                        } catch {
-                            // The toggle still works without persistence.
-                        }
-                    }}
+                    sidebarCollapsed={hideSidebar ? undefined : sidebarCollapsed}
+                    onToggleSidebar={
+                        hideSidebar
+                            ? undefined
+                            : () => {
+                                  setSidebarCollapsed(!sidebarCollapsed);
+                                  try {
+                                      localStorage.setItem('compasify.sidebar.hidden', String(!sidebarCollapsed));
+                                  } catch {
+                                      // The toggle still works without persistence.
+                                  }
+                              }
+                    }
                     onOpenSearch={() => setSearchOpen(true)}
                     onOpenCreate={openCreate}
                     onOpenShortcuts={() => setShortcutsOpen(true)}
@@ -123,14 +129,16 @@ export function AppShell({
                 <PageSkeleton />
 
                 <div className="flex flex-1 min-h-0">
-                    <aside
-                        id="project-sidebar"
-                        data-testid="project-sidebar"
-                        data-print-hidden
-                        className={`sticky top-14 h-[calc(100dvh-3.5rem)] w-60 shrink-0 overflow-y-auto border-r border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 hidden ${sidebarCollapsed ? '' : 'md:block'}`}
-                    >
-                        <AppNavigation project={sidebarProject} />
-                    </aside>
+                    {!hideSidebar && (
+                        <aside
+                            id="project-sidebar"
+                            data-testid="project-sidebar"
+                            data-print-hidden
+                            className={`sticky top-14 h-[calc(100dvh-3.5rem)] w-60 shrink-0 overflow-y-auto border-r border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 hidden ${sidebarCollapsed ? '' : 'md:block'}`}
+                        >
+                            <AppNavigation project={sidebarProject} />
+                        </aside>
+                    )}
                     {fullBleed ? (
                         children
                     ) : (

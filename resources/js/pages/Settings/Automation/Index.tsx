@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
-import { AppShell } from '@/layouts/AppShell';
+import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { AutomationRuleDto } from '@/types/automation';
 import type { SharedPageProps } from '@/types/auth';
@@ -27,11 +27,7 @@ function Wrapper({ project, children }: { project: Project | null; children: Rea
     if (project) {
         return <ProjectLayout project={project}>{children}</ProjectLayout>;
     }
-    return (
-        <AppShell>
-            <div className="mx-auto max-w-6xl p-6">{children}</div>
-        </AppShell>
-    );
+    return <OrgAdminLayout>{children}</OrgAdminLayout>;
 }
 
 export default function AutomationIndex({

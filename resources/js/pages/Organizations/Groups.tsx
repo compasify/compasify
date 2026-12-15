@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
-import { AppShell } from '@/layouts/AppShell';
+import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import type { UserSummary } from '@/types/auth';
 import type { GroupDto, Organization } from '@/types/org';
 
@@ -45,7 +45,7 @@ export default function OrganizationGroups({
     };
 
     return (
-        <AppShell>
+        <OrgAdminLayout>
             <Head title={t('orgs.groupsTitle')} />
             <div className="space-y-6">
                 <div>
@@ -178,6 +178,6 @@ export default function OrganizationGroups({
                     ))}
                 </div>
             </div>
-        </AppShell>
+        </OrgAdminLayout>
     );
 }

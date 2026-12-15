@@ -3,6 +3,7 @@ pub mod admin_directories;
 pub mod admin_oauth_apps;
 pub mod admin_oidc_providers;
 pub mod admin_org_domains;
+pub mod admin_overview;
 pub mod admin_user_suspensions;
 pub mod agent_accounts;
 #[cfg(feature = "agent-runtime")]

@@ -1,13 +1,37 @@
-import { router } from '@inertiajs/react';
-import { Building2, ChevronRight, FlaskConical, Globe, HardDrive, KeyRound, Package, Shield } from 'lucide-react';
+import { router, usePage } from '@inertiajs/react';
+import {
+    ArrowLeft,
+    Building2,
+    ChevronRight,
+    FlaskConical,
+    FolderKanban,
+    Globe,
+    HardDrive,
+    KeyRound,
+    LayoutDashboard,
+    Package,
+    Users,
+    UsersRound,
+} from 'lucide-react';
 import type { ComponentType, MouseEvent, ReactNode } from 'react';
+import { AdminSidebarMenu, type AdminSubMenuItem } from '@/components/shell/AdminSidebarMenu';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import { cn } from '@/lib/utils';
+import type { SharedPageProps } from '@/types/auth';
 
-export type SystemSettingsSection = 'general' | 'authentication' | 'social' | 'storage' | 'development' | 'system-apps';
+export type SystemSettingsSection =
+    | 'overview'
+    | 'general'
+    | 'authentication'
+    | 'social'
+    | 'storage'
+    | 'development'
+    | 'system-apps';
 
-export type SystemSettingsInlineSection = Exclude<SystemSettingsSection, 'system-apps'>;
+export type SystemSettingsInlineSection = Exclude<SystemSettingsSection, 'system-apps' | 'overview'>;
+
+export type SystemOverviewTab = 'dashboard' | 'organizations' | 'projects' | 'users' | 'groups';
 
 export const VALID_SYSTEM_SECTIONS = new Set<SystemSettingsInlineSection>([
     'general',
@@ -18,7 +42,7 @@ export const VALID_SYSTEM_SECTIONS = new Set<SystemSettingsInlineSection>([
 ]);
 
 interface NavItem {
-    id: SystemSettingsSection;
+    id: Exclude<SystemSettingsSection, 'overview'>;
     label: string;
     href: string;
     icon: ComponentType<{ className?: string }>;
@@ -35,26 +59,77 @@ interface NavGroup {
 export function SystemSettingsLayout({
     activeSection,
     onSelectSection,
+    activeOverviewTab,
+    onSelectOverviewTab,
     socialBadge,
     storageDriverLabel,
     title,
     subtitle,
     headerActions,
+    maxWidth = 'max-w-4xl',
     children,
 }: {
     activeSection: SystemSettingsSection;
     onSelectSection?: (section: SystemSettingsInlineSection) => void;
+    activeOverviewTab?: SystemOverviewTab;
+    onSelectOverviewTab?: (tab: SystemOverviewTab) => void;
     socialBadge?: string;
     storageDriverLabel?: string;
     title: string;
     subtitle?: string;
     headerActions?: ReactNode;
+    maxWidth?: string;
     children: ReactNode;
 }) {
     const translation = useTranslation();
+    const page = usePage<SharedPageProps>();
+    const activeOrg = page?.props?.auth?.activeOrganization ?? null;
     const vi = translation.locale === 'vi';
     const tr = (key: Parameters<typeof translation.t>[0], enFallback: string, viFallback: string) =>
         typeof translation.t === 'function' ? translation.t(key) : vi ? viFallback : enFallback;
+
+    const overviewItems: AdminSubMenuItem[] = [
+        {
+            id: 'sys-overview-dashboard',
+            label: tr('orgAdmin.overview.dashboard', 'Dashboard', 'Bảng điều khiển'),
+            href: '/admin/system/overview?tab=dashboard',
+            icon: LayoutDashboard,
+            active: activeSection === 'overview' && activeOverviewTab === 'dashboard',
+            onSelect: onSelectOverviewTab ? () => onSelectOverviewTab('dashboard') : undefined,
+        },
+        {
+            id: 'sys-overview-organizations',
+            label: tr('orgAdmin.overview.organizations', 'Organizations', 'Tổ chức'),
+            href: '/admin/system/overview?tab=organizations',
+            icon: Building2,
+            active: activeSection === 'overview' && activeOverviewTab === 'organizations',
+            onSelect: onSelectOverviewTab ? () => onSelectOverviewTab('organizations') : undefined,
+        },
+        {
+            id: 'sys-overview-projects',
+            label: tr('orgAdmin.overview.projects', 'Projects', 'Dự án'),
+            href: '/admin/system/overview?tab=projects',
+            icon: FolderKanban,
+            active: activeSection === 'overview' && activeOverviewTab === 'projects',
+            onSelect: onSelectOverviewTab ? () => onSelectOverviewTab('projects') : undefined,
+        },
+        {
+            id: 'sys-overview-users',
+            label: tr('orgAdmin.overview.users', 'Users', 'Người dùng'),
+            href: '/admin/system/overview?tab=users',
+            icon: Users,
+            active: activeSection === 'overview' && activeOverviewTab === 'users',
+            onSelect: onSelectOverviewTab ? () => onSelectOverviewTab('users') : undefined,
+        },
+        {
+            id: 'sys-overview-groups',
+            label: tr('orgAdmin.overview.groups', 'Groups', 'Nhóm'),
+            href: '/admin/system/overview?tab=groups',
+            icon: UsersRound,
+            active: activeSection === 'overview' && activeOverviewTab === 'groups',
+            onSelect: onSelectOverviewTab ? () => onSelectOverviewTab('groups') : undefined,
+        },
+    ];
 
     const groups: NavGroup[] = [
         {
@@ -139,12 +214,29 @@ export function SystemSettingsLayout({
         }
     }
 
+    function navigateHref(event: MouseEvent<HTMLAnchorElement>, href: string, onSelect?: () => void) {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+            return;
+        }
+        if (onSelect) {
+            event.preventDefault();
+            onSelect();
+            return;
+        }
+        if (typeof router.visit === 'function') {
+            event.preventDefault();
+            router.visit(href);
+        }
+    }
+
     const sidebarTitle = tr('nav.systemSettings', 'System settings', 'Cài đặt hệ thống');
-    const sidebarSubtitle = tr('systemSettings.sidebarSubtitle', 'Instance administration', 'Quản trị toàn hệ thống');
+    const overviewMenuLabel = tr('orgAdmin.overviewMenu', 'Overview', 'Tổng quan');
     const mobileMenuLabel = tr('systemSettings.mobileMenuLabel', 'System settings menu', 'Menu cài đặt hệ thống');
+    const backLabel = tr('systemSettings.backToWorkspace', 'Back to workspace', 'Quay lại không gian làm việc');
+    const orgAdminLabel = tr('systemSettings.orgAdminLink', 'Organization admin', 'Quản trị tổ chức');
 
     return (
-        <AppShell fullBleed>
+        <AppShell fullBleed hideSidebar>
             <div className="flex min-w-0 flex-1 flex-col md:flex-row">
                 {/* Mobile / tablet horizontal section switcher */}
                 <div
@@ -152,6 +244,34 @@ export function SystemSettingsLayout({
                     role="navigation"
                     aria-label={mobileMenuLabel}
                 >
+                    <a
+                        href="/your-work"
+                        onClick={(e) => navigateHref(e, '/your-work')}
+                        aria-label={backLabel}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                    >
+                        <ArrowLeft className="size-3.5" />
+                    </a>
+                    {overviewItems.map((item) => {
+                        const Icon = item.icon ?? LayoutDashboard;
+                        return (
+                            <a
+                                key={item.id}
+                                href={item.href}
+                                onClick={(e) => navigateHref(e, item.href, item.onSelect)}
+                                aria-current={item.active ? 'page' : undefined}
+                                className={cn(
+                                    'inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
+                                    item.active
+                                        ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
+                                )}
+                            >
+                                <Icon className="size-3.5 shrink-0" />
+                                <span>{item.label}</span>
+                            </a>
+                        );
+                    })}
                     {allItems.map((item) => {
                         const Icon = item.icon;
                         const active = item.id === activeSection;
@@ -175,22 +295,26 @@ export function SystemSettingsLayout({
                     })}
                 </div>
 
-                {/* Desktop secondary sidebar */}
+                {/* Dedicated System Settings sidebar */}
                 <aside
                     id="system-settings-sidebar"
                     data-testid="system-settings-sidebar"
-                    className="sticky top-14 hidden h-[calc(100dvh-3.5rem)] w-64 shrink-0 flex-col border-r border-[var(--border-default)] bg-[var(--bg-canvas)] md:flex"
+                    className="sticky top-14 hidden h-[calc(100dvh-3.5rem)] w-64 shrink-0 flex-col border-r border-[var(--border-default)] bg-[var(--bg-surface)] md:flex"
                 >
-                    <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-4 py-4">
-                        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-subtle)] text-[var(--accent-fg)]">
-                            <Shield className="size-4" />
-                        </div>
-                        <div className="min-w-0">
-                            <p className="truncate text-sm font-semibold leading-tight text-[var(--text-primary)]">
-                                {sidebarTitle}
-                            </p>
-                            <p className="truncate text-[11px] text-[var(--text-muted)]">{sidebarSubtitle}</p>
-                        </div>
+                    <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-3">
+                        <a
+                            href="/your-work"
+                            onClick={(e) => navigateHref(e, '/your-work')}
+                            data-testid="system-settings-back-link"
+                            aria-label={backLabel}
+                            title={backLabel}
+                            className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                        >
+                            <ArrowLeft className="size-4" />
+                        </a>
+                        <span className="truncate text-sm font-semibold tracking-tight text-[var(--text-primary)]">
+                            {sidebarTitle}
+                        </span>
                     </div>
 
                     <nav aria-label={sidebarTitle} className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
@@ -199,6 +323,15 @@ export function SystemSettingsLayout({
                                 <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                                     {group.label}
                                 </p>
+                                {group.id === 'general' && (
+                                    <AdminSidebarMenu
+                                        id="system-overview"
+                                        label={overviewMenuLabel}
+                                        icon={LayoutDashboard}
+                                        items={overviewItems}
+                                        onNavigate={navigateHref}
+                                    />
+                                )}
                                 {group.items.map((item) => {
                                     const Icon = item.icon;
                                     const active = item.id === activeSection;
@@ -246,11 +379,25 @@ export function SystemSettingsLayout({
                             </div>
                         ))}
                     </nav>
+
+                    {activeOrg && (
+                        <div className="border-t border-[var(--border-subtle)] p-3">
+                            <a
+                                href="/organizations/settings"
+                                onClick={(e) => navigateHref(e, '/organizations/settings')}
+                                className="group flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                            >
+                                <Building2 className="size-4 shrink-0 text-[var(--text-muted)] group-hover:text-[var(--accent-fg)]" />
+                                <span className="flex-1 truncate">{orgAdminLabel}</span>
+                                <ChevronRight className="size-3.5 shrink-0 text-[var(--text-muted)]" />
+                            </a>
+                        </div>
+                    )}
                 </aside>
 
                 {/* Main content pane */}
                 <main className="min-w-0 flex-1 bg-[var(--bg-canvas)]">
-                    <div className="mx-auto w-full max-w-4xl px-5 py-6 sm:px-8 sm:py-8">
+                    <div className={cn('mx-auto w-full px-5 py-6 sm:px-8 sm:py-8', maxWidth)}>
                         <header className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
                             <div className="min-w-0 space-y-1">
                                 <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">

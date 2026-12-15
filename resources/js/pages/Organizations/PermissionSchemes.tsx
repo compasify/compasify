@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
-import { AppShell } from '@/layouts/AppShell';
+import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import type { UserSummary } from '@/types/auth';
 import type {
     GranteeType,
@@ -103,7 +103,7 @@ export default function OrganizationPermissionSchemes({
     };
 
     return (
-        <AppShell>
+        <OrgAdminLayout>
             <Head title={t('orgs.schemesTitle')} />
             <div className="space-y-6">
                 <div>
@@ -350,6 +350,6 @@ export default function OrganizationPermissionSchemes({
                     </Card>
                 ))}
             </div>
-        </AppShell>
+        </OrgAdminLayout>
     );
 }
