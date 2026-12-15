@@ -8,7 +8,7 @@ use app::models::{
     Issue, IssueLink, IssueLinkType, IssueSecurityLevel, IssueSecurityScheme, IssueType, OrgRole, OrganizationMember,
     Project, User,
 };
-use integration_sync::{Capabilities, Mode};
+use integration_sync::Mode;
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -28,17 +28,7 @@ async fn project(app: &Application, owner: &User, org: u64, key: &str) -> larave
 async fn context(app: &Application, owner: &User, name: &str, rows: &[(i64, &Project)]) -> laravel::Result<Context> {
     let actor = owner.id as i64;
     let org = rows[0].1.organization_id as i64;
-    let connection = sync::connect(
-        actor,
-        org,
-        "redmine",
-        name,
-        Capabilities {
-            read: true,
-            write: false,
-        },
-    )
-    .await?;
+    let connection = super::sync_apps::offline(actor, org, name).await?;
     let revision_id = sync::revise(actor, org, connection, &json!({})).await?;
     let run = sync::start(&sync::Request {
         actor_id: actor,

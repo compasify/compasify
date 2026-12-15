@@ -1,6 +1,9 @@
 // Laravel test wrappers plus the native storage adapter exceed 128 nested future layouts.
 #![recursion_limit = "256"]
 
+#[path = "project_sync/sync_apps.rs"]
+mod sync_apps;
+
 #[path = "project_sync/ledger.rs"]
 mod ledger;
 

@@ -82,6 +82,9 @@ pub async fn candidates(
                 .all(|s| s.parse::<i64>().is_ok_and(|n| n > 0 && n.to_string() == *s)),
         422,
     )?;
+    let pin = super::super::apps::effective(actor, "jira", target_project).await?;
+    super::super::apps::current(actor, connection, "jira").await?;
+    super::super::apps::check_target(connection, pin, target_project).await?;
     let fingerprint = hex::encode(Sha256::digest(site.as_bytes()));
     db::query!(
         "SELECT c.id FROM sync_connections c JOIN projects p ON p.organization_id=c.organization_id

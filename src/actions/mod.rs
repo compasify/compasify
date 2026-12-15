@@ -6,6 +6,7 @@ pub(crate) mod agent_continuations;
 pub(crate) mod agent_dead_letters;
 #[cfg(feature = "agent-runtime")]
 pub(crate) mod agent_runs;
+pub mod apps;
 pub mod directory;
 pub mod forms;
 pub mod goals;

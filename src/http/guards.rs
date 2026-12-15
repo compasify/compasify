@@ -112,6 +112,13 @@ pub fn required_scope_for_route(method: &Method, uri: &str) -> Option<&'static s
     let normalized = uri.strip_prefix("/api/v1").unwrap_or(uri);
     let is_read = *method == Method::GET || *method == Method::HEAD;
 
+    if matches!(
+        normalized,
+        "/system/apps/dev" | "/system/apps/dev/forget" | "/system/apps/publish"
+    ) {
+        return Some("system:apps");
+    }
+
     if normalized.starts_with("/agent-events/") {
         return Some("work:events");
     }

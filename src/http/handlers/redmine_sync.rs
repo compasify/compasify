@@ -11,6 +11,7 @@ use crate::models::User;
 #[laravel::input]
 #[validate(authenticated)]
 pub struct Connect {
+    pub installation: i64,
     pub reauthenticate_id: Option<i64>,
     pub base_url: String,
     pub auth_type: String,
@@ -38,7 +39,13 @@ pub async fn connect(
         acknowledge_http: input.acknowledge_http,
     };
     Ok(Json(
-        Box::pin(redmine::connect(actor(&user).await?, settings, input.reauthenticate_id)).await?,
+        Box::pin(redmine::connect(
+            actor(&user).await?,
+            settings,
+            input.reauthenticate_id,
+            input.installation,
+        ))
+        .await?,
     ))
 }
 
@@ -47,6 +54,8 @@ pub async fn connect(
 pub struct Approve {
     pub project_ids: Vec<i64>,
     pub scheduled: bool,
+    #[validate(max_length(64))]
+    pub schedule_seal: Option<String>,
 }
 
 pub async fn approve(
@@ -55,7 +64,14 @@ pub async fn approve(
     input: ValidRequest<Approve>,
 ) -> laravel::Result<Json<Value>> {
     Ok(Json(
-        redmine::approve(actor(&user).await?, id, &input.project_ids, input.scheduled).await?,
+        redmine::approve(
+            actor(&user).await?,
+            id,
+            &input.project_ids,
+            input.scheduled,
+            input.schedule_seal.as_deref(),
+        )
+        .await?,
     ))
 }
 

@@ -1,0 +1,21 @@
+//! One source, two adapters. Authority belongs to the host, not the app.
+#![cfg_attr(target_arch = "wasm32", no_std)]
+
+use compasify_app_sdk::{App, Command, Ctx, DbError, Input, Output, export_app};
+
+struct Starter;
+export_app!(Starter);
+
+impl App for Starter {
+    fn run(_ctx: &mut dyn Ctx, input: Input) -> Result<Output, DbError> {
+        // The first command requires no host calls. Extend only after adding
+        // a matching capability, a scoped host implementation and a test.
+        match input.command {
+            Command::List { cursor: None } => Ok(Output {
+                cases: Default::default(),
+                next: None,
+            }),
+            _ => Err(DbError::Forbidden),
+        }
+    }
+}

@@ -13,6 +13,7 @@ import {
     type Report,
     type Review,
 } from '@/lib/collaborationSync';
+import { afterPreview } from '@/lib/syncApps';
 
 const panel = 'space-y-3 rounded-md border border-[var(--border-default)] p-4 text-sm';
 const muted = 'text-sm text-[var(--text-muted)]';
@@ -108,7 +109,7 @@ export function ReportPanel({ report }: { report: Report }) {
 
 type Props = { provider: Provider; busy: boolean; setBusy: (busy: boolean) => void };
 export default function CollaborationSetup({ provider, busy, setBusy }: Props) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const [refresh, setRefresh] = useState(0);
     const [profiles, setProfiles] = useState<Profile[]>();
     const [alias, setAlias] = useState('');
@@ -197,9 +198,19 @@ export default function CollaborationSetup({ provider, busy, setBusy }: Props) {
                             <Button
                                 type="button"
                                 data-testid="catalog-preview"
-                                onClick={() => void run(async () => setReview(await previewSync(profile)))}
+                                onClick={() =>
+                                    void run(async () => {
+                                        const next = afterPreview(profiles, await previewSync(profile));
+                                        setProfiles(next.profiles);
+                                        setReview(next.review);
+                                    })
+                                }
                             >
-                                {t(profile.mirror ? 'collaboration.mirror' : 'collaboration.preview')}
+                                {profile.relink
+                                    ? locale === 'vi'
+                                        ? 'Xác thực, liên kết lại và xem trước'
+                                        : 'Verify, relink and preview'
+                                    : t(profile.mirror ? 'collaboration.mirror' : 'collaboration.preview')}
                             </Button>
                         )}
                         {review && review.profile === profile && (

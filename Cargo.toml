@@ -2,6 +2,12 @@
 members = [
     ".",
     "crates/jql",
+    "crates/app-runtime-wasm",
+    "crates/compasify-app-sdk",
+    "crates/native-apps",
+    # native-apps:begin
+    "crates/test-cases",
+    # native-apps:end
     "crates/integration-sdk",
     "crates/integration-sync",
     "crates/sync-catalog",
@@ -35,10 +41,14 @@ publish = false
 name = "app"
 
 [features]
+wasm-apps = ["dep:app-runtime-wasm"]
 default = ["agent-runtime"]
 agent-runtime = ["dep:compasify-agent-runtime", "dep:reqwest", "dep:rustls"]
 
 [dependencies]
+compasify-app-sdk = "=0.1.0"
+native-apps = { path = "crates/native-apps" }
+app-runtime-wasm = { path = "crates/app-runtime-wasm", optional = true }
 compasify-agent-runtime = { path = "crates/compasify-agent-runtime", optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
@@ -73,7 +83,7 @@ sync-jira = { path = "crates/sync-jira" }
 sync-linear = { path = "crates/sync-linear" }
 sync-redmine = { path = "crates/sync-redmine" }
 thiserror = "2"
-tokio = { version = "1", features = ["fs", "io-util", "macros"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "sync", "time"] }
 tracing = "0.1"
 url = "2.5"
 
@@ -83,3 +93,6 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+[patch.crates-io]
+compasify-app-sdk = { path = "crates/compasify-app-sdk" }

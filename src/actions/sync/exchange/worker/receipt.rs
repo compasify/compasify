@@ -83,7 +83,7 @@ async fn acknowledge(s: &Session, op: &Operation, r: &Remote) -> laravel::Result
     s.audit("exchange.confirmed", Some(op.id), &op.field).await
 }
 
-pub(super) async fn deliver(s: &Session, op: &Operation) -> laravel::Result<()> {
+pub(super) async fn deliver(s: &Session, op: &Operation, first_attempt: bool) -> laravel::Result<()> {
     // If either side is no longer readable leave a durable unresolved intent.
     // It is not eligible for a mode change, a cutover or any blind retry.
     let Ok((base, live)) = db::transaction(async |_| Box::pin(op.current(s)).await).await else {
@@ -92,6 +92,9 @@ pub(super) async fn deliver(s: &Session, op: &Operation) -> laravel::Result<()> 
     let remote = &live.remote;
     if remote.receipt.is_some() {
         return acknowledge(s, op, remote).await;
+    }
+    if !first_attempt {
+        return Ok(());
     }
     let id = op.id;
     let fresh = db::transaction(async |_| op.propose(s, &base, &live).await).await;

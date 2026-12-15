@@ -1,0 +1,98 @@
+:root {
+    color-scheme: light;
+    font:
+        13px/1.45 system-ui,
+        sans-serif;
+    --line: #d2d9e3;
+    --accent: #1557b0;
+    --muted: #526173;
+    --success: #117343;
+    --danger: #b02922;
+}
+:root.dark {
+    color-scheme: dark;
+    --line: #424e60;
+    --accent: #93bfff;
+    --muted: #b2bdcc;
+    --success: #70d7a4;
+    --danger: #ff9f98;
+}
+body {
+    margin: 0;
+    padding: 10px;
+    background: Canvas;
+    color: CanvasText;
+}
+fieldset {
+    border: 0;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+}
+fieldset > div:first-child,
+nav,
+details div {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+p {
+    color: var(--muted);
+    margin: 0 0 8px;
+}
+article {
+    border-top: 1px solid var(--line);
+    padding: 10px 0;
+    margin-top: 6px;
+}
+strong {
+    display: block;
+    overflow-wrap: anywhere;
+}
+span {
+    color: var(--muted);
+    font-size: 12px;
+}
+.passed {
+    color: var(--success);
+}
+.failed,
+.blocked {
+    color: var(--danger);
+}
+button,
+input,
+textarea {
+    background: Canvas;
+    color: CanvasText;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    font: inherit;
+    padding: 5px 8px;
+    box-sizing: border-box;
+}
+input {
+    flex: 1;
+    min-width: 80px;
+}
+textarea {
+    display: block;
+    width: 100%;
+    margin: 6px 0;
+    resize: vertical;
+}
+button,
+summary {
+    cursor: pointer;
+    color: var(--accent);
+    font-weight: 500;
+}
+button:disabled {
+    cursor: wait;
+    opacity: 0.6;
+}
+button:hover,
+:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}

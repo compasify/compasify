@@ -66,6 +66,9 @@ pub enum Input {
 
 #[derive(PartialEq, Eq, Debug, Serialize)]
 pub struct Preview {
+    /// Binds this approval to the live installation epoch while preserving the
+    /// separately replayable content seal used by history reconciliation.
+    pub authorization: String,
     pub seal: String,
     pub projects: usize,
     pub issues: usize,
@@ -116,6 +119,8 @@ async fn prepare(actor: Actor, connection: i64, source: Input, map: Bindings) ->
     };
     content::budget(&manifest.content)?;
     let projects = map.projects.keys().copied().collect::<Vec<_>>();
+    let targets = map.projects.values().copied().collect::<Vec<_>>();
+    let grant = super::apps::redmine_targets(actor, connection, &targets, false).await?;
     let bodies = super::redmine::graph_rows(actor, connection, &manifest, &projects, rest).await?;
     db::query!(
         "SELECT id FROM sync_connections WHERE id={connection} AND organization_id={org}
@@ -144,6 +149,7 @@ async fn prepare(actor: Actor, connection: i64, source: Input, map: Bindings) ->
     let versions = evidence.iter().map(|e| &e.version).collect::<Vec<_>>();
     let seal = digest(&(org, user, connection, &manifest, &map, versions, &memberships));
     let preview = Preview {
+        authorization: digest(&(&seal, grant)),
         seal,
         projects: projects.len(),
         issues: manifest.issues.len(),
@@ -175,6 +181,13 @@ pub async fn approve(
     db::transaction(async |_| {
         let plan = Box::pin(prepare(actor, connection, source, map)).await?;
         abort_unless(plan.preview == *expected, 409)?;
+        super::apps::redmine_targets(
+            actor,
+            connection,
+            &plan.bindings.projects.values().copied().collect::<Vec<_>>(),
+            true,
+        )
+        .await?;
         super::revise(
             actor.user,
             actor.org,
@@ -198,6 +211,13 @@ pub async fn approve_rest_history(
     db::transaction(async |_| {
         let plan = Box::pin(prepare(actor, connection, Input::Rest(catalog), map)).await?;
         abort_unless(plan.preview == *expected, 409)?;
+        super::apps::redmine_targets(
+            actor,
+            connection,
+            &plan.bindings.projects.values().copied().collect::<Vec<_>>(),
+            true,
+        )
+        .await?;
         let old = db::query!("SELECT seal FROM sync_graph_imports WHERE connection_id={connection} FOR UPDATE")
             .scalar::<String>()
             .await?
@@ -279,10 +299,11 @@ async fn project_checked(
     db::transaction(async |_| {
         let mut plan = Box::pin(prepare(actor, connection, source, map)).await?;
         let seal = &plan.preview.seal;
+        let app_epoch = super::apps::current(actor, connection, "redmine").await?;
         let user = actor.user;
         db::query!(
             "SELECT id FROM sync_mapping_revisions WHERE id={revision} AND created_by={user}
-             AND connection_id={connection} AND rules->>'redmine_graph'={seal}"
+             AND connection_id={connection} AND app_epoch={app_epoch} AND rules->>'redmine_graph'={seal}"
         )
         .scalar::<i64>()
         .await?

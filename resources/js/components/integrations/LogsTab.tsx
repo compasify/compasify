@@ -1,3 +1,4 @@
+import { AppRunLog } from './ManagedApps';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -19,9 +20,11 @@ function statusVariant(status: string, code?: number | null): 'success' | 'warni
 }
 
 export function LogsTab({
+    org,
     syncLogs,
     deliveryLogs,
 }: {
+    org: number;
     syncLogs: PluginSyncLogDto[];
     deliveryLogs: IntegrationDeliveryLogDto[];
 }) {
@@ -29,6 +32,7 @@ export function LogsTab({
 
     return (
         <div className="space-y-6" data-testid="hub-logs-panel">
+            <AppRunLog key={org} org={org} />
             {/* Directory & Plugin Sync Logs */}
             <Card>
                 <CardHeader className="pb-3">

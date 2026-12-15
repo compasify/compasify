@@ -1,3 +1,7 @@
+// Wasmtime's typed Component linkers add a nested Send/Sync proof to
+// package commands. This is a compile-time trait bound, not a runtime limit.
+#![cfg_attr(feature = "wasm-apps", recursion_limit = "256")]
+
 pub mod actions;
 mod app;
 pub mod config;

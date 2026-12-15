@@ -2,6 +2,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { copyFileSync, existsSync, mkdirSync, unwatchFile, watchFile, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { sync } from './native-apps-sync.mjs';
 
 const mode = process.argv[2];
 const commands = { server: [], queue: ['queue:work'], reverb: ['reverb:start'], scheduler: ['schedule:work'] };
@@ -12,12 +13,14 @@ const runtime = resolve('target/dev-runtime');
 const marker = resolve(runtime, 'refresh');
 
 function build() {
+    sync(process.cwd(), process.env.NATIVE_APPS);
     execFileSync('cargo', ['build', '--target-dir', 'target', '--bin', 'compasify'], { stdio: 'inherit' });
 }
 
 async function serve() {
     if (!Object.hasOwn(commands, roles[0])) throw new Error(`Unknown backend mode: ${mode}`);
-    if (!existsSync(binary)) build();
+    // Cargo is incremental; an earlier failed refresh must never restart a stale registry.
+    build();
     let children = [];
     let stopping = false;
     let slot = 0;

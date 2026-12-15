@@ -1,0 +1,30 @@
+use compasify_app_sdk::{
+    Command, DbError, Input, Output,
+    native::{Answer, Call, Host},
+};
+
+struct Fixture;
+
+impl Host for Fixture {
+    fn dispatch(&mut self, _: Call) -> Result<Answer, DbError> {
+        panic!("starter must not request host data")
+    }
+}
+
+#[test]
+fn first_page_is_empty_without_host_calls() {
+    let input = Input {
+        issue_id: 1,
+        actor_id: 1,
+        operation_key: "starter-list".into(),
+        command: Command::List { cursor: None },
+    };
+    let result = @CRATE@::register()(input, &mut Fixture);
+    assert_eq!(
+        result,
+        Ok(Output {
+            cases: Vec::new(),
+            next: None,
+        })
+    );
+}

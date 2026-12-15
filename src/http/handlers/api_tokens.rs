@@ -76,7 +76,15 @@ pub async fn store(
             if trimmed.is_empty() {
                 continue;
             }
-            if !is_valid_token_scope(&trimmed) {
+            if trimmed == "system:apps" {
+                laravel::abort_unless(
+                    user.is_super_admin
+                        && !user.is_agent()
+                        && user.suspended_at.is_none()
+                        && form.project_ids.as_ref().is_none_or(Vec::is_empty),
+                    403,
+                )?;
+            } else if !is_valid_token_scope(&trimmed) {
                 invalid!(scopes => format!("Unsupported API token scope '{trimmed}'."));
             }
             if seen.insert(trimmed.clone()) {

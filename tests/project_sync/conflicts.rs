@@ -616,29 +616,23 @@ async fn conflicts_two_independent_approvers_one_audit_one_decision(_app: Applic
                 .await?,
                 Some(1)
             );
-            let owner = f.owner.user;
-            let admin = other.user;
+            // This is an isolated database slot; immutable tenant history stays in the slot until teardown.
+            super::sync_apps::uninstall(f.owner).await?;
             // Release this fixture's mode and dependent intents before their
             // immutable mapping revision is removed with the test connection.
             db::query!("DELETE FROM sync_exchange_modes WHERE connection_id={id}")
                 .delete()
                 .await?;
-            db::query!("DELETE FROM sync_connections WHERE id={id} AND organization_id={org}")
+            db::query!("DELETE FROM sync_app_links WHERE connection_id={id}")
+                .delete()
+                .await?;
+            db::query!("DELETE FROM sync_connections WHERE organization_id={org} AND (id={id} OR provider='sample')")
                 .delete()
                 .await?;
             db::query!("DELETE FROM issues WHERE organization_id={org}")
                 .delete()
                 .await?;
             db::query!("DELETE FROM projects WHERE organization_id={org}")
-                .delete()
-                .await?;
-            // Seeded scheme entries RESTRICT deletion of their workflows.
-            // Drop only this slot's fixture schemes (and their entries) first.
-            db::query!("DELETE FROM workflow_schemes WHERE organization_id={org}")
-                .delete()
-                .await?;
-            db::query!("DELETE FROM organizations WHERE id={org}").delete().await?;
-            db::query!("DELETE FROM users WHERE id={owner} OR id={admin}")
                 .delete()
                 .await?;
             Ok(())
@@ -747,6 +741,104 @@ async fn conflicts_fresh_pending_precedes_full_page_of_blocked_retries() -> lara
             let status = f.status().await?;
             assert_eq!(status["uncertain"], 1);
             assert_eq!(status["blocked"], 1000);
+            Ok(())
+        })
+        .await
+}
+
+#[laravel::test]
+async fn sync_apps_exchange_after_disabled_batch_and_receipt_only_recovery() -> laravel::Result<()> {
+    let server = Server::isolated(None, true).await;
+    server
+        .app
+        .scope(async || {
+            super::sync_apps::fill_disabled().await?;
+            let f = Box::pin(setup(&server, false)).await?;
+            let id = f.id;
+            f.enable(0, "queue").await?;
+            f.local("Retain the unknown intent").await?;
+            f.remote.fault(Fault::AfterSend).unwrap();
+            exchange::dispatch_due().await?;
+            assert_eq!((f.remote.sent(), f.remote.attempts()), (1, 1));
+            let op = db::query!("SELECT id FROM sync_exchange_intents WHERE connection_id={id} AND state='uncertain'")
+                .scalar::<i64>()
+                .await?
+                .unwrap();
+            super::sync_apps::uninstall(f.owner).await?;
+            assert!(f.run(1).await.is_err());
+            assert!(exchange::reconcile(f.owner, id, op).await.is_err());
+            let installed = super::sync_apps::grant(f.owner, "redmine", None).await?;
+            server
+                .app
+                .post("/admin/sync/redmine/connections")
+                .acting_as(&f.user)
+                .json(server.settings(installed, Some(id)))
+                .await
+                .assert_ok();
+            assert!(f.run(1).await.is_err());
+            assert!(exchange::configure(f.owner, id, 1, "mirror", "queue").await.is_err());
+            f.remote
+                .edit(71, |r| {
+                    r.can_subject = false;
+                    r.can_status = false;
+                    r.can_note = false;
+                })
+                .unwrap();
+            f.remote.fault(Fault::Read).unwrap();
+            assert!(exchange::reconcile(f.owner, id, op).await.is_err());
+            exchange::reconcile(f.owner, id, op).await?;
+            assert_eq!((f.remote.sent(), f.remote.attempts()), (1, 1));
+            exchange::configure(f.owner, id, 1, "mirror", "queue").await?;
+            Ok(())
+        })
+        .await
+}
+
+#[laravel::test]
+async fn sync_apps_absence_needs_independent_owner_proof_and_never_resends() -> laravel::Result<()> {
+    let server = Server::isolated(None, true).await;
+    server
+        .app
+        .scope(async || {
+            let f = Box::pin(setup(&server, true)).await?;
+            let id = f.id;
+            f.enable(0, "queue").await?;
+            f.local("Check before retry").await?;
+            f.remote.fault(Fault::BeforeSend).unwrap();
+            f.run(1).await?;
+            f.run(1).await?;
+            let op = db::query!("SELECT id FROM sync_exchange_intents WHERE connection_id={id} AND state='uncertain'")
+                .scalar::<i64>()
+                .await?
+                .unwrap();
+            let digest = "3".repeat(64);
+            assert!(exchange::review_absence(f.owner, id, op, &digest, false).await.is_err());
+            super::sync_apps::change(f.owner, "redmine", None, json!({"action":"disable"})).await?;
+            exchange::review_absence(f.owner, id, op, &digest, false).await?;
+            assert!(exchange::review_absence(f.owner, id, op, &digest, true).await.is_err());
+            let other = f.other.unwrap();
+            let org = other.org;
+            let user = other.user;
+            assert!(exchange::review_absence(other, id, op, &digest, true).await.is_err());
+            db::query!("UPDATE organization_members SET role='owner' WHERE user_id={user} AND organization_id={org}")
+                .update()
+                .await?;
+            assert!(
+                exchange::review_absence(other, id, op, &"4".repeat(64), true)
+                    .await
+                    .is_err()
+            );
+            exchange::review_absence(other, id, op, &digest, true).await?;
+            assert_eq!(
+                db::query!(
+                    "SELECT count(*) FROM audit_logs WHERE organization_id={org} AND target_id={id}
+            AND action IN ('exchange.absence_submitted','exchange.absence_confirmed')"
+                )
+                .scalar::<i64>()
+                .await?,
+                Some(2)
+            );
+            assert_eq!((f.remote.sent(), f.remote.attempts()), (0, 1));
             Ok(())
         })
         .await

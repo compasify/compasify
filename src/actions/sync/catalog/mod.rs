@@ -40,12 +40,15 @@ pub(super) struct Source {
 pub(super) struct State {
     pub connection: i64,
     revision: i64,
+    app_epoch: i64,
+    pin: super::apps::Pin,
+    pub relink: bool,
     pub high_water: Option<Timestamp>,
 }
 
 impl State {
     pub(super) fn committed(self) -> bool {
-        self.revision > 0
+        !self.relink && self.revision > 0
     }
 }
 
@@ -121,11 +124,28 @@ async fn authorize(actor: Actor, mapping: &Mapping) -> laravel::Result<(Project,
 }
 
 impl Source {
+    pub(super) async fn token(&self, actor: Actor) -> laravel::Result<String> {
+        let pin = super::apps::effective(actor, self.provider, self.mapping.project_id).await?;
+        Ok(digest(&("profile-app-v1", &self.binding, pin)))
+    }
+    pub(super) async fn begin(&self, actor: Actor, token: &str, preview: bool, relink: bool) -> laravel::Result<State> {
+        db::transaction(async |_| {
+            abort_unless(self.token(actor).await? == token, 409)?;
+            let state = self.open(actor, preview).await?.or_abort(409)?.state;
+            abort_unless(state.relink == relink && (!relink || preview), 409)?;
+            Ok(state)
+        })
+        .await
+    }
     /// Call inside a transaction, including each check immediately before I/O.
     pub async fn open(&self, actor: Actor, create: bool) -> laravel::Result<Option<Catalog<'_>>> {
-        let (project, user, guard) = authorize(actor, &self.mapping).await?;
         let org = actor.org;
         let provider = self.provider;
+        let target = self.mapping.project_id;
+        // Lifecycle acquires the application lock before creating FK rows.
+        // Follow the same order before locking the organization and project.
+        let pin = super::apps::effective(actor, provider, target).await?;
+        let (project, user, guard) = authorize(actor, &self.mapping).await?;
         let fingerprint = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(self.instance.as_bytes()));
         let row = db::query!(
             "SELECT id, organization_id, provider, instance_fingerprint, can_read, can_write
@@ -134,6 +154,7 @@ impl Source {
         )
         .select_one_as::<crate::models::SyncConnection>()
         .await?;
+        let mut dormant = None;
         let connection = match row {
             Some(row) => {
                 abort_unless(row.can_read && !row.can_write, 403)?;
@@ -142,11 +163,19 @@ impl Source {
                     .scalar::<i64>()
                     .await?;
                 abort_unless(owner == Some(actor.user), 403)?;
+                if !super::apps::live(id).await? {
+                    let scope = pin.scope;
+                    // A stale link may only be *proposed* for the same destination.
+                    // No link upsert or audit until a fresh full read succeeds.
+                    dormant=Some(db::query!("SELECT epoch FROM sync_app_links WHERE connection_id={id} AND scope={scope}
+                        AND targets - ({target}::bigint::text)=jsonb_build_object() AND jsonb_exists(targets,{target}::bigint::text) FOR SHARE")
+                        .scalar::<i64>().await?.or_abort(403)?);
+                }
                 row.id
             }
             None if !create => return Ok(None),
             None => {
-                super::connect(
+                let id = super::insert(
                     actor.user,
                     org,
                     provider,
@@ -156,8 +185,17 @@ impl Source {
                         write: false,
                     },
                 )
-                .await?
+                .await?;
+                super::apps::attach(actor, id, provider, pin, Some(target), false).await?;
+                id
             }
+        };
+        let app_epoch = if let Some(epoch) = dormant {
+            epoch
+        } else {
+            let epoch = super::apps::current(actor, connection, provider).await?;
+            super::apps::check_target(connection, pin, target).await?;
+            epoch
         };
         #[derive(db::FromRow)]
         struct Previous {
@@ -166,9 +204,10 @@ impl Source {
             binding: Option<String>,
             run_id: Option<i64>,
             high_water: Option<Timestamp>,
+            app_epoch: Option<i64>,
         }
         let last = db::query!(
-            "SELECT v.id, v.rules->>'identity' AS identity, v.rules->>'binding' AS binding, p.run_id, p.high_water
+            "SELECT v.id,v.app_epoch, v.rules->>'identity' AS identity, v.rules->>'binding' AS binding, p.run_id, p.high_water
              FROM sync_mapping_revisions v LEFT JOIN sync_runs r ON r.connection_id=v.connection_id
                  AND r.revision_id=v.id AND r.state='completed'
              LEFT JOIN sync_catalog_reports p ON p.run_id=r.id
@@ -183,10 +222,15 @@ impl Source {
             )?;
         }
         let state = State {
+            pin,
+            relink: dormant.is_some(),
             connection,
+            app_epoch,
             revision: last.as_ref().map_or(0, |p| p.id),
             high_water: last
-                .filter(|p| p.binding.as_ref() == Some(&self.binding))
+                .filter(|p| {
+                    dormant.is_none() && p.app_epoch == Some(app_epoch) && p.binding.as_ref() == Some(&self.binding)
+                })
                 .and_then(|p| p.high_water),
         };
         let request = Request {
@@ -230,6 +274,23 @@ pub struct Approval<'a> {
 }
 
 impl Catalog<'_> {
+    /// Called after complete acquisition, in the same transaction as the
+    /// final validation and signed preview. Any further error rolls it back.
+    pub(super) async fn relink(&mut self, actor: Actor) -> laravel::Result<()> {
+        if self.state.relink {
+            self.state.app_epoch = super::apps::attach(
+                actor,
+                self.state.connection,
+                self.source.provider,
+                self.state.pin,
+                Some(self.source.mapping.project_id),
+                true,
+            )
+            .await?;
+            self.state.relink = false;
+        }
+        Ok(())
+    }
     pub async fn known(&self) -> laravel::Result<BTreeSet<(String, String)>> {
         let connection = self.state.connection;
         #[derive(db::FromRow)]

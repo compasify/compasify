@@ -10,15 +10,15 @@ use crate::http::handlers::{
     goal_key_results, goal_links, goals, groups, importer, invitation_accepts, invitations, issue_archives,
     issue_attachments, issue_checklists, issue_comments, issue_descriptions, issue_flags, issue_links, issue_moves,
     issue_navigator, issue_previews, issue_security_schemes, issue_templates, issue_transitions, issue_votes,
-    issue_watchers, issue_worklogs, issues, jira_sync, jql_autocomplete, mentions, my_tasks, notification_preferences,
-    notification_schemes, notifications, oauth_server, onboarding_checklists, organization_logos,
-    organization_switches, organizations, page_assets, page_comments, page_exports, page_issue_links, page_versions,
-    pages, permission_schemes, planning, profile, profile_locales, project_apps, project_archived_issues,
-    project_archives, project_calendar, project_favorites, project_feedback, project_forms, project_memories,
-    project_roles, project_settings, project_shares, project_shortcuts, project_teams, project_templates,
-    project_view_configs, project_views, projects, public_forms, quick_search, redmine_sync, releases, reports,
-    saved_filters, setup, sprint_completions, sprint_starts, sprints, sync_wizard, system_settings, table_views, teams,
-    trash, webhooks, welcome, workflow_schemes, workflows, your_work,
+    issue_watchers, issue_worklogs, issues, jira_sync, jql_autocomplete, managed_apps, mentions, my_tasks,
+    notification_preferences, notification_schemes, notifications, oauth_server, onboarding_checklists,
+    organization_logos, organization_switches, organizations, page_assets, page_comments, page_exports,
+    page_issue_links, page_versions, pages, permission_schemes, planning, profile, profile_locales, project_apps,
+    project_archived_issues, project_archives, project_calendar, project_favorites, project_feedback, project_forms,
+    project_memories, project_roles, project_settings, project_shares, project_shortcuts, project_teams,
+    project_templates, project_view_configs, project_views, projects, public_forms, quick_search, redmine_sync,
+    releases, reports, saved_filters, setup, sprint_completions, sprint_starts, sprints, sync_wizard, system_settings,
+    table_views, teams, trash, webhooks, welcome, workflow_schemes, workflows, your_work,
 };
 
 pub fn routes(route: &mut Router) {
@@ -63,6 +63,23 @@ pub fn routes(route: &mut Router) {
 
     route.middleware(Authenticate).group(|route| {
         route.post("/logout", auth::login::destroy);
+        {
+            use crate::http::handlers::wasm_apps;
+            use laravel::http::middleware::LimitBody;
+            route.post("/apps/http-probe/invoke", wasm_apps::probe).middleware((
+                LimitBody::bytes(1024),
+                Throttle::per_minute(10).bucket("app-http-probe"),
+            ));
+            route
+                .post("/apps/test-cases/session", wasm_apps::open)
+                .middleware((LimitBody::bytes(1024), Throttle::per_minute(30).bucket("app-frame")));
+            route
+                .post("/apps/test-cases/invoke", wasm_apps::invoke)
+                .middleware((LimitBody::bytes(8192), Throttle::per_minute(60).bucket("app-call")));
+            route
+                .post("/apps/test-cases/retention", wasm_apps::retention)
+                .middleware((LimitBody::bytes(1024), Throttle::per_minute(10).bucket("app-retention")));
+        }
 
         route.get("/verify-email", auth::verification::notice);
         route
@@ -74,6 +91,27 @@ pub fn routes(route: &mut Router) {
 
         route.get("/your-work", your_work::index);
         route.get("/admin/system-settings", system_settings::show);
+        route.get("/admin/system-apps", managed_apps::system);
+        route.post("/admin/system-apps", managed_apps::publish);
+        route
+            .post(
+                "/admin/system-apps/packages",
+                crate::http::handlers::system_apps::review,
+            )
+            .middleware(laravel::http::middleware::LimitBody::bytes(
+                integration_sdk::app_package::MAX_BYTES.div_ceil(3) * 4 + 1024,
+            ));
+        route
+            .post("/admin/development-apps", managed_apps::development)
+            .middleware(laravel::http::middleware::LimitBody::bytes(1024));
+        route
+            .post("/admin/development-apps/preview", managed_apps::preview)
+            .middleware((
+                laravel::http::middleware::LimitBody::bytes(1024),
+                Throttle::per_minute(20).bucket("dev-preview"),
+            ));
+        route.get("/admin/managed-apps", managed_apps::index);
+        route.post("/admin/managed-apps", managed_apps::change);
         route.patch("/admin/system-settings", system_settings::update);
 
         route.post("/setup/organization", setup::store_organization);
@@ -565,6 +603,7 @@ pub fn routes(route: &mut Router) {
         route.get("/admin/sync/jira", jira_sync::index);
         route.post("/admin/sync/jira/{alias}/preview", jira_sync::preview);
         route.post("/admin/sync/jira/{alias}/apply", jira_sync::apply);
+        route.get("/admin/sync/sources", sync_wizard::sources);
         route.get("/admin/sync/redmine", redmine_sync::list);
         route.get("/admin/sync/redmine/{id}/conflicts", redmine_sync::conflicts);
         route.post("/admin/sync/redmine/{id}/mode", redmine_sync::mode);

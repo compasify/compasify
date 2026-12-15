@@ -11,6 +11,13 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(migrations())
+        .booted(|_| async {
+            if laravel::foundation::host().is_some_and(|host| host.is_server() || host.is_worker()) {
+                Box::pin(crate::actions::apps::packages::check_node()).await?;
+                Box::pin(crate::actions::apps::host::discover()).await?;
+            }
+            Ok(())
+        })
         .with_schema(laravel::db::schema!("database/schema"))
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
@@ -21,6 +28,7 @@ pub fn configure() -> ApplicationBuilder {
                 .api(routes::api::routes)
                 .api_prefix("/api/v1")
                 .routes(routes::webhooks::routes)
+                .routes(crate::http::handlers::wasm_apps::assets)
                 .routes(routes::oauth::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
@@ -33,6 +41,7 @@ pub fn configure() -> ApplicationBuilder {
             }
         })
         .with_middleware(|middleware, _| {
+            middleware.prepend(crate::http::handlers::wasm_apps::isolate);
             middleware.replace(EncryptCookies::except(["theme", "locale", "density"]));
             middleware.web(|web| {
                 web.append(ensure_active_user::ensure_active_user)

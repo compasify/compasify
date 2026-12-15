@@ -26,7 +26,7 @@ pub async fn dispatch_due() -> laravel::Result<()> {
         "SELECT d.connection_id,c.organization_id,c.created_by FROM sync_redmine_connections d
          JOIN sync_connections c ON c.id=d.connection_id JOIN users u ON u.id=c.created_by
          JOIN organization_members m ON m.organization_id=c.organization_id AND m.user_id=u.id
-         WHERE d.scheduled AND NOT d.reauth_required AND c.can_read AND NOT c.can_write AND d.due_at <= clock_timestamp()
+         WHERE sync_app_eligible(d.connection_id) AND d.scheduled AND NOT d.reauth_required AND c.can_read AND NOT c.can_write AND d.due_at <= clock_timestamp()
            AND (d.retry_at IS NULL OR d.retry_at <= clock_timestamp())
            AND (d.lease_until IS NULL OR d.lease_until <= clock_timestamp())
            AND u.suspended_at IS NULL AND u.auth_source <> 'agent' AND m.role IN ('admin','owner')
@@ -43,7 +43,7 @@ pub async fn dispatch_due() -> laravel::Result<()> {
 }
 
 pub async fn request_scan(actor: Actor, id: i64, scheduled_only: bool) -> laravel::Result<()> {
-    let generation = db::transaction(async |_| {
+    let (generation, app_epoch) = db::transaction(async |_| {
         let conn = lock(actor, id).await?;
         super::super::snapshot::available(id).await?;
         super::super::exchange::inactive(id).await?;
@@ -55,7 +55,8 @@ pub async fn request_scan(actor: Actor, id: i64, scheduled_only: bool) -> larave
                 && !ids(id).await?.is_empty(),
             409,
         )?;
-        db::query!(
+        let app_epoch = super::super::apps::current(actor, id, "redmine").await?;
+        let generation = db::query!(
             "UPDATE sync_redmine_connections SET generation=generation+1,state='queued',error_code=NULL,
                lease_until=clock_timestamp()+interval '5 minutes'
              WHERE connection_id={id} AND (NOT {scheduled_only} OR (scheduled AND due_at <= clock_timestamp()))
@@ -63,10 +64,12 @@ pub async fn request_scan(actor: Actor, id: i64, scheduled_only: bool) -> larave
         )
         .scalar::<i64>()
         .await?
-        .or_abort(409)
+        .or_abort(409)?;
+        Ok((generation, app_epoch))
     })
     .await?;
     ScanRedmine {
+        app_epoch,
         connection_id: id,
         generation,
     }
@@ -82,6 +85,9 @@ struct Scan {
 }
 
 pub async fn execute(id: i64, generation: i64) -> laravel::Result<()> {
+    execute_pinned(id, generation, None).await
+}
+pub(crate) async fn execute_pinned(id: i64, generation: i64, expected: Option<i64>) -> laravel::Result<()> {
     let owner = db::query!(
         "SELECT id AS connection_id,organization_id,created_by FROM sync_connections
         WHERE id={id} AND provider='redmine'"
@@ -92,6 +98,8 @@ pub async fn execute(id: i64, generation: i64) -> laravel::Result<()> {
     let actor = owner.actor();
     let scan = db::transaction(async |_| {
         let conn = lock(actor, id).await?;
+        let epoch = super::super::apps::current(actor, id, "redmine").await?;
+        abort_unless(expected.is_none_or(|e| e == epoch), 409)?;
         abort_unless(
             conn.live && conn.generation == generation && conn.state == "queued",
             409,

@@ -1,11 +1,12 @@
 import { ArrowRight, RefreshCw } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { isProvider, providers } from '@/lib/collaborationSync';
-import { request } from '@/lib/sync';
+import { request as send } from '@/lib/sync';
+import { grantKey, loadGrants, selectedGrant, type SourceGrant } from '@/lib/syncApps';
 import CollaborationSetup from './CollaborationSetup';
 import JiraSetup from './JiraSetup';
 import RedmineSetup from './RedmineSetup';
@@ -51,9 +52,14 @@ const selectStyle =
     'block w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-sm';
 
 export default function SyncWizard() {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const [open, setOpen] = useState(false);
-    const [provider, setProvider] = useState('sample');
+    const [choiceId, setProvider] = useState('sample');
+    const [grants, setGrants] = useState<SourceGrant[]>([]);
+    const [failed, setFailed] = useState(false);
+    const [loaded, setLoaded] = useState(false);
+    const provider = selectedGrant(grants, choiceId);
+    const enabled = (id: string) => selectedGrant(grants, id) === id;
     const [source, setSource] = useState<Source>();
     const [mapping, setMapping] = useState<Mapping>();
     const [mode, setMode] = useState('mirror');
@@ -63,13 +69,73 @@ export default function SyncWizard() {
     const [error, setError] = useState('');
     const [projectName, setProjectName] = useState('');
     const [projectKey, setProjectKey] = useState('');
+    const session = useRef(0);
+    const clearDraft = useCallback(() => {
+        session.current++;
+        setBusy(false);
+        setError('');
+        setSource(undefined);
+        setMapping(undefined);
+        setRun(undefined);
+        setPreview(undefined);
+        setProjectName('');
+        setProjectKey('');
+        setMode('mirror');
+    }, []);
 
+    async function request<T>(path: string, body?: unknown): Promise<T> {
+        const started = session.current;
+        const result = await send<T>(path, body);
+        // A response to the previous sample session cannot restart its timer.
+        if (started !== session.current) throw new Error('Stale sync session');
+        return result;
+    }
+
+    useEffect(() => {
+        if (!open) return;
+        let requestId = 0;
+        function revoke() {
+            requestId++;
+            setProvider('sample');
+            setGrants([]);
+            setFailed(true);
+            setLoaded(true);
+            clearDraft();
+        }
+        async function refresh() {
+            const id = ++requestId;
+            try {
+                const next = await loadGrants();
+                if (id !== requestId) return;
+                setLoaded(true);
+                setFailed(false);
+                setGrants(next);
+                setProvider((selected) => selectedGrant(next, selected));
+            } catch {
+                if (id === requestId) revoke();
+            }
+        }
+        void refresh();
+        window.addEventListener('sync:access-lost', revoke);
+        window.addEventListener('focus', refresh);
+        return () => {
+            requestId++;
+            window.removeEventListener('focus', refresh);
+            window.removeEventListener('sync:access-lost', revoke);
+        };
+    }, [open, clearDraft]);
     async function perform(work: () => Promise<void>) {
+        const started = session.current;
         setBusy(true);
         setError('');
         try {
             await work();
         } catch (status) {
+            if (started !== session.current) return;
+            if (status === 401 || status === 403 || status === 404) {
+                window.dispatchEvent(new Event('sync:access-lost'));
+                return;
+            }
             setError(
                 status === 409
                     ? t('syncWizard.stale')
@@ -77,13 +143,8 @@ export default function SyncWizard() {
                       ? t('syncWizard.invalid')
                       : t('syncWizard.failure'),
             );
-            if (status === 403 || status === 404) {
-                setRun(undefined);
-                setPreview(undefined);
-                setSource(undefined);
-            }
         } finally {
-            setBusy(false);
+            if (started === session.current) setBusy(false);
         }
     }
 
@@ -117,8 +178,10 @@ export default function SyncWizard() {
     }
 
     useEffect(() => {
-        if (!run || run.state !== 'running' || busy || error || !open) return;
+        if (!run || run.state !== 'running' || busy || error || !open || failed || !loaded) return;
+        const started = session.current;
         const timer = window.setTimeout(() => {
+            if (started !== session.current) return;
             void perform(async () =>
                 setRun(
                     await request<Run>('runs/' + run.id + '/steps', {
@@ -129,7 +192,7 @@ export default function SyncWizard() {
             );
         }, 1500);
         return () => window.clearTimeout(timer);
-    }, [run, busy, error, open]);
+    }, [run, busy, error, open, failed, loaded]);
 
     function choice(field: keyof Mapping, label: string, options: Choice[], test: string, none?: string) {
         if (!mapping) return null;
@@ -169,7 +232,16 @@ export default function SyncWizard() {
                         data-testid="sync-wizard-open"
                         disabled={busy || run?.state === 'running'}
                         aria-expanded={open}
-                        onClick={() => setOpen(!open)}
+                        onClick={() => {
+                            if (open) {
+                                clearDraft();
+                                setProvider('sample');
+                                setGrants([]);
+                                setLoaded(false);
+                                setFailed(false);
+                            }
+                            setOpen(!open);
+                        }}
                     >
                         {open ? t('syncWizard.close') : t('syncWizard.start')}
                     </Button>
@@ -177,6 +249,18 @@ export default function SyncWizard() {
             </CardHeader>
             {open && (
                 <CardContent className="space-y-4">
+                    {loaded && grants.length === 0 && (
+                        <p role="status" className="text-sm">
+                            {failed
+                                ? t('syncWizard.failure')
+                                : locale === 'vi'
+                                  ? 'Chưa có nguồn khả dụng. Cài, cấu hình và bật nguồn trong '
+                                  : 'No available sources. Install, configure and enable a source in '}
+                            <a className="underline" href="/admin/integrations?tab=sync">
+                                Apps &amp; Integrations → Sync
+                            </a>
+                        </p>
+                    )}
                     <div className="flex flex-wrap items-end gap-3">
                         <label className="flex-1 space-y-1 text-sm">
                             {t('syncWizard.source')}
@@ -186,18 +270,14 @@ export default function SyncWizard() {
                                 value={provider}
                                 disabled={busy || run?.state === 'running'}
                                 onChange={(event) => {
+                                    clearDraft();
                                     setProvider(event.target.value);
-                                    setError('');
-                                    setSource(undefined);
-                                    setMapping(undefined);
-                                    setRun(undefined);
-                                    setPreview(undefined);
                                 }}
                             >
                                 <option value="sample">{t('syncWizard.sample')}</option>
-                                <option value="redmine">{t('redmine.source')}</option>
-                                <option value="jira">{t('jiraLive.source')}</option>
-                                {providers.map((key) => (
+                                {enabled('redmine') && <option value="redmine">{t('redmine.source')}</option>}
+                                {enabled('jira') && <option value="jira">{t('jiraLive.source')}</option>}
+                                {providers.filter(enabled).map((key) => (
                                     <option value={key} key={key}>
                                         {t(`collaboration.sources.${key}`)}
                                     </option>
@@ -205,17 +285,31 @@ export default function SyncWizard() {
                             </select>
                         </label>
                         {provider === 'sample' && !source && (
-                            <Button disabled={busy} data-testid="sync-connect" onClick={() => void perform(connect)}>
+                            <Button
+                                disabled={busy || failed || !loaded}
+                                data-testid="sync-connect"
+                                onClick={() => void perform(connect)}
+                            >
                                 {t('syncWizard.connect')}
                             </Button>
                         )}
                     </div>
                     {provider === 'redmine' ? (
-                        <RedmineSetup busy={busy} setBusy={setBusy} />
+                        <RedmineSetup
+                            key={grantKey(grants, provider)}
+                            scopes={grants.filter((g) => g.provider === 'redmine')}
+                            busy={busy}
+                            setBusy={setBusy}
+                        />
                     ) : provider === 'jira' ? (
-                        <JiraSetup busy={busy} setBusy={setBusy} />
+                        <JiraSetup key={grantKey(grants, provider)} busy={busy} setBusy={setBusy} />
                     ) : isProvider(provider) ? (
-                        <CollaborationSetup key={provider} provider={provider} busy={busy} setBusy={setBusy} />
+                        <CollaborationSetup
+                            key={grantKey(grants, provider)}
+                            provider={provider}
+                            busy={busy}
+                            setBusy={setBusy}
+                        />
                     ) : (
                         <p className="text-sm text-[var(--text-muted)]">{t('syncWizard.note')}</p>
                     )}

@@ -4,12 +4,14 @@ use laravel::prelude::*;
 use laravel::validation::{Sometimes, invalid};
 use serde_json::json;
 
+use crate::actions::apps::development;
 use crate::models::{SystemSetting, User};
 use crate::services::file_storage::{self, StorageDriver};
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct UpdateSystemSettingsInput {
+    pub allow_development_packages: Sometimes<bool>,
     pub allow_self_service_organizations: Sometimes<bool>,
     #[validate(max_length(16))]
     pub storage_driver: Sometimes<String>,
@@ -34,9 +36,12 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
     laravel::abort_unless(user.is_super_admin, 403)?;
     let settings = SystemSetting::current().await?;
 
+    let dev = development::configured().await?;
     Ok(inertia::render(
         "Admin/SystemSettings",
         props! {
+            "allowDevelopmentPackages" => dev,
+            "developmentAvailable" => development::available(),
             "allowSelfServiceOrganizations" => settings.allow_self_service_organizations,
             "storageSettings" => json!({
                 "storage_driver": settings.storage_driver,
@@ -61,6 +66,26 @@ pub async fn update(
     laravel::abort_unless(user.is_super_admin, 403)?;
     let mut settings = SystemSetting::current().await?;
 
+    if let Sometimes::Present(allow) = input.allow_development_packages {
+        // This is a separate consent action. A subsequent storage validation
+        // failure must never leave unsigned package intake enabled.
+        laravel::abort_unless(
+            !matches!(&input.allow_self_service_organizations, Sometimes::Present(_))
+                && !matches!(&input.storage_driver, Sometimes::Present(_))
+                && !matches!(&input.s3_endpoint, Sometimes::Present(_))
+                && !matches!(&input.s3_bucket, Sometimes::Present(_))
+                && !matches!(&input.s3_region, Sometimes::Present(_))
+                && !matches!(&input.s3_access_key_id, Sometimes::Present(_))
+                && !matches!(&input.s3_secret_access_key, Sometimes::Present(_))
+                && !matches!(&input.s3_use_path_style, Sometimes::Present(_))
+                && !matches!(&input.s3_public_url, Sometimes::Present(_))
+                && !matches!(&input.max_upload_file_bytes, Sometimes::Present(_))
+                && !matches!(&input.default_org_storage_quota_bytes, Sometimes::Present(_)),
+            422,
+        )?;
+        development::configure(&user, allow).await?;
+        return Ok(Redirect::to("/admin/system-settings"));
+    }
     if let Sometimes::Present(allow) = input.allow_self_service_organizations {
         update!(settings {
             allow_self_service_organizations: allow,

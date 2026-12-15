@@ -1,0 +1,37 @@
+# @ID@
+
+The starter implements one read-only List command and returns an empty page.
+It does not contact a provider, use the database or send any host requests.
+Publisher metadata is a display hint, not a signature or a grant.
+
+## Try it locally
+
+Use the matching Compasify CLI and Rust 1.99.1. In this directory, run
+`cargo test` first. Commit the resulting `Cargo.lock` for CI. The SDK is
+pinned to =@SDK@. Until an official release is available, create this app
+with `--sdk-path /trusted/compasify/crates/compasify-app-sdk` or use the
+`COMPASIFY_APP_SDK_PATH` environment variable at creation time. The generated
+`.cargo/config.toml` contains only a local Cargo patch; do not commit it.
+For CI before SDK publication, provide an equivalent trusted checkout under
+`vendor/compasify` (including the integration SDK), not a secret or token.
+Use `cargo test --offline` when the registry dependencies are already cached.
+
+@WASM@
+
+## Extend it
+
+Edit `src/lib.rs` and `tests/contract.rs` together. Keep only needed
+capabilities in `compasify-app.json`. Optional panel assets belong in
+`ui/dist/panel.js`. If selected, the first migration declares an issue-scoped
+`entries` table. Add a new schema snapshot and digest for each compatible
+upgrade, never edit a released migration. Optional HTTP is a declaration
+only: it does not enable HTTP or approve a destination.
+
+## Native development
+
+Review and trust the source first. Copy the source folder (without keys,
+local Cargo configuration, build output or archives) to
+`crates/@ID@` in Compasify and run `npm run dev:refresh` at the workspace
+root. It is a self-build, not an official release. Registration, approval,
+migration and activation are separate actions. See `docs/app-development.md`
+in the matching Compasify checkout for the complete workflow.

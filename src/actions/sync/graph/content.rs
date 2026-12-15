@@ -144,6 +144,14 @@ async fn project(ctx: &Context, input: &[Value], verified: bool) -> laravel::Res
         let connection = ctx.connection;
         let user = ctx.actor;
         SyncPolicy::authorize(ctx.actor, org).await?;
+        let actor = super::super::wizard::Actor { user: ctx.actor, org };
+        super::super::apps::redmine_targets(
+            actor,
+            connection,
+            &ctx.projects.values().copied().collect::<Vec<_>>(),
+            false,
+        )
+        .await?;
         db::query!(
             "SELECT id FROM sync_connections WHERE organization_id={org} AND id={connection}
              AND created_by={user} AND provider='redmine' AND can_read AND NOT can_write FOR UPDATE"

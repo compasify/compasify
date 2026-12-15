@@ -19,6 +19,24 @@ Compasify is a full-stack project management platform built with **Laravel for R
 
 See [docs/BRAND_GUIDELINES.md](docs/BRAND_GUIDELINES.md) for the Compasify brand identity, logo system, and color palette, and [docs/ROADMAP.md](docs/ROADMAP.md) for the implementation roadmap.
 
+## Apps and opt-in sync (M13 preview)
+
+The twelve [sync connectors](docs/connector-catalog.md) ship without
+automatic installations or grants. In **Apps & Integrations → Sync**,
+install disabled, configure and verify the source and destination, then
+explicitly grant and enable each connector in its intended scope. An
+installation does not prove provider readiness.
+
+For local testing see the [developer walkthrough](docs/app-development.md)
+and [System Admin package guide](docs/app-packages.md). A signed file,
+successful upload or review is not deployment. Unsigned DEV builds are
+off by default and isolated from releases. Production execution of the
+new Test Cases runtimes and outbound app HTTP remain blocked. See the
+[acceptance decision](plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-09-acceptance-rollout.md)
+and [rehearsal checklist](plans/261214-0336-m13-app-platform-and-opt-in-sync/reports/phase-09-handoff.md)
+before considering any rollout. The general server instructions below
+do not enable the preview.
+
 ## Running Compasify
 
 Choose the setup that best fits your machine:

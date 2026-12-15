@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { EmptyState } from '@/components/empty/EmptyState';
+import { ManagedApps } from '@/components/integrations/ManagedApps';
 import { CatalogAndAppsTab } from '@/components/integrations/CatalogAndAppsTab';
 import { ChatOpsTab } from '@/components/integrations/ChatOpsTab';
 import { CiAlertsTab } from '@/components/integrations/CiAlertsTab';
@@ -77,6 +78,7 @@ const VALID_TABS = new Set([
     'oauth',
     'confluence',
     'gitlab',
+    'sync',
     'chatops',
     'mail',
     'ci_alerts',
@@ -91,6 +93,7 @@ function getInitialTab(): string {
 }
 
 export default function AdminIntegrations({
+    organization,
     integrations,
     catalog = [],
     installations = [],
@@ -219,6 +222,9 @@ export default function AdminIntegrations({
                             <Blocks className="h-3.5 w-3.5" />
                             <span>{t('integrations.hub.tabMarketplace')}</span>
                         </TabsTrigger>
+                        <TabsTrigger value="sync" className="gap-1.5 text-xs" data-testid="hub-tab-sync">
+                            Sync
+                        </TabsTrigger>
                         <TabsTrigger value="directory" className="gap-1.5 text-xs" data-testid="hub-tab-directory">
                             <Server className="h-3.5 w-3.5" />
                             <span>{t('integrations.hub.tabDirectory')}</span>
@@ -262,9 +268,17 @@ export default function AdminIntegrations({
                     </TabsList>
 
                     <TabsContent value="marketplace">
-                        <CatalogAndAppsTab catalog={catalog} installations={installations} projects={projects} />
+                        <CatalogAndAppsTab
+                            org={organization.id}
+                            catalog={catalog}
+                            installations={installations}
+                            projects={projects}
+                        />
                     </TabsContent>
 
+                    <TabsContent value="sync">
+                        <ManagedApps key={organization.id} org={organization.id} projects={projects} sync />
+                    </TabsContent>
                     <TabsContent value="directory">
                         <DirectoryTab configs={directoryConfigs} ldapEnvDefaults={resolvedEnvDefaults} />
                     </TabsContent>
@@ -505,7 +519,7 @@ export default function AdminIntegrations({
                     </TabsContent>
 
                     <TabsContent value="logs">
-                        <LogsTab syncLogs={syncLogs} deliveryLogs={deliveryLogs} />
+                        <LogsTab org={organization.id} syncLogs={syncLogs} deliveryLogs={deliveryLogs} />
                     </TabsContent>
                 </Tabs>
             </div>

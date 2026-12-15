@@ -305,3 +305,89 @@ export interface IntegrationDeliveryLogDto {
     error_message: string | null;
     created_at: string;
 }
+
+export type AppField = { key: string; kind: 'text' | 'boolean' | 'int64' | 'https_origin'; required: boolean };
+export type HttpDestination = {
+    destination: { https: { host: string; port: number } } | { config: { key: string } };
+    secret_ref: string | null;
+};
+export type AppVersion = {
+    outbound?: HttpDestination[];
+    http_supported?: boolean;
+    runtime: 'native' | 'wasm';
+    version: string;
+    state: 'approved' | 'deploying' | 'ready' | 'failed' | 'revoked';
+    ready: boolean;
+    grants: string[];
+    config: AppField[];
+    secrets: { key: string; required: boolean }[];
+    schema: number;
+    kv: number | null;
+};
+export type AppRegion = {
+    request_id?: number | null;
+    id: number;
+    revision: number;
+    records: number;
+    schema_version: number;
+    kv_version: number;
+    state: string;
+    operation: string | null;
+    status: string | null;
+};
+export type Registration = {
+    installation: number;
+    generation: number;
+    enabled: boolean;
+    required: boolean;
+    grants: string[];
+    secrets: string[];
+    config: Record<string, string | number | boolean>;
+    policy: number | null;
+    approved_by: number | null;
+    records: number;
+};
+export type ManagedApp = {
+    sync?: boolean;
+    app: string;
+    publisher: string;
+    catalog_revision: number;
+    revision: number;
+    org_revision: number;
+    current: AppVersion | null;
+    health: string | null;
+    offered: AppVersion | null;
+    binding: Registration | null;
+    inherited: boolean;
+    required: boolean;
+    blocked: boolean;
+    complete: boolean;
+    projects: number[];
+    regions: AppRegion[];
+};
+export type DevelopmentApp = {
+    app: string;
+    version: string;
+    digest: string;
+    revision: number;
+    organization_id: number;
+    installed: boolean;
+    has_panel: boolean;
+};
+export type AppCatalog = {
+    development?: DevelopmentApp[] | null;
+    developmentPanelOrigin?: string | null;
+    unlinked_sync?: number;
+    organization_id: number;
+    project_id: number | null;
+    apps: ManagedApp[];
+    runs: {
+        id: number;
+        scope: number;
+        app: string;
+        version: string;
+        status: string;
+        elapsed_ms: number | null;
+        consumed_bytes: number;
+    }[];
+};

@@ -1,9 +1,11 @@
+import { fileURLToPath } from 'node:url';
 import inertia from '@inertiajs/vite';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import laravel from 'laravel-vite-plugin';
 import { defineConfig, lazyPlugins } from 'vite-plus';
 
+const isTest = process.env.VITEST === 'true';
 const isSsrBuild = process.argv.includes('--ssr');
 const enableInertiaSsr = process.env.INERTIA_SSR === 'true' || isSsrBuild;
 
@@ -16,7 +18,25 @@ export default defineConfig({
         printWidth: 120,
         tabWidth: 4,
         singleQuote: true,
-        ignorePatterns: ['**/*.md', 'resources/views/**', '**/target/**', 'public/**', 'storage/**'],
+        ignorePatterns: [
+            '**/*.md',
+            'resources/views/**',
+            '**/target/**',
+            'public/**',
+            'storage/**',
+            // CPK signed inputs are canonical compact JSON. CI checks the raw
+            // bytes, hashes and migrations in scripts/app-profile-bytes.test.mjs.
+            'crates/test-cases/compasify-app.json',
+            'crates/test-cases/compasify-app-v2.json',
+            'crates/test-cases/examples/http-probe/compasify-app.json',
+            'crates/test-cases/migrations/1.json',
+            'crates/test-cases/migrations/2.json',
+            'src/actions/apps/host/profiles/v1.json',
+            'src/actions/apps/host/profiles/v2.json',
+            'src/actions/apps/host/profiles/http-probe.json',
+            'src/actions/apps/host/profiles/1.json',
+            'src/actions/apps/host/profiles/2.json',
+        ],
     },
     ...(!isSsrBuild && {
         build: {
@@ -100,13 +120,16 @@ export default defineConfig({
             },
         },
     }),
+    // Unit tests need the client alias, not Laravel's development HMR server.
+    ...(isTest && { resolve: { alias: { '@': fileURLToPath(new URL('./resources/js', import.meta.url)) } } }),
     plugins: lazyPlugins(() => [
-        laravel({
-            input: 'resources/js/app.tsx',
-            refresh: ['resources/views/**'],
-            // The Rust server uses HTTP by default.
-            detectTls: false,
-        }),
+        !isTest &&
+            laravel({
+                input: 'resources/js/app.tsx',
+                refresh: ['resources/views/**'],
+                // The Rust server uses HTTP by default.
+                detectTls: false,
+            }),
         inertia(enableInertiaSsr ? undefined : { ssr: false }),
         react(),
         tailwindcss(),

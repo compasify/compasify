@@ -1,0 +1,28 @@
+[package]
+name = "test-cases"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+compasify-app-sdk = "=0.1.0"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+compasify-app-sdk = { version = "=0.1.0", features = ["testing"] }
+
+[features]
+sdk-examples = []
+
+[[example]]
+name = "sdk_probe"
+crate-type = ["cdylib"]
+required-features = ["sdk-examples"]
+
+[[example]]
+name = "http_probe"
+crate-type = ["cdylib"]
+required-features = ["sdk-examples"]

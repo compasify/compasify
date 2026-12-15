@@ -172,12 +172,33 @@ pub struct Preview {
     pub anonymized: usize,
 }
 
+/// Pin before reading stdin and compare inside the staging transaction. The
+/// request may have spanned a disable/re-enable or a complete reinstall.
+pub async fn preflight(actor: Actor, connection: i64, bindings: &Bindings) -> laravel::Result<String> {
+    db::transaction(async |_| {
+        let local = bindings.projects.values().copied().collect::<Vec<_>>();
+        let pin = super::super::apps::redmine_targets(actor, connection, &local, false).await?;
+        Ok(graph::digest(&(actor.org, actor.user, connection, pin, bindings)))
+    })
+    .await
+}
 pub async fn stage(
     actor: Actor,
     connection: i64,
     verified: Verified,
     bindings: Bindings,
     limit: usize,
+) -> laravel::Result<Preview> {
+    let ticket = preflight(actor, connection, &bindings).await?;
+    Box::pin(stage_pinned(actor, connection, verified, bindings, limit, &ticket)).await
+}
+pub async fn stage_pinned(
+    actor: Actor,
+    connection: i64,
+    verified: Verified,
+    bindings: Bindings,
+    limit: usize,
+    ticket: &str,
 ) -> laravel::Result<Preview> {
     let parts = verified.into_parts();
     abort_unless(
@@ -196,6 +217,7 @@ pub async fn stage(
     let user = actor.user;
     abort_unless(limit > 0, 422)?;
     let (op, rows) = db::transaction(async |_| {
+        abort_unless(preflight(actor,connection,&bindings).await?==ticket,409)?;
         let (graph, preview) = Box::pin(graph::snapshot_preview(
             actor,
             connection,
@@ -203,6 +225,8 @@ pub async fn stage(
             bindings.clone(),
         ))
         .await?;
+        let local=bindings.projects.values().copied().collect::<Vec<_>>();
+        let (epoch,_)=super::super::apps::redmine_targets(actor,connection,&local,true).await?;
         let bundle = Bundle {
             graph,
             bindings,
@@ -211,6 +235,7 @@ pub async fn stage(
             inventory: counts,
         };
         let mut op = Operation {
+            app_epoch:Some(epoch),
             id: 0,
             organization_id: org,
             connection_id: connection,
@@ -243,7 +268,7 @@ pub async fn stage(
         // operation first. Its approval fields are immutable (migration 26).
         let existing = db::query!(
             "SELECT id,organization_id,connection_id,actor_id,snapshot_hash,instance_fingerprint,
-             frozen_at,seal,graph_seal,expected_rows,state FROM sync_snapshot_runs
+             frozen_at,seal,graph_seal,expected_rows,state,app_epoch FROM sync_snapshot_runs
              WHERE connection_id={connection} AND snapshot_hash={hash} AND seal={seal}"
         )
         .select_one_as::<Operation>()
@@ -263,8 +288,8 @@ pub async fn stage(
         }
         op.id = db::query!(
             "INSERT INTO sync_snapshot_runs(organization_id,connection_id,actor_id,snapshot_hash,instance_fingerprint,
-                frozen_at,seal,graph_seal,expected_rows,state)
-            VALUES({org},{connection},{user},{hash},{fingerprint},{frozen},{seal},{graph_seal},{total},'staging')
+                frozen_at,seal,graph_seal,expected_rows,state,app_epoch)
+            VALUES({org},{connection},{user},{hash},{fingerprint},{frozen},{seal},{graph_seal},{total},'staging',{epoch})
             ON CONFLICT (connection_id,snapshot_hash,seal) DO NOTHING RETURNING id"
         )
         .scalar::<i64>()
@@ -306,6 +331,7 @@ pub async fn stage(
     drop(rows);
     let (staged, ready) = db::transaction(async |_| {
         let current = lock(id).await?;
+        super::check_app(&current).await?;
         SyncPolicy::authorize(user, org).await?;
         abort_unless(matches!(current.state.as_str(), "staging" | "ready"), 409)?;
         // Another resume can have committed more chunks since our initial

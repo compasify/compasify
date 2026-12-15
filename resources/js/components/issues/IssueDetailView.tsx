@@ -1273,7 +1273,20 @@ export function IssueDetailView({
                             </div>
 
                             {/* Plugin Issue Detail Panels */}
-                            <PluginIssueDetailPanels slots={resolvedPluginSlots} />
+                            <PluginIssueDetailPanels
+                                slots={resolvedPluginSlots}
+                                context={
+                                    pageProps.auth?.user && pageProps.auth.activeOrganization && !issue.archived_at
+                                        ? {
+                                              issue: issue.id,
+                                              actor: pageProps.auth.user.id,
+                                              organization: pageProps.auth.activeOrganization.id,
+                                              project: issue.project_id,
+                                              canEdit: permissions.canEdit,
+                                          }
+                                        : undefined
+                                }
+                            />
 
                             {/* Time Tracking */}
                             <div className="border-t border-[var(--border-subtle)] pt-3 space-y-2">

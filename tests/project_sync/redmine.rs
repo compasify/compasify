@@ -34,6 +34,7 @@ pub(super) struct Server {
     pub(super) url: String,
     mode: Arc<AtomicUsize>,
     details: Arc<AtomicUsize>,
+    requests_total: Arc<AtomicUsize>,
     listener: tokio::task::JoinHandle<()>,
 }
 
@@ -83,6 +84,8 @@ impl Server {
             .create();
         let mode = Arc::new(AtomicUsize::new(NORMAL));
         let details = Arc::new(AtomicUsize::new(0));
+        let requests_total = Arc::new(AtomicUsize::new(0));
+        let all = requests_total.clone();
         let control = mode.clone();
         let count = details.clone();
         let clock = integration_sync::Timestamp::now();
@@ -92,6 +95,7 @@ impl Server {
         let listener = tokio::spawn(async move {
             loop {
                 let (mut stream, _) = socket.accept().await.unwrap();
+                all.fetch_add(1, Ordering::SeqCst);
                 let mut headers = vec![];
                 while !headers.ends_with(b"\r\n\r\n") {
                     headers.push(stream.read_u8().await.unwrap());
@@ -175,6 +179,7 @@ impl Server {
             url,
             mode,
             details,
+            requests_total,
             listener,
         }
     }
@@ -186,8 +191,8 @@ impl Server {
         self.details.load(Ordering::SeqCst)
     }
 
-    fn settings(&self, renew: Option<i64>) -> Value {
-        json!({"base_url":self.url,"auth_type":"api_key","password":if renew.is_some() {"fixture-key-renewed"} else {"fixture-key"},
+    pub(super) fn settings(&self, installation: i64, renew: Option<i64>) -> Value {
+        json!({"installation":installation,"base_url":self.url,"auth_type":"api_key","password":if renew.is_some() {"fixture-key-renewed"} else {"fixture-key"},
             "acknowledge_http":true,"reauthenticate_id":renew})
     }
 
@@ -211,12 +216,23 @@ impl Server {
 
     async fn approved(&self) -> laravel::Result<Fixture<'_>> {
         let actor = User::factory().create().await?;
-        create_organization_with_defaults(&actor, "Redmine fixture", None).await?;
+        let org = create_organization_with_defaults(&actor, "Redmine fixture", None)
+            .await?
+            .id as i64;
+        let installation = super::sync_apps::grant(
+            app::actions::sync::wizard::Actor {
+                user: actor.id as i64,
+                org,
+            },
+            "redmine",
+            None,
+        )
+        .await?;
         let source: Value = self
             .app
             .post(API)
             .acting_as(&actor)
-            .json(self.settings(None))
+            .json(self.settings(installation, None))
             .await
             .assert_ok()
             .json();
@@ -225,6 +241,7 @@ impl Server {
         assert!(!source.to_string().contains("fixture-key") && !source.to_string().contains("private@example"));
         let id = source["connection_id"].as_i64().unwrap();
         let f = Fixture {
+            installation,
             server: self,
             actor,
             id,
@@ -246,6 +263,7 @@ impl Server {
 }
 
 struct Fixture<'a> {
+    installation: i64,
     server: &'a Server,
     actor: User,
     id: i64,
@@ -427,14 +445,14 @@ async fn denied_then_explicit_credential_renewal_keeps_scope_and_prior_cursor() 
             s.app
                 .post(API)
                 .acting_as(&f.actor)
-                .json(s.settings(None))
+                .json(s.settings(f.installation, None))
                 .await
                 .assert_status(409);
             s.set(WRONG_SCOPE);
             s.app
                 .post(API)
                 .acting_as(&f.actor)
-                .json(s.settings(Some(f.id)))
+                .json(s.settings(f.installation, Some(f.id)))
                 .await
                 .assert_status(403);
             assert!(old == f.sealed().await?);
@@ -443,7 +461,7 @@ async fn denied_then_explicit_credential_renewal_keeps_scope_and_prior_cursor() 
             s.app
                 .post(API)
                 .acting_as(&f.actor)
-                .json(s.settings(Some(f.id)))
+                .json(s.settings(f.installation, Some(f.id)))
                 .await
                 .assert_ok();
             assert!(old != f.sealed().await?);
@@ -529,6 +547,123 @@ async fn moved_issue_requires_one_confirmed_owner_across_approved_projects() -> 
                 .await?,
                 Some(8)
             );
+            Ok(())
+        })
+        .await
+}
+
+#[laravel::test]
+async fn sync_apps_denied_before_discovery_and_disabled_window_cannot_starve_scan() -> laravel::Result<()> {
+    let server = Server::start().await;
+    server
+        .app
+        .scope(async || {
+            let owner = User::factory().create().await?;
+            let org = create_organization_with_defaults(&owner, "Denied discovery", None)
+                .await?
+                .id as i64;
+            let actor = app::actions::sync::wizard::Actor {
+                user: owner.id as i64,
+                org,
+            };
+            server
+                .app
+                .post(API)
+                .acting_as(&owner)
+                .json(server.settings(999999, None))
+                .await
+                .assert_status(403);
+            for app in app::actions::apps::namespace::SYNC_IDS {
+                let provider = &app[5..];
+                let installation = super::sync_apps::grant(actor, provider, None).await?;
+                if provider == "redmine" {
+                    super::sync_apps::change(actor, provider, None, json!({"action":"disable"})).await?;
+                }
+                server
+                    .app
+                    .post(API)
+                    .acting_as(&owner)
+                    .json(server.settings(installation, None))
+                    .await
+                    .assert_status(403);
+            }
+            assert_eq!(server.requests_total.load(Ordering::SeqCst), 0);
+            server.app.assert_database_empty("sync_connections").await;
+            super::sync_apps::fill_disabled().await?;
+            let f = server.approved().await?;
+            redmine::dispatch_due().await?;
+            assert_eq!(server.requests(), 2);
+            assert_eq!(f.get("status").await["state"], "complete");
+            Ok(())
+        })
+        .await
+}
+
+#[laravel::test]
+async fn sync_apps_uninstall_and_relink_preserves_pause_and_unaffected_watermark() -> laravel::Result<()> {
+    let server = Server::start().await;
+    server
+        .app
+        .scope(async || {
+            let f = server.approved().await?;
+            let id = f.id;
+            let org = db::query!("SELECT organization_id FROM sync_connections WHERE id={id}")
+                .scalar::<i64>()
+                .await?
+                .unwrap();
+            let actor = app::actions::sync::wizard::Actor {
+                user: f.actor.id as i64,
+                org,
+            };
+            let signed = f.full(NORMAL).await?;
+            let cursor = signed["streams"][0]["watermark"].clone();
+            let generation = db::query!("SELECT generation FROM sync_redmine_connections WHERE connection_id={id}")
+                .scalar::<i64>()
+                .await?
+                .unwrap();
+            assert_eq!(f.do_action("pause").await["state"], "paused");
+            let calls = server.requests_total.load(Ordering::SeqCst);
+            super::sync_apps::uninstall(actor).await?;
+            assert!(redmine::discovery(actor, id).await.is_err());
+            assert!(redmine::request_scan(actor, id, false).await.is_err());
+            assert_eq!(redmine::list(actor).await?["connections"], json!([]));
+            let replacement = super::sync_apps::grant(actor, "redmine", None).await?;
+            assert_ne!(replacement, f.installation);
+            assert!(redmine::execute(id, generation).await.is_err());
+            assert_eq!(server.requests_total.load(Ordering::SeqCst), calls);
+            let renewed: Value = server
+                .app
+                .post(API)
+                .acting_as(&f.actor)
+                .json(server.settings(replacement, Some(id)))
+                .await
+                .assert_ok()
+                .json();
+            assert_eq!(renewed["connection_id"], id);
+            let report = f.get("status").await;
+            assert_eq!(report["state"], "paused");
+            assert_eq!(report["scheduled"], false);
+            assert_streams(&report, 0, &cursor);
+            assert!(report["schedule_seal"].is_null());
+            assert!(redmine::execute(id, generation).await.is_err());
+            let refreshed = f.do_action("scan").await;
+            assert_eq!(refreshed["state"], "complete");
+            assert_eq!(refreshed["scheduled"], false);
+            let seal = refreshed["schedule_seal"].as_str().unwrap();
+            let projects = serde_json::from_value::<Vec<i64>>(refreshed["project_ids"].clone()).unwrap();
+            assert!(redmine::approve(actor, id, &projects, true, None).await.is_err());
+            assert!(redmine::approve(actor, id, &[], true, Some(seal)).await.is_err());
+            assert!(
+                redmine::approve(actor, id, &projects, true, Some(&"0".repeat(64)))
+                    .await
+                    .is_err()
+            );
+            assert_eq!(
+                redmine::approve(actor, id, &projects, true, Some(seal)).await?["scheduled"],
+                true
+            );
+            assert!(redmine::approve(actor, id, &projects, true, Some(seal)).await.is_err());
+            assert!(redmine::execute(id, generation).await.is_err());
             Ok(())
         })
         .await

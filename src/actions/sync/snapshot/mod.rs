@@ -3,7 +3,7 @@
 //! live owner, instance, revision, target scope and all encrypted checkpoints.
 pub mod fence;
 mod stage;
-pub use stage::{Preview, stage};
+pub use stage::{Preview, preflight, stage, stage_pinned};
 
 use super::{
     graph::{self, Bindings},
@@ -27,6 +27,7 @@ struct Bundle {
 impl Bundle {
     fn seal(&self, op: &Operation) -> String {
         graph::digest(&(
+            op.app_epoch,
             op.organization_id,
             op.connection_id,
             op.actor_id,
@@ -44,6 +45,7 @@ impl Bundle {
 
 #[derive(db::FromRow)]
 struct Operation {
+    app_epoch: Option<i64>,
     id: i64,
     organization_id: i64,
     connection_id: i64,
@@ -69,7 +71,7 @@ impl Operation {
 async fn lock(id: i64) -> laravel::Result<Operation> {
     db::query!(
         "SELECT id,organization_id,connection_id,actor_id,snapshot_hash,instance_fingerprint,
-        frozen_at,seal,graph_seal,expected_rows,state FROM sync_snapshot_runs WHERE id={id} FOR UPDATE"
+        frozen_at,seal,graph_seal,expected_rows,state,app_epoch FROM sync_snapshot_runs WHERE id={id} FOR UPDATE"
     )
     .select_one_as::<Operation>()
     .await?
@@ -112,7 +114,13 @@ pub(super) async fn check_ledger(req: &super::Request) -> laravel::Result<()> {
 
 /// This order fences a scan that was requested concurrently. Never stop
 /// an in-flight source read by expiring a lease from under a worker.
+async fn check_app(op: &Operation) -> laravel::Result<()> {
+    let epoch = super::apps::current(op.actor(), op.connection_id, "redmine").await?;
+    abort_unless(op.app_epoch == Some(epoch), 409)
+}
+
 async fn drain(op: &Operation) -> laravel::Result<()> {
+    check_app(op).await?;
     let connection = op.connection_id;
     let actor = op.actor_id;
     let org = op.organization_id;
@@ -220,6 +228,7 @@ pub async fn dispatch(actor: Actor, id: i64, seal: &str) -> laravel::Result<()> 
             actor.user == op.actor_id && actor.org == op.organization_id && op.seal == seal,
             403,
         )?;
+        check_app(&op).await?;
         match op.state.as_str() {
             "completed" => return Ok(false),
             "queued" | "running" => {
@@ -352,6 +361,7 @@ pub async fn execute(id: i64) -> laravel::Result<()> {
     // Failure at any later point must not silently release this fence.
     let active = db::transaction(async |_| {
         let op = lock(id).await?;
+        check_app(&op).await?;
         match op.state.as_str() {
             "running" => return Ok(true),
             "queued" => {}
@@ -404,7 +414,7 @@ pub async fn execute(id: i64) -> laravel::Result<()> {
 /// For an offline-only source. The pin comes from the independently reviewed
 /// normalized REST base (including the trailing slash). Never merge an existing
 /// namespace implicitly and never store a URL, token or DB access string.
-pub async fn register(actor: Actor, instance: &str) -> laravel::Result<i64> {
+pub async fn register(actor: Actor, instance: &str, installation: i64, relink: Option<i64>) -> laravel::Result<i64> {
     abort_unless(
         instance.len() == 64 && instance.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')),
         422,
@@ -412,13 +422,29 @@ pub async fn register(actor: Actor, instance: &str) -> laravel::Result<i64> {
     let Actor { user, org } = actor;
     db::transaction(async |_| {
         SyncPolicy::authorize(user, org).await?;
-        db::query!(
+        let pin = super::apps::selected(actor, installation).await?;
+        let id = if let Some(id) = relink {
+            db::query!(
+                "SELECT id FROM sync_connections WHERE id={id} AND provider='redmine' AND organization_id={org}
+                AND created_by={user} AND instance_fingerprint={instance}
+                AND NOT EXISTS(SELECT FROM sync_redmine_connections WHERE connection_id={id}) FOR UPDATE"
+            )
+            .scalar::<i64>()
+            .await?
+            .or_abort(403)?;
+            available(id).await?;
+            id
+        } else {
+            db::query!(
             "INSERT INTO sync_connections(organization_id,provider,instance_fingerprint,can_read,can_write,created_by)
             VALUES({org},'redmine',{instance},true,false,{user}) ON CONFLICT DO NOTHING RETURNING id"
         )
-        .scalar::<i64>()
-        .await?
-        .or_abort(409)
+            .scalar::<i64>()
+            .await?
+            .or_abort(409)?
+        };
+        super::apps::attach(actor, id, "redmine", pin, None, relink.is_some()).await?;
+        Ok(id)
     })
     .await
 }

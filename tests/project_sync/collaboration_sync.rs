@@ -140,6 +140,7 @@ impl Pilot {
             },
             settings: fixture.settings.clone(),
         };
+        super::sync_apps::grant(actor, provider.name(), Some(project)).await?;
         let connection = profile.clone().connect(actor, provider)?;
         let metadata = connection.describe().await?;
         assert_eq!(metadata["provider"], provider.name());

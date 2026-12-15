@@ -231,6 +231,7 @@ pub async fn index(Authenticated(mut user): Authenticated<User>, request: Reques
     let catalog = registry.list_descriptors(None);
     let installations: Vec<Value> = installations_raw
         .iter()
+        .filter(|i| i.category != "managed")
         .map(|inst| {
             let desc = catalog.iter().find(|d| d.id == inst.plugin_id);
             PluginService::installation_to_dto(inst, desc)

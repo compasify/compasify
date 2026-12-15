@@ -7,13 +7,12 @@ use super::{
     graph::digest,
     wizard::Actor,
 };
-use crate::{config::services::CollaborationSources, models::SyncPolicy};
+use crate::config::services::CollaborationSources;
 use async_trait::async_trait;
 use integration_sync::{Field, Page};
 use laravel::{abort_unless, db, prelude::*};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
 use sync_catalog::{Adapter as _, asana, clickup, monday, openproject, plane, trello, youtrack};
 
 #[derive(Clone, Deserialize)]
@@ -74,7 +73,7 @@ macro_rules! providers {
                 match self { $(Self::$variant => $adapter::KINDS),+ }
             }
 
-            fn profiles(self, config: &CollaborationSources) -> Option<&str> {
+            pub(super) fn profiles(self, config: &CollaborationSources) -> Option<&str> {
                 match self { $(Self::$variant => config.$name.as_deref()),+ }
             }
 
@@ -169,6 +168,7 @@ impl Profile {
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'),
             422,
         )?;
+        abort_unless(self.mapping.project_id > 0, 422)?;
         let driver = provider.connect(self.settings)?;
         let (instance, scope) = driver.coordinates();
         abort_unless(!instance.trim().is_empty() && !scope.trim().is_empty(), 422)?;
@@ -209,9 +209,9 @@ impl Connection {
         db::transaction(async |_| {
             let previous = self.source.open(self.actor, false).await?;
             Ok(
-                json!({"alias":self.alias,"binding":self.source.binding,"provider":self.provider.name(),
+                json!({"alias":self.alias,"binding":self.source.token(self.actor).await?,"provider":self.provider.name(),
                 "target_project_id":self.source.mapping.project_id,"kinds":self.source.kinds,
-                "mirror":previous.is_some_and(|p|p.state.committed()),
+                "relink":previous.as_ref().is_some_and(|p|p.state.relink),"mirror":previous.is_some_and(|p|p.state.committed()),
                 "write":false,"full_fidelity":false}),
             )
         })
@@ -221,17 +221,25 @@ impl Connection {
     /// A mirror refresh scans the same complete scope as initial import. This
     /// catches child-only changes without relying on a parent issue timestamp.
     pub async fn run(&self, reader: &impl Reader, binding: &str, seal: Option<&str>) -> laravel::Result<Value> {
-        abort_unless(binding == self.source.binding, 409)?;
+        self.run_selection(reader, binding, seal, false).await
+    }
+    pub async fn run_selection(
+        &self,
+        reader: &impl Reader,
+        binding: &str,
+        seal: Option<&str>,
+        relink: bool,
+    ) -> laravel::Result<Value> {
         let actor = self.actor;
         let source = &self.source;
-        let state =
-            db::transaction(async |_| Ok(source.open(actor, seal.is_none()).await?.or_abort(409)?.state)).await?;
+        let state = source.begin(actor, binding, seal.is_none(), relink).await?;
         let fence = Fence { actor, source, state };
         let page = reader.read(&fence).await?;
         validate_inventory(self.provider, &page)?;
         db::transaction(async |_| {
-            let catalog = source.open(actor, false).await?.or_abort(409)?;
+            let mut catalog = source.open(actor, false).await?.or_abort(409)?;
             abort_unless(catalog.state == state, 409)?;
+            catalog.relink(actor).await?;
             let approval = seal.map(|seal| Approval {
                 seal,
                 confirm_relinks: false,
@@ -261,32 +269,18 @@ fn validate_inventory(provider: Provider, page: &Page) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn connections(actor: Actor, provider: Provider) -> laravel::Result<Vec<Connection>> {
-    db::transaction(async |_| SyncPolicy::authorize(actor.user, actor.org).await).await?;
-    let config = laravel::config();
-    let lists = config.section::<CollaborationSources>();
-    let profiles: Vec<Profile> =
-        serde_json::from_str(provider.profiles(lists).unwrap_or("[]")).map_err(|_| laravel::abort(503))?;
-    let mut aliases = BTreeSet::new();
-    let mut sites = BTreeSet::new();
+async fn connections(actor: Actor, provider: Provider, alias: Option<&str>) -> laravel::Result<Vec<Connection>> {
     let mut scoped = Vec::new();
-    for p in profiles
-        .into_iter()
-        .filter(|p| p.organization_id == actor.org && p.actor_id == actor.user)
-    {
-        let connection = p.connect(actor, provider)?;
-        abort_unless(
-            aliases.insert(connection.alias.clone()) && sites.insert(connection.source.instance.clone()),
-            409,
-        )?;
-        scoped.push(connection);
+    for (row, _) in super::apps::profiles(actor, provider.name(), alias).await? {
+        let profile: Profile = serde_json::from_value(row).map_err(|_| laravel::abort(503))?;
+        scoped.push(profile.connect(actor, provider)?);
     }
     Ok(scoped)
 }
 
 pub async fn list(actor: Actor, provider: Provider) -> laravel::Result<Value> {
     let mut sources = Vec::new();
-    for connection in connections(actor, provider).await? {
+    for connection in connections(actor, provider, None).await? {
         sources.push(connection.describe().await?);
     }
     Ok(json!({"sources":sources}))
@@ -298,11 +292,12 @@ pub async fn execute(
     alias: &str,
     binding: &str,
     seal: Option<&str>,
+    relink: bool,
 ) -> laravel::Result<Value> {
-    let connection = connections(actor, provider)
+    let connection = connections(actor, provider, Some(alias))
         .await?
         .into_iter()
         .find(|c| c.alias == alias)
         .or_abort(404)?;
-    Box::pin(connection.run(&connection.driver, binding, seal)).await
+    Box::pin(connection.run_selection(&connection.driver, binding, seal, relink)).await
 }

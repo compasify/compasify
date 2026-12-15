@@ -1,0 +1,9 @@
+// This isolated frame does not request host data or send network requests.
+const root = document.getElementById('app');
+if (root) {
+    const title = document.createElement('h2');
+    title.textContent = '@ID@';
+    const status = document.createElement('p');
+    status.textContent = 'Starter panel ready';
+    root.replaceChildren(title, status);
+}

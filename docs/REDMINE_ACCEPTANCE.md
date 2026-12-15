@@ -2,6 +2,19 @@
 
 **Trạng thái: chưa nghiệm thu nguồn thật.** Bộ kiểm tra ngoại tuyến không cấp quyền kết nối, ghi, chuyển lưu lượng hoặc công bố M12.1 hoàn tất. Chạy fixture chỉ để phát hiện sai lệch trong phần mềm. Mỗi bước bên dưới cần người vận hành được ủy quyền; dừng nếu thiếu quyền, bản sao, bằng chứng hoặc khả năng thực thi an toàn.
 
+## Điều kiện bổ sung từ M13: cài đặt và khôi phục
+
+- Trước nâng cấp, [đếm kết nối ngoài sample](connector-catalog.md#m13-opt-in-before-using-a-connector). Nếu khác 0, giữ tắt và đối soát với Org Admin. Không nhận lại kết nối cũ bằng cách xóa ledger hoặc tạo hàng trùng.
+- Org Admin vào **Apps & Integrations → Sync**, cài `sync-redmine`, xác minh nguồn và đích, lưu `source_verified=true`, cấp `sync:read`, rồi bật. Chọn đúng bản cài trước khi khám phá nguồn. ID dự án Redmine không phải ID Compasify. Bản dự án chỉ ghi vào đích đó. Nhiều đích cần cùng bản tổ chức còn hiệu lực tại **mọi** đích. Một dự án bị chặn thì dừng cả lượt.
+- Tắt hoặc gỡ làm mất hiệu lực liên kết và công việc cũ. Không xóa mapping, con trỏ, dữ liệu đã nhập, nhật ký hay biên nhận. Cài lại nếu cần, cấu hình và bật tại cùng phạm vi. Người tạo còn đủ quyền nhập ID kết nối cũ, xác thực lại đúng máy chủ và chọn bản cài mới. Giữ trạng thái tạm dừng. Chủ động quét lại, đối chiếu tập dự án và kết quả mới trước khi phê duyệt lịch quét. Lịch không tự bật. Duyệt lại preview trước khi áp dụng, không dùng seal hoặc job cũ.
+- Với namespace **chỉ ngoại tuyến**, dùng `redmine:snapshot-register <organization> <actor> --installation <id> --confirm` kèm `--relink <connection>` khi liên kết lại đúng fingerprint trong `REDMINE_SNAPSHOT_TRUST`. Mirror dùng chính ID đã có, không đăng ký thêm. `redmine:snapshot-stage` kiểm tra đích trước khi đọc stdin và khi ghi. Khi tắt, người có quyền vẫn xem được `redmine:snapshot-status <organization> <actor> <operation>`; chủ sở hữu đủ quyền có thể dùng `redmine:snapshot-cutover <organization> <actor> <operation> --seal <seal> --withdraw` cho lượt chưa commit và kiểm tra phục hồi. Không dùng `--confirm` khi tắt.
+
+### Khi mất phản hồi ghi trong sandbox
+
+1. Giữ nguyên intent `uncertain`. Không đổi mode, gửi lại hoặc coi thiếu phản hồi là chưa giao. Lúc tắt không gọi nguồn.
+2. `redmine:exchange-receipt` chỉ dùng để đọc biên nhận giả lập trong **cùng tiến trình fixture còn sống với `APP_ENV=testing`**. Sau khi cấp lại quyền, vẫn phải xác thực đúng chủ thể, đích, ACL và thao tác. Biên nhận nằm trong bộ nhớ tiến trình: lệnh CLI chạy riêng không thấy dữ liệu của worker và phải từ chối. Không hỗ trợ phục hồi liên tiến trình hay trên nguồn thật. Thiếu bằng chứng thì giữ `uncertain`, không suy ra chưa giao và không gửi lại.
+3. Chỉ khi có bằng chứng độc lập rằng thao tác **không được giao**, lúc liên kết vô hiệu, người tạo lưu bằng chứng bên ngoài và nộp mã băm qua `redmine:exchange-absence <organization> <actor> <connection> <operation> --evidence-sha256 <digest>`. Một owner khác còn đủ quyền kiểm tra bản gốc, dùng ID cá nhân, cùng thao tác và mã băm, thêm `--approve`. Hệ thống ghi audit, hủy intent, không tự gửi lại. Mã băm không tự chứng minh nội dung. Không đưa bí mật vào lệnh, công cụ, báo cáo hoặc log.
+
 ## Trước khi bắt đầu
 
 1. Xác nhận văn bản về phạm vi, đợt diễn tập, người phê duyệt và thời hạn. Chọn Redmine đúng phiên bản đã kiểm chứng; hợp đồng đối soát v1 giới hạn **6.1.7**. Ghi nhận plugin, các định dạng trường, múi giờ, cách chuẩn hóa thời gian và giới hạn API. Bất kỳ kiểu, ngữ cảnh, quyền riêng tư hoặc phiên bản chưa hỗ trợ đều là điều kiện dừng.

@@ -1,0 +1,37 @@
+package compasify:app@1.0.0;
+
+/// The host supplies identity, issue and operation, not the iframe.
+interface panel {
+    use database.{db-error};
+    record execution {
+        id: s64,
+        outcome: string,
+        note: string,
+    }
+    variant command {
+        list-cases(option<string>),
+        create(string),
+        run-case(execution),
+    }
+    record input {
+        issue-id: s64,
+        actor-id: s64,
+        operation-key: string,
+        action: command,
+    }
+    record test-case {
+        id: s64,
+        title: string,
+        status: string,
+    }
+    record output {
+        cases: list<test-case>,
+        next: option<string>,
+    }
+    run: func(request: input) -> result<output, db-error>;
+}
+
+world test-cases {
+    import database;
+    export panel;
+}

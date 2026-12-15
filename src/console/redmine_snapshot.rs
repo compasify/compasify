@@ -21,11 +21,15 @@ pub async fn stage(
     crate::models::SyncPolicy::authorize(actor.user, actor.org).await?;
     let trust: Trust = env("REDMINE_SNAPSHOT_TRUST")?;
     let bindings: Bindings = env("REDMINE_SNAPSHOT_BINDINGS")?;
+    let ticket = snapshot::preflight(actor, connection, &bindings).await?;
     let verified = tokio::task::spawn_blocking(move || reader::read(std::io::stdin().lock(), &trust))
         .await
         .map_err(|_| laravel::abort(503))?
         .map_err(|_| laravel::abort(422))?;
-    let preview = Box::pin(snapshot::stage(actor, connection, verified, bindings, max_rows)).await?;
+    let preview = Box::pin(snapshot::stage_pinned(
+        actor, connection, verified, bindings, max_rows, &ticket,
+    ))
+    .await?;
     console.line(serde_json::to_string(&preview).map_err(|_| laravel::abort(500))?);
     Ok(())
 }
@@ -65,6 +69,8 @@ fn env<T: serde::de::DeserializeOwned>(name: &str) -> laravel::Result<T> {
 #[command("redmine:snapshot-register")]
 pub async fn register(
     organization: i64,
+    #[arg(long)] installation: i64,
+    #[arg(long)] relink: Option<i64>,
     actor: i64,
     #[arg(long)] confirm: bool,
     console: &mut Console,
@@ -77,6 +83,8 @@ pub async fn register(
             user: actor,
         },
         &trust.instance_fingerprint,
+        installation,
+        relink,
     )
     .await?;
     console.line(format!("Offline Redmine connection: {connection}"));
@@ -95,5 +103,57 @@ pub async fn status(organization: i64, actor: i64, operation: i64, console: &mut
     )
     .await?;
     console.line(summary.to_string());
+    Ok(())
+}
+
+/// Read one uncertain sandbox receipt. No delivery or mode transition.
+#[command("redmine:exchange-receipt")]
+pub async fn receipt(
+    organization: i64,
+    actor: i64,
+    connection: i64,
+    operation: i64,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    Box::pin(crate::actions::sync::exchange::reconcile(
+        Actor {
+            org: organization,
+            user: actor,
+        },
+        connection,
+        operation,
+    ))
+    .await?;
+    console.line("Receipt confirmed.");
+    Ok(())
+}
+
+/// Offline: submit or countersign a retained proof of non-delivery. Never send.
+#[command("redmine:exchange-absence")]
+pub async fn absence(
+    organization: i64,
+    actor: i64,
+    connection: i64,
+    operation: i64,
+    #[arg(long)] evidence_sha256: String,
+    #[arg(long)] approve: bool,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    crate::actions::sync::exchange::review_absence(
+        Actor {
+            org: organization,
+            user: actor,
+        },
+        connection,
+        operation,
+        &evidence_sha256,
+        approve,
+    )
+    .await?;
+    console.line(if approve {
+        "Absence countersigned."
+    } else {
+        "Proof recorded; independent owner confirmation still required."
+    });
     Ok(())
 }

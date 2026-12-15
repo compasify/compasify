@@ -200,3 +200,118 @@ cannot substitute for a bearer.
 Runtime write commands can still return a preview, need independent review
 or reject execution. A continuation claim by itself is not an authorization
 to modify the issue.
+
+## Local app packaging
+
+The local package commands do not use `COMPASIFY_URL` or `COMPASIFY_TOKEN`.
+In an output-only directory without Cargo.toml, `pack` reads the existing
+`compasify-app.json`, `component.wasm` and any declared assets. A
+native-only app cannot produce a CPK. Keep signing keys outside the
+directory. Output files are never overwritten.
+
+```sh
+compasify-cli app keygen ../acme.pem
+compasify-cli app pack --sign ../acme.pem
+compasify-cli app verify dist/acme-notes-1.0.0.cpk --public-key "$PUBLIC_KEY"
+# Alternatively sign an unsigned CPK1 produced by app pack:
+compasify-cli app sign unsigned.cpk --key ../acme.pem --out signed.cpk
+```
+
+`PUBLIC_KEY` is the verified lowercase hexadecimal public key. A valid
+signature does not grant runtime approval. See [CPK1, the review-only
+fixture, private trust registration and distribution](../../docs/app-packages.md).
+
+### Build a dual-target app
+
+Only run project commands in a **trusted, reviewed Rust checkout**. Cargo
+builds are not sandboxed. Install the matching `wasm32-wasip2` target and
+prepare a locked workspace with cached dependencies. The project package
+name and version must match its app manifest and its only direct dependency
+must be `compasify-app-sdk = "=0.1.0"`. The SDK testing feature is dev-only.
+Build scripts, proc macros and forwarding dependency features are rejected.
+Compasify patches that version locally; this does not imply a registry release.
+
+```sh
+# From the workspace root
+cargo build --locked --offline -p compasify-cli --features wasm-tests
+cd crates/test-cases
+# Use the actual path to your CLI binary if CARGO_TARGET_DIR is customized.
+../../target/debug/compasify-cli app test --wasm
+../../target/debug/compasify-cli app pack --sign /path/outside/worktree/acme.pem
+```
+
+With Cargo.toml present both commands build the library for
+`wasm32-wasip2` in release mode with Cargo `--locked --offline`. No stale
+`component.wasm` is used as a fallback. The project panel in
+`ui/dist/panel.js` is packaged as `ui/panel.js`; migration digests must
+match the manifest. Only declared files are packed, never native code.
+`app test --wasm` requires the optional CLI feature `wasm-tests` and the
+Test Cases v1 contract. Any SDK-only app id may use that local fixture if
+its entry, input and output all match. Other ABIs are explicitly refused.
+This command does not grant package trust or enable a production adapter.
+It runs the same SDK scenarios as the native suite
+using real Wasmtime and an isolated fixture host. It is not a live database,
+network, browser, release trust, or production readiness check.
+
+## Developer workflow
+
+Use Rust 1.99.1 with the `wasm32-wasip2` target and build this CLI with
+`--features wasm-tests`. See [the developer guide](../../docs/app-development.md).
+Before an SDK release, point `COMPASIFY_APP_SDK_PATH` at the matching local
+`crates/compasify-app-sdk` directory, or pass `--sdk-path PATH` to `app new`.
+The SDK version is pinned; the scaffold is embedded, not downloaded.
+
+Run **outside** an existing Cargo workspace for standalone development.
+Only run commands that build or test a project in trusted checkouts. Prepare
+the lockfile and dependencies with Cargo first; CLI builds always use
+`--locked --offline` and remove `COMPASIFY_TOKEN` and `COMPASIFY_URL` from
+Cargo's environment.
+
+```sh
+compasify-cli app new timesheet --publisher Acme --with-ui --with-data
+cd timesheet
+cargo test
+compasify-cli app test --wasm
+compasify-cli app keygen
+compasify-cli app pack --sign keys/timesheet.pem
+compasify-cli app verify dist/timesheet-1.0.0.cpk --public-key "$PUBLIC_KEY"
+```
+
+`--native-only` omits the Wasm target; do not pack that variant. The optional
+`--with-http` declaration is not a network grant. The starter parity fixture
+runs the same empty first page with no host calls on both targets. Unregistered
+ABI contracts are refused. For a source project `pack --sign` reruns native
+tests and Wasm parity **before reading the key**, signs the exact validated
+bytes, and verifies the signature. The unqualified `pack` generates an
+unsigned CPK for a split signing process; `sign` validates the provided archive
+and proof without running project code. It cannot attest to upstream tests.
+Use a different output name for `sign`; existing files are never replaced.
+Protect private keys, keep them out of Git and child processes, and share only
+the public key. A default `keygen` writes to `keys/<id>.pem`.
+
+### Upload to your instance
+
+Both commands require an explicit HTTPS server origin (HTTP is accepted
+only for loopback), and a **System Admin** token for that instance. Set
+`COMPASIFY_TOKEN` securely for the current command. `--token VALUE` is
+supported but may expose the token in process listings or shell history.
+The CLI will not follow redirects or use proxy settings. It only prints a
+receipt after checking the server-reported app, version, digest and action.
+
+```sh
+# Requires opt-in by a System Admin. Development data is not release data.
+compasify-cli app dev --server http://127.0.0.1:8080 --organization 71
+# Publishes for review only. Alternatively pass --file path/to/signed.cpk.
+compasify-cli app publish --server https://compasify.example
+```
+
+`dev` sends unsigned bytes with a separate `<version>-dev.<n>` envelope.
+It watches `src/`, Cargo files, the manifest, migrations and `ui/dist/` on
+a 500 ms poll. Rebuild UI output and update migration checksums when
+editing those files. Stop with Ctrl+C, or use `--once`. Explicit
+`--reset-data` requests a reset of **only the selected organization's dev
+data for this app**, once on the initial upload, never on later saves.
+Dev builds cannot be promoted. To release, sign a separate package.
+`publish` checks the signed CPK locally, submits it to the System Admin
+intake, then prints the scan state and review URL. It neither approves nor
+installs a package, and does not create a public marketplace listing.

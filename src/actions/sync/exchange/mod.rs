@@ -2,7 +2,9 @@
 //! Stock Redmine, normal mirrors and cutovers have no outbound adapter.
 mod inspect;
 mod worker;
-pub use worker::{execute, resolve, status};
+pub use worker::{execute, reconcile, resolve, status};
+mod evidence;
+pub use evidence::review_absence;
 
 use super::{graph::Bindings, wizard::Actor};
 use crate::{jobs::exchange_redmine::ExchangeRedmine, models::SyncPolicy, services::audit_logger::AuditLogger};
@@ -18,6 +20,7 @@ fn hash(value: &str) -> String {
 
 #[derive(db::FromRow)]
 struct Mode {
+    app_epoch: Option<i64>,
     generation: i64,
     mode: String,
     strategy: String,
@@ -27,7 +30,7 @@ struct Mode {
 
 async fn mode(id: i64) -> laravel::Result<Option<Mode>> {
     db::query!(
-        "SELECT generation,mode,strategy,revision_id,instance FROM sync_exchange_modes
+        "SELECT generation,mode,strategy,revision_id,instance,app_epoch FROM sync_exchange_modes
         WHERE connection_id={id} FOR UPDATE"
     )
     .select_one_as::<Mode>()
@@ -48,6 +51,8 @@ pub(super) async fn inactive(id: i64) -> laravel::Result<()> {
 }
 
 struct Session {
+    receipt_only: bool,
+    app_epoch: i64,
     id: i64,
     owner: Actor,
     reviewer: Actor,
@@ -111,6 +116,7 @@ async fn downgrade(actor: Actor, id: i64, generation: i64, next: &str, strategy:
         .scalar::<i64>()
         .await?
         .or_abort(404)?;
+    super::apps::current(owner, id, "redmine").await?;
     super::snapshot::available(id).await?;
     let old = mode(id).await?.or_abort(409)?;
     abort_unless(
@@ -150,10 +156,14 @@ fn parse(raw: &str) -> laravel::Result<Strategy> {
 
 impl Session {
     async fn open(reviewer: Actor, id: i64) -> laravel::Result<Self> {
+        Self::build(reviewer, id, false).await
+    }
+    async fn build(reviewer: Actor, id: i64, receipt_only: bool) -> laravel::Result<Self> {
         SyncPolicy::authorize(reviewer.user, reviewer.org).await?;
         let owner = owner(id).await?;
         abort_unless(owner.org == reviewer.org, 404)?;
-        let bridge = super::redmine::sandbox(owner, id).await?;
+        let bridge = super::redmine::sandbox(owner, id, receipt_only).await?;
+        let app_epoch = super::apps::current(owner, id, "redmine").await?;
         let org = owner.org;
         // All mapping revisions take this same row lock. A separate audience
         // proof below pins the membership set, not just the logged-in actor.
@@ -171,7 +181,7 @@ impl Session {
             "SELECT r.id,r.rules->'bindings' AS bindings FROM sync_mapping_revisions r
             JOIN sync_graph_imports g ON g.connection_id=r.connection_id
             JOIN sync_runs run ON run.id=g.run_id AND run.connection_id=g.connection_id
-            WHERE r.connection_id={id} AND g.source_version='6.1.7' AND run.mode='mirror'
+            WHERE r.connection_id={id} AND ({receipt_only} OR r.app_epoch={app_epoch}) AND g.source_version='6.1.7' AND run.mode='mirror'
              AND run.state='completed' AND r.rules->>'redmine_graph'=g.seal
              AND r.id=(SELECT max(id) FROM sync_mapping_revisions WHERE connection_id={id})
              AND NOT EXISTS(SELECT FROM sync_relation_reports WHERE connection_id={id})
@@ -187,11 +197,17 @@ impl Session {
                 m.mode == "mirror" || (m.revision_id == rules.id && m.instance == bridge.instance()),
                 409,
             )?;
+            abort_unless(
+                receipt_only || m.mode == "mirror" || m.app_epoch == Some(app_epoch),
+                409,
+            )?;
             (m.generation, m.mode == "bidirectional", parse(&m.strategy)?)
         } else {
             (0, false, Strategy::Queue)
         };
         Ok(Self {
+            receipt_only,
+            app_epoch,
             id,
             owner,
             reviewer,
@@ -250,12 +266,13 @@ pub async fn configure(actor: Actor, id: i64, generation: i64, next: &str, strat
         abort_unless(!uncertain, 409)?;
         let revision = s.revision;
         let instance = s.bridge.instance();
+        let epoch = s.app_epoch;
         db::query!(
-            "INSERT INTO sync_exchange_modes(connection_id,generation,revision_id,mode,strategy,instance)
-            VALUES({id},1,{revision},{next},{strategy},{instance})
+            "INSERT INTO sync_exchange_modes(connection_id,generation,revision_id,mode,strategy,instance,app_epoch)
+            VALUES({id},1,{revision},{next},{strategy},{instance},{epoch})
             ON CONFLICT(connection_id) DO UPDATE SET generation=sync_exchange_modes.generation+1,
              mode=EXCLUDED.mode,strategy=EXCLUDED.strategy,instance=EXCLUDED.instance,
-             revision_id=EXCLUDED.revision_id"
+             revision_id=EXCLUDED.revision_id,app_epoch=EXCLUDED.app_epoch"
         )
         .statement()
         .await?;
@@ -300,8 +317,13 @@ pub async fn dispatch_due() -> laravel::Result<()> {
         generation: i64,
     }
     let rows = db::query!(
-        "SELECT connection_id,generation FROM sync_exchange_modes
-        WHERE mode='bidirectional' ORDER BY connection_id LIMIT 100"
+        "SELECT m.connection_id,m.generation FROM sync_exchange_modes m
+         JOIN sync_app_links l ON l.connection_id=m.connection_id AND l.epoch=m.app_epoch
+         JOIN sync_connections c ON c.id=m.connection_id JOIN users u ON u.id=c.created_by
+         JOIN organization_members o ON o.organization_id=c.organization_id AND o.user_id=u.id
+         WHERE m.mode='bidirectional' AND sync_app_eligible(m.connection_id)
+           AND u.suspended_at IS NULL AND u.auth_source<>'agent' AND o.role IN ('admin','owner')
+         ORDER BY m.connection_id LIMIT 100"
     )
     .select_as::<Due>()
     .await?;
@@ -310,6 +332,16 @@ pub async fn dispatch_due() -> laravel::Result<()> {
         generation,
     } in rows
     {
+        if db::transaction(async |_| {
+            let actor = owner(connection_id).await?;
+            let session = Session::open(actor, connection_id).await?;
+            session.check(generation)
+        })
+        .await
+        .is_err()
+        {
+            continue;
+        }
         if (ExchangeRedmine {
             connection_id,
             generation,

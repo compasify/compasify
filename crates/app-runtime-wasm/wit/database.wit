@@ -1,0 +1,44 @@
+package compasify:app@1.0.0;
+
+/// Host binds tenant, app, installation, region, grant generation, actor and
+/// issue visibility. No guest-selected physical schema or raw database handles.
+interface database {
+    enum db-error { invalid-query, forbidden, not-found, conflict, limit-exceeded, timeout, transaction-aborted }
+    variant value {
+        null, boolean(bool), int64(s64), decimal(string), text(string),
+        uuid(string), date(string), utc(string), json(string)
+    }
+    enum comparison { eq, ne, lt, lte, gt, gte, in, not-in, between, is-null, is-not-null, like }
+    enum aggregate { count, count-distinct, sum, avg, min, max }
+    enum join-kind { inner, left }
+    enum write-kind { insert, update, delete, upsert }
+    record source { table: string, alias: string }
+    record field { source: string, column: string }
+    record join { kind: join-kind, source: source, keys: list<tuple<field,field>> }
+    record projection { field: option<field>, aggregate: option<aggregate>, alias: string }
+    record predicate { field: field, op: comparison, values: list<value> }
+    /// Postfix: consume the previous N branches; one root. Empty = no filter.
+    variant condition { test(predicate), all(u32), any(u32) }
+    record ordering { field: field, descending: bool }
+    record query-request {
+        source: source, joins: list<join>, select: list<projection>, distinct: bool,
+        filter: list<condition>, group-by: list<field>, having: list<condition>,
+        order-by: list<ordering>, limit: u32, cursor: option<string>
+    }
+    record cell { column: string, value: value }
+    record page { rows: list<list<cell>>, next-cursor: option<string> }
+    record change { filter: list<condition>, fields: list<cell>, expected-version: option<u64> }
+    record mutation { kind: write-kind, table: string, conflict-key: list<string>, change: change, operation-key: string }
+    record batch { kind: write-kind, table: string, conflict-key: list<string>, changes: list<change>, operation-key: string }
+    record write-result { ids: list<list<cell>>, affected: u64 }
+    query: func(tx: option<u64>, request: query-request) -> result<page, db-error>;
+    mutate: func(tx: option<u64>, command: mutation) -> result<write-result, db-error>;
+    bulk: func(tx: option<u64>, command: batch) -> result<list<write-result>, db-error>;
+    begin: func(operation-key: string) -> result<u64, db-error>;
+    commit: func(tx: u64) -> result<_, db-error>;
+    rollback: func(tx: u64) -> result<_, db-error>;
+}
+
+world app-database {
+    import database;
+}
