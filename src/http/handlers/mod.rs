@@ -77,7 +77,10 @@ pub mod page_comments;
 pub mod page_exports;
 pub mod page_imports;
 pub mod page_issue_links;
+pub mod page_macros;
+pub mod page_tree;
 pub mod page_versions;
+pub mod page_watchers;
 pub mod pages;
 pub mod permission_schemes;
 pub mod planning;
@@ -122,6 +125,7 @@ pub mod webhooks;
 pub mod welcome;
 pub mod workflow_schemes;
 pub mod workflows;
+pub mod workspace_trash;
 pub mod your_work;
 
 #[cfg(feature = "agent-runtime")]

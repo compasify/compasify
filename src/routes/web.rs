@@ -13,12 +13,13 @@ use crate::http::handlers::{
     issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, jira_sync, jql_autocomplete, managed_apps,
     mentions, my_tasks, notification_preferences, notification_schemes, notifications, oauth_server,
     onboarding_checklists, organization_logos, organization_switches, organizations, page_assets, page_comments,
-    page_exports, page_imports, page_issue_links, page_versions, pages, permission_schemes, planning, profile,
-    profile_locales, project_apps, project_archived_issues, project_archives, project_calendar, project_favorites,
-    project_feedback, project_forms, project_memories, project_roles, project_settings, project_shares,
-    project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects, public_forms,
-    quick_search, redmine_sync, releases, reports, saved_filters, setup, sprint_completions, sprint_starts, sprints,
-    sync_wizard, system_settings, table_views, teams, trash, webhooks, welcome, workflow_schemes, workflows, your_work,
+    page_exports, page_imports, page_issue_links, page_macros, page_tree, page_versions, page_watchers, pages,
+    permission_schemes, planning, profile, profile_locales, project_apps, project_archived_issues, project_archives,
+    project_calendar, project_favorites, project_feedback, project_forms, project_memories, project_roles,
+    project_settings, project_shares, project_shortcuts, project_teams, project_templates, project_view_configs,
+    project_views, projects, public_forms, quick_search, redmine_sync, releases, reports, saved_filters, setup,
+    sprint_completions, sprint_starts, sprints, sync_wizard, system_settings, table_views, teams, trash, webhooks,
+    welcome, workflow_schemes, workflows, workspace_trash, your_work,
 };
 
 pub fn routes(route: &mut Router) {
@@ -912,6 +913,16 @@ pub fn routes(route: &mut Router) {
         route.post("/docs/{page}/favorite", pages::favorite);
         route.delete("/docs/{page}/favorite", pages::unfavorite);
         route.patch("/docs/{page}/move", pages::move_page);
+        route.get("/docs/trash", workspace_trash::index);
+        route.post("/docs/trash/restore", workspace_trash::restore);
+        route.delete("/docs/trash/purge", workspace_trash::purge);
+        route.post("/docs/bulk/archive", page_tree::bulk_archive);
+        route.post("/docs/bulk/move", page_tree::bulk_move);
+        route.post("/docs/bulk/delete", page_tree::bulk_delete);
+        route.get("/docs/macros/excerpt", page_macros::excerpt);
+        route.get("/docs/macros/content-by-label", page_macros::content_by_label);
+        route.get("/docs/macros/properties-report", page_macros::properties_report);
+        route.get("/docs/macros/inline-tasks", page_macros::inline_tasks);
         route.post("/docs/{page}/redirect", pages::redirect_page);
         route.patch("/docs/{page}/access", pages::update_access);
         route.post("/docs/{page}/shares", pages::store_share);
@@ -931,9 +942,21 @@ pub fn routes(route: &mut Router) {
         route.post("/docs/{page}/comments/{page_comment}/resolve", page_comments::resolve);
         route.delete("/docs/{page}/comments/{page_comment}/resolve", page_comments::reopen);
         route.get("/docs/{page}/assets", page_assets::index);
+        route.post("/docs/{page}/duplicate", page_tree::duplicate);
+        route.get("/docs/{page}/watchers", page_watchers::index);
+        route.post("/docs/{page}/watchers", page_watchers::store);
+        route.delete("/docs/{page}/watchers", page_watchers::destroy);
+        route.post("/docs/{page}/mute", page_watchers::mute);
+        route.delete("/docs/{page}/mute", page_watchers::unmute);
+        route.post(
+            "/docs/{page}/inline-tasks/{task_key}/toggle",
+            page_macros::toggle_inline_task,
+        );
         route.post("/docs/{page}/assets", page_assets::store);
         route.get("/docs/{page}/assets/{page_asset}", page_assets::show);
+        route.get("/docs/{page}/versions/diff", page_versions::diff);
         route.delete("/docs/{page}/assets/{page_asset}", page_assets::destroy);
+        route.patch("/docs/{page}/versions/{page_version}", page_versions::update);
         route.get("/docs/{page}/export", page_exports::export);
         route.get("/docs/{page}/print", page_exports::print_view);
         route.get("/projects/{project}/docs", pages::project_index);

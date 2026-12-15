@@ -1,5 +1,8 @@
 import { mergeAttributes, Node, type NodeViewProps, NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react';
+import { Check, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useTranslation } from '@/i18n';
 import type { StatusBadgeColor } from '@/types/docs';
@@ -40,7 +43,7 @@ export function StatusBadgePill({ label, color }: { label: string; color: Status
     );
 }
 
-function StatusBadgeView({ node, updateAttributes, editor }: NodeViewProps) {
+function StatusBadgeView({ node, updateAttributes, editor, deleteNode }: NodeViewProps) {
     const { t } = useTranslation();
     const label = String(node.attrs.label ?? 'Status');
     const color = normalizeBadgeColor(node.attrs.color);
@@ -66,34 +69,78 @@ function StatusBadgeView({ node, updateAttributes, editor }: NodeViewProps) {
                         <StatusBadgePill label={label} color={color} />
                     </button>
                 </PopoverTrigger>
-                <PopoverContent align="start" className="w-56 space-y-2.5 p-2.5">
-                    <input
-                        type="text"
-                        value={label}
-                        maxLength={64}
-                        placeholder={t('docs.editor.statusLabelPlaceholder')}
-                        onChange={(e) => updateAttributes({ label: e.target.value })}
-                        className="w-full rounded border border-[var(--border-default)] bg-[var(--bg-canvas)] px-2 py-1 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
-                    />
-                    <div className="grid grid-cols-3 gap-1">
-                        {STATUS_BADGE_COLORS.map((c) => (
-                            <button
-                                key={c}
-                                type="button"
-                                onClick={() => {
-                                    updateAttributes({ color: c });
+                <PopoverContent align="start" className="w-64 space-y-2.5 p-3">
+                    <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                            {t('docs.editor.statusBadge')}
+                        </span>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-6 w-6 text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
+                            onClick={() => {
+                                setOpen(false);
+                                deleteNode();
+                            }}
+                            aria-label={t('common.delete')}
+                        >
+                            <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                        <Input
+                            autoFocus
+                            type="text"
+                            value={label}
+                            maxLength={64}
+                            placeholder={t('docs.editor.statusLabelPlaceholder')}
+                            onChange={(e) => updateAttributes({ label: e.target.value })}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === 'Escape') {
+                                    e.preventDefault();
                                     setOpen(false);
-                                }}
-                                className={`flex items-center gap-1.5 rounded px-1.5 py-1 text-[11px] capitalize cursor-pointer ${
-                                    c === color
-                                        ? 'bg-[var(--accent-subtle)] font-semibold text-[var(--accent-fg)]'
-                                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                                }`}
-                            >
-                                <span className={`h-2.5 w-2.5 rounded-full ${SWATCH_CLASSES[c]}`} />
-                                <span>{t(`docs.editor.statusColors.${c}`)}</span>
-                            </button>
-                        ))}
+                                }
+                            }}
+                            className="h-7 text-xs"
+                        />
+                        <Button
+                            type="button"
+                            variant="secondary"
+                            size="icon"
+                            className="h-7 w-7 shrink-0"
+                            onClick={() => setOpen(false)}
+                            aria-label={t('common.close')}
+                        >
+                            <Check className="h-3.5 w-3.5" />
+                        </Button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1" role="group" aria-label={t('docs.editor.statusBadge')}>
+                        {STATUS_BADGE_COLORS.map((c) => {
+                            const selected = c === color;
+                            return (
+                                <button
+                                    key={c}
+                                    type="button"
+                                    aria-pressed={selected}
+                                    onClick={() => {
+                                        updateAttributes({ color: c });
+                                        setOpen(false);
+                                    }}
+                                    className={`flex cursor-pointer items-center justify-between gap-1 rounded px-1.5 py-1 text-[11px] capitalize transition-colors ${
+                                        selected
+                                            ? 'bg-[var(--accent-subtle)] font-semibold text-[var(--accent-fg)] ring-1 ring-[var(--accent-primary)]/30'
+                                            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                                    }`}
+                                >
+                                    <span className="flex items-center gap-1.5 truncate">
+                                        <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${SWATCH_CLASSES[c]}`} />
+                                        <span className="truncate">{t(`docs.editor.statusColors.${c}`)}</span>
+                                    </span>
+                                    {selected && <Check className="h-3 w-3 shrink-0" />}
+                                </button>
+                            );
+                        })}
                     </div>
                 </PopoverContent>
             </Popover>
@@ -129,7 +176,11 @@ export const StatusBadgeNode = Node.create({
         return [
             'span',
             mergeAttributes(
-                { 'data-status-badge': 'true', class: `status-badge status-badge-${color}` },
+                {
+                    'data-status-badge': 'true',
+                    'data-color': color,
+                    class: `status-badge status-badge-${color}`,
+                },
                 HTMLAttributes,
             ),
             String(node.attrs.label ?? ''),

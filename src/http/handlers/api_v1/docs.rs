@@ -1,10 +1,13 @@
+use std::collections::HashSet;
+
 use laravel::auth::Access;
 use laravel::broadcast;
 use laravel::db;
 use laravel::http::Created;
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::validation::{Sometimes, Valid, ValidRequest, invalid};
+use laravel::validation::{Sometimes, Valid, ValidRequest, Validate, invalid};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::actions::issues::create::{CreateIssueParams, create_user_issue, resolve_mentioned_targets};
@@ -13,14 +16,16 @@ use crate::events::{PageCommentChanged, PageMetadataUpdated};
 use crate::http::guards;
 use crate::http::handlers::page_imports::{self, PreviewDocsImportInput, StoreDocsImportInput};
 use crate::http::handlers::pages::{
-    build_import_link_context, comment_dto, comments_for, version_summary, versions_for,
+    build_import_link_context, comment_dto, comments_for, version_summary, versions_for, watchers_for,
 };
 use crate::models::{
-    IssueType, Page, PageAccess, PageComment, PageCommentPolicy, PageCommentReaction, PageImportBatch, PageLog,
-    PageLogEntityType, PagePolicy, PageVersion, PageVersionReason, Project, ProjectPolicy, User,
+    IssueType, OrganizationMember, Page, PageAccess, PageComment, PageCommentPolicy, PageCommentReaction,
+    PageImportBatch, PageLog, PageLogEntityType, PageMute, PagePolicy, PageVersion, PageVersionReason, PageWatcher,
+    Project, ProjectPolicy, User,
 };
+use crate::services::docs::{self, DuplicatePageOptions};
 use crate::services::page_search::PageSearchService;
-use crate::services::{docs, tiptap};
+use crate::services::{docs_diff, docs_notifications, tiptap};
 
 #[laravel::query]
 pub struct ApiDocsIndexQuery {
@@ -56,6 +61,7 @@ pub struct ApiStorePageInput {
     pub content_markdown: Option<String>,
     pub content_html: Option<String>,
     pub content_text: Option<String>,
+    pub properties: Option<Value>,
 }
 
 #[laravel::input]
@@ -73,6 +79,7 @@ pub struct ApiUpdatePageInput {
     pub content_markdown: Sometimes<String>,
     pub content_html: Sometimes<String>,
     pub content_text: Sometimes<String>,
+    pub properties: Sometimes<Value>,
     pub expected_version: Option<i32>,
 }
 
@@ -223,7 +230,16 @@ async fn create_page_from_api(
         }
     }
 
+    let explicit_properties = match form.properties {
+        Some(raw) => match tiptap::sanitize_page_properties(&raw) {
+            Ok(val) => Some(val),
+            Err(msg) => invalid!(properties => msg),
+        },
+        None => None,
+    };
+
     let mut title = form.title.filter(|t| !t.trim().is_empty());
+    let mut frontmatter_properties: Option<Value> = None;
     let content_json = if let Some(doc) = form.content_json {
         Some(doc)
     } else if let Some(markdown) = form.content_markdown {
@@ -231,6 +247,10 @@ async fn create_page_from_api(
         let parsed = tiptap::markdown_to_doc(&markdown, &ctx);
         if title.is_none() {
             title = parsed.inferred_title;
+        }
+        let fm_props = parsed.frontmatter.to_properties_value();
+        if fm_props.as_object().is_some_and(|m| !m.is_empty()) {
+            frontmatter_properties = Some(fm_props);
         }
         Some(parsed.doc)
     } else if let Some(html) = form.content_html {
@@ -246,7 +266,7 @@ async fn create_page_from_api(
         None
     };
 
-    docs::create_page(
+    let mut page = docs::create_page(
         user,
         docs::NewPage {
             organization_id,
@@ -260,7 +280,13 @@ async fn create_page_from_api(
             external: None,
         },
     )
-    .await
+    .await?;
+
+    if let Some(properties) = explicit_properties.or(frontmatter_properties) {
+        update!(page { properties }).await?;
+    }
+
+    Ok(page)
 }
 
 pub async fn search(
@@ -365,6 +391,7 @@ pub async fn update_page(
         invalid!(content_json => "Provide only one of content_json, content_markdown, content_html, or content_text.");
     }
 
+    let mut frontmatter_properties: Option<Value> = None;
     let content_doc = match (
         form.content_json,
         form.content_markdown,
@@ -374,7 +401,12 @@ pub async fn update_page(
         (Sometimes::Present(doc), _, _, _) => Some(doc),
         (_, Sometimes::Present(markdown), _, _) => {
             let ctx = build_import_link_context(page.organization_id).await?;
-            Some(tiptap::markdown_to_doc(&markdown, &ctx).doc)
+            let parsed = tiptap::markdown_to_doc(&markdown, &ctx);
+            let fm_props = parsed.frontmatter.to_properties_value();
+            if fm_props.as_object().is_some_and(|m| !m.is_empty()) {
+                frontmatter_properties = Some(fm_props);
+            }
+            Some(parsed.doc)
         }
         (_, _, Sometimes::Present(html), _) => {
             let ctx = build_import_link_context(page.organization_id).await?;
@@ -404,6 +436,14 @@ pub async fn update_page(
         .await?;
     }
 
+    let explicit_properties = match form.properties {
+        Sometimes::Present(raw) => match tiptap::sanitize_page_properties(&raw) {
+            Ok(val) => Some(val),
+            Err(msg) => invalid!(properties => msg),
+        },
+        Sometimes::Missing => None,
+    };
+
     if let Some(doc) = content_doc {
         let expected_version = form.expected_version.unwrap_or(page.content_version);
         let next_title = match form.title {
@@ -427,6 +467,10 @@ pub async fn update_page(
             updated_by_id: Some(user.id),
         })
         .await?;
+    }
+
+    if let Some(properties) = explicit_properties.or(frontmatter_properties) {
+        update!(page { properties }).await?;
     }
 
     let _ = broadcast::event(PageMetadataUpdated {
@@ -464,15 +508,73 @@ pub async fn versions_index(Authenticated(user): Authenticated<User>, page: Page
     Ok(Json(json!({ "versions": versions_for(&page).await? })))
 }
 
-pub async fn versions_store(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Created<Value>> {
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ApiStoreVersionInput {
+    pub version_name: Option<String>,
+    pub version_note: Option<String>,
+}
+
+fn normalize_version_name(raw: Option<String>) -> laravel::Result<Option<String>> {
+    let Some(val) = raw else {
+        return Ok(None);
+    };
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > 160 {
+        invalid!(version_name => "Version name must be 160 characters or fewer.");
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+fn normalize_version_note(raw: Option<String>) -> laravel::Result<Option<String>> {
+    let Some(val) = raw else {
+        return Ok(None);
+    };
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > 2000 {
+        invalid!(version_note => "Version note must be 2000 characters or fewer.");
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+pub async fn versions_store(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    request: Request,
+) -> laravel::Result<Created<Value>> {
     if page.is_deleted() {
         return Err(laravel::abort(404));
     }
     user.authorize(PagePolicy::update, &page).await?;
+
+    let (version_name, version_note) = if request.content().is_some_and(|b| !b.trim_ascii().is_empty()) {
+        let form: ApiStoreVersionInput = request.validate().await?;
+        (
+            normalize_version_name(form.version_name)?,
+            normalize_version_note(form.version_note)?,
+        )
+    } else {
+        (None, None)
+    };
+
     let page_id = page.id;
     let mut version = db::transaction(async |_| {
         let current = Page::find_or_fail(page_id).await?;
-        docs::snapshot(&current, user.id, PageVersionReason::Manual).await
+        let mut snap = docs::snapshot(&current, user.id, PageVersionReason::Manual).await?;
+        if version_name.is_some() || version_note.is_some() {
+            update!(snap {
+                version_name: version_name.as_deref(),
+                version_note: version_note.as_deref(),
+            })
+            .await?;
+        }
+        Ok(snap)
     })
     .await?;
     version.load(PageVersion::author).await?;
@@ -561,7 +663,8 @@ pub async fn comments_store(
     let mentions = tiptap::extract_mentions(&body_json);
     let (mentioned_user_ids, _) = resolve_mentioned_targets(page.organization_id, &mentions).await?;
     let excerpt: String = body_text.chars().take(180).collect();
-    docs::notify_mentions(&page, &user, &mentioned_user_ids, &excerpt).await?;
+    docs_notifications::dispatch_page_mentions(&page, &user, &mentioned_user_ids, &excerpt).await?;
+    docs_notifications::dispatch_page_commented(&page, &user, &excerpt, &mentioned_user_ids).await?;
 
     let _ = broadcast::event(PageCommentChanged {
         page_id: page.id,
@@ -591,13 +694,35 @@ pub async fn comments_update(
         return Err(laravel::abort(404));
     }
     user.authorize(PageCommentPolicy::update, &page_comment).await?;
+    let prev_body_json = page_comment.body_json.clone();
     let (body_json, body_text) = normalize_comment_body(form.body_json, form.body_text)?;
     update!(page_comment {
-        body_json,
+        body_json: body_json.clone(),
         body_text: &body_text,
         edited_at: Some(laravel::now()),
     })
     .await?;
+
+    let prev_mentions = tiptap::extract_mentions(&prev_body_json);
+    let new_mentions = tiptap::extract_mentions(&body_json);
+    let (prev_user_ids, _) = resolve_mentioned_targets(page.organization_id, &prev_mentions).await?;
+    let (new_user_ids, _) = resolve_mentioned_targets(page.organization_id, &new_mentions).await?;
+    let prev_set: HashSet<u64> = prev_user_ids.into_iter().collect();
+    let delta_user_ids: Vec<u64> = new_user_ids.into_iter().filter(|uid| !prev_set.contains(uid)).collect();
+    if !delta_user_ids.is_empty() {
+        let excerpt: String = body_text.chars().take(180).collect();
+        docs_notifications::dispatch_page_mentions(&page, &user, &delta_user_ids, &excerpt).await?;
+    }
+
+    let _ = broadcast::event(PageCommentChanged {
+        page_id: page.id,
+        comment_id: page_comment.id,
+        actor_id: user.id,
+        action: "updated".to_owned(),
+        anchor_id: page_comment.anchor_id.clone(),
+    })
+    .to_others()
+    .await;
 
     page_comment.load(PageComment::author).await?;
     let reactions = PageCommentReaction::query()
@@ -717,5 +842,184 @@ pub async fn convert_to_issue(
         "issue": preview,
         "issue_id": issue_id,
         "issue_key": key,
+    })))
+}
+
+#[laravel::query]
+pub struct ApiVersionDiffQuery {
+    pub from: Option<u64>,
+    pub to: Option<u64>,
+}
+
+#[derive(Default, Deserialize, Validate)]
+pub struct ApiDuplicatePageInput {
+    pub include_subpages: Option<bool>,
+    pub parent_id: Option<u64>,
+    pub title: Option<String>,
+}
+
+#[derive(Default, Deserialize, Validate)]
+pub struct ApiWatcherStoreInput {
+    pub user_id: Option<u64>,
+    pub include_subpages: Option<bool>,
+}
+
+#[derive(Default, Deserialize, Validate)]
+pub struct ApiWatcherDestroyBody {
+    pub user_id: Option<u64>,
+}
+
+#[laravel::query]
+pub struct ApiWatcherDestroyQuery {
+    pub user_id: Option<u64>,
+}
+
+pub async fn versions_diff(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    Query(query): Query<ApiVersionDiffQuery>,
+) -> laravel::Result<Json<Value>> {
+    if page.is_deleted() {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(PagePolicy::view, &page).await?;
+    let Some(from_id) = query.from else {
+        invalid!(from => "Both 'from' and 'to' version IDs are required.");
+    };
+    let Some(to_id) = query.to else {
+        invalid!(to => "Both 'from' and 'to' version IDs are required.");
+    };
+
+    let mut from_version = PageVersion::find(from_id).await?.or_abort(404)?;
+    let mut to_version = PageVersion::find(to_id).await?.or_abort(404)?;
+    if from_version.page_id != page.id || to_version.page_id != page.id {
+        return Err(laravel::abort(404));
+    }
+
+    from_version.load(PageVersion::author).await?;
+    to_version.load(PageVersion::author).await?;
+
+    let result = docs_diff::diff_documents(
+        &from_version.title,
+        &from_version.content_json,
+        &to_version.title,
+        &to_version.content_json,
+    );
+
+    Ok(Json(json!({
+        "from_version": version_summary(&from_version),
+        "to_version": version_summary(&to_version),
+        "title_changed": result.title_changed,
+        "old_title": result.old_title,
+        "new_title": result.new_title,
+        "blocks": result.blocks,
+        "added_count": result.added_count,
+        "removed_count": result.removed_count,
+        "modified_count": result.modified_count,
+        "unchanged_count": result.unchanged_count,
+    })))
+}
+
+pub async fn duplicate(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    request: Request,
+) -> laravel::Result<Created<Value>> {
+    if page.is_deleted() {
+        return Err(laravel::abort(404));
+    }
+    let body = request.json::<ApiDuplicatePageInput>().unwrap_or_default();
+    let duplicated = docs::duplicate_page(
+        &user,
+        &page,
+        DuplicatePageOptions {
+            include_subpages: body.include_subpages.unwrap_or(false),
+            parent_id: body.parent_id,
+            title: body.title,
+        },
+    )
+    .await?;
+    let project = duplicated.project().await?;
+    Ok(Created(docs::page_dto(&duplicated, &user, project.as_ref()).await?))
+}
+
+pub async fn watchers_index(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Json<Value>> {
+    if page.is_deleted() {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(PagePolicy::view, &page).await?;
+    Ok(Json(json!({
+        "watchers": watchers_for(&page).await?,
+        "watching": PageWatcher::is_watching(page.id, user.id).await?,
+        "muted": PageMute::is_muted(user.id, page.id).await?,
+    })))
+}
+
+pub async fn watchers_store(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    if page.is_deleted() {
+        return Err(laravel::abort(404));
+    }
+    let body = request.json::<ApiWatcherStoreInput>().unwrap_or_default();
+    let target_id = body.user_id.unwrap_or(user.id);
+    let include_subpages = body.include_subpages.unwrap_or(false);
+
+    if target_id == user.id {
+        user.authorize(PagePolicy::view, &page).await?;
+    } else {
+        user.authorize(PagePolicy::manage_access, &page).await?;
+        let in_org = OrganizationMember::query()
+            .filter(
+                OrganizationMember::organization_id.eq(page.organization_id)
+                    & OrganizationMember::user_id.eq(target_id),
+            )
+            .exists()
+            .await?;
+        if !in_org {
+            invalid!(user_id => "Watcher must be a member of this organization.");
+        }
+        let Some(target_user) = User::find(target_id).await? else {
+            invalid!(user_id => "The selected user does not exist.");
+        };
+        if PagePolicy::view(&target_user, &page).await? != Access::allow() {
+            invalid!(user_id => "The selected user does not have permission to view this page.");
+        }
+    }
+
+    PageWatcher::watch(page.organization_id, page.id, target_id, include_subpages).await?;
+
+    Ok(Json(json!({
+        "watching": true,
+        "include_subpages": include_subpages,
+        "watchers": watchers_for(&page).await?,
+    })))
+}
+
+pub async fn watchers_destroy(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    Query(query): Query<ApiWatcherDestroyQuery>,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    if page.is_deleted() {
+        return Err(laravel::abort(404));
+    }
+    let body_uid = request.json::<ApiWatcherDestroyBody>().ok().and_then(|v| v.user_id);
+    let target_id = body_uid.or(query.user_id).unwrap_or(user.id);
+
+    if target_id == user.id {
+        user.authorize(PagePolicy::view, &page).await?;
+    } else {
+        user.authorize(PagePolicy::manage_access, &page).await?;
+    }
+
+    PageWatcher::unwatch(page.id, target_id).await?;
+
+    Ok(Json(json!({
+        "watching": false,
+        "watchers": watchers_for(&page).await?,
     })))
 }

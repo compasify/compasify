@@ -110,8 +110,9 @@ pub use organization::{
 };
 pub use page::{
     Page, PageAccess, PageAsset, PageAssetKind, PageComment, PageCommentPolicy, PageCommentReaction, PageFactory,
-    PageFavorite, PageLabel, PageLabelAssignment, PageLog, PageLogEntityType, PagePolicy, PageScope, PageShare,
-    PageShareRole, PageShareSubjectType, PageTemplate, PageTemplatePolicy, PageVersion, PageVersionReason, ProjectPage,
+    PageFavorite, PageInlineTask, PageLabel, PageLabelAssignment, PageLog, PageLogEntityType, PageMute,
+    PageNotificationCooldown, PagePolicy, PageScope, PageShare, PageShareRole, PageShareSubjectType, PageTemplate,
+    PageTemplatePolicy, PageVersion, PageVersionReason, PageWatcher, ProjectPage,
 };
 pub use page_import::{PageImportBatch, PageImportBatchPolicy, PageRedirect};
 pub use permission_scheme::{

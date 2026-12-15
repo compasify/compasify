@@ -48,6 +48,12 @@ export interface PageViewProps {
     show_outline?: boolean;
 }
 
+export interface PageProperties {
+    summary?: string | null;
+    owner?: string | null;
+    custom?: Record<string, string>;
+}
+
 export interface PageDto {
     id: number;
     organization_id: number;
@@ -62,6 +68,7 @@ export interface PageDto {
     is_global: boolean;
     scope: PageScope;
     view_props: PageViewProps | null;
+    properties?: PageProperties | null;
     content_json: TipTapDoc | null;
     content_version: number;
     owned_by_id: number;
@@ -126,8 +133,97 @@ export interface PageVersionSummary {
     version_number: number;
     title: string;
     snapshot_reason: SnapshotReason;
+    version_name?: string | null;
+    version_note?: string | null;
     created_at: string;
     author: UserSummary | null;
+}
+
+export interface DiffInlineSegment {
+    kind: 'unchanged' | 'added' | 'removed';
+    text: string;
+}
+
+export interface DiffBlock {
+    kind: 'unchanged' | 'added' | 'removed' | 'modified';
+    node_type?: string;
+    old_text: string | null;
+    new_text: string | null;
+    inline_diff?: DiffInlineSegment[];
+}
+
+export interface PageVersionDiff {
+    from_version: PageVersionSummary;
+    to_version: PageVersionSummary;
+    title_changed: boolean;
+    old_title: string;
+    new_title: string;
+    blocks: DiffBlock[];
+}
+
+export interface PageWatcherItem {
+    id: number;
+    page_id: number;
+    user_id: number;
+    include_subpages: boolean;
+    user: UserSummary;
+    created_at: string;
+}
+
+export interface InlineTaskItem {
+    id: number;
+    page_id: number;
+    page_title: string;
+    page_url: string;
+    task_key: string;
+    body_text: string;
+    checked: boolean;
+    assignee_id: number | null;
+    assignee: UserSummary | null;
+    due_date: string | null;
+    position: number;
+}
+
+export interface ExcerptPayload {
+    restricted: boolean;
+    page_id?: number;
+    page_title?: string | null;
+    page_url?: string | null;
+    excerpt_name?: string | null;
+    content_json?: TipTapDoc | null;
+}
+
+export interface ContentByLabelItem {
+    id: number;
+    title: string;
+    icon_emoji: string | null;
+    scope: PageScope;
+    access: PageAccess;
+    url: string;
+    excerpt_text?: string | null;
+    updated_at: string;
+}
+
+export interface PagePropertiesReportRow {
+    id: number;
+    title: string;
+    icon_emoji: string | null;
+    url: string;
+    properties: PageProperties;
+    updated_at: string;
+}
+
+export interface WorkspaceTrashDocItem {
+    id: number;
+    title: string;
+    icon_emoji: string | null;
+    access: PageAccess;
+    parent_id: number | null;
+    deleted_at: string;
+    deleted_by: number | null;
+    deleted_by_user: UserSummary | null;
+    can_restore: boolean;
+    can_purge: boolean;
 }
 
 export interface PageVersionDetail extends PageVersionSummary {
@@ -226,6 +322,9 @@ export interface DocsShowPayload {
     versions: PageVersionSummary[];
     comments: PageCommentDto[];
     shares: PageShareDto[];
+    watchers?: PageWatcherItem[];
+    muted?: boolean;
+    properties?: PageProperties | null;
     orgLabels: PageLabelDto[];
     projectRoles: { id: number; name: string }[];
     templates: PageTemplateDto[];

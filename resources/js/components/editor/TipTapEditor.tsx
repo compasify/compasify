@@ -29,9 +29,13 @@ import {
     AlertTriangle,
     Bold,
     BookOpen,
+    Check,
     CheckSquare,
     Code2,
+    Copy,
     ExternalLink,
+    Eye,
+    GitBranch,
     GitMerge,
     GitPullRequest,
     Globe,
@@ -54,13 +58,32 @@ import { Button } from '@/components/ui/button';
 import { type TranslationKey, useTranslation } from '@/i18n';
 import { extractHeadings } from '@/lib/docsApi';
 import { buildUploadHeaders } from '@/lib/http';
-import { normalizeDocContent } from '@/lib/markdownAst';
+import { isSafeCssColor, isSafeUrl, isValidIsoDate, normalizeDocContent } from '@/lib/markdownAst';
+import { AnchorBadge } from './extensions/AnchorNode';
 import { normalizeTone } from './extensions/CalloutNode';
+import { CodeBlockEnhancedCard } from './extensions/CodeBlockEnhancedNode';
+import { DateInlinePill } from './extensions/DateInlineNode';
 import { useDocEditorContext } from './extensions/DocEditorContext';
-import { FootnoteDefinitionNode, FootnoteReferenceNode, FootnoteReferencePill } from './extensions/FootnoteNodes';
+import {
+    ContentByLabelCard,
+    type ContentByLabelScope,
+    InlineTasksReportCard,
+    type InlineTaskScope,
+    type InlineTaskStatus,
+    PagePropertiesReportCard,
+} from './extensions/DynamicReportNodes';
+import { ExcerptIncludeCard } from './extensions/ExcerptNodes';
+import {
+    FootnoteDefinitionCard,
+    FootnoteDefinitionNode,
+    FootnoteReferenceNode,
+    FootnoteReferencePill,
+} from './extensions/FootnoteNodes';
 import { LiveIssueEmbed } from './extensions/IssueEmbedNode';
+import { layoutColumnsGridClass, normalizeColumnsCount } from './extensions/LayoutColumnsNode';
 import { MathBlockCard, MathBlockNode, MathInlineNode, MathInlinePill } from './extensions/MathNodes';
 import { MediaEmbedBlock } from './extensions/MediaEmbedNode';
+import { MermaidDiagramView } from './extensions/MermaidBlockNode';
 import { PageEmbedCard } from './extensions/PageEmbedNode';
 import { normalizeBadgeColor, StatusBadgeNode, StatusBadgePill } from './extensions/StatusBadgeNode';
 import type { IssuePreviewDto, MentionSearchResponse } from '@/types/issue';
@@ -960,6 +983,134 @@ type TipTapNode = {
     content?: TipTapNode[];
 };
 
+function extractPlainText(node: TipTapNode): string {
+    if (typeof node.text === 'string') return node.text;
+    if (!Array.isArray(node.content)) return '';
+    return node.content.map(extractPlainText).join('');
+}
+
+function RenderedMermaidCard({ code }: { code: string }) {
+    const { t } = useTranslation();
+    const [showCode, setShowCode] = useState(false);
+    const [copied, setCopied] = useState(false);
+
+    const handleCopy = () => {
+        if (!code) return;
+        void navigator.clipboard?.writeText(code).then(() => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1500);
+        });
+    };
+
+    return (
+        <div
+            data-testid="doc-mermaid-block"
+            className="my-3 overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)]"
+        >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)]">
+                    <GitBranch className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
+                    <span>{t('docs.editor.mermaidBadge')}</span>
+                </div>
+                <div className="flex items-center gap-1">
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 gap-1 px-2 text-[11px]"
+                        onClick={() => setShowCode((v) => !v)}
+                    >
+                        {showCode ? <Eye className="h-3 w-3" /> : <Code2 className="h-3 w-3" />}
+                        {showCode ? t('docs.editor.mermaidViewPreview') : t('docs.editor.mermaidViewCode')}
+                    </Button>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 gap-1 px-2 text-[11px]"
+                        onClick={handleCopy}
+                        aria-label={t('docs.editor.codeCopy')}
+                    >
+                        {copied ? <Check className="h-3 w-3 text-[var(--success-fg)]" /> : <Copy className="h-3 w-3" />}
+                        <span className="hidden sm:inline">
+                            {copied ? t('docs.editor.codeCopied') : t('docs.editor.codeCopy')}
+                        </span>
+                    </Button>
+                </div>
+            </div>
+            {showCode ? (
+                <div className="bg-[var(--bg-canvas)] p-2.5">
+                    <pre className="m-0 overflow-x-auto bg-transparent p-1 font-mono text-xs leading-relaxed text-[var(--text-primary)]">
+                        <code>{code}</code>
+                    </pre>
+                </div>
+            ) : (
+                <div className="p-3">
+                    <MermaidDiagramView code={code} />
+                </div>
+            )}
+        </div>
+    );
+}
+
+function RenderedTabsBlock({ node }: { node: TipTapNode }) {
+    const panels = (node.content ?? []).filter((c) => c.type === 'tabPanel');
+    const initialIdx = Math.max(0, Math.min(Math.max(0, panels.length - 1), Number(node.attrs?.active_tab ?? 0) || 0));
+    const [activeIdx, setActiveIdx] = useState(initialIdx);
+
+    if (panels.length === 0) return null;
+    const safeIdx = Math.max(0, Math.min(panels.length - 1, activeIdx));
+    const activePanel = panels[safeIdx];
+
+    return (
+        <div
+            data-testid="doc-tabs-block"
+            data-active-tab={safeIdx}
+            className="tabs-block my-3 overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)]"
+        >
+            <div className="flex flex-wrap items-center gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 pt-1.5">
+                <div role="tablist" className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+                    {panels.map((panel, idx) => {
+                        const title =
+                            typeof panel.attrs?.title === 'string' && panel.attrs.title.trim()
+                                ? panel.attrs.title
+                                : 'Tab';
+                        const language =
+                            typeof panel.attrs?.language === 'string' && panel.attrs.language
+                                ? panel.attrs.language
+                                : null;
+                        const selected = idx === safeIdx;
+                        return (
+                            <button
+                                key={idx}
+                                type="button"
+                                role="tab"
+                                aria-selected={selected}
+                                onClick={() => setActiveIdx(idx)}
+                                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-t-md border-b-2 px-3 py-1.5 text-xs font-medium transition-colors ${
+                                    selected
+                                        ? 'border-[var(--accent-primary)] bg-[var(--bg-canvas)] text-[var(--accent-fg)]'
+                                        : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                                }`}
+                            >
+                                <span className="max-w-[10rem] truncate">{title}</span>
+                                {language && (
+                                    <span className="rounded bg-[var(--bg-subtle)] px-1 py-0.2 font-mono text-[10px] text-[var(--text-muted)]">
+                                        {language}
+                                    </span>
+                                )}
+                            </button>
+                        );
+                    })}
+                </div>
+            </div>
+            <div className="tab-panel p-3" data-testid="doc-tab-panel" data-tab-index={safeIdx}>
+                {activePanel.content?.map((child, i) => renderNode(child, i))}
+            </div>
+        </div>
+    );
+}
+
 function renderNode(node: TipTapNode, idx: number): React.ReactNode {
     const children = node.content?.map((child, i) => renderNode(child, i));
 
@@ -1010,10 +1161,30 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
             );
         case 'taskItem': {
             const checked = Boolean(node.attrs?.checked);
+            const assigneeLabel =
+                typeof node.attrs?.assignee_label === 'string' && node.attrs.assignee_label.trim()
+                    ? node.attrs.assignee_label.trim()
+                    : null;
+            const dueDate =
+                typeof node.attrs?.due_date === 'string' && isValidIsoDate(node.attrs.due_date)
+                    ? node.attrs.due_date
+                    : null;
             return (
                 <li key={idx} className="flex items-start gap-2">
                     <input type="checkbox" checked={checked} readOnly className="mt-1 accent-[var(--accent-primary)]" />
-                    <div className={checked ? 'line-through text-[var(--text-muted)]' : ''}>{children}</div>
+                    <div className="min-w-0 flex-1">
+                        <div className={checked ? 'line-through text-[var(--text-muted)]' : ''}>{children}</div>
+                        {(assigneeLabel || dueDate) && (
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                                {assigneeLabel && (
+                                    <span className="inline-flex items-center rounded bg-[var(--accent-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-fg)]">
+                                        @{assigneeLabel}
+                                    </span>
+                                )}
+                                {dueDate && <DateInlinePill date={dueDate} />}
+                            </div>
+                        )}
+                    </div>
                 </li>
             );
         }
@@ -1026,11 +1197,60 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
                     {children}
                 </blockquote>
             );
-        case 'codeBlock':
+        case 'mermaidBlock': {
+            const code = typeof node.attrs?.code === 'string' ? node.attrs.code : '';
+            return <RenderedMermaidCard key={idx} code={code} />;
+        }
+        case 'codeBlock': {
+            const code = extractPlainText(node);
+            const language =
+                typeof node.attrs?.language === 'string' && node.attrs.language ? node.attrs.language : null;
+            const filename =
+                typeof node.attrs?.filename === 'string' && node.attrs.filename ? node.attrs.filename : null;
+            const showLineNumbers = Boolean(node.attrs?.show_line_numbers);
+            const wordWrap = Boolean(node.attrs?.word_wrap);
             return (
-                <pre key={idx} className="overflow-x-auto rounded-md bg-[var(--bg-subtle)] p-3 font-mono text-xs">
-                    <code>{children}</code>
-                </pre>
+                <CodeBlockEnhancedCard
+                    key={idx}
+                    code={code}
+                    language={language}
+                    filename={filename}
+                    showLineNumbers={showLineNumbers}
+                    wordWrap={wordWrap}
+                />
+            );
+        }
+        case 'layoutColumns': {
+            const cols = normalizeColumnsCount(node.attrs?.columns);
+            return (
+                <div
+                    key={idx}
+                    data-testid="doc-layout-columns"
+                    data-layout-columns="true"
+                    data-columns={cols}
+                    className={`layout-columns my-3 ${layoutColumnsGridClass(cols)}`}
+                >
+                    {children}
+                </div>
+            );
+        }
+        case 'layoutColumn':
+            return (
+                <div
+                    key={idx}
+                    data-layout-column="true"
+                    className="layout-column min-w-0 rounded-md border border-dashed border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-2.5"
+                >
+                    {children}
+                </div>
+            );
+        case 'tabsBlock':
+            return <RenderedTabsBlock key={idx} node={node} />;
+        case 'tabPanel':
+            return (
+                <div key={idx} className="tab-panel">
+                    {children}
+                </div>
             );
         case 'horizontalRule':
             return <hr key={idx} className="border-[var(--border-default)] my-2" />;
@@ -1062,7 +1282,7 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
         case 'image': {
             const src = typeof node.attrs?.src === 'string' ? node.attrs.src : '';
             const alt = typeof node.attrs?.alt === 'string' ? node.attrs.alt : '';
-            return src ? (
+            return src && isSafeUrl(src) ? (
                 <img
                     key={idx}
                     src={src}
@@ -1073,7 +1293,7 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
         }
         case 'smartLink': {
             const url = typeof node.attrs?.url === 'string' ? node.attrs.url : '';
-            if (!url) return null;
+            if (!url || !isSafeUrl(url)) return null;
             return (
                 <SmartLinkCard
                     key={idx}
@@ -1164,6 +1384,98 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
                     color={normalizeBadgeColor(node.attrs?.color)}
                 />
             );
+        case 'dateInline': {
+            const date = typeof node.attrs?.date === 'string' ? node.attrs.date : '';
+            return date && isValidIsoDate(date) ? <DateInlinePill key={idx} date={date} /> : null;
+        }
+        case 'anchor': {
+            const id = typeof node.attrs?.id === 'string' ? node.attrs.id : 'section';
+            return <AnchorBadge key={idx} id={id} />;
+        }
+        case 'excerpt': {
+            if (node.attrs?.hidden === true) return null;
+            const name = typeof node.attrs?.name === 'string' ? node.attrs.name.trim() : '';
+            return (
+                <div
+                    key={idx}
+                    data-testid="doc-excerpt"
+                    data-excerpt="true"
+                    data-name={name || undefined}
+                    className="doc-excerpt my-3 rounded-lg border border-[var(--accent-primary)]/35 bg-[var(--accent-subtle)]/20 px-3.5 py-2.5"
+                >
+                    {name && <div className="mb-1.5 text-[11px] font-semibold text-[var(--accent-fg)]">{name}</div>}
+                    <div className="min-w-0 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">{children}</div>
+                </div>
+            );
+        }
+        case 'excerptInclude': {
+            const pageId =
+                typeof node.attrs?.page_id === 'number' && node.attrs.page_id > 0 ? node.attrs.page_id : null;
+            const excerptName = typeof node.attrs?.excerpt_name === 'string' ? node.attrs.excerpt_name : null;
+            const showPanel = node.attrs?.show_panel !== false;
+            return <ExcerptIncludeCard key={idx} pageId={pageId} excerptName={excerptName} showPanel={showPanel} />;
+        }
+        case 'contentByLabel': {
+            const labels = Array.isArray(node.attrs?.labels)
+                ? node.attrs.labels.filter((l): l is string => typeof l === 'string')
+                : [];
+            const scope: ContentByLabelScope =
+                node.attrs?.scope === 'all' || node.attrs?.scope === 'subtree' ? node.attrs.scope : 'space';
+            const parentPageId =
+                typeof node.attrs?.parent_page_id === 'number' && node.attrs.parent_page_id > 0
+                    ? node.attrs.parent_page_id
+                    : null;
+            const limit = Math.min(50, Math.max(1, Number(node.attrs?.limit ?? 20) || 20));
+            const showExcerpt = Boolean(node.attrs?.show_excerpt);
+            return (
+                <ContentByLabelCard
+                    key={idx}
+                    labels={labels}
+                    scope={scope}
+                    parentPageId={parentPageId}
+                    limit={limit}
+                    showExcerpt={showExcerpt}
+                />
+            );
+        }
+        case 'pagePropertiesReport': {
+            const labels = Array.isArray(node.attrs?.labels)
+                ? node.attrs.labels.filter((l): l is string => typeof l === 'string')
+                : [];
+            const columns = Array.isArray(node.attrs?.columns)
+                ? node.attrs.columns.filter((c): c is string => typeof c === 'string')
+                : [];
+            const parentPageId =
+                typeof node.attrs?.parent_page_id === 'number' && node.attrs.parent_page_id > 0
+                    ? node.attrs.parent_page_id
+                    : null;
+            const limit = Math.min(50, Math.max(1, Number(node.attrs?.limit ?? 20) || 20));
+            return (
+                <PagePropertiesReportCard
+                    key={idx}
+                    labels={labels}
+                    parentPageId={parentPageId}
+                    columns={columns}
+                    limit={limit}
+                />
+            );
+        }
+        case 'inlineTasksReport': {
+            const scope: InlineTaskScope =
+                node.attrs?.scope === 'all' || node.attrs?.scope === 'page' || node.attrs?.scope === 'mine'
+                    ? node.attrs.scope
+                    : 'space';
+            const status: InlineTaskStatus =
+                node.attrs?.status === 'completed' || node.attrs?.status === 'all' ? node.attrs.status : 'pending';
+            const assigneeId =
+                typeof node.attrs?.assignee_id === 'number' && node.attrs.assignee_id > 0
+                    ? node.attrs.assignee_id
+                    : null;
+            const limit = Math.min(100, Math.max(1, Number(node.attrs?.limit ?? 50) || 50));
+            return (
+                <InlineTasksReportCard key={idx} scope={scope} status={status} assigneeId={assigneeId} limit={limit} />
+            );
+        }
         case 'mathInline':
             return <MathInlinePill key={idx} latex={typeof node.attrs?.latex === 'string' ? node.attrs.latex : ''} />;
         case 'mathBlock':
@@ -1173,16 +1485,9 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
         case 'footnoteDefinition': {
             const fnId = typeof node.attrs?.id === 'string' ? node.attrs.id : '1';
             return (
-                <div
-                    key={idx}
-                    id={`fn-${fnId}`}
-                    className="my-1.5 flex items-start gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs"
-                >
-                    <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--accent-fg)]">
-                        [{fnId}]
-                    </span>
-                    <div className="min-w-0 flex-1">{children}</div>
-                </div>
+                <FootnoteDefinitionCard key={idx} id={fnId}>
+                    {children}
+                </FootnoteDefinitionCard>
             );
         }
         case 'text': {
@@ -1192,9 +1497,34 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
                 else if (mark.type === 'italic') content = <em>{content}</em>;
                 else if (mark.type === 'strike') content = <s>{content}</s>;
                 else if (mark.type === 'underline') content = <u>{content}</u>;
-                else if (mark.type === 'link') {
+                else if (mark.type === 'subscript') content = <sub>{content}</sub>;
+                else if (mark.type === 'superscript') content = <sup>{content}</sup>;
+                else if (mark.type === 'textStyle') {
+                    const color =
+                        typeof mark.attrs?.color === 'string' && isSafeCssColor(mark.attrs.color)
+                            ? mark.attrs.color.trim()
+                            : null;
+                    if (color) content = <span style={{ color }}>{content}</span>;
+                } else if (mark.type === 'highlight') {
+                    const color =
+                        typeof mark.attrs?.color === 'string' && isSafeCssColor(mark.attrs.color)
+                            ? mark.attrs.color.trim()
+                            : null;
+                    content = (
+                        <mark
+                            className={
+                                color
+                                    ? 'rounded px-0.5'
+                                    : 'rounded bg-[#fff0b3] px-0.5 dark:bg-[#533f04] dark:text-[#f5cd47]'
+                            }
+                            style={color ? { backgroundColor: color } : undefined}
+                        >
+                            {content}
+                        </mark>
+                    );
+                } else if (mark.type === 'link') {
                     const href = typeof mark.attrs?.href === 'string' ? mark.attrs.href : '';
-                    if (href) {
+                    if (href && isSafeUrl(href)) {
                         content = (
                             <a
                                 href={href}

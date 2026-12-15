@@ -37,6 +37,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { docsIndexUrl, docsRequest, extractHeadings } from '@/lib/docsApi';
@@ -54,7 +55,9 @@ import {
     type PageContentSyncedPayload,
     type PageDto,
     type PageMetadataUpdatedPayload,
+    type PageProperties,
     type PageTemplateDto,
+    type PageWatcherItem,
     type SaveContentConflict,
     type SaveContentOk,
     type TipTapDoc,
@@ -101,7 +104,10 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const createPageRef = useRef(createPage);
     createPageRef.current = createPage;
 
-    const [page, setPage] = useState<PageDto>(docs.page);
+    const [page, setPage] = useState<PageDto>(() => ({
+        ...docs.page,
+        properties: docs.page.properties ?? docs.properties ?? null,
+    }));
     const [tree, setTree] = useState(docs.tree);
     const [title, setTitle] = useState(docs.page.title);
     const [viewMode, setViewMode] = useState<DocEditorViewMode>('rich');
@@ -129,6 +135,9 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const [versions, setVersions] = useState(docs.versions);
     const [comments, setComments] = useState<PageCommentDto[]>(docs.comments);
     const [shares, setShares] = useState(docs.shares);
+    const [watchers, setWatchers] = useState<PageWatcherItem[]>(docs.watchers ?? []);
+    const [muted, setMuted] = useState<boolean>(Boolean(docs.muted));
+    const [watchBusy, setWatchBusy] = useState(false);
     const [orgLabels, setOrgLabels] = useState(docs.orgLabels);
 
     const [paneTab, setPaneTabState] = useState<PaneTab>('outline');
@@ -138,6 +147,10 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const [activeAnchorId, setActiveAnchorId] = useState<string | null>(null);
     const [shareOpen, setShareOpen] = useState(false);
     const [moveOpen, setMoveOpen] = useState(false);
+    const [duplicateOpen, setDuplicateOpen] = useState(false);
+    const [duplicateTitle, setDuplicateTitle] = useState('');
+    const [duplicateSubpages, setDuplicateSubpages] = useState(false);
+    const [duplicating, setDuplicating] = useState(false);
     const [exportOpen, setExportOpen] = useState(false);
     const [deleteOpen, setDeleteOpen] = useState(false);
     const [templateOpen, setTemplateOpen] = useState(false);
@@ -164,11 +177,17 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const fullWidth = Boolean(page.view_props?.full_width);
 
     useEffect(() => {
-        setPage((prev) => ({ ...docs.page, content_json: prev.content_json }));
+        setPage((prev) => ({
+            ...docs.page,
+            properties: docs.page.properties ?? docs.properties ?? prev.properties ?? null,
+            content_json: prev.content_json,
+        }));
         setTree(docs.tree);
         setShares(docs.shares);
+        setWatchers(docs.watchers ?? []);
+        setMuted(Boolean(docs.muted));
         setOrgLabels(docs.orgLabels);
-    }, [docs.page, docs.tree, docs.shares, docs.orgLabels]);
+    }, [docs.page, docs.properties, docs.tree, docs.shares, docs.watchers, docs.muted, docs.orgLabels]);
 
     useEffect(() => {
         if (docs.page.content_version === versionRef.current) {
@@ -638,6 +657,59 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         }
     };
 
+    const handleWatchChange = async (watching: boolean, includeSubpages: boolean) => {
+        if (watchBusy) return;
+        setWatchBusy(true);
+        const res = watching
+            ? await docsRequest<{ watchers?: PageWatcherItem[] }>('POST', `/docs/${page.id}/watchers`, {
+                  include_subpages: includeSubpages,
+              })
+            : await docsRequest<{ watchers?: PageWatcherItem[] }>('DELETE', `/docs/${page.id}/watchers`, {});
+        setWatchBusy(false);
+        if (res.ok && res.data) {
+            if (Array.isArray(res.data.watchers)) setWatchers(res.data.watchers);
+            toast.success(watching ? t('docs.header.watchedToast') : t('docs.header.unwatchedToast'));
+        } else {
+            toast.error(res.message ?? t('docs.errors.generic'));
+        }
+    };
+
+    const handleToggleMute = async () => {
+        if (watchBusy) return;
+        setWatchBusy(true);
+        const res = await docsRequest<{ muted: boolean }>(muted ? 'DELETE' : 'POST', `/docs/${page.id}/mute`, {});
+        setWatchBusy(false);
+        if (res.ok && res.data) {
+            setMuted(res.data.muted);
+            toast.success(res.data.muted ? t('docs.header.mutedToast') : t('docs.header.unmutedToast'));
+        } else {
+            toast.error(res.message ?? t('docs.errors.generic'));
+        }
+    };
+
+    const handleDuplicateSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (duplicating) return;
+        if (dirtyRef.current) await flushRef.current();
+        setDuplicating(true);
+        const res = await docsRequest<PageDto>('POST', `/docs/${page.id}/duplicate`, {
+            title: duplicateTitle.trim() || undefined,
+            include_subpages: duplicateSubpages,
+        });
+        setDuplicating(false);
+        if (res.ok && res.data) {
+            setDuplicateOpen(false);
+            toast.success(t('docs.tree.duplicatedToast'));
+            router.visit(res.data.url);
+        } else {
+            toast.error(res.message ?? t('docs.errors.generic'));
+        }
+    };
+
+    const handleUpdateProperties = async (nextProperties: PageProperties): Promise<boolean> => {
+        return patchMeta({ properties: nextProperties });
+    };
+
     // ---------- Comments ----------
     const handleAddComment = (sel: DocumentEditorSelection) => {
         setPendingAnchor({ anchorId: newAnchorId(), quote: sel.text, from: sel.from, to: sel.to });
@@ -736,6 +808,10 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         () => ({ pageId: page.id, issuePreviews, pageUrlFor }),
         [issuePreviews, page.id, pageUrlFor],
     );
+
+    const currentWatcher = watchers.find((w) => currentUserId !== null && w.user_id === currentUserId) ?? null;
+    const isWatching = Boolean(currentWatcher);
+    const watchIncludeSubpages = Boolean(currentWatcher?.include_subpages);
 
     const openComments = comments.filter((c) => !c.parent_comment_id && !c.resolved_at).length;
     const isWide = fullWidth || viewMode === 'split' || focusMode;
@@ -897,6 +973,11 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                             fullWidth={fullWidth}
                             viewMode={viewMode}
                             focusMode={focusMode}
+                            watchers={watchers}
+                            isWatching={isWatching}
+                            watchIncludeSubpages={watchIncludeSubpages}
+                            isMuted={muted}
+                            watchBusy={watchBusy}
                             onViewModeChange={handleViewModeChange}
                             onToggleFocusMode={() => setFocusMode((prev) => !prev)}
                             onTogglePane={togglePane}
@@ -905,6 +986,15 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                             onShare={() => setShareOpen(true)}
                             onOpenComments={() => setCommentsOpen(true)}
                             onMove={() => setMoveOpen(true)}
+                            onDuplicate={() => {
+                                setDuplicateTitle(t('docs.conflict.copyTitle', { title: title || t('docs.untitled') }));
+                                setDuplicateSubpages(false);
+                                setDuplicateOpen(true);
+                            }}
+                            onWatchChange={(watching, includeSubpages) =>
+                                void handleWatchChange(watching, includeSubpages)
+                            }
+                            onToggleMute={() => void handleToggleMute()}
                             onToggleArchive={() => void toggleArchive()}
                             onDelete={() => setDeleteOpen(true)}
                             onSaveTemplate={() => {
@@ -1132,6 +1222,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                     forwardLinks={links.forward_links}
                                     onAttachLabel={(input) => void attachLabel(input)}
                                     onDetachLabel={(id) => void detachLabel(id)}
+                                    onUpdateProperties={handleUpdateProperties}
                                 />
                             }
                             assets={
@@ -1191,6 +1282,46 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             />
 
             <MovePageModal open={moveOpen} onOpenChange={setMoveOpen} page={page} currentTree={tree} />
+
+            <Dialog open={duplicateOpen} onOpenChange={setDuplicateOpen}>
+                <DialogContent className="max-w-md" data-testid="header-duplicate-page-modal">
+                    <DialogHeader>
+                        <DialogTitle>{t('docs.header.duplicateTitle')}</DialogTitle>
+                        <DialogDescription>{t('docs.header.duplicateDesc')}</DialogDescription>
+                    </DialogHeader>
+                    <form onSubmit={(e) => void handleDuplicateSubmit(e)} className="space-y-3">
+                        <div className="space-y-1">
+                            <Label htmlFor="header-duplicate-title">{t('docs.banner.titleLabel')}</Label>
+                            <Input
+                                id="header-duplicate-title"
+                                value={duplicateTitle}
+                                maxLength={500}
+                                onChange={(e) => setDuplicateTitle(e.target.value)}
+                                data-testid="header-duplicate-title-input"
+                            />
+                        </div>
+                        <div className="flex items-center justify-between rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2">
+                            <span className="text-xs font-medium text-[var(--text-primary)]">
+                                {t('docs.header.duplicateSubpages')}
+                            </span>
+                            <Switch
+                                checked={duplicateSubpages}
+                                onCheckedChange={setDuplicateSubpages}
+                                aria-label={t('docs.header.duplicateSubpages')}
+                                data-testid="header-duplicate-subpages-switch"
+                            />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                            <Button type="button" variant="ghost" onClick={() => setDuplicateOpen(false)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit" disabled={duplicating} data-testid="header-duplicate-submit">
+                                {t('docs.tree.duplicate')}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
 
             <ExportPageModal open={exportOpen} onOpenChange={setExportOpen} pageId={page.id} />
 

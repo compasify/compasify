@@ -14,9 +14,9 @@ use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::events::PageMetadataUpdated;
 use crate::models::{
     ConfluenceImportBatch, ImportedDocDraft, Issue, IssueKeyRedirect, OrganizationMember, Page, PageAccess, PageAsset,
-    PageComment, PageCommentPolicy, PageCommentReaction, PageFavorite, PageLabel, PageLabelAssignment, PagePolicy,
-    PageScope, PageShare, PageShareRole, PageShareSubjectType, PageTemplate, PageTemplatePolicy, PageVersion, Project,
-    ProjectPolicy, ProjectRole, User,
+    PageComment, PageCommentPolicy, PageCommentReaction, PageFavorite, PageLabel, PageLabelAssignment, PageMute,
+    PagePolicy, PageScope, PageShare, PageShareRole, PageShareSubjectType, PageTemplate, PageTemplatePolicy,
+    PageVersion, PageWatcher, Project, ProjectPolicy, ProjectRole, User,
 };
 use crate::services::docs::{self, MoveTarget, NewPage};
 use crate::services::page_redirects;
@@ -69,6 +69,7 @@ pub struct UpdatePageMetaInput {
     #[validate(max_length(32))]
     pub cover_color: Sometimes<Option<String>>,
     pub view_props: Sometimes<Value>,
+    pub properties: Sometimes<Value>,
     pub label_ids: Sometimes<Vec<u64>>,
 }
 
@@ -443,13 +444,20 @@ async fn render_show(
     project: Option<Project>,
     request: &Request,
 ) -> laravel::Result<Response> {
-    let page_dto = docs::page_dto(&page, user, project.as_ref()).await?;
+    let mut page_dto = docs::page_dto(&page, user, project.as_ref()).await?;
+    if page_dto.get("properties").is_none() {
+        page_dto["properties"] = page.properties.clone();
+    }
     let issue_previews = docs::issue_previews(user, &page).await?;
+    let watchers = watchers_for(&page).await?;
+    let muted = PageMute::is_muted(user.id, page.id).await?;
 
     if wants_json(request) {
         let mut payload = page_dto;
         payload["issuePreviews"] = json!(issue_previews);
         payload["links"] = docs::page_links(user, &page).await?;
+        payload["watchers"] = json!(watchers);
+        payload["muted"] = json!(muted);
         return Ok(Json(payload).into_response());
     }
 
@@ -480,6 +488,9 @@ async fn render_show(
         "versions": versions_for(&page).await?,
         "comments": comments_for(&page, user).await?,
         "shares": shares_for(&page).await?,
+        "watchers": watchers,
+        "muted": muted,
+        "properties": page.properties,
         "orgLabels": PageLabel::query()
             .filter(PageLabel::organization_id.eq(page.organization_id))
             .order_by(PageLabel::name.asc())
@@ -559,9 +570,33 @@ pub(crate) fn version_summary(version: &PageVersion) -> Value {
         "version_number": version.version_number,
         "title": version.title,
         "snapshot_reason": version.snapshot_reason,
+        "version_name": version.version_name,
+        "version_note": version.version_note,
         "created_at": version.created_at,
         "author": version.author.to_summary(),
     })
+}
+
+pub(crate) async fn watchers_for(page: &Page) -> laravel::Result<Vec<Value>> {
+    let watchers = PageWatcher::query()
+        .filter(PageWatcher::page_id.eq(page.id))
+        .with(PageWatcher::user)
+        .order_by(PageWatcher::created_at.asc())
+        .get()
+        .await?;
+    Ok(watchers
+        .into_iter()
+        .map(|w| {
+            json!({
+                "id": w.id,
+                "page_id": w.page_id,
+                "user_id": w.user_id,
+                "include_subpages": w.include_subpages,
+                "user": w.user.to_summary(),
+                "created_at": w.created_at,
+            })
+        })
+        .collect())
 }
 
 pub(crate) async fn comments_for(page: &Page, viewer: &User) -> laravel::Result<Vec<Value>> {
@@ -686,6 +721,13 @@ pub async fn update_meta(
             }
         }
         update!(page { view_props: merged }).await?;
+    }
+    if let Sometimes::Present(properties) = form.properties {
+        let sanitized = match tiptap::sanitize_page_properties(&properties) {
+            Ok(val) => val,
+            Err(msg) => invalid!(properties => msg),
+        };
+        update!(page { properties: sanitized }).await?;
     }
     if let Sometimes::Present(label_ids) = form.label_ids {
         sync_labels(&page, &label_ids).await?;

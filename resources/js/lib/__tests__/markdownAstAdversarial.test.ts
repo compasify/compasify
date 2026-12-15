@@ -23,7 +23,14 @@ import { StatusBadgeNode } from '@/components/editor/extensions/StatusBadgeNode'
 import { TocBlockNode } from '@/components/editor/extensions/TocBlockNode';
 import { ToggleBlockNode } from '@/components/editor/extensions/ToggleBlockNode';
 import { CustomMention, SmartLinkNode } from '@/components/editor/TipTapEditor';
-import { isSafeUrl, looksLikeMarkdown, markdownToTipTap, tipTapToMarkdown, type TipTapNode } from '@/lib/markdownAst';
+import {
+    isSafeUrl,
+    isValidIsoDate,
+    looksLikeMarkdown,
+    markdownToTipTap,
+    tipTapToMarkdown,
+    type TipTapNode,
+} from '@/lib/markdownAst';
 
 const lowlight = createLowlight(common);
 
@@ -230,6 +237,52 @@ describe('Adversarial markdownAst.ts boundary, XSS & stress probes', () => {
         const md = 'See [[page:42|Architecture]] for details.';
         const doc = markdownToTipTap(md) as unknown as TipTapNode;
         expect(collectNodes(doc, (n) => n.type === 'pageEmbed')).toHaveLength(1);
+    });
+
+    it('rejects unsafe CSS colors, invalid dates/anchors, and handles unclosed container directives safely', () => {
+        const md = [
+            ':::columns{count=2}',
+            ':::column',
+            'Unclosed column',
+            '',
+            ':::tabs',
+            ':::tab{title="A"}',
+            'Unclosed tab',
+            '',
+            '<!-- code:{broken json} -->',
+            '<!-- macro:content-by-label {broken json} -->',
+            '<!-- date:9999-99-99 -->',
+            '<!-- date:2026-02-31 -->',
+            '<!-- date:2026-04-31 -->',
+            '<!-- date:2025-02-29 -->',
+            '<!-- anchor:../evil -->',
+            '<span style="color:javascript:alert(1)">bad color</span>',
+            '<mark data-color="expression(alert(1))">bad highlight</mark>',
+        ].join('\n');
+
+        const doc = markdownToTipTap(md) as unknown as TipTapNode;
+        expect(doc.type).toBe('doc');
+        expect(collectNodes(doc, (n) => n.type === 'dateInline')).toHaveLength(0);
+        expect(isValidIsoDate('2026-02-31')).toBe(false);
+        expect(isValidIsoDate('2026-04-31')).toBe(false);
+        expect(isValidIsoDate('2025-02-29')).toBe(false);
+        expect(isValidIsoDate('1900-02-29')).toBe(false);
+        expect(isValidIsoDate('2024-02-29')).toBe(true);
+        expect(isValidIsoDate('2000-02-29')).toBe(true);
+        expect(collectNodes(doc, (n) => n.type === 'anchor')).toHaveLength(0);
+
+        const inlineExcerptDoc = markdownToTipTap('Summary: [[excerpt-include:42|lead]]') as unknown as TipTapNode;
+        expect(inlineExcerptDoc.content?.[0].type).toBe('paragraph');
+        expect(inlineExcerptDoc.content?.[1].type).toBe('excerptInclude');
+        const badColors = collectNodes(doc, (n) =>
+            (n.marks ?? []).some(
+                (m) =>
+                    (m.type === 'textStyle' || m.type === 'highlight') &&
+                    typeof m.attrs?.color === 'string' &&
+                    (m.attrs.color.includes('javascript') || m.attrs.color.includes('expression')),
+            ),
+        );
+        expect(badColors).toHaveLength(0);
     });
 });
 

@@ -1,13 +1,46 @@
 import { Link } from '@inertiajs/react';
-import { ArrowUpRight, Link2, Plus, Tag, X } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowUpRight, Link2, Plus, Save, Tag, Trash2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { IssueEmbedCard } from '@/components/editor/extensions/IssueEmbedNode';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
+import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import type { UserSummary } from '@/types/auth';
-import type { DocIssuePreview, DocStats, LinkedPage, PageDto, PageLabelDto } from '@/types/docs';
+import type { DocIssuePreview, DocStats, LinkedPage, PageDto, PageLabelDto, PageProperties } from '@/types/docs';
+
+type CustomEntry = { id: string; key: string; value: string };
+
+function propertiesToEntries(props: PageProperties | null | undefined): CustomEntry[] {
+    const custom = props?.custom ?? {};
+    return Object.entries(custom).map(([key, value], idx) => ({
+        id: `prop-${idx}-${key}`,
+        key,
+        value: typeof value === 'string' ? value : String(value ?? ''),
+    }));
+}
+
+function buildPropertiesPayload(summary: string, owner: string, entries: CustomEntry[]): PageProperties {
+    const custom: Record<string, string> = {};
+    for (const entry of entries) {
+        const k = entry.key.trim().slice(0, 64);
+        const v = entry.value.trim().slice(0, 500);
+        if (k && v && Object.keys(custom).length < 20) {
+            custom[k] = v;
+        }
+    }
+    const payload: PageProperties = {};
+    const trimmedSummary = summary.trim().slice(0, 1000);
+    const trimmedOwner = owner.trim().slice(0, 160);
+    if (trimmedSummary) payload.summary = trimmedSummary;
+    if (trimmedOwner) payload.owner = trimmedOwner;
+    if (Object.keys(custom).length > 0) payload.custom = custom;
+    return payload;
+}
 
 function StatCard({ label, value, testId }: { label: string; value: string; testId: string }) {
     return (
@@ -72,6 +105,7 @@ export function DocumentInfoTab({
     forwardLinks,
     onAttachLabel,
     onDetachLabel,
+    onUpdateProperties,
 }: {
     page: PageDto;
     stats: DocStats;
@@ -83,10 +117,43 @@ export function DocumentInfoTab({
     forwardLinks: LinkedPage[];
     onAttachLabel: (input: { page_label_id: number } | { name: string }) => void;
     onDetachLabel: (labelId: number) => void;
+    onUpdateProperties?: (properties: PageProperties) => Promise<boolean>;
 }) {
     const { t, locale } = useTranslation();
     const [labelOpen, setLabelOpen] = useState(false);
     const [labelQuery, setLabelQuery] = useState('');
+    const [summaryDraft, setSummaryDraft] = useState(page.properties?.summary ?? '');
+    const [ownerDraft, setOwnerDraft] = useState(page.properties?.owner ?? '');
+    const [customEntries, setCustomEntries] = useState<CustomEntry[]>(() => propertiesToEntries(page.properties));
+    const [savingProps, setSavingProps] = useState(false);
+
+    useEffect(() => {
+        setSummaryDraft(page.properties?.summary ?? '');
+        setOwnerDraft(page.properties?.owner ?? '');
+        setCustomEntries(propertiesToEntries(page.properties));
+    }, [page.id, page.properties]);
+
+    const currentNormalized = buildPropertiesPayload(
+        page.properties?.summary ?? '',
+        page.properties?.owner ?? '',
+        propertiesToEntries(page.properties),
+    );
+    const draftNormalized = buildPropertiesPayload(summaryDraft, ownerDraft, customEntries);
+    const propsDirty = JSON.stringify(currentNormalized) !== JSON.stringify(draftNormalized);
+
+    const handleSaveProperties = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!onUpdateProperties || savingProps) return;
+        setSavingProps(true);
+        const ok = await onUpdateProperties(draftNormalized);
+        setSavingProps(false);
+        if (ok) {
+            toast.success(t('docs.info.propertiesSaved'));
+        } else {
+            toast.error(t('docs.info.propertiesFailed'));
+        }
+    };
+
     const attachedIds = new Set(page.labels.map((l) => l.id));
     const available = orgLabels.filter((l) => !attachedIds.has(l.id));
     const fmt = (iso: string) =>
@@ -129,6 +196,165 @@ export function DocumentInfoTab({
                         <dd className="text-[var(--text-secondary)]">{fmt(page.updated_at)}</dd>
                     </div>
                 </dl>
+            </Section>
+
+            <Section title={t('docs.info.properties')}>
+                {canEdit && onUpdateProperties ? (
+                    <form
+                        onSubmit={(e) => void handleSaveProperties(e)}
+                        className="space-y-2.5"
+                        data-testid="doc-properties-form"
+                    >
+                        <div className="space-y-1">
+                            <label
+                                htmlFor="doc-prop-summary"
+                                className="block text-[11px] font-medium text-[var(--text-secondary)]"
+                            >
+                                {t('docs.info.summary')}
+                            </label>
+                            <Textarea
+                                id="doc-prop-summary"
+                                value={summaryDraft}
+                                maxLength={1000}
+                                rows={2}
+                                placeholder={t('docs.info.summaryPlaceholder')}
+                                onChange={(e) => setSummaryDraft(e.target.value)}
+                                className="min-h-[3.5rem] resize-y text-xs"
+                                data-testid="doc-prop-summary"
+                            />
+                        </div>
+                        <div className="space-y-1">
+                            <label
+                                htmlFor="doc-prop-owner"
+                                className="block text-[11px] font-medium text-[var(--text-secondary)]"
+                            >
+                                {t('docs.info.ownerLabel')}
+                            </label>
+                            <Input
+                                id="doc-prop-owner"
+                                value={ownerDraft}
+                                maxLength={160}
+                                placeholder={t('docs.info.ownerPlaceholder')}
+                                onChange={(e) => setOwnerDraft(e.target.value)}
+                                className="h-7 text-xs"
+                                data-testid="doc-prop-owner"
+                            />
+                        </div>
+                        <div className="space-y-1.5">
+                            <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                                    {t('docs.info.customProperties')}
+                                </span>
+                                {customEntries.length < 20 && (
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            setCustomEntries((prev) => [
+                                                ...prev,
+                                                { id: `new-${Date.now()}-${prev.length}`, key: '', value: '' },
+                                            ])
+                                        }
+                                        data-testid="doc-prop-add"
+                                        className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent-fg)] hover:bg-[var(--bg-hover)]"
+                                    >
+                                        <Plus className="h-3 w-3" />
+                                        {t('docs.info.addProperty')}
+                                    </button>
+                                )}
+                            </div>
+                            {customEntries.map((entry, idx) => (
+                                <div
+                                    key={entry.id}
+                                    className="flex items-center gap-1"
+                                    data-testid={`doc-prop-row-${idx}`}
+                                >
+                                    <Input
+                                        value={entry.key}
+                                        maxLength={64}
+                                        placeholder={t('docs.info.propertyKey')}
+                                        aria-label={t('docs.info.propertyKey')}
+                                        onChange={(e) => {
+                                            const val = e.target.value;
+                                            setCustomEntries((prev) =>
+                                                prev.map((item) =>
+                                                    item.id === entry.id ? { ...item, key: val } : item,
+                                                ),
+                                            );
+                                        }}
+                                        className="h-7 w-[42%] font-mono text-[11px]"
+                                    />
+                                    <Input
+                                        value={entry.value}
+                                        maxLength={500}
+                                        placeholder={t('docs.info.propertyValue')}
+                                        aria-label={t('docs.info.propertyValue')}
+                                        onChange={(e) => {
+                                            const val = e.target.value;
+                                            setCustomEntries((prev) =>
+                                                prev.map((item) =>
+                                                    item.id === entry.id ? { ...item, value: val } : item,
+                                                ),
+                                            );
+                                        }}
+                                        className="h-7 flex-1 text-xs"
+                                    />
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        className="h-7 w-7 shrink-0 text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
+                                        onClick={() =>
+                                            setCustomEntries((prev) => prev.filter((item) => item.id !== entry.id))
+                                        }
+                                        aria-label={t('common.delete')}
+                                    >
+                                        <Trash2 className="h-3 w-3" />
+                                    </Button>
+                                </div>
+                            ))}
+                        </div>
+                        {propsDirty && (
+                            <Button
+                                type="submit"
+                                size="sm"
+                                disabled={savingProps}
+                                className="h-7 w-full gap-1.5 text-xs"
+                                data-testid="doc-prop-save"
+                            >
+                                <Save className="h-3 w-3" />
+                                {savingProps ? t('common.saving') : t('docs.info.saveProperties')}
+                            </Button>
+                        )}
+                    </form>
+                ) : (
+                    <dl className="space-y-1.5 text-xs" data-testid="doc-properties-readonly">
+                        {page.properties?.summary && (
+                            <div className="space-y-0.5">
+                                <dt className="text-[var(--text-muted)]">{t('docs.info.summary')}</dt>
+                                <dd className="text-[var(--text-primary)]">{page.properties.summary}</dd>
+                            </div>
+                        )}
+                        {page.properties?.owner && (
+                            <div className="flex justify-between gap-2">
+                                <dt className="text-[var(--text-muted)]">{t('docs.info.ownerLabel')}</dt>
+                                <dd className="truncate font-medium text-[var(--text-primary)]">
+                                    {page.properties.owner}
+                                </dd>
+                            </div>
+                        )}
+                        {Object.entries(page.properties?.custom ?? {}).map(([k, v]) => (
+                            <div key={k} className="flex justify-between gap-2">
+                                <dt className="truncate font-mono text-[11px] text-[var(--text-muted)]">{k}</dt>
+                                <dd className="truncate text-[var(--text-secondary)]">{v}</dd>
+                            </div>
+                        ))}
+                        {!page.properties?.summary &&
+                            !page.properties?.owner &&
+                            Object.keys(page.properties?.custom ?? {}).length === 0 && (
+                                <p className="text-xs text-[var(--text-muted)]">—</p>
+                            )}
+                    </dl>
+                )}
             </Section>
 
             <Section title={t('docs.info.contributors')}>

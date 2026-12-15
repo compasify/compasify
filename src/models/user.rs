@@ -6,7 +6,7 @@ use laravel::mail::Address;
 use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::notification::ReceivesMail;
 use laravel::time::Timestamp;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::{GroupMember, Organization, OrganizationMember, PersonalApiToken, TeamMember};
@@ -63,7 +63,7 @@ pub struct User {
     pub team_memberships: HasMany<TeamMember>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UserSummary {
     pub id: u64,
     pub name: String,

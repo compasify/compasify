@@ -21,9 +21,9 @@ use crate::models::{
     Issue, IssueKeyRedirect, Organization, Page, PageAccess, PageImportBatch, PagePolicy, PageScope, PageVersionReason,
     Project, ProjectPage, User,
 };
-use crate::services::docs;
 use crate::services::file_storage::{self, UploadPolicy};
 use crate::services::tiptap::{self, ImportLinkContext, MarkdownImportResult, UnresolvedDocLink, UnresolvedLinkKind};
+use crate::services::{docs, docs_notifications};
 use crate::support::lexorank;
 
 pub const MAX_XML_DEPTH: usize = 64;
@@ -140,6 +140,7 @@ struct ParsedImportPage {
     source_path: String,
     title: String,
     icon_emoji: Option<String>,
+    properties: Value,
     doc: Value,
     unresolved_links: Vec<UnresolvedDocLink>,
     pending_assets: Vec<PendingAsset>,
@@ -1136,6 +1137,7 @@ async fn execute_import_plan(
                             access: PageAccess::Public,
                             is_global: scope == PageScope::Workspace,
                             scope,
+                            properties: planned.parsed.properties.clone(),
                             content_json: placeholder_doc,
                             content_html: &html,
                             content_stripped: Some(""),
@@ -1281,19 +1283,32 @@ async fn execute_import_plan(
                 let clean_doc = tiptap::sanitize_doc_for_page(&doc);
 
                 if is_overwrite {
-                    let saved = docs::save_content(
+                    let saved = docs_notifications::with_skipped_notifications(docs::save_content(
                         &page,
                         actor,
                         Some(planned.parsed.title.clone()),
                         &clean_doc,
                         page.content_version,
-                    )
+                    ))
                     .await?;
-                    if let Err(conflict) = saved {
-                        return Err(laravel::Error::msg(format!(
-                            "Concurrent modification conflict on page {} (version {})",
-                            page.id, conflict.current_version
-                        )));
+                    match saved {
+                        Ok(mut updated_page) => {
+                            if planned
+                                .parsed
+                                .properties
+                                .as_object()
+                                .is_some_and(|m| !m.is_empty())
+                            {
+                                let props = planned.parsed.properties.clone();
+                                update!(updated_page { properties: props }).await?;
+                            }
+                        }
+                        Err(conflict) => {
+                            return Err(laravel::Error::msg(format!(
+                                "Concurrent modification conflict on page {} (version {})",
+                                page.id, conflict.current_version
+                            )));
+                        }
                     }
                 } else {
                     let html = tiptap::to_clean_html("", &clean_doc, true, &HashMap::new());
@@ -1691,6 +1706,7 @@ fn parse_import_payload(
             let text = decode_safe_utf8_text(bytes, filename)?;
             let res = tiptap::markdown_to_doc(&text, link_ctx);
             let title = derive_page_title(&res, filename);
+            let properties = res.frontmatter.to_properties_value();
             Ok((
                 vec![ParsedImportPage {
                     temp_id: "page-0".to_owned(),
@@ -1698,6 +1714,7 @@ fn parse_import_payload(
                     source_path: filename.to_owned(),
                     title,
                     icon_emoji: res.frontmatter.icon.clone(),
+                    properties,
                     doc: res.doc,
                     unresolved_links: res.unresolved_links,
                     pending_assets: Vec::new(),
@@ -1720,6 +1737,7 @@ fn parse_import_payload(
                     source_path: filename.to_owned(),
                     title,
                     icon_emoji: None,
+                    properties: json!({}),
                     doc: res.doc,
                     unresolved_links: res.unresolved_links,
                     pending_assets: Vec::new(),
@@ -2038,6 +2056,7 @@ fn parse_zip_directory_tree(
                 source_path: format!("{dir}/"),
                 title: title_from_folder(dir),
                 icon_emoji: None,
+                properties: json!({}),
                 doc: tiptap::empty_doc(),
                 unresolved_links: Vec::new(),
                 pending_assets: Vec::new(),
@@ -2114,10 +2133,15 @@ fn parse_single_zip_doc(
     }
 
     let text = decode_safe_utf8_text(bytes, path)?;
-    let res = if lower.ends_with(".html") || lower.ends_with(".htm") {
-        tiptap::html_to_doc(&text, link_ctx)
+    let (res, is_markdown) = if lower.ends_with(".html") || lower.ends_with(".htm") {
+        (tiptap::html_to_doc(&text, link_ctx), false)
     } else {
-        tiptap::markdown_to_doc(&text, link_ctx)
+        (tiptap::markdown_to_doc(&text, link_ctx), true)
+    };
+    let properties = if is_markdown {
+        res.frontmatter.to_properties_value()
+    } else {
+        json!({})
     };
     let title = derive_page_title(&res, path);
     let base_dir = path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
@@ -2163,6 +2187,7 @@ fn parse_single_zip_doc(
         source_path: path.to_owned(),
         title,
         icon_emoji: res.frontmatter.icon,
+        properties,
         doc: res.doc,
         unresolved_links: res.unresolved_links,
         pending_assets,
@@ -2283,6 +2308,7 @@ fn parse_docx_bytes(
         source_path: source_path.to_owned(),
         title,
         icon_emoji: None,
+        properties: json!({}),
         doc,
         unresolved_links,
         pending_assets,

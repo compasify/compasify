@@ -1,5 +1,5 @@
 import { Head, Link } from '@inertiajs/react';
-import { BookOpen, Clock, EyeOff, FileText, LayoutTemplate, Lock, Plus, Star, Upload } from 'lucide-react';
+import { BookOpen, Clock, EyeOff, FileText, LayoutTemplate, Lock, Plus, Star, Trash2, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { DocsLayout } from '@/components/docs/DocsLayout';
 import { PageImportModal } from '@/components/docs/PageImportModal';
@@ -117,37 +117,47 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                                 </p>
                             </div>
                         </div>
-                        {canCreate && (
-                            <div className="flex flex-wrap items-center gap-2">
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    onClick={() => setImportOpen(true)}
-                                    data-testid="docs-import-button"
-                                >
-                                    <Upload className="h-4 w-4" />
-                                    {t('docs.header.importDocs')}
+                        <div className="flex flex-wrap items-center gap-2">
+                            {!isProject && (
+                                <Button asChild variant="outline" data-testid="docs-index-trash-link">
+                                    <Link href="/docs/trash">
+                                        <Trash2 className="h-4 w-4" />
+                                        {t('docs.tree.workspaceTrash')}
+                                    </Link>
                                 </Button>
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    onClick={() => setGalleryOpen(true)}
-                                    data-testid="docs-open-templates"
-                                >
-                                    <LayoutTemplate className="h-4 w-4" />
-                                    {t('docs.templates.fromTemplate')}
-                                </Button>
-                                <Button
-                                    type="button"
-                                    disabled={creating}
-                                    onClick={() => void createPage()}
-                                    data-testid="docs-create-page"
-                                >
-                                    <Plus className="h-4 w-4" />
-                                    {t('docs.newPage')}
-                                </Button>
-                            </div>
-                        )}
+                            )}
+                            {canCreate && (
+                                <>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        onClick={() => setImportOpen(true)}
+                                        data-testid="docs-import-button"
+                                    >
+                                        <Upload className="h-4 w-4" />
+                                        {t('docs.header.importDocs')}
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        onClick={() => setGalleryOpen(true)}
+                                        data-testid="docs-open-templates"
+                                    >
+                                        <LayoutTemplate className="h-4 w-4" />
+                                        {t('docs.templates.fromTemplate')}
+                                    </Button>
+                                    <Button
+                                        type="button"
+                                        disabled={creating}
+                                        onClick={() => void createPage()}
+                                        data-testid="docs-create-page"
+                                    >
+                                        <Plus className="h-4 w-4" />
+                                        {t('docs.newPage')}
+                                    </Button>
+                                </>
+                            )}
+                        </div>
                     </div>
 
                     <section className="space-y-3">

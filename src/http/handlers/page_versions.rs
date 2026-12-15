@@ -1,11 +1,61 @@
 use laravel::db;
 use laravel::http::{Created, Response};
+use laravel::model::update;
 use laravel::prelude::*;
+use laravel::validation::{Sometimes, invalid};
 use serde_json::json;
 
-use crate::http::handlers::pages::{versions_for, wants_json};
+use crate::http::handlers::pages::{version_summary, versions_for, wants_json};
 use crate::models::{Page, PagePolicy, PageVersion, PageVersionReason, User};
-use crate::services::docs;
+use crate::services::{docs, docs_diff};
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct StoreVersionInput {
+    pub version_name: Option<String>,
+    pub version_note: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateVersionInput {
+    pub version_name: Sometimes<Option<String>>,
+    pub version_note: Sometimes<Option<String>>,
+}
+
+#[laravel::query]
+pub struct VersionDiffQuery {
+    pub from: Option<u64>,
+    pub to: Option<u64>,
+}
+
+fn normalize_version_name(raw: Option<String>) -> laravel::Result<Option<String>> {
+    let Some(val) = raw else {
+        return Ok(None);
+    };
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > 160 {
+        invalid!(version_name => "Version name must be 160 characters or fewer.");
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+fn normalize_version_note(raw: Option<String>) -> laravel::Result<Option<String>> {
+    let Some(val) = raw else {
+        return Ok(None);
+    };
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > 2000 {
+        invalid!(version_note => "Version note must be 2000 characters or fewer.");
+    }
+    Ok(Some(trimmed.to_owned()))
+}
 
 pub async fn index(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Response> {
     user.authorize(PagePolicy::view, &page).await?;
@@ -18,18 +68,36 @@ pub async fn store(
     request: Request,
 ) -> laravel::Result<Response> {
     user.authorize(PagePolicy::update, &page).await?;
+    let is_json = wants_json(&request);
+
+    let (version_name, version_note) = if request.content().is_some_and(|b| !b.trim_ascii().is_empty()) {
+        let form: StoreVersionInput = request.validate().await?;
+        (
+            normalize_version_name(form.version_name)?,
+            normalize_version_note(form.version_note)?,
+        )
+    } else {
+        (None, None)
+    };
+
     let page_id = page.id;
     let mut version = db::transaction(async |_| {
         let current = Page::find_or_fail(page_id).await?;
-        docs::snapshot(&current, user.id, PageVersionReason::Manual).await
+        let mut snap = docs::snapshot(&current, user.id, PageVersionReason::Manual).await?;
+        if version_name.is_some() || version_note.is_some() {
+            update!(snap {
+                version_name: version_name.as_deref(),
+                version_note: version_note.as_deref(),
+            })
+            .await?;
+        }
+        Ok(snap)
     })
     .await?;
     version.load(PageVersion::author).await?;
 
-    if wants_json(&request) {
-        return Ok(
-            Created(json!({ "version": crate::http::handlers::pages::version_summary(&version) })).into_response(),
-        );
+    if is_json {
+        return Ok(Created(json!({ "version": version_summary(&version) })).into_response());
     }
     Ok(Redirect::back().into_response())
 }
@@ -45,7 +113,7 @@ pub async fn show(
     user.authorize(PagePolicy::view, &page).await?;
     page_version.load(PageVersion::author).await?;
 
-    let mut payload = crate::http::handlers::pages::version_summary(&page_version);
+    let mut payload = version_summary(&page_version);
     payload["content_json"] = page_version.content_json.clone();
     payload["content_html"] = json!(page_version.content_html);
     Ok(Json(payload).into_response())
@@ -76,4 +144,86 @@ pub async fn restore(
     }
     let project_id = restored.project_id().await?;
     Ok(Redirect::to(restored.url_for(project_id)).into_response())
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    mut page_version: PageVersion,
+    request: Request,
+) -> laravel::Result<Response> {
+    if page.is_deleted() || page_version.page_id != page.id {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(PagePolicy::update, &page).await?;
+    let is_json = wants_json(&request);
+    let form: UpdateVersionInput = request.validate().await?;
+
+    if let Sometimes::Present(raw_name) = form.version_name {
+        let name = normalize_version_name(raw_name)?;
+        update!(page_version {
+            version_name: name.as_deref(),
+        })
+        .await?;
+    }
+    if let Sometimes::Present(raw_note) = form.version_note {
+        let note = normalize_version_note(raw_note)?;
+        update!(page_version {
+            version_note: note.as_deref(),
+        })
+        .await?;
+    }
+
+    page_version.load(PageVersion::author).await?;
+    if is_json {
+        return Ok(Json(json!({ "version": version_summary(&page_version) })).into_response());
+    }
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn diff(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    Query(query): Query<VersionDiffQuery>,
+) -> laravel::Result<Response> {
+    if page.is_deleted() {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(PagePolicy::view, &page).await?;
+    let Some(from_id) = query.from else {
+        invalid!(from => "Both 'from' and 'to' version IDs are required.");
+    };
+    let Some(to_id) = query.to else {
+        invalid!(to => "Both 'from' and 'to' version IDs are required.");
+    };
+
+    let mut from_version = PageVersion::find(from_id).await?.or_abort(404)?;
+    let mut to_version = PageVersion::find(to_id).await?.or_abort(404)?;
+    if from_version.page_id != page.id || to_version.page_id != page.id {
+        return Err(laravel::abort(404));
+    }
+
+    from_version.load(PageVersion::author).await?;
+    to_version.load(PageVersion::author).await?;
+
+    let result = docs_diff::diff_documents(
+        &from_version.title,
+        &from_version.content_json,
+        &to_version.title,
+        &to_version.content_json,
+    );
+
+    Ok(Json(json!({
+        "from_version": version_summary(&from_version),
+        "to_version": version_summary(&to_version),
+        "title_changed": result.title_changed,
+        "old_title": result.old_title,
+        "new_title": result.new_title,
+        "blocks": result.blocks,
+        "added_count": result.added_count,
+        "removed_count": result.removed_count,
+        "modified_count": result.modified_count,
+        "unchanged_count": result.unchanged_count,
+    }))
+    .into_response())
 }

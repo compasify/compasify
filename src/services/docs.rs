@@ -1,23 +1,27 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex};
 
 use laravel::auth::Access;
 use laravel::broadcast;
 use laravel::db;
 use laravel::model::{create, update};
+use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::validation::invalid;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::events::{PageContentSynced, UserNotificationCreated};
+use crate::actions::issues::create::resolve_mentioned_targets;
+use crate::events::{PageContentSynced, PageMetadataUpdated};
 use crate::models::{
-    ConfluenceImportBatch, ImportedDocDraft, Issue, IssueKeyRedirect, IssuePolicy, Notification, Page, PageAccess,
-    PageAsset, PageAssetKind, PageFavorite, PageLabel, PageLabelAssignment, PageLog, PageLogEntityType, PagePolicy,
-    PageScope, PageTemplate, PageVersion, PageVersionReason, Project, ProjectPage, ProjectPolicy, User,
+    ConfluenceImportBatch, ImportedDocDraft, Issue, IssueKeyRedirect, IssuePolicy, Organization, OrganizationMember,
+    Page, PageAccess, PageAsset, PageAssetKind, PageFavorite, PageLabel, PageLabelAssignment, PageLog,
+    PageLogEntityType, PagePolicy, PageScope, PageTemplate, PageVersion, PageVersionReason, Project, ProjectPage,
+    ProjectPolicy, User,
 };
 use crate::services::file_storage::{self, UploadPolicy, UploadRejection};
 use crate::services::page_search::{DocsVisibility, project_ids_for_pages};
-use crate::services::tiptap;
+use crate::services::{docs_notifications, tiptap};
 use crate::support::lexorank;
 
 const AUTO_SNAPSHOT_INTERVAL_SECS: i64 = 300;
@@ -286,6 +290,10 @@ pub async fn save_content(
             return Ok(None);
         }
 
+        let prev_title = current.title.clone();
+        let prev_stripped = current.content_stripped.clone();
+        let prev_doc = current.content_json.clone();
+
         let next_title = title
             .as_deref()
             .map(normalize_title)
@@ -318,11 +326,17 @@ pub async fn save_content(
 
         let refreshed = Page::find_or_fail(page_id).await?;
         sync_page_logs(&refreshed, &doc, actor_id).await?;
-        Ok(Some((refreshed, row.content_version)))
+        Ok(Some((
+            refreshed,
+            row.content_version,
+            prev_title,
+            prev_stripped,
+            prev_doc,
+        )))
     })
     .await?;
 
-    let Some((refreshed, _)) = outcome else {
+    let Some((refreshed, _, prev_title, prev_stripped, prev_doc)) = outcome else {
         let latest = Page::find_or_fail(page_id).await?;
         let updated_by = match latest.updated_by_id {
             Some(uid) => User::find(uid).await?.map(|u| u.name),
@@ -339,6 +353,31 @@ pub async fn save_content(
     };
 
     broadcast_content(&refreshed, actor).await;
+
+    let prev_mentions = tiptap::extract_mentions(&prev_doc);
+    let new_mentions = tiptap::extract_mentions(&refreshed.content_json);
+    let (prev_user_ids, _) = resolve_mentioned_targets(refreshed.organization_id, &prev_mentions).await?;
+    let (new_user_ids, _) = resolve_mentioned_targets(refreshed.organization_id, &new_mentions).await?;
+    let prev_set: HashSet<u64> = prev_user_ids.into_iter().collect();
+    let delta_user_ids: Vec<u64> = new_user_ids.into_iter().filter(|uid| !prev_set.contains(uid)).collect();
+
+    if !delta_user_ids.is_empty() {
+        let excerpt: String = refreshed
+            .content_stripped
+            .as_deref()
+            .unwrap_or_default()
+            .chars()
+            .take(180)
+            .collect();
+        docs_notifications::dispatch_page_mentions(&refreshed, actor, &delta_user_ids, &excerpt).await?;
+    }
+
+    let prev_text = prev_stripped.as_deref().unwrap_or("");
+    let next_text = refreshed.content_stripped.as_deref().unwrap_or("");
+    if refreshed.title != prev_title || next_text != prev_text {
+        docs_notifications::dispatch_page_updated(&refreshed, actor, &delta_user_ids).await?;
+    }
+
     Ok(Ok(refreshed))
 }
 
@@ -499,6 +538,77 @@ pub async fn sync_page_logs(page: &Page, doc: &Value, actor_id: u64) -> laravel:
             })
             .await?;
         }
+    }
+
+    sync_inline_tasks(page, doc).await?;
+    Ok(())
+}
+
+async fn sync_inline_tasks(page: &Page, doc: &Value) -> laravel::Result<()> {
+    let pid = page.id as i64;
+    let tasks = tiptap::extract_inline_tasks(doc);
+    if tasks.is_empty() {
+        db::query!("DELETE FROM page_inline_tasks WHERE page_id = {pid}")
+            .delete()
+            .await?;
+        return Ok(());
+    }
+
+    let candidate_assignees: Vec<u64> = tasks
+        .iter()
+        .filter_map(|t| t.assignee_id)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let valid_assignees: HashSet<u64> = if candidate_assignees.is_empty() {
+        HashSet::new()
+    } else {
+        OrganizationMember::query()
+            .filter(
+                OrganizationMember::organization_id.eq(page.organization_id)
+                    & OrganizationMember::user_id.is_in(&candidate_assignees),
+            )
+            .pluck(OrganizationMember::user_id)
+            .await?
+            .into_iter()
+            .collect()
+    };
+
+    let task_keys: Vec<String> = tasks.iter().map(|t| t.task_key.clone()).collect();
+    db::query!("DELETE FROM page_inline_tasks WHERE page_id = {pid} AND task_key NOT IN ({...task_keys})")
+        .delete()
+        .await?;
+
+    let oid = page.organization_id as i64;
+    let now: Timestamp = laravel::now().into();
+    for task in tasks {
+        let assignee_id = task
+            .assignee_id
+            .filter(|aid| valid_assignees.contains(aid))
+            .map(|aid| aid as i64);
+        let body_text = if task.body_text.is_empty() {
+            "Untitled task".to_owned()
+        } else {
+            task.body_text
+        };
+        let task_key = task.task_key;
+        let checked = task.checked;
+        let due_date = task.due_date;
+        let position = task.position;
+        db::query!(
+            "INSERT INTO page_inline_tasks
+             (organization_id, page_id, task_key, body_text, checked, assignee_id, due_date, position, created_at, updated_at)
+             VALUES ({oid}, {pid}, {task_key}, {body_text}, {checked}, {assignee_id}::bigint, {due_date}::varchar, {position}, {now}, {now})
+             ON CONFLICT (page_id, task_key) DO UPDATE SET
+                 body_text = EXCLUDED.body_text,
+                 checked = EXCLUDED.checked,
+                 assignee_id = EXCLUDED.assignee_id,
+                 due_date = EXCLUDED.due_date,
+                 position = EXCLUDED.position,
+                 updated_at = EXCLUDED.updated_at"
+        )
+        .insert()
+        .await?;
     }
     Ok(())
 }
@@ -693,6 +803,7 @@ pub async fn page_dto(page: &Page, user: &User, project: Option<&Project>) -> la
         "is_global": page.is_global,
         "scope": page.scope,
         "view_props": page.view_props,
+        "properties": page.properties,
         "content_json": page.content_json,
         "content_version": page.content_version,
         "owned_by_id": page.owned_by_id,
@@ -821,21 +932,682 @@ pub async fn restore_from_trash(page: &Page) -> laravel::Result<()> {
     let pid = page.id as i64;
     let now: Timestamp = laravel::now().into();
     let deleted_at = page.deleted_at;
-    db::query!(
-        "WITH RECURSIVE tree AS (
-             SELECT id FROM pages WHERE id = {pid}
-             UNION
-             SELECT p.id FROM pages p
-             INNER JOIN tree t ON p.parent_id = t.id
-             WHERE p.deleted_at IS NOT DISTINCT FROM {deleted_at}
-         )
-         UPDATE pages
-         SET deleted_at = NULL, deleted_by = NULL, updated_at = {now}
-         WHERE id IN (SELECT id FROM tree)"
-    )
-    .update()
+    let org_id = page.organization_id;
+    let clear_parent = match page.parent_id {
+        Some(parent_id) => match Page::find(parent_id).await? {
+            Some(parent) => parent.organization_id != org_id || parent.is_deleted(),
+            None => true,
+        },
+        None => false,
+    };
+    db::transaction(async |_| {
+        db::query!(
+            "WITH RECURSIVE tree AS (
+                 SELECT id FROM pages WHERE id = {pid}
+                 UNION
+                 SELECT p.id FROM pages p
+                 INNER JOIN tree t ON p.parent_id = t.id
+                 WHERE p.deleted_at IS NOT DISTINCT FROM {deleted_at}
+             )
+             UPDATE pages
+             SET deleted_at = NULL,
+                 deleted_by = NULL,
+                 parent_id = CASE WHEN id = {pid} AND {clear_parent} THEN NULL ELSE parent_id END,
+                 updated_at = {now}
+             WHERE id IN (SELECT id FROM tree)"
+        )
+        .update()
+        .await?;
+        Ok(())
+    })
     .await?;
     Ok(())
+}
+
+pub struct DuplicatePageOptions {
+    pub include_subpages: bool,
+    pub parent_id: Option<u64>,
+    pub title: Option<String>,
+}
+
+pub async fn duplicate_page(actor: &User, source: &Page, opts: DuplicatePageOptions) -> laravel::Result<Page> {
+    if source.is_deleted() {
+        return Err(laravel::abort(404));
+    }
+    actor.authorize(PagePolicy::view, source).await?;
+
+    let source_project = source.project().await?;
+    let project_id = source_project.as_ref().map(|p| p.id);
+    match source_project.as_ref() {
+        Some(project) => actor.authorize(PagePolicy::create_in_project, project).await?,
+        None => {
+            let org = Organization::find_or_fail(source.organization_id).await?;
+            actor.authorize(PagePolicy::create_in_org, &org).await?;
+        }
+    }
+
+    let root_parent_id = match opts.parent_id {
+        Some(pid) => {
+            let parent = ensure_valid_parent(source.organization_id, pid, source.scope, project_id, None).await?;
+            if PagePolicy::view(actor, &parent).await? != Access::allow() {
+                invalid!(parent_id => "The selected parent page does not exist.");
+            }
+            Some(pid)
+        }
+        None => match source.parent_id {
+            Some(spid) => match Page::find(spid).await? {
+                Some(parent)
+                    if parent.organization_id == source.organization_id
+                        && !parent.is_deleted()
+                        && parent.scope == source.scope
+                        && parent.project_id().await? == project_id
+                        && PagePolicy::view(actor, &parent).await? == Access::allow() =>
+                {
+                    Some(spid)
+                }
+                _ => None,
+            },
+            None => None,
+        },
+    };
+
+    let mut pages_to_clone = vec![source.clone()];
+    if opts.include_subpages {
+        let mut queue = VecDeque::new();
+        let mut seen = HashSet::from([source.id]);
+        queue.push_back(source.id);
+        while let Some(curr_id) = queue.pop_front() {
+            let children = Page::query()
+                .filter(
+                    Page::parent_id.eq(curr_id)
+                        & Page::organization_id.eq(source.organization_id)
+                        & Page::deleted_at.is_null()
+                        & Page::moved_to_page_id.is_null(),
+                )
+                .order_by(Page::sort_order.asc())
+                .order_by(Page::id.asc())
+                .get()
+                .await?;
+            for child in children {
+                if !seen.insert(child.id) {
+                    continue;
+                }
+                if PagePolicy::view(actor, &child).await? != Access::allow() {
+                    continue;
+                }
+                queue.push_back(child.id);
+                pages_to_clone.push(child);
+            }
+        }
+    }
+
+    let root_title = opts
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(normalize_title)
+        .unwrap_or_else(|| normalize_title(&format!("Copy of {}", source.title)));
+
+    let newly_stored_objects: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let stored_tracker = Arc::clone(&newly_stored_objects);
+    let org_id = source.organization_id;
+
+    let tx_res: laravel::Result<Page> = db::transaction(async |_| {
+        let mut id_map: HashMap<u64, Page> = HashMap::new();
+        let mut created_pairs: Vec<(Page, Page)> = Vec::with_capacity(pages_to_clone.len());
+        let mut last_rank_by_parent: HashMap<Option<u64>, String> = HashMap::new();
+
+        for (idx, old_page) in pages_to_clone.iter().enumerate() {
+            let new_parent_id = if idx == 0 {
+                root_parent_id
+            } else {
+                old_page.parent_id.and_then(|pid| id_map.get(&pid).map(|p| p.id))
+            };
+            let title = if idx == 0 {
+                root_title.clone()
+            } else {
+                old_page.title.clone()
+            };
+            let slug = slugify(&title);
+            let sort_order = if let Some(prev_rank) = last_rank_by_parent.get(&new_parent_id) {
+                lexorank::after(prev_rank)
+            } else {
+                next_sibling_rank(org_id, old_page.scope, project_id, new_parent_id).await?
+            };
+            last_rank_by_parent.insert(new_parent_id, sort_order.clone());
+
+            let placeholder_doc = tiptap::empty_doc();
+            let placeholder_html = tiptap::to_clean_html("", &placeholder_doc, true, &HashMap::new());
+
+            let new_page = create!(Page {
+                organization_id: org_id,
+                owned_by_id: actor.id,
+                parent_id: new_parent_id,
+                sort_order: &sort_order,
+                title: &title,
+                slug: &slug,
+                icon_emoji: old_page.icon_emoji.as_deref(),
+                logo_props: old_page.logo_props.clone(),
+                cover_color: old_page.cover_color.as_deref(),
+                access: old_page.access,
+                is_global: old_page.is_global,
+                scope: old_page.scope,
+                view_props: old_page.view_props.clone(),
+                properties: old_page.properties.clone(),
+                content_json: placeholder_doc,
+                content_html: &placeholder_html,
+                content_stripped: Some(""),
+                created_by_id: actor.id,
+                updated_by_id: Some(actor.id),
+            })
+            .await?;
+
+            if let Some(pid) = project_id {
+                create!(ProjectPage {
+                    organization_id: org_id,
+                    project_id: pid,
+                    page_id: new_page.id,
+                })
+                .await?;
+            }
+
+            let label_ids: Vec<u64> = PageLabelAssignment::query()
+                .filter(PageLabelAssignment::page_id.eq(old_page.id))
+                .pluck(PageLabelAssignment::page_label_id)
+                .await?;
+            for label_id in label_ids {
+                create!(PageLabelAssignment {
+                    organization_id: org_id,
+                    page_id: new_page.id,
+                    page_label_id: label_id,
+                    created_at: laravel::now(),
+                })
+                .await?;
+            }
+
+            id_map.insert(old_page.id, new_page.clone());
+            created_pairs.push((old_page.clone(), new_page));
+        }
+
+        let mut root_cloned: Option<Page> = None;
+        for (idx, (old_page, mut new_page)) in created_pairs.into_iter().enumerate() {
+            let assets = PageAsset::query()
+                .filter(PageAsset::page_id.eq(old_page.id))
+                .order_by(PageAsset::id.asc())
+                .get()
+                .await?;
+            let mut asset_url_map: HashMap<String, String> = HashMap::new();
+            let mut asset_id_map: HashMap<u64, (u64, String)> = HashMap::new();
+
+            for asset in assets {
+                let bytes = if asset.storage_disk == file_storage::imported::DISK {
+                    file_storage::imported::page_bytes(&asset).await?
+                } else {
+                    let disk = file_storage::disk_for_stored(&asset.storage_disk).await?;
+                    disk.get(&asset.storage_path).await?.to_vec()
+                };
+                match try_store_asset_bytes(&new_page, actor.id, &asset.filename, &bytes).await? {
+                    Ok(cloned_asset) => {
+                        if let Ok(mut guard) = stored_tracker.lock() {
+                            guard.push((cloned_asset.storage_disk.clone(), cloned_asset.storage_path.clone()));
+                        }
+                        asset_url_map.insert(asset.url(), cloned_asset.url());
+                        asset_id_map.insert(asset.id, (cloned_asset.id, cloned_asset.url()));
+                    }
+                    Err(rejection) => {
+                        invalid!(file => rejection.message);
+                    }
+                }
+            }
+
+            let mut doc = old_page.content_json.clone();
+            rewrite_duplicated_doc(&mut doc, &asset_url_map, &asset_id_map, &id_map, project_id);
+            let clean_doc = tiptap::sanitize_doc_for_page(&doc);
+            let content_html = tiptap::to_clean_html("", &clean_doc, true, &HashMap::new());
+            let content_stripped = tiptap::extract_text(&clean_doc);
+
+            update!(new_page {
+                content_json: clean_doc.clone(),
+                content_html: &content_html,
+                content_stripped: Some(content_stripped.as_str()),
+            })
+            .await?;
+
+            snapshot(&new_page, actor.id, PageVersionReason::Auto).await?;
+            sync_page_logs(&new_page, &clean_doc, actor.id).await?;
+            if idx == 0 {
+                root_cloned = Some(new_page);
+            }
+        }
+
+        root_cloned.or_abort(500)
+    })
+    .await;
+
+    match tx_res {
+        Ok(root) => Ok(root),
+        Err(err) => {
+            let to_delete = newly_stored_objects.lock().map(|g| g.clone()).unwrap_or_default();
+            for (disk, path) in to_delete {
+                let _ = file_storage::delete_stored(&disk, &path).await;
+            }
+            Err(err)
+        }
+    }
+}
+
+fn rewrite_duplicated_doc(
+    node: &mut Value,
+    asset_url_map: &HashMap<String, String>,
+    asset_id_map: &HashMap<u64, (u64, String)>,
+    page_id_map: &HashMap<u64, Page>,
+    project_id: Option<u64>,
+) {
+    let Some(obj) = node.as_object_mut() else {
+        return;
+    };
+    let node_type = obj.get("type").and_then(Value::as_str).unwrap_or("").to_owned();
+
+    match node_type.as_str() {
+        "image" => {
+            if let Some(attrs) = obj.get_mut("attrs").and_then(Value::as_object_mut)
+                && let Some(src) = attrs.get("src").and_then(Value::as_str)
+                && let Some(new_url) = asset_url_map.get(src)
+            {
+                attrs.insert("src".to_owned(), Value::String(new_url.clone()));
+            }
+        }
+        "mediaEmbed" => {
+            if let Some(attrs) = obj.get_mut("attrs").and_then(Value::as_object_mut) {
+                let by_id = attrs
+                    .get("asset_id")
+                    .and_then(Value::as_u64)
+                    .and_then(|aid| asset_id_map.get(&aid))
+                    .cloned();
+                if let Some((new_aid, new_url)) = by_id {
+                    attrs.insert("asset_id".to_owned(), json!(new_aid));
+                    attrs.insert("src".to_owned(), Value::String(new_url));
+                } else if let Some(src) = attrs.get("src").and_then(Value::as_str)
+                    && let Some(new_url) = asset_url_map.get(src)
+                {
+                    attrs.insert("src".to_owned(), Value::String(new_url.clone()));
+                }
+            }
+        }
+        "pageEmbed" => {
+            if let Some(attrs) = obj.get_mut("attrs").and_then(Value::as_object_mut)
+                && let Some(old_pid) = attrs.get("page_id").and_then(Value::as_u64)
+                && let Some(new_target) = page_id_map.get(&old_pid)
+            {
+                attrs.insert("page_id".to_owned(), json!(new_target.id));
+                attrs.insert("title".to_owned(), Value::String(new_target.title.clone()));
+            }
+        }
+        "excerptInclude" => {
+            if let Some(attrs) = obj.get_mut("attrs").and_then(Value::as_object_mut)
+                && let Some(old_pid) = attrs.get("page_id").and_then(Value::as_u64)
+                && let Some(new_target) = page_id_map.get(&old_pid)
+            {
+                attrs.insert("page_id".to_owned(), json!(new_target.id));
+            }
+        }
+        _ => {}
+    }
+
+    if let Some(marks) = obj.get_mut("marks").and_then(Value::as_array_mut) {
+        for mark in marks {
+            if mark.get("type").and_then(Value::as_str) == Some("link")
+                && let Some(href) = mark.pointer("/attrs/href").and_then(Value::as_str).map(str::to_owned)
+            {
+                if let Some(new_url) = asset_url_map.get(&href) {
+                    mark["attrs"]["href"] = Value::String(new_url.clone());
+                } else if let Some(rewritten) = rewrite_internal_doc_href(&href, page_id_map, project_id) {
+                    mark["attrs"]["href"] = Value::String(rewritten);
+                }
+            }
+        }
+    }
+
+    if let Some(children) = obj.get_mut("content").and_then(Value::as_array_mut) {
+        for child in children {
+            rewrite_duplicated_doc(child, asset_url_map, asset_id_map, page_id_map, project_id);
+        }
+    }
+}
+
+fn rewrite_internal_doc_href(href: &str, page_id_map: &HashMap<u64, Page>, project_id: Option<u64>) -> Option<String> {
+    let trimmed = href.trim();
+    let split_idx = trimmed.find(['?', '#']).unwrap_or(trimmed.len());
+    let (path, suffix) = trimmed.split_at(split_idx);
+    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let old_id = match segments.as_slice() {
+        ["docs", id_str] => id_str.parse::<u64>().ok(),
+        ["projects", _, "docs", id_str] => id_str.parse::<u64>().ok(),
+        _ => None,
+    }?;
+    let new_target = page_id_map.get(&old_id)?;
+    Some(format!("{}{}", new_target.url_for(project_id), suffix))
+}
+
+async fn load_and_dedup_bulk_pages(org_id: u64, page_ids: &[u64]) -> laravel::Result<Vec<Page>> {
+    if page_ids.is_empty() || page_ids.len() > 200 {
+        invalid!(page_ids => "Select between 1 and 200 pages.");
+    }
+    let mut seen = HashSet::new();
+    let unique_ids: Vec<u64> = page_ids.iter().copied().filter(|id| seen.insert(*id)).collect();
+    if unique_ids.is_empty() || unique_ids.len() > 200 {
+        invalid!(page_ids => "Select between 1 and 200 pages.");
+    }
+
+    let found: HashMap<u64, Page> = Page::query()
+        .filter(Page::id.is_in(&unique_ids) & Page::organization_id.eq(org_id) & Page::deleted_at.is_null())
+        .get()
+        .await?
+        .into_iter()
+        .map(|p| (p.id, p))
+        .collect();
+    if found.len() != unique_ids.len() {
+        return Err(laravel::abort(404));
+    }
+
+    Ok(unique_ids
+        .into_iter()
+        .filter_map(|id| found.get(&id).cloned())
+        .collect())
+}
+
+async fn maximal_root_pages(org_id: u64, pages: &[Page]) -> laravel::Result<Vec<Page>> {
+    let selected: HashSet<u64> = pages.iter().map(|p| p.id).collect();
+    #[derive(db::FromRow)]
+    struct ParentRow {
+        id: i64,
+        parent_id: Option<i64>,
+    }
+    let oid = org_id as i64;
+    let rows = db::query!("SELECT id, parent_id FROM pages WHERE organization_id = {oid} AND deleted_at IS NULL")
+        .select_as::<ParentRow>()
+        .await?;
+    let parent_map: HashMap<u64, Option<u64>> = rows
+        .into_iter()
+        .map(|r| (r.id as u64, r.parent_id.map(|pid| pid as u64)))
+        .collect();
+
+    let mut roots = Vec::new();
+    for page in pages {
+        let mut has_selected_ancestor = false;
+        let mut cursor = page.parent_id;
+        let mut visited = HashSet::from([page.id]);
+        for _ in 0..128 {
+            let Some(pid) = cursor else {
+                break;
+            };
+            if selected.contains(&pid) {
+                has_selected_ancestor = true;
+                break;
+            }
+            if !visited.insert(pid) {
+                break;
+            }
+            cursor = parent_map.get(&pid).copied().flatten();
+        }
+        if !has_selected_ancestor {
+            roots.push(page.clone());
+        }
+    }
+    Ok(roots)
+}
+
+async fn broadcast_bulk_metadata(pages: &[Page], actor: &User, change: &str) {
+    for page in pages {
+        let _ = broadcast::event(PageMetadataUpdated {
+            page_id: page.id,
+            actor_id: actor.id,
+            change: change.to_owned(),
+            is_locked: page.is_locked,
+            access: page.access.as_str().to_owned(),
+            archived: page.is_archived(),
+            view_props: page.view_props.clone(),
+        })
+        .to_others()
+        .await;
+    }
+}
+
+pub async fn bulk_archive(actor: &User, org_id: u64, page_ids: &[u64], archived: bool) -> laravel::Result<Vec<u64>> {
+    let pages = load_and_dedup_bulk_pages(org_id, page_ids).await?;
+    for page in &pages {
+        actor.authorize(PagePolicy::archive, page).await?;
+    }
+
+    let roots = maximal_root_pages(org_id, &pages).await?;
+    let mut all_ids_i64 = Vec::new();
+    let mut seen = HashSet::new();
+    for root in &roots {
+        for id in subtree_ids(root.id).await? {
+            if seen.insert(id) {
+                all_ids_i64.push(id);
+            }
+        }
+    }
+
+    let now: Timestamp = laravel::now().into();
+    let archived_at = archived.then_some(now);
+    db::transaction(async |_| {
+        db::query!("UPDATE pages SET archived_at = {archived_at}, updated_at = {now} WHERE id IN ({...all_ids_i64})")
+            .update()
+            .await?;
+        Ok(())
+    })
+    .await?;
+
+    let updated_roots = Page::query()
+        .filter(Page::id.is_in(roots.iter().map(|r| r.id).collect::<Vec<_>>()))
+        .get()
+        .await?;
+    broadcast_bulk_metadata(&updated_roots, actor, if archived { "archived" } else { "restored" }).await;
+
+    Ok(all_ids_i64.into_iter().map(|id| id as u64).collect())
+}
+
+pub async fn bulk_delete(actor: &User, org_id: u64, page_ids: &[u64]) -> laravel::Result<Vec<u64>> {
+    let pages = load_and_dedup_bulk_pages(org_id, page_ids).await?;
+    for page in &pages {
+        actor.authorize(PagePolicy::delete, page).await?;
+    }
+
+    let roots = maximal_root_pages(org_id, &pages).await?;
+    let mut all_ids_i64 = Vec::new();
+    let mut seen = HashSet::new();
+    for root in &roots {
+        for id in subtree_ids(root.id).await? {
+            if seen.insert(id) {
+                all_ids_i64.push(id);
+            }
+        }
+    }
+
+    let now: Timestamp = laravel::now().into();
+    let actor_i64 = actor.id as i64;
+    db::transaction(async |_| {
+        db::query!(
+            "UPDATE pages
+             SET deleted_at = {now}, deleted_by = {actor_i64}::bigint, updated_at = {now}
+             WHERE id IN ({...all_ids_i64})"
+        )
+        .update()
+        .await?;
+        db::query!("DELETE FROM page_favorites WHERE page_id IN ({...all_ids_i64})")
+            .delete()
+            .await?;
+        Ok(())
+    })
+    .await?;
+
+    let updated_roots = Page::query()
+        .filter(Page::id.is_in(roots.iter().map(|r| r.id).collect::<Vec<_>>()))
+        .get()
+        .await?;
+    broadcast_bulk_metadata(&updated_roots, actor, "deleted").await;
+
+    Ok(all_ids_i64.into_iter().map(|id| id as u64).collect())
+}
+
+pub async fn bulk_move(
+    actor: &User,
+    org_id: u64,
+    page_ids: &[u64],
+    scope: Option<&str>,
+    project_id: Option<u64>,
+    parent_id: Option<u64>,
+) -> laravel::Result<Vec<u64>> {
+    let pages = load_and_dedup_bulk_pages(org_id, page_ids).await?;
+    for page in &pages {
+        actor.authorize(PagePolicy::move_page, page).await?;
+    }
+
+    let (target_scope, target_project): (Option<PageScope>, Option<Project>) = match (scope, project_id) {
+        (Some("workspace"), _) => (Some(PageScope::Workspace), None),
+        (Some("project") | None, Some(pid)) => {
+            let project = Project::find(pid).await?.or_abort(404)?;
+            if project.organization_id != org_id {
+                return Err(laravel::abort(404));
+            }
+            (Some(PageScope::Project), Some(project))
+        }
+        (Some("project"), None) => invalid!(project_id => "Choose a target project."),
+        (Some(_), _) => invalid!(scope => "Scope must be project or workspace."),
+        (None, None) => {
+            if let Some(tp_id) = parent_id {
+                let Some(parent) = Page::find(tp_id).await? else {
+                    invalid!(parent_id => "The selected parent page does not exist.");
+                };
+                if parent.organization_id != org_id
+                    || parent.is_deleted()
+                    || PagePolicy::view(actor, &parent).await? != Access::allow()
+                {
+                    invalid!(parent_id => "The selected parent page does not exist.");
+                }
+                (Some(parent.scope), parent.project().await?)
+            } else {
+                (None, None)
+            }
+        }
+    };
+
+    let target_project_id = target_project.as_ref().map(|p| p.id);
+    if let Some(ref project) = target_project {
+        actor.authorize(PagePolicy::create_in_project, project).await?;
+    } else if target_scope == Some(PageScope::Workspace) {
+        let org = Organization::find_or_fail(org_id).await?;
+        actor.authorize(PagePolicy::create_in_org, &org).await?;
+    }
+
+    if let Some(tp_id) = parent_id {
+        let Some(parent) = Page::find(tp_id).await? else {
+            invalid!(parent_id => "The selected parent page does not exist.");
+        };
+        if parent.organization_id != org_id
+            || parent.is_deleted()
+            || PagePolicy::view(actor, &parent).await? != Access::allow()
+        {
+            invalid!(parent_id => "The selected parent page does not exist.");
+        }
+        if let Some(ts) = target_scope
+            && (parent.scope != ts || parent.project_id().await? != target_project_id)
+        {
+            invalid!(parent_id => "The parent page must live in the same project or workspace.");
+        }
+        for page in &pages {
+            if tp_id == page.id || descendant_ids(page.id).await?.contains(&tp_id) {
+                invalid!(parent_id => "A page cannot be moved inside itself or one of its sub-pages.");
+            }
+        }
+    }
+
+    let roots = maximal_root_pages(org_id, &pages).await?;
+    let mut root_plans: Vec<(Page, Option<u64>, PageScope, Option<u64>, Vec<i64>)> = Vec::with_capacity(roots.len());
+    for root in &roots {
+        let current_pid = root.project_id().await?;
+        let dest_scope = target_scope.unwrap_or(root.scope);
+        let dest_pid = if target_scope.is_some() {
+            target_project_id
+        } else {
+            current_pid
+        };
+        let changes_space = root.scope != dest_scope || current_pid != dest_pid;
+        let ids = if changes_space {
+            subtree_ids(root.id).await?
+        } else {
+            vec![root.id as i64]
+        };
+        root_plans.push((root.clone(), current_pid, dest_scope, dest_pid, ids));
+    }
+
+    let now: Timestamp = laravel::now().into();
+    let parent_i64 = parent_id.map(|id| id as i64);
+    let org_id_i64 = org_id as i64;
+    let actor_i64 = actor.id as i64;
+
+    db::transaction(async |_| {
+        let mut last_rank_by_space: HashMap<(PageScope, Option<u64>), String> = HashMap::new();
+        for (root, src_pid, dest_scope, dest_pid, ids) in &root_plans {
+            let rank = if let Some(prev_rank) = last_rank_by_space.get(&(*dest_scope, *dest_pid)) {
+                lexorank::after(prev_rank)
+            } else {
+                next_sibling_rank(org_id, *dest_scope, *dest_pid, parent_id).await?
+            };
+            last_rank_by_space.insert((*dest_scope, *dest_pid), rank.clone());
+
+            let root_id_i64 = root.id as i64;
+            db::query!(
+                "UPDATE pages SET parent_id = {parent_i64}::bigint, sort_order = {rank}, updated_at = {now} WHERE id = {root_id_i64}"
+            )
+            .update()
+            .await?;
+
+            if root.scope != *dest_scope || *src_pid != *dest_pid {
+                let scope_str = dest_scope.as_str();
+                let is_global = *dest_scope == PageScope::Workspace;
+                db::query!("UPDATE pages SET scope = {scope_str}, is_global = {is_global} WHERE id IN ({...ids})")
+                    .update()
+                    .await?;
+                db::query!("DELETE FROM project_pages WHERE page_id IN ({...ids})")
+                    .delete()
+                    .await?;
+                if let Some(pid) = *dest_pid {
+                    for id in ids {
+                        create!(ProjectPage {
+                            organization_id: org_id,
+                            project_id: pid,
+                            page_id: *id as u64,
+                        })
+                        .await?;
+                    }
+                }
+                let src_proj_i64 = src_pid.map(|id| id as i64);
+                let dst_proj_i64 = dest_pid.map(|id| id as i64);
+                for id in ids {
+                    let page_id_i64 = *id;
+                    db::query!(
+                        "INSERT INTO page_redirects
+                         (organization_id, source_page_id, source_project_id, target_page_id, target_project_id, created_by_id, created_at)
+                         VALUES ({org_id_i64}, {page_id_i64}, {src_proj_i64}::bigint, {page_id_i64}, {dst_proj_i64}::bigint, {actor_i64}::bigint, {now})"
+                    )
+                    .insert()
+                    .await?;
+                }
+            }
+        }
+        Ok(())
+    })
+    .await?;
+
+    let root_ids: Vec<u64> = roots.iter().map(|r| r.id).collect();
+    let updated_roots = Page::query().filter(Page::id.is_in(&root_ids)).get().await?;
+    broadcast_bulk_metadata(&updated_roots, actor, "moved").await;
+
+    Ok(root_ids)
 }
 
 pub struct MoveTarget {
@@ -1044,49 +1816,7 @@ async fn rank_between_siblings(
 }
 
 pub async fn notify_mentions(page: &Page, actor: &User, user_ids: &[u64], excerpt: &str) -> laravel::Result<()> {
-    let project_id = page.project_id().await?;
-    let url = page.url_for(project_id);
-    let title = format!("{} mentioned you in \"{}\"", actor.name, page.title);
-
-    for &uid in user_ids {
-        if uid == actor.id {
-            continue;
-        }
-        let Some(recipient) = User::find(uid).await? else {
-            continue;
-        };
-        if PagePolicy::view(&recipient, page).await? != Access::allow() {
-            continue;
-        }
-
-        let notification = create!(Notification {
-            organization_id: page.organization_id,
-            user_id: uid,
-            issue_id: None::<u64>,
-            actor_id: Some(actor.id),
-            event_type: "page_mentioned",
-            title: &title,
-            body: excerpt,
-            url: &url,
-            created_at: laravel::now(),
-        })
-        .await?;
-        let unread_count = Notification::query()
-            .filter(Notification::user_id.eq(uid) & Notification::read_at.is_null())
-            .count()
-            .await?;
-        let _ = broadcast::event(UserNotificationCreated {
-            user_id: uid,
-            notification_id: notification.id,
-            issue_id: None,
-            event_type: "page_mentioned".to_owned(),
-            title: title.clone(),
-            body: excerpt.to_owned(),
-            url: url.clone(),
-            unread_count: unread_count as i64,
-        })
-        .await;
-    }
+    docs_notifications::dispatch_page_mentions(page, actor, user_ids, excerpt).await?;
     Ok(())
 }
 

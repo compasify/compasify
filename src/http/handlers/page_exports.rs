@@ -3,15 +3,20 @@ use std::collections::{HashMap, HashSet};
 use krilla::image::Image;
 use laravel::http::Response;
 use laravel::prelude::*;
-use laravel::storage;
 use laravel::validation::invalid;
 
 use crate::models::{Page, PageAsset, PageAssetKind, PagePolicy, User};
-use crate::services::{docs, docs_export, file_storage::imported, tiptap};
+use crate::services::docs_archive_export::ArchiveFormat;
+use crate::services::docs_export::PdfSection;
+use crate::services::{
+    docs, docs_archive_export, docs_export, docs_macros, docx_export, file_storage, file_storage::imported, tiptap,
+};
 
 #[laravel::query]
 pub struct ExportQuery {
     pub format: Option<String>,
+    pub scope: Option<String>,
+    pub bundle_format: Option<String>,
     pub include_assets: Option<String>,
 }
 
@@ -22,17 +27,37 @@ pub async fn export(
 ) -> laravel::Result<Response> {
     user.authorize(PagePolicy::view, &page).await?;
     let include_assets = !matches!(query.include_assets.as_deref(), Some("false" | "0"));
-    let summaries = docs::issue_summaries_for_export(&user, &page).await?;
+    let scope = match query.scope.as_deref().unwrap_or("single") {
+        "single" => "single",
+        "subtree" => "subtree",
+        _ => invalid!(scope => "Scope must be single or subtree."),
+    };
+    let bundle_format = match query.bundle_format.as_deref().unwrap_or("md") {
+        "md" | "markdown" => ArchiveFormat::Markdown,
+        "html" => ArchiveFormat::Html,
+        _ => invalid!(bundle_format => "Bundle format must be md or html."),
+    };
     let filename = export_filename(&page);
 
     let (body, content_type, extension) = match query.format.as_deref().unwrap_or("md") {
-        "md" | "markdown" => (
-            tiptap::to_markdown(&page.title, &page.content_json, include_assets, &summaries).into_bytes(),
-            "text/markdown; charset=utf-8",
-            "md",
-        ),
+        "md" | "markdown" => {
+            let summaries = docs::issue_summaries_for_export(&user, &page).await?;
+            let macros = docs_macros::resolve_for_document(&user, &page, &page.content_json).await?;
+            let text = tiptap::to_markdown_with_frontmatter(
+                &page.title,
+                &page.content_json,
+                include_assets,
+                &summaries,
+                &page.properties,
+                &macros,
+            );
+            (text.into_bytes(), "text/markdown; charset=utf-8", "md")
+        }
         "html" => {
-            let body_html = tiptap::to_clean_html(&page.title, &page.content_json, include_assets, &summaries);
+            let summaries = docs::issue_summaries_for_export(&user, &page).await?;
+            let macros = docs_macros::resolve_for_document(&user, &page, &page.content_json).await?;
+            let body_html =
+                tiptap::to_clean_html_with_macros(&page.title, &page.content_json, include_assets, &summaries, &macros);
             (
                 docs_export::html_document(&page.title, &body_html).into_bytes(),
                 "text/html; charset=utf-8",
@@ -40,22 +65,99 @@ pub async fn export(
             )
         }
         "pdf" => {
+            if scope == "subtree" {
+                let pages = docs_archive_export::collect_authorized_subtree(&user, &page).await?;
+                let mut resolved_sections = Vec::with_capacity(pages.len());
+                for sub_page in pages {
+                    let summaries = docs::issue_summaries_for_export(&user, &sub_page).await?;
+                    let macros = docs_macros::resolve_for_document(&user, &sub_page, &sub_page.content_json).await?;
+                    let images = if include_assets {
+                        pdf_images(&sub_page).await?
+                    } else {
+                        HashMap::new()
+                    };
+                    resolved_sections.push((sub_page, summaries, images, macros));
+                }
+                let root_title = page.title.clone();
+                let body = tokio::task::spawn_blocking(move || {
+                    let refs: Vec<PdfSection<'_>> = resolved_sections
+                        .iter()
+                        .map(|(p, summaries, images, macros)| PdfSection {
+                            title: &p.title,
+                            doc: &p.content_json,
+                            issue_summaries: summaries,
+                            images,
+                            macros,
+                        })
+                        .collect();
+                    docs_export::to_combined_pdf(&root_title, &refs, include_assets)
+                })
+                .await
+                .map_err(|err| {
+                    tracing::error!(?err, "Docs combined PDF renderer stopped unexpectedly");
+                    laravel::abort(500)
+                })??;
+                (body, "application/pdf", "pdf")
+            } else {
+                let summaries = docs::issue_summaries_for_export(&user, &page).await?;
+                let macros = docs_macros::resolve_for_document(&user, &page, &page.content_json).await?;
+                let images = if include_assets {
+                    pdf_images(&page).await?
+                } else {
+                    HashMap::new()
+                };
+                let body = tokio::task::spawn_blocking(move || {
+                    docs_export::to_pdf_with_macros(
+                        &page.title,
+                        &page.content_json,
+                        include_assets,
+                        &summaries,
+                        &images,
+                        &macros,
+                    )
+                })
+                .await
+                .map_err(|err| {
+                    tracing::error!(?err, "Docs PDF renderer stopped unexpectedly");
+                    laravel::abort(500)
+                })??;
+                (body, "application/pdf", "pdf")
+            }
+        }
+        "docx" => {
+            let summaries = docs::issue_summaries_for_export(&user, &page).await?;
+            let macros = docs_macros::resolve_for_document(&user, &page, &page.content_json).await?;
             let images = if include_assets {
-                pdf_images(&page).await?
+                raw_images(&page).await?
             } else {
                 HashMap::new()
             };
             let body = tokio::task::spawn_blocking(move || {
-                docs_export::to_pdf(&page.title, &page.content_json, include_assets, &summaries, &images)
+                docx_export::to_docx(
+                    &page.title,
+                    &page.content_json,
+                    include_assets,
+                    &summaries,
+                    &images,
+                    &macros,
+                )
             })
             .await
             .map_err(|err| {
-                tracing::error!(?err, "Docs PDF renderer stopped unexpectedly");
+                tracing::error!(?err, "Docs DOCX renderer stopped unexpectedly");
                 laravel::abort(500)
             })??;
-            (body, "application/pdf", "pdf")
+            (
+                body,
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "docx",
+            )
         }
-        _ => invalid!(format => "Format must be md, html, or pdf."),
+        "zip" => {
+            let body = docs_archive_export::export_subtree_zip(&user, &page, bundle_format, include_assets).await?;
+            (body, "application/zip", "zip")
+        }
+        _ => invalid!(format => "Format must be md, html, pdf, docx, or zip."),
     };
 
     Ok(Response::new(body)
@@ -66,10 +168,9 @@ pub async fn export(
         ))
 }
 
-async fn pdf_images(page: &Page) -> laravel::Result<HashMap<String, Image>> {
+async fn raw_images(page: &Page) -> laravel::Result<HashMap<String, Vec<u8>>> {
     const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
     let mut remaining_bytes = 64 * 1024 * 1024;
-    let mut remaining_pixels = 40_000_000;
     let mut sources = HashSet::new();
     let prefix = format!("/docs/{}/assets/", page.id);
     let ids: Vec<u64> = docs_export::media_sources(&page.content_json)
@@ -100,15 +201,25 @@ async fn pdf_images(page: &Page) -> laravel::Result<HashMap<String, Image>> {
             };
             bytes
         } else {
-            let Ok(bytes) = storage::disk(&asset.storage_disk)?
-                .get_with_limit(&asset.storage_path, limit as u64)
-                .await
-            else {
+            let Ok(disk) = file_storage::disk_for_stored(&asset.storage_disk).await else {
+                continue;
+            };
+            let Ok(bytes) = disk.get_with_limit(&asset.storage_path, limit as u64).await else {
                 continue;
             };
             bytes.to_vec()
         };
         remaining_bytes -= bytes.len();
+        images.insert(asset.url(), bytes);
+    }
+    Ok(images)
+}
+
+async fn pdf_images(page: &Page) -> laravel::Result<HashMap<String, Image>> {
+    let mut remaining_pixels = 40_000_000u64;
+    let raw = raw_images(page).await?;
+    let mut images = HashMap::new();
+    for (url, bytes) in raw {
         let Some(image) = docs_export::pdf_image(bytes) else {
             continue;
         };
@@ -116,7 +227,7 @@ async fn pdf_images(page: &Page) -> laravel::Result<HashMap<String, Image>> {
         let pixels = u64::from(width) * u64::from(height);
         if pixels <= remaining_pixels {
             remaining_pixels -= pixels;
-            images.insert(asset.url(), image);
+            images.insert(url, image);
         }
     }
     Ok(images)
@@ -125,7 +236,8 @@ async fn pdf_images(page: &Page) -> laravel::Result<HashMap<String, Image>> {
 pub async fn print_view(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Response> {
     user.authorize(PagePolicy::view, &page).await?;
     let summaries = docs::issue_summaries_for_export(&user, &page).await?;
-    let body_html = tiptap::to_clean_html(&page.title, &page.content_json, true, &summaries);
+    let macros = docs_macros::resolve_for_document(&user, &page, &page.content_json).await?;
+    let body_html = tiptap::to_clean_html_with_macros(&page.title, &page.content_json, true, &summaries, &macros);
     Ok(Response::new(docs_export::html_document(&page.title, &body_html))
         .with_header("content-type", "text/html; charset=utf-8"))
 }

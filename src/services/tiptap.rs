@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ego_tree::NodeRef;
 use pulldown_cmark::{Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -6,12 +6,20 @@ use scraper::{Html, Node};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::services::docs_macros::MacroRenderContext;
+
 pub const MAX_HTML_DEPTH: usize = 64;
 const MAX_COLLAPSE_TEXT_LEN: usize = 500;
 const MAX_ATTR_TEXT_LEN: usize = 2_000;
 const MAX_MATH_INLINE_LEN: usize = 4_096;
 const MAX_MATH_BLOCK_LEN: usize = 16_384;
+const MAX_MERMAID_CODE_LEN: usize = 32_768;
 const MAX_TABLE_SPAN: u64 = 32;
+const MAX_PROP_SUMMARY_LEN: usize = 1_000;
+const MAX_PROP_OWNER_LEN: usize = 160;
+const MAX_PROP_CUSTOM_ENTRIES: usize = 20;
+const MAX_PROP_CUSTOM_KEY_LEN: usize = 64;
+const MAX_PROP_CUSTOM_VAL_LEN: usize = 500;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ExtractedMentions {
@@ -28,6 +36,134 @@ pub struct PageFrontmatter {
     pub labels: Vec<String>,
     pub author: Option<String>,
     pub created_at: Option<String>,
+    pub summary: Option<String>,
+    pub owner: Option<String>,
+    #[serde(default)]
+    pub custom: BTreeMap<String, String>,
+}
+
+impl PageFrontmatter {
+    pub fn to_properties_value(&self) -> Value {
+        let mut obj = Map::new();
+        if let Some(summary) = self.summary.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            obj.insert(
+                "summary".to_owned(),
+                Value::String(truncate_chars(summary, MAX_PROP_SUMMARY_LEN)),
+            );
+        }
+        if let Some(owner) = self.owner.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            obj.insert(
+                "owner".to_owned(),
+                Value::String(truncate_chars(owner, MAX_PROP_OWNER_LEN)),
+            );
+        }
+        if !self.custom.is_empty() {
+            let mut custom_obj = Map::new();
+            for (k, v) in self.custom.iter().take(MAX_PROP_CUSTOM_ENTRIES) {
+                let key = truncate_chars(k.trim(), MAX_PROP_CUSTOM_KEY_LEN);
+                let val = truncate_chars(v.trim(), MAX_PROP_CUSTOM_VAL_LEN);
+                if !key.is_empty() && !val.is_empty() {
+                    custom_obj.insert(key, Value::String(val));
+                }
+            }
+            if !custom_obj.is_empty() {
+                obj.insert("custom".to_owned(), Value::Object(custom_obj));
+            }
+        }
+        Value::Object(obj)
+    }
+}
+
+pub fn sanitize_page_properties(raw: &Value) -> Result<Value, String> {
+    let Some(obj) = raw.as_object() else {
+        return Err("Page properties must be a JSON object.".to_owned());
+    };
+    let mut out = Map::new();
+    if let Some(summary_val) = obj.get("summary") {
+        match summary_val {
+            Value::Null => {}
+            Value::String(s) => {
+                let trimmed = s.trim();
+                if !trimmed.is_empty() {
+                    if trimmed.chars().count() > MAX_PROP_SUMMARY_LEN {
+                        return Err(format!("Summary must be {MAX_PROP_SUMMARY_LEN} characters or fewer."));
+                    }
+                    out.insert("summary".to_owned(), Value::String(trimmed.to_owned()));
+                }
+            }
+            _ => return Err("Summary property must be a string.".to_owned()),
+        }
+    }
+    if let Some(owner_val) = obj.get("owner") {
+        match owner_val {
+            Value::Null => {}
+            Value::String(s) => {
+                let trimmed = s.trim();
+                if !trimmed.is_empty() {
+                    if trimmed.chars().count() > MAX_PROP_OWNER_LEN {
+                        return Err(format!("Owner must be {MAX_PROP_OWNER_LEN} characters or fewer."));
+                    }
+                    out.insert("owner".to_owned(), Value::String(trimmed.to_owned()));
+                }
+            }
+            _ => return Err("Owner property must be a string.".to_owned()),
+        }
+    }
+    if let Some(custom_val) = obj.get("custom") {
+        match custom_val {
+            Value::Null => {}
+            Value::Object(map) => {
+                if map.len() > MAX_PROP_CUSTOM_ENTRIES {
+                    return Err(format!(
+                        "At most {MAX_PROP_CUSTOM_ENTRIES} custom properties are allowed."
+                    ));
+                }
+                let mut custom_out = Map::new();
+                for (k, v) in map {
+                    let key = k.trim();
+                    if key.is_empty() || key.chars().count() > MAX_PROP_CUSTOM_KEY_LEN {
+                        return Err(format!(
+                            "Custom property keys must be 1..={MAX_PROP_CUSTOM_KEY_LEN} characters."
+                        ));
+                    }
+                    let Some(val_str) = v.as_str() else {
+                        return Err("Custom property values must be strings.".to_owned());
+                    };
+                    let val = val_str.trim();
+                    if val.chars().count() > MAX_PROP_CUSTOM_VAL_LEN {
+                        return Err(format!(
+                            "Custom property values must be {MAX_PROP_CUSTOM_VAL_LEN} characters or fewer."
+                        ));
+                    }
+                    if !val.is_empty() {
+                        custom_out.insert(key.to_owned(), Value::String(val.to_owned()));
+                    }
+                }
+                if !custom_out.is_empty() {
+                    out.insert("custom".to_owned(), Value::Object(custom_out));
+                }
+            }
+            _ => return Err("Custom properties must be an object.".to_owned()),
+        }
+    }
+    Ok(Value::Object(out))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtractedInlineTask {
+    pub task_key: String,
+    pub body_text: String,
+    pub checked: bool,
+    pub assignee_id: Option<u64>,
+    pub due_date: Option<String>,
+    pub position: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ExtractedExcerpt {
+    pub name: Option<String>,
+    pub hidden: bool,
+    pub content: Vec<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +280,23 @@ fn collect_text(node: &Value, out: &mut String) {
             }
             return;
         }
+        "dateInline" => {
+            if let Some(date) = attr_str(node, "date") {
+                push_inline_token(out, &date);
+            }
+            return;
+        }
+        "anchor" => return,
+        "mermaidBlock" => {
+            if let Some(code) = attr_str(node, "code") {
+                out.push_str(&code);
+                if !out.ends_with('\n') {
+                    out.push('\n');
+                }
+            }
+            return;
+        }
+        "excerptInclude" | "contentByLabel" | "pagePropertiesReport" | "inlineTasksReport" => return,
         "mathInline" => {
             if let Some(latex) = attr_str(node, "latex") {
                 push_inline_token(out, &latex);
@@ -167,6 +320,12 @@ fn collect_text(node: &Value, out: &mut String) {
         }
         "tocBlock" => return,
         "toggleBlock" => {
+            if let Some(title) = attr_str(node, "title") {
+                out.push_str(&title);
+                out.push('\n');
+            }
+        }
+        "tabPanel" => {
             if let Some(title) = attr_str(node, "title") {
                 out.push_str(&title);
                 out.push('\n');
@@ -214,11 +373,162 @@ fn collect_text(node: &Value, out: &mut String) {
             | "callout"
             | "toggleBlock"
             | "footnoteDefinition"
+            | "layoutColumn"
+            | "tabPanel"
+            | "excerpt"
     ) && !out.ends_with('\n')
     {
         out.push('\n');
     } else if matches!(node_type, "tableCell" | "tableHeader") && !out.ends_with(' ') && !out.ends_with('\n') {
         out.push(' ');
+    }
+}
+
+pub fn extract_inline_tasks(doc: &Value) -> Vec<ExtractedInlineTask> {
+    let mut tasks = Vec::new();
+    collect_inline_tasks(doc, &mut tasks);
+    tasks
+}
+
+fn collect_inline_tasks(node: &Value, tasks: &mut Vec<ExtractedInlineTask>) {
+    if node.get("type").and_then(Value::as_str) == Some("taskItem") {
+        let pos = tasks.len() as i32;
+        let attrs = node.get("attrs");
+        let checked = attrs.and_then(|a| a.get("checked")).and_then(Value::as_bool) == Some(true);
+
+        let mut own_text = String::new();
+        for child in children(node) {
+            if !matches!(
+                child.get("type").and_then(Value::as_str),
+                Some("taskList" | "bulletList" | "orderedList")
+            ) {
+                collect_text(child, &mut own_text);
+            }
+        }
+        let body_text = own_text.trim().to_owned();
+
+        let assignee_id = attrs
+            .and_then(|a| a.get("assignee_id"))
+            .and_then(value_as_u64)
+            .or_else(|| find_first_task_assignee(node));
+
+        let due_date = attrs
+            .and_then(|a| a.get("due_date"))
+            .and_then(Value::as_str)
+            .filter(|d| is_valid_iso_date(d))
+            .map(str::to_owned)
+            .or_else(|| find_first_task_due_date(node));
+
+        tasks.push(ExtractedInlineTask {
+            task_key: format!("t-{pos}"),
+            body_text,
+            checked,
+            assignee_id,
+            due_date,
+            position: pos,
+        });
+    }
+
+    for child in children(node) {
+        collect_inline_tasks(child, tasks);
+    }
+}
+
+fn find_first_task_assignee(task_item: &Value) -> Option<u64> {
+    for child in children(task_item) {
+        if matches!(
+            child.get("type").and_then(Value::as_str),
+            Some("taskList" | "bulletList" | "orderedList")
+        ) {
+            continue;
+        }
+        if let Some(uid) = find_mention_user_id_in_subtree(child) {
+            return Some(uid);
+        }
+    }
+    None
+}
+
+fn find_mention_user_id_in_subtree(node: &Value) -> Option<u64> {
+    if node.get("type").and_then(Value::as_str) == Some("mention")
+        && let Some(attrs) = node.get("attrs")
+    {
+        let kind = attrs.get("type").and_then(Value::as_str).unwrap_or("");
+        let id_val = attrs.get("id");
+        let id_str = id_val.and_then(Value::as_str).unwrap_or("");
+        if kind != "team" && !id_str.starts_with("team:") {
+            if let Some(uid) = id_str
+                .strip_prefix("user:")
+                .and_then(|s| s.parse::<u64>().ok())
+                .or_else(|| id_str.parse::<u64>().ok())
+                .or_else(|| id_val.and_then(Value::as_u64))
+            {
+                return Some(uid);
+            }
+        }
+    }
+    for child in children(node) {
+        if let Some(uid) = find_mention_user_id_in_subtree(child) {
+            return Some(uid);
+        }
+    }
+    None
+}
+
+fn find_first_task_due_date(task_item: &Value) -> Option<String> {
+    for child in children(task_item) {
+        if matches!(
+            child.get("type").and_then(Value::as_str),
+            Some("taskList" | "bulletList" | "orderedList")
+        ) {
+            continue;
+        }
+        if let Some(d) = find_date_inline_in_subtree(child) {
+            return Some(d);
+        }
+    }
+    None
+}
+
+fn find_date_inline_in_subtree(node: &Value) -> Option<String> {
+    if node.get("type").and_then(Value::as_str) == Some("dateInline")
+        && let Some(date) = node
+            .get("attrs")
+            .and_then(|a| a.get("date"))
+            .and_then(Value::as_str)
+            .filter(|d| is_valid_iso_date(d))
+    {
+        return Some(date.to_owned());
+    }
+    for child in children(node) {
+        if let Some(d) = find_date_inline_in_subtree(child) {
+            return Some(d);
+        }
+    }
+    None
+}
+
+pub fn extract_excerpts(doc: &Value) -> Vec<ExtractedExcerpt> {
+    let mut excerpts = Vec::new();
+    collect_excerpts(doc, &mut excerpts);
+    excerpts
+}
+
+fn collect_excerpts(node: &Value, out: &mut Vec<ExtractedExcerpt>) {
+    if node.get("type").and_then(Value::as_str) == Some("excerpt") {
+        let attrs = node.get("attrs");
+        let name = attrs
+            .and_then(|a| a.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| truncate_chars(s, 80));
+        let hidden = attrs.and_then(|a| a.get("hidden")).and_then(Value::as_bool) == Some(true);
+        let content = children(node).to_vec();
+        out.push(ExtractedExcerpt { name, hidden, content });
+    }
+    for child in children(node) {
+        collect_excerpts(child, out);
     }
 }
 
@@ -447,6 +757,8 @@ pub fn agent_document(doc: &Value) -> Value {
                                         | "code"
                                         | "subscript"
                                         | "superscript"
+                                        | "textStyle"
+                                        | "highlight"
                                         | "commentHighlight"
                                 )
                             )
@@ -488,6 +800,25 @@ pub fn agent_document(doc: &Value) -> Value {
                     project_into(child, out);
                 }
             }
+            "dateInline" => {
+                if let Some(date) = attr_str(node, "date") {
+                    out.push(json!({"type": "text", "text": date}));
+                }
+            }
+            "mermaidBlock" => {
+                let code = attr_str(node, "code").unwrap_or_default();
+                out.push(json!({
+                    "type": "codeBlock",
+                    "attrs": { "language": "mermaid" },
+                    "content": if code.is_empty() { vec![] } else { vec![json!({ "type": "text", "text": code })] }
+                }));
+            }
+            "layoutColumns" | "layoutColumn" | "tabsBlock" | "tabPanel" | "excerpt" => {
+                for child in children(node) {
+                    project_into(child, out);
+                }
+            }
+            "anchor" | "excerptInclude" | "contentByLabel" | "pagePropertiesReport" | "inlineTasksReport" => {}
             "doc" | "paragraph" | "heading" | "bulletList" | "orderedList" | "listItem" | "blockquote"
             | "codeBlock" | "table" | "tableRow" | "tableHeader" | "tableCell" | "taskList" | "taskItem" => {
                 let mut content = Vec::new();
@@ -628,22 +959,61 @@ fn sanitize_node(node: &Value, allow_placeholders: bool) -> Option<Value> {
                 .and_then(|a| a.get("checked"))
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            let mut safe_attrs = Map::new();
+            safe_attrs.insert("checked".to_owned(), Value::Bool(checked));
+            if let Some(assignee_id) = attrs.and_then(|a| a.get("assignee_id")).and_then(value_as_u64) {
+                safe_attrs.insert("assignee_id".to_owned(), json!(assignee_id));
+            }
+            if let Some(assignee_label) = attrs
+                .and_then(|a| a.get("assignee_label"))
+                .and_then(Value::as_str)
+                .map(|s| truncate_chars(s.trim(), 120))
+                .filter(|s| !s.is_empty())
+            {
+                safe_attrs.insert("assignee_label".to_owned(), Value::String(assignee_label));
+            }
+            if let Some(due_date) = attrs
+                .and_then(|a| a.get("due_date"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|d| is_valid_iso_date(d))
+            {
+                safe_attrs.insert("due_date".to_owned(), Value::String(due_date.to_owned()));
+            }
             let content = ensure_block_content(sanitize_children(obj.get("content"), allow_placeholders));
             Some(json!({
                 "type": "taskItem",
-                "attrs": { "checked": checked },
+                "attrs": safe_attrs,
                 "content": content,
             }))
         }
         "codeBlock" => {
             let mut out = Map::new();
             out.insert("type".to_owned(), Value::String("codeBlock".to_owned()));
+            let mut safe_attrs = Map::new();
             if let Some(lang) = attrs
                 .and_then(|a| a.get("language"))
                 .and_then(Value::as_str)
                 .and_then(sanitize_code_language)
             {
-                out.insert("attrs".to_owned(), json!({ "language": lang }));
+                safe_attrs.insert("language".to_owned(), Value::String(lang));
+            }
+            if let Some(filename) = attrs
+                .and_then(|a| a.get("filename"))
+                .and_then(Value::as_str)
+                .map(|s| truncate_chars(s.trim(), 160))
+                .filter(|s| !s.is_empty())
+            {
+                safe_attrs.insert("filename".to_owned(), Value::String(filename));
+            }
+            if attrs.and_then(|a| a.get("show_line_numbers")).and_then(Value::as_bool) == Some(true) {
+                safe_attrs.insert("show_line_numbers".to_owned(), Value::Bool(true));
+            }
+            if attrs.and_then(|a| a.get("word_wrap")).and_then(Value::as_bool) == Some(true) {
+                safe_attrs.insert("word_wrap".to_owned(), Value::Bool(true));
+            }
+            if !safe_attrs.is_empty() {
+                out.insert("attrs".to_owned(), Value::Object(safe_attrs));
             }
             let text_children: Vec<Value> = obj
                 .get("content")
@@ -951,6 +1321,232 @@ fn sanitize_node(node: &Value, allow_placeholders: bool) -> Option<Value> {
                 "attrs": { "latex": latex },
             }))
         }
+        "mermaidBlock" => {
+            let code = attrs
+                .and_then(|a| a.get("code"))
+                .and_then(Value::as_str)
+                .map(|s| truncate_chars(s, MAX_MERMAID_CODE_LEN))
+                .unwrap_or_default();
+            let view_mode = match attrs.and_then(|a| a.get("view_mode")).and_then(Value::as_str) {
+                Some(m @ ("preview" | "code" | "split")) => m,
+                _ => "preview",
+            };
+            Some(json!({
+                "type": "mermaidBlock",
+                "attrs": { "code": code, "view_mode": view_mode },
+            }))
+        }
+        "layoutColumns" => {
+            let raw_cols = attrs.and_then(|a| a.get("columns")).and_then(value_as_u64).unwrap_or(2);
+            let columns: usize = if raw_cols == 3 { 3 } else { 2 };
+            let mut cols: Vec<Value> = sanitize_children(obj.get("content"), allow_placeholders)
+                .into_iter()
+                .filter(|c| c.get("type").and_then(Value::as_str) == Some("layoutColumn"))
+                .take(3)
+                .collect();
+            if cols.is_empty() {
+                return None;
+            }
+            while cols.len() < columns {
+                cols.push(json!({ "type": "layoutColumn", "content": [{ "type": "paragraph" }] }));
+            }
+            cols.truncate(columns);
+            Some(json!({
+                "type": "layoutColumns",
+                "attrs": { "columns": columns },
+                "content": cols,
+            }))
+        }
+        "layoutColumn" => {
+            let content = ensure_block_content(sanitize_children(obj.get("content"), allow_placeholders));
+            Some(json!({
+                "type": "layoutColumn",
+                "content": content,
+            }))
+        }
+        "tabsBlock" => {
+            let panels: Vec<Value> = sanitize_children(obj.get("content"), allow_placeholders)
+                .into_iter()
+                .filter(|c| c.get("type").and_then(Value::as_str) == Some("tabPanel"))
+                .take(12)
+                .collect();
+            if panels.is_empty() {
+                return None;
+            }
+            let active_tab = attrs
+                .and_then(|a| a.get("active_tab"))
+                .and_then(value_as_u64)
+                .unwrap_or(0)
+                .min((panels.len() - 1) as u64);
+            Some(json!({
+                "type": "tabsBlock",
+                "attrs": { "active_tab": active_tab },
+                "content": panels,
+            }))
+        }
+        "tabPanel" => {
+            let title = attrs
+                .and_then(|a| a.get("title"))
+                .and_then(Value::as_str)
+                .map(|s| truncate_chars(s.trim(), 80))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "Tab".to_owned());
+            let mut safe_attrs = Map::new();
+            safe_attrs.insert("title".to_owned(), Value::String(title));
+            if let Some(lang) = attrs
+                .and_then(|a| a.get("language"))
+                .and_then(Value::as_str)
+                .and_then(sanitize_code_language)
+            {
+                safe_attrs.insert("language".to_owned(), Value::String(lang));
+            }
+            let content = ensure_block_content(sanitize_children(obj.get("content"), allow_placeholders));
+            Some(json!({
+                "type": "tabPanel",
+                "attrs": safe_attrs,
+                "content": content,
+            }))
+        }
+        "dateInline" => {
+            let date = attrs
+                .and_then(|a| a.get("date"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|d| is_valid_iso_date(d))?;
+            Some(json!({
+                "type": "dateInline",
+                "attrs": { "date": date },
+            }))
+        }
+        "anchor" => {
+            let id = attrs
+                .and_then(|a| a.get("id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| is_safe_anchor_id(id))?;
+            Some(json!({
+                "type": "anchor",
+                "attrs": { "id": id },
+            }))
+        }
+        "excerpt" => {
+            let mut safe_attrs = Map::new();
+            if let Some(name) = attrs
+                .and_then(|a| a.get("name"))
+                .and_then(Value::as_str)
+                .map(|s| truncate_chars(s.trim(), 80))
+                .filter(|s| !s.is_empty())
+            {
+                safe_attrs.insert("name".to_owned(), Value::String(name));
+            }
+            let hidden = attrs.and_then(|a| a.get("hidden")).and_then(Value::as_bool) == Some(true);
+            safe_attrs.insert("hidden".to_owned(), Value::Bool(hidden));
+            let content = ensure_block_content(sanitize_children(obj.get("content"), allow_placeholders));
+            Some(json!({
+                "type": "excerpt",
+                "attrs": safe_attrs,
+                "content": content,
+            }))
+        }
+        "excerptInclude" => {
+            let page_id = attrs
+                .and_then(|a| a.get("page_id"))
+                .and_then(value_as_u64)
+                .filter(|&id| id > 0)?;
+            let mut safe_attrs = Map::new();
+            safe_attrs.insert("page_id".to_owned(), json!(page_id));
+            if let Some(name) = attrs
+                .and_then(|a| a.get("excerpt_name"))
+                .and_then(Value::as_str)
+                .map(|s| truncate_chars(s.trim(), 80))
+                .filter(|s| !s.is_empty())
+            {
+                safe_attrs.insert("excerpt_name".to_owned(), Value::String(name));
+            }
+            let show_panel = attrs
+                .and_then(|a| a.get("show_panel"))
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            safe_attrs.insert("show_panel".to_owned(), Value::Bool(show_panel));
+            Some(json!({
+                "type": "excerptInclude",
+                "attrs": safe_attrs,
+            }))
+        }
+        "contentByLabel" => {
+            let labels = sanitize_string_list(attrs.and_then(|a| a.get("labels")), 20, 80);
+            let scope = match attrs.and_then(|a| a.get("scope")).and_then(Value::as_str) {
+                Some(s @ ("all" | "space" | "subtree")) => s,
+                _ => "space",
+            };
+            let mut safe_attrs = Map::new();
+            safe_attrs.insert("labels".to_owned(), json!(labels));
+            safe_attrs.insert("scope".to_owned(), Value::String(scope.to_owned()));
+            if let Some(pid) = attrs.and_then(|a| a.get("parent_page_id")).and_then(value_as_u64) {
+                safe_attrs.insert("parent_page_id".to_owned(), json!(pid));
+            }
+            let limit = attrs
+                .and_then(|a| a.get("limit"))
+                .and_then(value_as_u64)
+                .unwrap_or(20)
+                .clamp(1, 50);
+            safe_attrs.insert("limit".to_owned(), json!(limit));
+            let show_excerpt = attrs
+                .and_then(|a| a.get("show_excerpt"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            safe_attrs.insert("show_excerpt".to_owned(), Value::Bool(show_excerpt));
+            Some(json!({
+                "type": "contentByLabel",
+                "attrs": safe_attrs,
+            }))
+        }
+        "pagePropertiesReport" => {
+            let labels = sanitize_string_list(attrs.and_then(|a| a.get("labels")), 20, 80);
+            let columns = sanitize_string_list(attrs.and_then(|a| a.get("columns")), 20, 64);
+            let mut safe_attrs = Map::new();
+            safe_attrs.insert("labels".to_owned(), json!(labels));
+            if let Some(pid) = attrs.and_then(|a| a.get("parent_page_id")).and_then(value_as_u64) {
+                safe_attrs.insert("parent_page_id".to_owned(), json!(pid));
+            }
+            safe_attrs.insert("columns".to_owned(), json!(columns));
+            let limit = attrs
+                .and_then(|a| a.get("limit"))
+                .and_then(value_as_u64)
+                .unwrap_or(20)
+                .clamp(1, 50);
+            safe_attrs.insert("limit".to_owned(), json!(limit));
+            Some(json!({
+                "type": "pagePropertiesReport",
+                "attrs": safe_attrs,
+            }))
+        }
+        "inlineTasksReport" => {
+            let scope = match attrs.and_then(|a| a.get("scope")).and_then(Value::as_str) {
+                Some(s @ ("all" | "space" | "page" | "mine")) => s,
+                _ => "space",
+            };
+            let status = match attrs.and_then(|a| a.get("status")).and_then(Value::as_str) {
+                Some(s @ ("pending" | "completed" | "all")) => s,
+                _ => "pending",
+            };
+            let mut safe_attrs = Map::new();
+            safe_attrs.insert("scope".to_owned(), Value::String(scope.to_owned()));
+            safe_attrs.insert("status".to_owned(), Value::String(status.to_owned()));
+            if let Some(aid) = attrs.and_then(|a| a.get("assignee_id")).and_then(value_as_u64) {
+                safe_attrs.insert("assignee_id".to_owned(), json!(aid));
+            }
+            let limit = attrs
+                .and_then(|a| a.get("limit"))
+                .and_then(value_as_u64)
+                .unwrap_or(50)
+                .clamp(1, 100);
+            safe_attrs.insert("limit".to_owned(), json!(limit));
+            Some(json!({
+                "type": "inlineTasksReport",
+                "attrs": safe_attrs,
+            }))
+        }
         "text" => {
             let text = obj.get("text").and_then(Value::as_str)?;
             if text.is_empty() {
@@ -1004,6 +1600,8 @@ fn sanitize_inline_children(raw: &Value, allow_placeholders: bool) -> Vec<Value>
                                 | "smartLink"
                                 | "mention"
                                 | "statusBadge"
+                                | "dateInline"
+                                | "anchor"
                                 | "footnoteReference"
                                 | "mathInline"
                         )
@@ -1051,6 +1649,67 @@ fn is_safe_css_color(raw: &str) -> bool {
 
 fn is_safe_anchor_id(raw: &str) -> bool {
     (1..=64).contains(&raw.len()) && raw.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+pub fn is_valid_iso_date(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    if !bytes
+        .iter()
+        .enumerate()
+        .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+    {
+        return false;
+    }
+    let Ok(year) = raw[0..4].parse::<u32>() else {
+        return false;
+    };
+    let Ok(month) = raw[5..7].parse::<u32>() else {
+        return false;
+    };
+    let Ok(day) = raw[8..10].parse::<u32>() else {
+        return false;
+    };
+    if !(1..=12).contains(&month) || day < 1 {
+        return false;
+    }
+    let is_leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap {
+                29
+            } else {
+                28
+            }
+        }
+        _ => return false,
+    };
+    day <= max_day
+}
+
+fn sanitize_string_list(raw: Option<&Value>, max_items: usize, max_len: usize) -> Vec<String> {
+    raw.and_then(Value::as_array)
+        .map(|arr| {
+            let mut out = Vec::new();
+            let mut seen = HashSet::new();
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    let clean = truncate_chars(s.trim(), max_len);
+                    if !clean.is_empty() && seen.insert(clean.clone()) {
+                        out.push(clean);
+                        if out.len() >= max_items {
+                            break;
+                        }
+                    }
+                }
+            }
+            out
+        })
+        .unwrap_or_default()
 }
 
 fn sanitize_mark(mark: &Value, allow_placeholders: bool) -> Option<Value> {
@@ -1332,15 +1991,93 @@ pub fn to_markdown(
     include_assets: bool,
     issue_summaries: &HashMap<String, String>,
 ) -> String {
-    render_markdown_document(title, doc, include_assets, issue_summaries, false)
+    let macros = MacroRenderContext::default();
+    render_markdown_document(title, doc, include_assets, issue_summaries, &macros, false, 0)
+}
+
+pub fn to_markdown_with_macros(
+    title: &str,
+    doc: &Value,
+    include_assets: bool,
+    issue_summaries: &HashMap<String, String>,
+    macros: &MacroRenderContext,
+) -> String {
+    render_markdown_document(title, doc, include_assets, issue_summaries, macros, false, 0)
+}
+
+pub fn to_markdown_with_frontmatter(
+    title: &str,
+    doc: &Value,
+    include_assets: bool,
+    issue_summaries: &HashMap<String, String>,
+    properties: &Value,
+    macros: &MacroRenderContext,
+) -> String {
+    let body = render_markdown_document(title, doc, include_assets, issue_summaries, macros, false, 0);
+    let fm_yaml = serialize_properties_frontmatter(properties);
+    if fm_yaml.is_empty() {
+        body
+    } else {
+        format!("---\n{fm_yaml}---\n\n{body}")
+    }
+}
+
+fn serialize_properties_frontmatter(properties: &Value) -> String {
+    let Some(obj) = properties.as_object() else {
+        return String::new();
+    };
+    let mut map = serde_yml::Mapping::new();
+    if let Some(summary) = obj
+        .get("summary")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        map.insert(
+            serde_yml::Value::String("summary".to_owned()),
+            serde_yml::Value::String(summary.to_owned()),
+        );
+    }
+    if let Some(owner) = obj
+        .get("owner")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        map.insert(
+            serde_yml::Value::String("owner".to_owned()),
+            serde_yml::Value::String(owner.to_owned()),
+        );
+    }
+    if let Some(custom) = obj.get("custom").and_then(Value::as_object) {
+        for (k, v) in custom {
+            if let Some(vs) = v.as_str().map(str::trim).filter(|s| !s.is_empty())
+                && !matches!(
+                    k.as_str(),
+                    "title" | "icon" | "access" | "labels" | "author" | "created_at" | "summary" | "owner"
+                )
+            {
+                map.insert(
+                    serde_yml::Value::String(k.clone()),
+                    serde_yml::Value::String(vs.to_owned()),
+                );
+            }
+        }
+    }
+    if map.is_empty() {
+        return String::new();
+    }
+    serde_yml::to_string(&map).unwrap_or_default()
 }
 
 pub fn to_markdown_body(doc: &Value, include_assets: bool, issue_summaries: &HashMap<String, String>) -> String {
-    render_markdown_document("", doc, include_assets, issue_summaries, false)
+    let macros = MacroRenderContext::default();
+    render_markdown_document("", doc, include_assets, issue_summaries, &macros, false, 0)
 }
 
 pub fn to_markdown_roundtrip(doc: &Value, include_assets: bool, issue_summaries: &HashMap<String, String>) -> String {
-    render_markdown_document("", doc, include_assets, issue_summaries, true)
+    let macros = MacroRenderContext::default();
+    render_markdown_document("", doc, include_assets, issue_summaries, &macros, true, 0)
 }
 
 fn render_markdown_document(
@@ -1348,13 +2085,17 @@ fn render_markdown_document(
     doc: &Value,
     include_assets: bool,
     issue_summaries: &HashMap<String, String>,
+    macros: &MacroRenderContext,
     roundtrip: bool,
+    macro_depth: usize,
 ) -> String {
     let ctx = RenderContext {
         include_assets,
         issue_summaries,
+        macros,
         headings: extract_headings(doc),
         roundtrip,
+        macro_depth,
     };
     let mut blocks = Vec::new();
     if !roundtrip && !title.trim().is_empty() {
@@ -1372,11 +2113,35 @@ pub fn to_clean_html(
     include_assets: bool,
     issue_summaries: &HashMap<String, String>,
 ) -> String {
+    let macros = MacroRenderContext::default();
+    to_clean_html_with_macros(title, doc, include_assets, issue_summaries, &macros)
+}
+
+pub fn to_clean_html_with_macros(
+    title: &str,
+    doc: &Value,
+    include_assets: bool,
+    issue_summaries: &HashMap<String, String>,
+    macros: &MacroRenderContext,
+) -> String {
+    render_clean_html_internal(title, doc, include_assets, issue_summaries, macros, 0)
+}
+
+fn render_clean_html_internal(
+    title: &str,
+    doc: &Value,
+    include_assets: bool,
+    issue_summaries: &HashMap<String, String>,
+    macros: &MacroRenderContext,
+    macro_depth: usize,
+) -> String {
     let ctx = RenderContext {
         include_assets,
         issue_summaries,
+        macros,
         headings: extract_headings(doc),
         roundtrip: false,
+        macro_depth,
     };
     let mut out = String::new();
     if !title.trim().is_empty() {
@@ -1390,8 +2155,10 @@ pub fn to_clean_html(
 struct RenderContext<'a> {
     include_assets: bool,
     issue_summaries: &'a HashMap<String, String>,
+    macros: &'a MacroRenderContext,
     headings: Vec<DocHeading>,
     roundtrip: bool,
+    macro_depth: usize,
 }
 
 impl RenderContext<'_> {
@@ -1595,11 +2362,46 @@ fn html_node(node: &Value, ctx: &RenderContext<'_>, cursor: &mut usize, out: &mu
         }
         "codeBlock" => {
             let lang = attr_str(node, "language").and_then(|l| sanitize_code_language(&l));
+            if lang.as_deref().is_some_and(|l| l.eq_ignore_ascii_case("mermaid")) {
+                out.push_str("<pre class=\"mermaid-block\" data-mermaid=\"true\"><code>");
+                out.push_str(&html_escape(&raw_text(node)));
+                out.push_str("</code></pre>");
+                return;
+            }
+            let mut pre_attrs = String::new();
+            if let Some(filename) = attr_str(node, "filename") {
+                pre_attrs.push_str(&format!(" data-filename=\"{}\"", html_escape(filename.trim())));
+            }
+            if node
+                .get("attrs")
+                .and_then(|a| a.get("show_line_numbers"))
+                .and_then(Value::as_bool)
+                == Some(true)
+            {
+                pre_attrs.push_str(" data-line-numbers=\"true\"");
+            }
+            if node
+                .get("attrs")
+                .and_then(|a| a.get("word_wrap"))
+                .and_then(Value::as_bool)
+                == Some(true)
+            {
+                pre_attrs.push_str(" data-word-wrap=\"true\"");
+            }
             match lang {
-                Some(lang) => out.push_str(&format!("<pre><code class=\"language-{}\">", html_escape(&lang))),
-                None => out.push_str("<pre><code>"),
+                Some(lang) => out.push_str(&format!(
+                    "<pre{pre_attrs}><code class=\"language-{}\">",
+                    html_escape(&lang)
+                )),
+                None => out.push_str(&format!("<pre{pre_attrs}><code>")),
             }
             out.push_str(&html_escape(&raw_text(node)));
+            out.push_str("</code></pre>");
+        }
+        "mermaidBlock" => {
+            let code = attr_str(node, "code").unwrap_or_default();
+            out.push_str("<pre class=\"mermaid-block\" data-mermaid=\"true\"><code>");
+            out.push_str(&html_escape(&code));
             out.push_str("</code></pre>");
         }
         "horizontalRule" => out.push_str("<hr>"),
@@ -1758,6 +2560,192 @@ fn html_node(node: &Value, ctx: &RenderContext<'_>, cursor: &mut usize, out: &mu
                 out.push_str("</div>");
             }
         }
+        "layoutColumns" => {
+            let cols = node
+                .get("attrs")
+                .and_then(|a| a.get("columns"))
+                .and_then(value_as_u64)
+                .unwrap_or(2);
+            let cols = if cols == 3 { 3 } else { 2 };
+            out.push_str(&format!(
+                "<div class=\"layout-columns\" data-columns=\"{cols}\" style=\"display:grid;grid-template-columns:repeat({cols},minmax(0,1fr));gap:1rem\">"
+            ));
+            inner(out, cursor);
+            out.push_str("</div>");
+        }
+        "layoutColumn" => {
+            out.push_str("<div class=\"layout-column\">");
+            inner(out, cursor);
+            out.push_str("</div>");
+        }
+        "tabsBlock" => {
+            let active = node
+                .get("attrs")
+                .and_then(|a| a.get("active_tab"))
+                .and_then(value_as_u64)
+                .unwrap_or(0);
+            out.push_str(&format!("<div class=\"tabs-block\" data-active-tab=\"{active}\">"));
+            inner(out, cursor);
+            out.push_str("</div>");
+        }
+        "tabPanel" => {
+            let title = html_escape(&attr_str(node, "title").unwrap_or_else(|| "Tab".to_owned()));
+            let lang_attr = attr_str(node, "language")
+                .and_then(|l| sanitize_code_language(&l))
+                .map(|l| format!(" data-language=\"{}\"", html_escape(&l)))
+                .unwrap_or_default();
+            out.push_str(&format!("<div class=\"tab-panel\" data-title=\"{title}\"{lang_attr}>"));
+            out.push_str(&format!(
+                "<div class=\"tab-panel-title\"><strong>{title}</strong></div>"
+            ));
+            inner(out, cursor);
+            out.push_str("</div>");
+        }
+        "dateInline" => {
+            if let Some(date) = attr_str(node, "date").filter(|d| is_valid_iso_date(d)) {
+                let esc = html_escape(&date);
+                out.push_str(&format!(
+                    "<time class=\"date-inline\" data-date-inline=\"{esc}\" datetime=\"{esc}\">{esc}</time>"
+                ));
+            }
+        }
+        "anchor" => {
+            if let Some(id) = attr_str(node, "id").filter(|id| is_safe_anchor_id(id)) {
+                let esc = html_escape(&id);
+                out.push_str(&format!("<span id=\"{esc}\" data-anchor-node=\"{esc}\"></span>"));
+            }
+        }
+        "excerpt" => {
+            let name = attr_str(node, "name")
+                .map(|n| format!(" data-name=\"{}\"", html_escape(n.trim())))
+                .unwrap_or_default();
+            let hidden = node.get("attrs").and_then(|a| a.get("hidden")).and_then(Value::as_bool) == Some(true);
+            let cls = if hidden {
+                "doc-excerpt doc-excerpt-hidden"
+            } else {
+                "doc-excerpt"
+            };
+            out.push_str(&format!(
+                "<div class=\"{cls}\" data-excerpt=\"true\"{name} data-hidden=\"{hidden}\">"
+            ));
+            inner(out, cursor);
+            out.push_str("</div>");
+        }
+        "excerptInclude" => {
+            if let Some(page_id) = node.get("attrs").and_then(|a| a.get("page_id")).and_then(value_as_u64) {
+                let excerpt_name = attr_str(node, "excerpt_name");
+                let key = MacroRenderContext::excerpt_key(page_id, excerpt_name.as_deref());
+                if ctx.macro_depth == 0
+                    && let Some(resolved) = ctx.macros.excerpts.get(&key)
+                    && !resolved.restricted
+                    && let Some(content_doc) = &resolved.content_doc
+                {
+                    let inner_html = render_clean_html_internal(
+                        "",
+                        content_doc,
+                        ctx.include_assets,
+                        ctx.issue_summaries,
+                        ctx.macros,
+                        ctx.macro_depth + 1,
+                    );
+                    out.push_str(&format!(
+                        "<div class=\"excerpt-include\" data-page-id=\"{page_id}\">{inner_html}</div>"
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        "<div class=\"excerpt-include excerpt-restricted\" data-page-id=\"{page_id}\" data-restricted=\"true\">[Restricted Page]</div>"
+                    ));
+                }
+            }
+        }
+        "contentByLabel" => {
+            let key = MacroRenderContext::content_by_label_key(node);
+            out.push_str("<div class=\"macro-content-by-label\">");
+            if let Some(entries) = ctx.macros.content_by_label.get(&key)
+                && !entries.is_empty()
+            {
+                out.push_str("<ul>");
+                for entry in entries {
+                    out.push_str(&format!(
+                        "<li><a href=\"{}\">{}</a>",
+                        html_escape(&entry.url),
+                        html_escape(&entry.title)
+                    ));
+                    if let Some(ex) = &entry.excerpt_text
+                        && !ex.trim().is_empty()
+                    {
+                        out.push_str(&format!("<p>{}</p>", html_escape(ex)));
+                    }
+                    out.push_str("</li>");
+                }
+                out.push_str("</ul>");
+            }
+            out.push_str("</div>");
+        }
+        "pagePropertiesReport" => {
+            let key = MacroRenderContext::page_properties_report_key(node);
+            let cols: Vec<String> = node
+                .get("attrs")
+                .and_then(|a| a.get("columns"))
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(|s| s.trim().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            out.push_str("<div class=\"macro-properties-report\">");
+            if let Some(rows) = ctx.macros.page_properties_reports.get(&key)
+                && !rows.is_empty()
+            {
+                out.push_str("<table><thead><tr><th>Title</th>");
+                for col in &cols {
+                    out.push_str(&format!("<th>{}</th>", html_escape(col)));
+                }
+                out.push_str("</tr></thead><tbody>");
+                for row in rows {
+                    out.push_str(&format!(
+                        "<tr><td><a href=\"{}\">{}</a></td>",
+                        html_escape(&row.url),
+                        html_escape(&row.title)
+                    ));
+                    for col in &cols {
+                        let cell_val = property_lookup(&row.properties, col);
+                        out.push_str(&format!("<td>{}</td>", html_escape(&cell_val)));
+                    }
+                    out.push_str("</tr>");
+                }
+                out.push_str("</tbody></table>");
+            }
+            out.push_str("</div>");
+        }
+        "inlineTasksReport" => {
+            let key = MacroRenderContext::inline_tasks_report_key(node);
+            out.push_str("<div class=\"macro-inline-tasks-report\">");
+            if let Some(tasks) = ctx.macros.inline_tasks_reports.get(&key)
+                && !tasks.is_empty()
+            {
+                out.push_str("<ul class=\"task-list\">");
+                for task in tasks {
+                    let chk = if task.checked { " checked" } else { "" };
+                    out.push_str(&format!(
+                        "<li><input type=\"checkbox\" disabled{chk}> <span>{}</span>",
+                        html_escape(&task.body_text)
+                    ));
+                    if let Some(due) = &task.due_date {
+                        out.push_str(&format!(" <time data-date-inline=\"{0}\">{0}</time>", html_escape(due)));
+                    }
+                    out.push_str(&format!(
+                        " (<a href=\"{}\">{}</a>)</li>",
+                        html_escape(&task.page_url),
+                        html_escape(&task.page_title)
+                    ));
+                }
+                out.push_str("</ul>");
+            }
+            out.push_str("</div>");
+        }
         _ => inner(out, cursor),
     }
 }
@@ -1778,7 +2766,18 @@ fn html_text(node: &Value) -> String {
             "subscript" => format!("<sub>{html}</sub>"),
             "superscript" => format!("<sup>{html}</sup>"),
             "code" => format!("<code>{html}</code>"),
-            "highlight" => format!("<mark>{html}</mark>"),
+            "highlight" => match attrs
+                .and_then(|a| a.get("color"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|c| is_safe_css_color(c))
+            {
+                Some(color) => format!(
+                    "<mark data-color=\"{0}\" style=\"background-color:{0}\">{html}</mark>",
+                    html_escape(color)
+                ),
+                None => format!("<mark>{html}</mark>"),
+            },
             "textStyle" => match attrs
                 .and_then(|a| a.get("color"))
                 .and_then(Value::as_str)
@@ -1891,6 +2890,55 @@ fn md_inline(nodes: &[Value], ctx: &RenderContext<'_>) -> String {
                     }
                 }
             }
+            "dateInline" => {
+                if let Some(date) = attr_str(node, "date").filter(|d| is_valid_iso_date(d)) {
+                    if ctx.roundtrip {
+                        out.push_str(&format!("<!-- date:{date} -->"));
+                    } else {
+                        out.push_str(&date);
+                    }
+                }
+            }
+            "anchor" => {
+                if let Some(id) = attr_str(node, "id").filter(|id| is_safe_anchor_id(id))
+                    && ctx.roundtrip
+                {
+                    out.push_str(&format!("<!-- anchor:{id} -->"));
+                }
+            }
+            "excerptInclude" => {
+                if let Some(page_id) = node.get("attrs").and_then(|a| a.get("page_id")).and_then(value_as_u64) {
+                    let excerpt_name = attr_str(node, "excerpt_name");
+                    if ctx.roundtrip {
+                        match excerpt_name {
+                            Some(name) if !name.trim().is_empty() => {
+                                out.push_str(&format!("[[excerpt-include:{page_id}|{}]]", name.replace("]]", "")));
+                            }
+                            _ => out.push_str(&format!("[[excerpt-include:{page_id}]]")),
+                        }
+                    } else {
+                        let key = MacroRenderContext::excerpt_key(page_id, excerpt_name.as_deref());
+                        if ctx.macro_depth == 0
+                            && let Some(resolved) = ctx.macros.excerpts.get(&key)
+                            && !resolved.restricted
+                            && let Some(content_doc) = &resolved.content_doc
+                        {
+                            let body = render_markdown_document(
+                                "",
+                                content_doc,
+                                ctx.include_assets,
+                                ctx.issue_summaries,
+                                ctx.macros,
+                                false,
+                                ctx.macro_depth + 1,
+                            );
+                            out.push_str(body.trim());
+                        } else {
+                            out.push_str("[Restricted Page]");
+                        }
+                    }
+                }
+            }
             "mathInline" => {
                 if let Some(latex) = attr_str(node, "latex") {
                     out.push_str(&format!("${}$", latex.trim()));
@@ -1944,6 +2992,26 @@ fn md_text(node: &Value) -> String {
             "underline" => format!("<u>{out}</u>"),
             "subscript" => format!("<sub>{out}</sub>"),
             "superscript" => format!("<sup>{out}</sup>"),
+            "highlight" => match mark
+                .get("attrs")
+                .and_then(|a| a.get("color"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|c| is_safe_css_color(c))
+            {
+                Some(color) => format!("<mark data-color=\"{color}\">{out}</mark>"),
+                None => format!("<mark>{out}</mark>"),
+            },
+            "textStyle" => match mark
+                .get("attrs")
+                .and_then(|a| a.get("color"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|c| is_safe_css_color(c))
+            {
+                Some(color) => format!("<span style=\"color:{color}\">{out}</span>"),
+                None => out,
+            },
             "link" => match mark
                 .get("attrs")
                 .and_then(|a| a.get("href"))
@@ -2068,7 +3136,166 @@ fn md_block(node: &Value, ctx: &RenderContext<'_>) -> Option<String> {
             let lang = attr_str(node, "language").unwrap_or_default();
             let code = raw_text(node);
             let fence = if code.contains("```") { "~~~~" } else { "```" };
-            format!("{fence}{lang}\n{code}\n{fence}")
+            let mut meta = Map::new();
+            if let Some(filename) = attr_str(node, "filename") {
+                meta.insert("filename".to_owned(), Value::String(filename));
+            }
+            if node
+                .get("attrs")
+                .and_then(|a| a.get("show_line_numbers"))
+                .and_then(Value::as_bool)
+                == Some(true)
+            {
+                meta.insert("show_line_numbers".to_owned(), Value::Bool(true));
+            }
+            if node
+                .get("attrs")
+                .and_then(|a| a.get("word_wrap"))
+                .and_then(Value::as_bool)
+                == Some(true)
+            {
+                meta.insert("word_wrap".to_owned(), Value::Bool(true));
+            }
+            let fenced = format!("{fence}{lang}\n{code}\n{fence}");
+            if meta.is_empty() {
+                fenced
+            } else {
+                format!("<!-- code:{} -->\n{fenced}", Value::Object(meta))
+            }
+        }
+        "mermaidBlock" => {
+            let code = attr_str(node, "code").unwrap_or_default();
+            let fence = if code.contains("```") { "~~~~" } else { "```" };
+            format!("{fence}mermaid\n{code}\n{fence}")
+        }
+        "layoutColumns" => {
+            let count = node
+                .get("attrs")
+                .and_then(|a| a.get("columns"))
+                .and_then(value_as_u64)
+                .unwrap_or(2);
+            let cols = if count == 3 { 3 } else { 2 };
+            let inner_cols: Vec<String> = children(node)
+                .iter()
+                .filter(|c| c.get("type").and_then(Value::as_str) == Some("layoutColumn"))
+                .map(|col| {
+                    let body = md_blocks(children(col), ctx).join("\n\n");
+                    format!(":::column\n{body}\n:::")
+                })
+                .collect();
+            format!(":::columns{{count={cols}}}\n{}\n:::", inner_cols.join("\n"))
+        }
+        "tabsBlock" => {
+            let panels: Vec<String> = children(node)
+                .iter()
+                .filter(|c| c.get("type").and_then(Value::as_str) == Some("tabPanel"))
+                .map(|panel| {
+                    let title = attr_str(panel, "title")
+                        .unwrap_or_else(|| "Tab".to_owned())
+                        .replace('"', "'");
+                    let lang_part = attr_str(panel, "language")
+                        .and_then(|l| sanitize_code_language(&l))
+                        .map(|l| format!(" language=\"{l}\""))
+                        .unwrap_or_default();
+                    let body = md_blocks(children(panel), ctx).join("\n\n");
+                    format!(":::tab{{title=\"{title}\"{lang_part}}}\n{body}\n:::")
+                })
+                .collect();
+            format!(":::tabs\n{}\n:::", panels.join("\n"))
+        }
+        "excerpt" => {
+            let name_part = attr_str(node, "name")
+                .map(|n| format!("name=\"{}\"", n.replace('"', "'")))
+                .unwrap_or_default();
+            let hidden = node.get("attrs").and_then(|a| a.get("hidden")).and_then(Value::as_bool) == Some(true);
+            let mut attrs_parts = Vec::new();
+            if !name_part.is_empty() {
+                attrs_parts.push(name_part);
+            }
+            attrs_parts.push(format!("hidden={hidden}"));
+            let body = md_blocks(children(node), ctx).join("\n\n");
+            format!(":::excerpt{{{}}}\n{body}\n:::", attrs_parts.join(" "))
+        }
+        "excerptInclude" => md_inline(std::slice::from_ref(node), ctx),
+        "contentByLabel" => {
+            if ctx.roundtrip {
+                let attrs = node.get("attrs").cloned().unwrap_or_else(|| json!({}));
+                format!("<!-- macro:content-by-label {attrs} -->")
+            } else {
+                let key = MacroRenderContext::content_by_label_key(node);
+                let Some(entries) = ctx.macros.content_by_label.get(&key) else {
+                    return None;
+                };
+                if entries.is_empty() {
+                    return None;
+                }
+                entries
+                    .iter()
+                    .map(|e| format!("- [{}]({})", md_escape_inline(&e.title), e.url))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
+        }
+        "pagePropertiesReport" => {
+            if ctx.roundtrip {
+                let attrs = node.get("attrs").cloned().unwrap_or_else(|| json!({}));
+                format!("<!-- macro:page-properties-report {attrs} -->")
+            } else {
+                let key = MacroRenderContext::page_properties_report_key(node);
+                let Some(rows) = ctx.macros.page_properties_reports.get(&key) else {
+                    return None;
+                };
+                if rows.is_empty() {
+                    return None;
+                }
+                let cols: Vec<String> = node
+                    .get("attrs")
+                    .and_then(|a| a.get("columns"))
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(|s| s.trim().to_owned())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let mut header = vec!["Title".to_owned()];
+                header.extend(cols.iter().cloned());
+                let mut lines = Vec::new();
+                lines.push(format!("| {} |", header.join(" | ")));
+                lines.push(format!("|{}|", vec![" --- "; header.len()].join("|")));
+                for row in rows {
+                    let mut cells = vec![format!("[{}]({})", md_escape_inline(&row.title), row.url)];
+                    for col in &cols {
+                        cells.push(property_lookup(&row.properties, col).replace('|', "\\|"));
+                    }
+                    lines.push(format!("| {} |", cells.join(" | ")));
+                }
+                lines.join("\n")
+            }
+        }
+        "inlineTasksReport" => {
+            if ctx.roundtrip {
+                let attrs = node.get("attrs").cloned().unwrap_or_else(|| json!({}));
+                format!("<!-- macro:inline-tasks-report {attrs} -->")
+            } else {
+                let key = MacroRenderContext::inline_tasks_report_key(node);
+                let Some(tasks) = ctx.macros.inline_tasks_reports.get(&key) else {
+                    return None;
+                };
+                if tasks.is_empty() {
+                    return None;
+                }
+                tasks
+                    .iter()
+                    .map(|t| {
+                        let box_str = if t.checked { "- [x] " } else { "- [ ] " };
+                        let due = t.due_date.as_deref().map(|d| format!(" ({d})")).unwrap_or_default();
+                        format!("{box_str}{}{due}", t.body_text)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
         }
         "horizontalRule" => "---".to_owned(),
         "table" => md_table(node, ctx),
@@ -2120,9 +3347,8 @@ fn md_block(node: &Value, ctx: &RenderContext<'_>) -> Option<String> {
                 "    ",
             )
         }
-        "issueEmbed" | "pageEmbed" | "text" | "mention" | "statusBadge" | "mathInline" | "footnoteReference" => {
-            md_inline(std::slice::from_ref(node), ctx)
-        }
+        "issueEmbed" | "pageEmbed" | "text" | "mention" | "statusBadge" | "dateInline" | "anchor" | "mathInline"
+        | "footnoteReference" => md_inline(std::slice::from_ref(node), ctx),
         _ => md_blocks(children(node), ctx).join("\n\n"),
     };
 
@@ -2161,6 +3387,30 @@ fn md_table(node: &Value, ctx: &RenderContext<'_>) -> String {
     lines.join("\n")
 }
 
+fn property_lookup(properties: &Value, col: &str) -> String {
+    let trimmed = col.trim();
+    if trimmed.eq_ignore_ascii_case("summary") {
+        return properties
+            .get("summary")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+    }
+    if trimmed.eq_ignore_ascii_case("owner") {
+        return properties
+            .get("owner")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+    }
+    properties
+        .get("custom")
+        .and_then(|c| c.get(trimmed))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
 // ============================================================================
 // Markdown -> TipTap AST Importer
 // ============================================================================
@@ -2179,6 +3429,10 @@ struct RawYamlFrontmatter {
     author: Option<String>,
     #[serde(default)]
     created_at: Option<String>,
+    #[serde(default)]
+    summary: Option<String>,
+    #[serde(default)]
+    owner: Option<String>,
 }
 
 fn split_yaml_frontmatter(input: &str) -> (PageFrontmatter, &str) {
@@ -2213,8 +3467,36 @@ fn split_yaml_frontmatter(input: &str) -> (PageFrontmatter, &str) {
     let Ok(val) = serde_yml::from_str::<serde_yml::Value>(yaml_slice) else {
         return (PageFrontmatter::default(), normalized);
     };
-    if !val.is_mapping() {
+    let Some(mapping) = val.as_mapping() else {
         return (PageFrontmatter::default(), normalized);
+    };
+
+    let mut custom = BTreeMap::new();
+    for (k, v) in mapping {
+        let Some(key_str) = k.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if matches!(
+            key_str,
+            "title" | "icon" | "access" | "labels" | "author" | "created_at" | "summary" | "owner"
+        ) {
+            continue;
+        }
+        let val_str = match v {
+            serde_yml::Value::String(s) => s.trim().to_owned(),
+            serde_yml::Value::Number(n) => n.to_string(),
+            serde_yml::Value::Bool(b) => b.to_string(),
+            _ => continue,
+        };
+        if !val_str.is_empty() {
+            custom.insert(
+                truncate_chars(key_str, MAX_PROP_CUSTOM_KEY_LEN),
+                truncate_chars(&val_str, MAX_PROP_CUSTOM_VAL_LEN),
+            );
+            if custom.len() >= MAX_PROP_CUSTOM_ENTRIES {
+                break;
+            }
+        }
     }
 
     let Ok(raw) = serde_yml::from_value::<RawYamlFrontmatter>(val) else {
@@ -2242,6 +3524,15 @@ fn split_yaml_frontmatter(input: &str) -> (PageFrontmatter, &str) {
         labels,
         author: raw.author.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()),
         created_at: raw.created_at.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()),
+        summary: raw
+            .summary
+            .map(|s| truncate_chars(s.trim(), MAX_PROP_SUMMARY_LEN))
+            .filter(|s| !s.is_empty()),
+        owner: raw
+            .owner
+            .map(|s| truncate_chars(s.trim(), MAX_PROP_OWNER_LEN))
+            .filter(|s| !s.is_empty()),
+        custom,
     };
     (fm, &after_open[body_start..])
 }
@@ -2249,7 +3540,23 @@ fn split_yaml_frontmatter(input: &str) -> (PageFrontmatter, &str) {
 #[derive(Debug)]
 enum MarkdownSegment {
     Markdown(String),
-    Toggle { title: String, open: bool, body: String },
+    Toggle {
+        title: String,
+        open: bool,
+        body: String,
+    },
+    Columns {
+        count: usize,
+        columns: Vec<String>,
+    },
+    Tabs {
+        panels: Vec<(String, Option<String>, String)>,
+    },
+    Excerpt {
+        name: Option<String>,
+        hidden: bool,
+        body: String,
+    },
 }
 
 fn split_toggle_segments(input: &str) -> Vec<MarkdownSegment> {
@@ -2293,6 +3600,33 @@ fn split_toggle_segments(input: &str) -> Vec<MarkdownSegment> {
         {
             flush_md_buf(&mut md_buf, &mut segments);
             segments.push(MarkdownSegment::Toggle { title, open, body });
+            i = next_idx;
+            continue;
+        }
+
+        if trimmed.starts_with(":::columns")
+            && let Some((count, columns, next_idx)) = extract_columns_block(&lines, i)
+        {
+            flush_md_buf(&mut md_buf, &mut segments);
+            segments.push(MarkdownSegment::Columns { count, columns });
+            i = next_idx;
+            continue;
+        }
+
+        if trimmed.starts_with(":::tabs")
+            && let Some((panels, next_idx)) = extract_tabs_block(&lines, i)
+        {
+            flush_md_buf(&mut md_buf, &mut segments);
+            segments.push(MarkdownSegment::Tabs { panels });
+            i = next_idx;
+            continue;
+        }
+
+        if trimmed.starts_with(":::excerpt")
+            && let Some((name, hidden, body, next_idx)) = extract_excerpt_block(&lines, i)
+        {
+            flush_md_buf(&mut md_buf, &mut segments);
+            segments.push(MarkdownSegment::Excerpt { name, hidden, body });
             i = next_idx;
             continue;
         }
@@ -2607,6 +3941,108 @@ enum MdContainer {
     },
 }
 
+fn extract_colon_container(lines: &[&str], start: usize) -> Option<(Vec<String>, usize)> {
+    let mut body_lines = Vec::new();
+    let mut depth = 1usize;
+    let mut i = start + 1;
+    let mut in_fence: Option<(char, usize)> = None;
+    while i < lines.len() {
+        let line = lines[i];
+        let trimmed = line.trim();
+        if let Some((fc, fl)) = in_fence {
+            body_lines.push(line.to_owned());
+            if is_closing_fence(trimmed, fc, fl) {
+                in_fence = None;
+            }
+            i += 1;
+            continue;
+        }
+        if let Some((fc, fl)) = detect_opening_fence(trimmed) {
+            in_fence = Some((fc, fl));
+            body_lines.push(line.to_owned());
+            i += 1;
+            continue;
+        }
+        if trimmed.starts_with(":::") && trimmed.len() > 3 {
+            depth += 1;
+        } else if trimmed == ":::" {
+            depth -= 1;
+            if depth == 0 {
+                return Some((body_lines, i + 1));
+            }
+        }
+        body_lines.push(line.to_owned());
+        i += 1;
+    }
+    None
+}
+
+fn extract_quoted_attr(header: &str, key: &str) -> Option<String> {
+    let pattern = format!("{key}=\"");
+    let pos = header.find(&pattern)?;
+    let rest = &header[pos + pattern.len()..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_owned())
+}
+
+fn extract_columns_block(lines: &[&str], start: usize) -> Option<(usize, Vec<String>, usize)> {
+    let header = lines[start].trim();
+    let count = if header.contains("count=3") { 3 } else { 2 };
+    let (inner_lines, next_idx) = extract_colon_container(lines, start)?;
+    let inner_refs: Vec<&str> = inner_lines.iter().map(String::as_str).collect();
+    let mut columns = Vec::new();
+    let mut j = 0usize;
+    while j < inner_refs.len() {
+        let t = inner_refs[j].trim();
+        if t.starts_with(":::column") {
+            if let Some((col_lines, after_col)) = extract_colon_container(&inner_refs, j) {
+                columns.push(col_lines.join("\n"));
+                j = after_col;
+                continue;
+            }
+        }
+        j += 1;
+    }
+    if columns.is_empty() {
+        columns.push(inner_lines.join("\n"));
+    }
+    Some((count, columns, next_idx))
+}
+
+fn extract_tabs_block(lines: &[&str], start: usize) -> Option<(Vec<(String, Option<String>, String)>, usize)> {
+    let (inner_lines, next_idx) = extract_colon_container(lines, start)?;
+    let inner_refs: Vec<&str> = inner_lines.iter().map(String::as_str).collect();
+    let mut panels = Vec::new();
+    let mut j = 0usize;
+    while j < inner_refs.len() {
+        let t = inner_refs[j].trim();
+        if t.starts_with(":::tab") {
+            let title = extract_quoted_attr(t, "title")
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "Tab".to_owned());
+            let language = extract_quoted_attr(t, "language").and_then(|s| sanitize_code_language(&s));
+            if let Some((tab_lines, after_tab)) = extract_colon_container(&inner_refs, j) {
+                panels.push((title, language, tab_lines.join("\n")));
+                j = after_tab;
+                continue;
+            }
+        }
+        j += 1;
+    }
+    (!panels.is_empty()).then_some((panels, next_idx))
+}
+
+fn extract_excerpt_block(lines: &[&str], start: usize) -> Option<(Option<String>, bool, String, usize)> {
+    let header = lines[start].trim();
+    let name = extract_quoted_attr(header, "name")
+        .map(|s| truncate_chars(s.trim(), 80))
+        .filter(|s| !s.is_empty());
+    let hidden = header.contains("hidden=true");
+    let (inner_lines, next_idx) = extract_colon_container(lines, start)?;
+    Some((name, hidden, inner_lines.join("\n"), next_idx))
+}
+
 fn parse_markdown_blocks(input: &str, depth: usize, state: &mut ParseState<'_>) -> Vec<Value> {
     if depth > MAX_HTML_DEPTH {
         return Vec::new();
@@ -2622,6 +4058,64 @@ fn parse_markdown_blocks(input: &str, depth: usize, state: &mut ParseState<'_>) 
                     "type": "toggleBlock",
                     "attrs": { "title": title, "open": open },
                     "content": content,
+                }));
+            }
+            MarkdownSegment::Columns { count, columns } => {
+                let mut cols: Vec<Value> = columns
+                    .into_iter()
+                    .take(3)
+                    .map(|col_body| {
+                        let inner = ensure_block_content(parse_markdown_blocks(&col_body, depth + 1, state));
+                        json!({ "type": "layoutColumn", "content": inner })
+                    })
+                    .collect();
+                while cols.len() < count {
+                    cols.push(json!({ "type": "layoutColumn", "content": [{ "type": "paragraph" }] }));
+                }
+                cols.truncate(count);
+                out.push(json!({
+                    "type": "layoutColumns",
+                    "attrs": { "columns": count },
+                    "content": cols,
+                }));
+            }
+            MarkdownSegment::Tabs { panels } => {
+                let tab_nodes: Vec<Value> = panels
+                    .into_iter()
+                    .take(12)
+                    .map(|(title, language, body)| {
+                        let inner = ensure_block_content(parse_markdown_blocks(&body, depth + 1, state));
+                        let mut attrs = Map::new();
+                        attrs.insert("title".to_owned(), Value::String(truncate_chars(&title, 80)));
+                        if let Some(lang) = language {
+                            attrs.insert("language".to_owned(), Value::String(lang));
+                        }
+                        json!({
+                            "type": "tabPanel",
+                            "attrs": attrs,
+                            "content": inner,
+                        })
+                    })
+                    .collect();
+                if !tab_nodes.is_empty() {
+                    out.push(json!({
+                        "type": "tabsBlock",
+                        "attrs": { "active_tab": 0 },
+                        "content": tab_nodes,
+                    }));
+                }
+            }
+            MarkdownSegment::Excerpt { name, hidden, body } => {
+                let inner = ensure_block_content(parse_markdown_blocks(&body, depth + 1, state));
+                let mut attrs = Map::new();
+                if let Some(n) = name {
+                    attrs.insert("name".to_owned(), Value::String(n));
+                }
+                attrs.insert("hidden".to_owned(), Value::Bool(hidden));
+                out.push(json!({
+                    "type": "excerpt",
+                    "attrs": attrs,
+                    "content": inner,
                 }));
             }
             MarkdownSegment::Markdown(md) => {
@@ -2646,6 +4140,7 @@ fn parse_pulldown_markdown(md: &str, state: &mut ParseState<'_>) -> Vec<Value> {
     let mut active_marks: Vec<Value> = Vec::new();
     let mut pending_callout_icon: Option<String> = None;
     let mut pending_callout_tone: Option<String> = None;
+    let mut pending_code_meta: Option<Value> = None;
     let mut inline_html_mark_stack: Vec<&'static str> = Vec::new();
 
     // Coalesce consecutive Event::Text for accurate inline token scanning.
@@ -2773,6 +4268,7 @@ fn parse_pulldown_markdown(md: &str, state: &mut ParseState<'_>) -> Vec<Value> {
                     if let Some(MdContainer::Paragraph { children }) = stack.pop() {
                         pending_callout_icon = None;
                         pending_callout_tone = None;
+                        pending_code_meta = None;
                         let blocks = finalize_paragraph_blocks(children);
                         for block in blocks {
                             push_block(&mut stack, &mut top_blocks, block);
@@ -2783,6 +4279,7 @@ fn parse_pulldown_markdown(md: &str, state: &mut ParseState<'_>) -> Vec<Value> {
                     if let Some(MdContainer::Heading { level, children }) = stack.pop() {
                         pending_callout_icon = None;
                         pending_callout_tone = None;
+                        pending_code_meta = None;
                         let mut heading = json!({
                             "type": "heading",
                             "attrs": { "level": level },
@@ -2803,15 +4300,50 @@ fn parse_pulldown_markdown(md: &str, state: &mut ParseState<'_>) -> Vec<Value> {
                     if let Some(MdContainer::CodeBlock { language, text }) = stack.pop() {
                         pending_callout_icon = None;
                         pending_callout_tone = None;
+                        let code_meta = pending_code_meta.take();
                         let trimmed = text.strip_suffix('\n').unwrap_or(&text);
-                        let mut node = json!({ "type": "codeBlock" });
-                        if let Some(lang) = language {
-                            node["attrs"] = json!({ "language": lang });
+                        if language.as_deref().is_some_and(|l| l.eq_ignore_ascii_case("mermaid")) {
+                            push_block(
+                                &mut stack,
+                                &mut top_blocks,
+                                json!({
+                                    "type": "mermaidBlock",
+                                    "attrs": {
+                                        "code": truncate_chars(trimmed, MAX_MERMAID_CODE_LEN),
+                                        "view_mode": "preview",
+                                    }
+                                }),
+                            );
+                        } else {
+                            let mut attrs = Map::new();
+                            if let Some(lang) = language {
+                                attrs.insert("language".to_owned(), Value::String(lang));
+                            }
+                            if let Some(meta_obj) = code_meta.and_then(|v| v.as_object().cloned()) {
+                                if let Some(filename) = meta_obj
+                                    .get("filename")
+                                    .and_then(Value::as_str)
+                                    .map(|s| truncate_chars(s.trim(), 160))
+                                    .filter(|s| !s.is_empty())
+                                {
+                                    attrs.insert("filename".to_owned(), Value::String(filename));
+                                }
+                                if meta_obj.get("show_line_numbers").and_then(Value::as_bool) == Some(true) {
+                                    attrs.insert("show_line_numbers".to_owned(), Value::Bool(true));
+                                }
+                                if meta_obj.get("word_wrap").and_then(Value::as_bool) == Some(true) {
+                                    attrs.insert("word_wrap".to_owned(), Value::Bool(true));
+                                }
+                            }
+                            let mut node = json!({ "type": "codeBlock" });
+                            if !attrs.is_empty() {
+                                node["attrs"] = Value::Object(attrs);
+                            }
+                            if !trimmed.is_empty() {
+                                node["content"] = json!([{ "type": "text", "text": trimmed }]);
+                            }
+                            push_block(&mut stack, &mut top_blocks, node);
                         }
-                        if !trimmed.is_empty() {
-                            node["content"] = json!([{ "type": "text", "text": trimmed }]);
-                        }
-                        push_block(&mut stack, &mut top_blocks, node);
                     }
                 }
                 TagEnd::Item => {
@@ -3024,6 +4556,7 @@ fn parse_pulldown_markdown(md: &str, state: &mut ParseState<'_>) -> Vec<Value> {
                     &mut inline_html_mark_stack,
                     &mut pending_callout_icon,
                     &mut pending_callout_tone,
+                    &mut pending_code_meta,
                     state,
                 );
             }
@@ -3113,10 +4646,12 @@ fn finalize_paragraph_blocks(children: Vec<Value>) -> Vec<Value> {
         return vec![json!({ "type": "tocBlock" })];
     }
 
-    if !children
-        .iter()
-        .any(|c| c.get("type").and_then(Value::as_str) == Some("mathBlock"))
-    {
+    if !children.iter().any(|c| {
+        matches!(
+            c.get("type").and_then(Value::as_str),
+            Some("mathBlock" | "excerptInclude")
+        )
+    }) {
         return if children.is_empty() {
             Vec::new()
         } else {
@@ -3124,11 +4659,14 @@ fn finalize_paragraph_blocks(children: Vec<Value>) -> Vec<Value> {
         };
     }
 
-    // Lift mathBlock out to block level while preserving surrounding inline paragraphs.
+    // Lift block macros (`mathBlock`, `excerptInclude`) out to block level while preserving surrounding inline paragraphs.
     let mut blocks = Vec::new();
     let mut current_inline = Vec::new();
     for child in children {
-        if child.get("type").and_then(Value::as_str) == Some("mathBlock") {
+        if matches!(
+            child.get("type").and_then(Value::as_str),
+            Some("mathBlock" | "excerptInclude")
+        ) {
             if !current_inline.is_empty() {
                 blocks.push(json!({ "type": "paragraph", "content": std::mem::take(&mut current_inline) }));
             }
@@ -3387,6 +4925,13 @@ fn parse_inline_tokens(text: &str, marks: &[Value], state: &mut ParseState<'_>) 
                     pos += 4 + close_rel;
                     continue;
                 }
+                if let Some(after_ex) = inner.strip_prefix("excerpt-include:")
+                    && let Some(node) = parse_excerpt_include_token(after_ex)
+                {
+                    nodes.push(node);
+                    pos += 4 + close_rel;
+                    continue;
+                }
                 if !inner.trim().is_empty() {
                     let (target, label) = match inner.split_once('|') {
                         Some((t, l)) => (t.trim().to_owned(), (!l.trim().is_empty()).then(|| l.trim().to_owned())),
@@ -3497,6 +5042,24 @@ fn parse_issue_embed_token(spec: &str, state: &mut ParseState<'_>) -> Option<Val
     }))
 }
 
+fn parse_excerpt_include_token(spec: &str) -> Option<Value> {
+    let (id_part, name_part) = match spec.split_once('|') {
+        Some((id, name)) => (id.trim(), Some(name.trim())),
+        None => (spec.trim(), None),
+    };
+    let page_id = id_part.parse::<u64>().ok().filter(|&id| id > 0)?;
+    let mut attrs = Map::new();
+    attrs.insert("page_id".to_owned(), json!(page_id));
+    if let Some(name) = name_part.map(|s| truncate_chars(s, 80)).filter(|s| !s.is_empty()) {
+        attrs.insert("excerpt_name".to_owned(), Value::String(name));
+    }
+    attrs.insert("show_panel".to_owned(), Value::Bool(true));
+    Some(json!({
+        "type": "excerptInclude",
+        "attrs": attrs,
+    }))
+}
+
 fn parse_status_badge_spec(spec: &str) -> Option<Value> {
     let (color_raw, label_raw) = match spec.split_once('|') {
         Some((c, l)) => (c.trim().to_ascii_lowercase(), l.trim()),
@@ -3553,12 +5116,24 @@ fn handle_markdown_html_event(
     inline_mark_stack: &mut Vec<&'static str>,
     pending_callout_icon: &mut Option<String>,
     pending_callout_tone: &mut Option<String>,
+    pending_code_meta: &mut Option<Value>,
     state: &mut ParseState<'_>,
 ) {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return;
     }
+
+    let in_inline_container = stack.iter().rev().any(|c| {
+        matches!(
+            c,
+            MdContainer::Paragraph { .. }
+                | MdContainer::Heading { .. }
+                | MdContainer::TableCell { .. }
+                | MdContainer::Link { .. }
+                | MdContainer::ListItem { .. }
+        )
+    });
 
     // Directives in HTML comments
     if let Some(comment) = trimmed.strip_prefix("<!--").and_then(|s| s.strip_suffix("-->")) {
@@ -3572,10 +5147,56 @@ fn handle_markdown_html_event(
             if matches!(t.as_str(), "info" | "warning" | "success" | "danger" | "neutral") {
                 *pending_callout_tone = Some(t);
             }
+        } else if let Some(code_json) = c.strip_prefix("code:") {
+            if let Ok(parsed) = serde_json::from_str::<Value>(code_json.trim()) {
+                *pending_code_meta = Some(parsed);
+            }
         } else if let Some(spec) = c.strip_prefix("status:")
             && let Some(badge) = parse_status_badge_spec(spec)
         {
             push_inline(stack, badge);
+        } else if let Some(date_raw) = c.strip_prefix("date:") {
+            let date = date_raw.trim();
+            if is_valid_iso_date(date) {
+                let node = json!({ "type": "dateInline", "attrs": { "date": date } });
+                if in_inline_container {
+                    push_inline(stack, node);
+                } else {
+                    push_block(stack, top_blocks, json!({ "type": "paragraph", "content": [node] }));
+                }
+            }
+        } else if let Some(anchor_raw) = c.strip_prefix("anchor:") {
+            let id = anchor_raw.trim();
+            if is_safe_anchor_id(id) {
+                let node = json!({ "type": "anchor", "attrs": { "id": id } });
+                if in_inline_container {
+                    push_inline(stack, node);
+                } else {
+                    push_block(stack, top_blocks, json!({ "type": "paragraph", "content": [node] }));
+                }
+            }
+        } else if let Some(rest) = c.strip_prefix("macro:") {
+            if let Some(json_str) = rest.strip_prefix("content-by-label") {
+                if let Ok(attrs) = serde_json::from_str::<Value>(json_str.trim()) {
+                    push_block(stack, top_blocks, json!({ "type": "contentByLabel", "attrs": attrs }));
+                }
+            } else if let Some(json_str) = rest.strip_prefix("page-properties-report") {
+                if let Ok(attrs) = serde_json::from_str::<Value>(json_str.trim()) {
+                    push_block(
+                        stack,
+                        top_blocks,
+                        json!({ "type": "pagePropertiesReport", "attrs": attrs }),
+                    );
+                }
+            } else if let Some(json_str) = rest.strip_prefix("inline-tasks-report")
+                && let Ok(attrs) = serde_json::from_str::<Value>(json_str.trim())
+            {
+                push_block(
+                    stack,
+                    top_blocks,
+                    json!({ "type": "inlineTasksReport", "attrs": attrs }),
+                );
+            }
         }
         return;
     }
@@ -3589,6 +5210,32 @@ fn handle_markdown_html_event(
     }
     if matches!(lower.as_str(), "<hr>" | "<hr/>" | "<hr />") {
         push_block(stack, top_blocks, json!({ "type": "horizontalRule" }));
+        return;
+    }
+
+    if lower.starts_with("<mark ") && lower.ends_with('>') {
+        let color = extract_quoted_attr(trimmed, "data-color").filter(|c| is_safe_css_color(c));
+        let mark = match color {
+            Some(c) => json!({ "type": "highlight", "attrs": { "color": c } }),
+            None => json!({ "type": "highlight" }),
+        };
+        active_marks.push(mark);
+        inline_mark_stack.push("highlight");
+        return;
+    }
+    if lower.starts_with("<span ") && lower.ends_with('>') {
+        let color = extract_style_color(trimmed).filter(|c| is_safe_css_color(c));
+        if let Some(c) = color {
+            active_marks.push(json!({ "type": "textStyle", "attrs": { "color": c } }));
+            inline_mark_stack.push("textStyle");
+            return;
+        }
+    }
+    if lower == "</span>" {
+        pop_mark(active_marks, "textStyle");
+        if let Some(pos) = inline_mark_stack.iter().rposition(|&m| m == "textStyle") {
+            inline_mark_stack.remove(pos);
+        }
         return;
     }
 
@@ -3625,17 +5272,6 @@ fn handle_markdown_html_event(
         return;
     }
 
-    let in_inline_container = stack.iter().rev().any(|c| {
-        matches!(
-            c,
-            MdContainer::Paragraph { .. }
-                | MdContainer::Heading { .. }
-                | MdContainer::TableCell { .. }
-                | MdContainer::Link { .. }
-                | MdContainer::ListItem { .. }
-        )
-    });
-
     if in_inline_container {
         let parsed = parse_html_fragment_inline(trimmed, state);
         push_inline_many(stack, parsed);
@@ -3645,6 +5281,19 @@ fn handle_markdown_html_event(
             push_block(stack, top_blocks, block);
         }
     }
+}
+
+fn extract_style_color(tag: &str) -> Option<String> {
+    let style = extract_quoted_attr(tag, "style")?;
+    for decl in style.split(';') {
+        let mut parts = decl.splitn(2, ':');
+        let prop = parts.next()?.trim();
+        let val = parts.next()?.trim();
+        if prop.eq_ignore_ascii_case("color") && !val.is_empty() {
+            return Some(val.to_owned());
+        }
+    }
+    None
 }
 
 fn starts_with_dangerous_html_tag(lower: &str) -> bool {
@@ -3917,12 +5566,24 @@ fn walk_html_block_node(
                     || el
                         .attr("class")
                         .is_some_and(|c| c.split_whitespace().any(|w| w == "math-block"));
+                let is_mermaid_block = el.attr("data-mermaid").is_some()
+                    || el
+                        .attr("class")
+                        .is_some_and(|c| c.split_whitespace().any(|w| w == "mermaid-block"));
                 let raw = collect_element_text(node, depth);
                 if is_math_block {
                     let trimmed = raw.trim();
                     if !trimmed.is_empty() {
                         blocks.push(json!({ "type": "mathBlock", "attrs": { "latex": trimmed } }));
                     }
+                    return;
+                }
+                if is_mermaid_block {
+                    let trimmed = raw.strip_suffix('\n').unwrap_or(&raw);
+                    blocks.push(json!({
+                        "type": "mermaidBlock",
+                        "attrs": { "code": truncate_chars(trimmed, MAX_MERMAID_CODE_LEN), "view_mode": "preview" }
+                    }));
                     return;
                 }
                 let lang = find_first_element(node, "code", depth)
@@ -3933,9 +5594,30 @@ fn walk_html_block_node(
                             .find_map(|tok| tok.strip_prefix("language-"))
                             .and_then(sanitize_code_language)
                     });
-                let mut code_node = json!({ "type": "codeBlock" });
+                if lang.as_deref().is_some_and(|l| l.eq_ignore_ascii_case("mermaid")) {
+                    let trimmed = raw.strip_suffix('\n').unwrap_or(&raw);
+                    blocks.push(json!({
+                        "type": "mermaidBlock",
+                        "attrs": { "code": truncate_chars(trimmed, MAX_MERMAID_CODE_LEN), "view_mode": "preview" }
+                    }));
+                    return;
+                }
+                let mut code_attrs = Map::new();
                 if let Some(l) = lang {
-                    code_node["attrs"] = json!({ "language": l });
+                    code_attrs.insert("language".to_owned(), Value::String(l));
+                }
+                if let Some(filename) = el.attr("data-filename").map(str::trim).filter(|s| !s.is_empty()) {
+                    code_attrs.insert("filename".to_owned(), Value::String(truncate_chars(filename, 160)));
+                }
+                if el.attr("data-line-numbers") == Some("true") {
+                    code_attrs.insert("show_line_numbers".to_owned(), Value::Bool(true));
+                }
+                if el.attr("data-word-wrap") == Some("true") {
+                    code_attrs.insert("word_wrap".to_owned(), Value::Bool(true));
+                }
+                let mut code_node = json!({ "type": "codeBlock" });
+                if !code_attrs.is_empty() {
+                    code_node["attrs"] = Value::Object(code_attrs);
                 }
                 let code_text = raw.strip_suffix('\n').unwrap_or(&raw);
                 if !code_text.is_empty() {
@@ -4101,6 +5783,138 @@ fn walk_html_block_node(
                 blocks.push(json!({
                     "type": "footnoteDefinition",
                     "attrs": { "id": truncate_chars(id, 64) },
+                    "content": ensure_block_content(body_blocks),
+                }));
+                return;
+            }
+
+            if tag == "div"
+                && el
+                    .attr("class")
+                    .is_some_and(|c| c.split_whitespace().any(|w| w == "layout-columns"))
+            {
+                flush_inline_buf(inline_buf, blocks);
+                let cols_attr = el
+                    .attr("data-columns")
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(2);
+                let count = if cols_attr == 3 { 3 } else { 2 };
+                let mut cols = Vec::new();
+                for child in node.children() {
+                    if let Some(c_el) = child.value().as_element()
+                        && c_el.name() == "div"
+                        && c_el
+                            .attr("class")
+                            .is_some_and(|c| c.split_whitespace().any(|w| w == "layout-column"))
+                    {
+                        let mut col_blocks = Vec::new();
+                        let mut col_inline = Vec::new();
+                        for inner in child.children() {
+                            walk_html_block_node(inner, depth + 1, &mut col_blocks, &mut col_inline, state);
+                        }
+                        flush_inline_buf(&mut col_inline, &mut col_blocks);
+                        cols.push(json!({
+                            "type": "layoutColumn",
+                            "content": ensure_block_content(col_blocks),
+                        }));
+                    }
+                }
+                while cols.len() < count {
+                    cols.push(json!({ "type": "layoutColumn", "content": [{ "type": "paragraph" }] }));
+                }
+                cols.truncate(count);
+                blocks.push(json!({
+                    "type": "layoutColumns",
+                    "attrs": { "columns": count },
+                    "content": cols,
+                }));
+                return;
+            }
+
+            if tag == "div"
+                && el
+                    .attr("class")
+                    .is_some_and(|c| c.split_whitespace().any(|w| w == "tabs-block"))
+            {
+                flush_inline_buf(inline_buf, blocks);
+                let active_tab = el
+                    .attr("data-active-tab")
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
+                let mut panels = Vec::new();
+                for child in node.children() {
+                    if let Some(c_el) = child.value().as_element()
+                        && c_el.name() == "div"
+                        && c_el
+                            .attr("class")
+                            .is_some_and(|c| c.split_whitespace().any(|w| w == "tab-panel"))
+                    {
+                        let title = c_el
+                            .attr("data-title")
+                            .map(|s| truncate_chars(s.trim(), 80))
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| "Tab".to_owned());
+                        let mut p_attrs = Map::new();
+                        p_attrs.insert("title".to_owned(), Value::String(title));
+                        if let Some(lang) = c_el.attr("data-language").and_then(sanitize_code_language) {
+                            p_attrs.insert("language".to_owned(), Value::String(lang));
+                        }
+                        let mut p_blocks = Vec::new();
+                        let mut p_inline = Vec::new();
+                        for inner in child.children() {
+                            if let Some(t_el) = inner.value().as_element()
+                                && t_el
+                                    .attr("class")
+                                    .is_some_and(|c| c.split_whitespace().any(|w| w == "tab-panel-title"))
+                            {
+                                continue;
+                            }
+                            walk_html_block_node(inner, depth + 1, &mut p_blocks, &mut p_inline, state);
+                        }
+                        flush_inline_buf(&mut p_inline, &mut p_blocks);
+                        panels.push(json!({
+                            "type": "tabPanel",
+                            "attrs": p_attrs,
+                            "content": ensure_block_content(p_blocks),
+                        }));
+                    }
+                }
+                if !panels.is_empty() {
+                    blocks.push(json!({
+                        "type": "tabsBlock",
+                        "attrs": { "active_tab": active_tab.min((panels.len() - 1) as u64) },
+                        "content": panels,
+                    }));
+                }
+                return;
+            }
+
+            if tag == "div"
+                && (el.attr("data-excerpt").is_some()
+                    || el
+                        .attr("class")
+                        .is_some_and(|c| c.split_whitespace().any(|w| w == "doc-excerpt")))
+            {
+                flush_inline_buf(inline_buf, blocks);
+                let mut ex_attrs = Map::new();
+                if let Some(name) = el
+                    .attr("data-name")
+                    .map(|s| truncate_chars(s.trim(), 80))
+                    .filter(|s| !s.is_empty())
+                {
+                    ex_attrs.insert("name".to_owned(), Value::String(name));
+                }
+                let hidden = el.attr("data-hidden") == Some("true");
+                ex_attrs.insert("hidden".to_owned(), Value::Bool(hidden));
+                let mut body_blocks = Vec::new();
+                let mut body_inline = Vec::new();
+                for child in node.children() {
+                    walk_html_block_node(child, depth + 1, &mut body_blocks, &mut body_inline, state);
+                }
+                flush_inline_buf(&mut body_inline, &mut body_blocks);
+                blocks.push(json!({
+                    "type": "excerpt",
+                    "attrs": ex_attrs,
                     "content": ensure_block_content(body_blocks),
                 }));
                 return;
@@ -4383,6 +6197,24 @@ fn walk_html_inline_node(
                 }
                 return;
             }
+            if tag == "time"
+                && let Some(date) = el
+                    .attr("data-date-inline")
+                    .map(str::trim)
+                    .filter(|d| is_valid_iso_date(d))
+            {
+                out.push(json!({ "type": "dateInline", "attrs": { "date": date } }));
+                return;
+            }
+            if tag == "span"
+                && let Some(anchor_id) = el
+                    .attr("data-anchor-node")
+                    .map(str::trim)
+                    .filter(|id| is_safe_anchor_id(id))
+            {
+                out.push(json!({ "type": "anchor", "attrs": { "id": anchor_id } }));
+                return;
+            }
             if tag == "span"
                 && (el.attr("data-status-badge").is_some()
                     || el
@@ -4483,10 +6315,23 @@ fn walk_html_inline_node(
                 "mark" => {
                     if let Some(anchor) = el.attr("data-anchor-id").filter(|id| is_safe_anchor_id(id)) {
                         Some(json!({ "type": "commentHighlight", "attrs": { "anchorId": anchor } }))
+                    } else if let Some(color) = el.attr("data-color").map(str::trim).filter(|c| is_safe_css_color(c)) {
+                        Some(json!({ "type": "highlight", "attrs": { "color": color } }))
                     } else {
                         Some(json!({ "type": "highlight" }))
                     }
                 }
+                "span" => el
+                    .attr("style")
+                    .and_then(|s| {
+                        s.split(';').find_map(|decl| {
+                            let mut parts = decl.splitn(2, ':');
+                            let prop = parts.next()?.trim();
+                            let val = parts.next()?.trim();
+                            (prop.eq_ignore_ascii_case("color") && is_safe_css_color(val)).then_some(val)
+                        })
+                    })
+                    .map(|color| json!({ "type": "textStyle", "attrs": { "color": color } })),
                 _ => None,
             };
             if let Some(m) = added_mark {
@@ -4983,5 +6828,326 @@ Hidden **item**
         assert!(s.contains("\"type\":\"toggleBlock\""));
         assert!(s.contains("\"title\":\"ok\""));
         assert!(!s.contains("too deep summary text"));
+    }
+
+    #[test]
+    fn strict_allowlist_validates_rich_blocks_macros_and_marks() {
+        let dirty = json!({
+            "type": "doc",
+            "content": [
+                {
+                    "type": "mermaidBlock",
+                    "attrs": { "code": "graph TD; A-->B;", "view_mode": "invalid_mode", "onclick": "evil()" }
+                },
+                {
+                    "type": "codeBlock",
+                    "attrs": { "language": "rust", "filename": "src/main.rs", "show_line_numbers": true, "word_wrap": false, "evil": 1 },
+                    "content": [{ "type": "text", "text": "fn main() {}" }]
+                },
+                {
+                    "type": "layoutColumns",
+                    "attrs": { "columns": 99 },
+                    "content": [
+                        { "type": "layoutColumn", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Col 1" }] }] },
+                        { "type": "paragraph", "content": [{ "type": "text", "text": "Should be dropped" }] }
+                    ]
+                },
+                {
+                    "type": "tabsBlock",
+                    "attrs": { "active_tab": 99 },
+                    "content": [
+                        {
+                            "type": "tabPanel",
+                            "attrs": { "title": "  Rust  ", "language": "rust" },
+                            "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "let x = 1;" }] }]
+                        },
+                        {
+                            "type": "tabPanel",
+                            "attrs": { "title": "Python", "language": "bad;lang" },
+                            "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "x = 1" }] }]
+                        }
+                    ]
+                },
+                {
+                    "type": "paragraph",
+                    "content": [
+                        { "type": "dateInline", "attrs": { "date": "2026-12-20" } },
+                        { "type": "dateInline", "attrs": { "date": "not-a-date" } },
+                        { "type": "anchor", "attrs": { "id": "sec_1-ok" } },
+                        { "type": "anchor", "attrs": { "id": "bad anchor!" } },
+                        {
+                            "type": "text",
+                            "text": "styled",
+                            "marks": [
+                                { "type": "textStyle", "attrs": { "color": "#2563eb" } },
+                                { "type": "highlight", "attrs": { "color": "expression(alert(1))" } },
+                                { "type": "subscript" },
+                                { "type": "superscript" }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "type": "excerpt",
+                    "attrs": { "name": "summary", "hidden": true },
+                    "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Excerpt body" }] }]
+                },
+                {
+                    "type": "excerptInclude",
+                    "attrs": { "page_id": 42, "excerpt_name": "summary", "show_panel": false, "cachedHtml": "<script>xss</script>" }
+                },
+                {
+                    "type": "excerptInclude",
+                    "attrs": { "page_id": 0, "excerpt_name": "zero" }
+                },
+                {
+                    "type": "contentByLabel",
+                    "attrs": { "labels": ["spec", "spec", "  "], "scope": "invalid", "limit": 500 }
+                },
+                {
+                    "type": "pagePropertiesReport",
+                    "attrs": { "labels": ["adr"], "columns": ["owner", "status"], "limit": 0 }
+                },
+                {
+                    "type": "inlineTasksReport",
+                    "attrs": { "scope": "mine", "status": "pending", "limit": 999 }
+                }
+            ]
+        });
+
+        let clean = sanitize_doc_for_page(&dirty);
+        let serialized = clean.to_string();
+        assert!(!serialized.contains("onclick"));
+        assert!(!serialized.contains("cachedHtml"));
+        assert!(!serialized.contains("\"page_id\":0"));
+        assert!(!serialized.contains("not-a-date"));
+        assert!(!serialized.contains("bad anchor!"));
+        assert!(!serialized.contains("expression("));
+        assert!(!serialized.contains("Should be dropped"));
+        assert!(!serialized.contains("bad;lang"));
+
+        assert_eq!(clean["content"][0]["attrs"]["view_mode"], "preview");
+        assert_eq!(clean["content"][1]["attrs"]["filename"], "src/main.rs");
+        assert_eq!(clean["content"][1]["attrs"]["show_line_numbers"], true);
+        assert!(clean["content"][1]["attrs"].get("word_wrap").is_none());
+
+        // layoutColumns normalized to 2 columns, padded with empty layoutColumn
+        assert_eq!(clean["content"][2]["attrs"]["columns"], 2);
+        assert_eq!(clean["content"][2]["content"].as_array().unwrap().len(), 2);
+
+        // tabsBlock active_tab clamped to last index (1)
+        assert_eq!(clean["content"][3]["attrs"]["active_tab"], 1);
+
+        // contentByLabel clamped limit to 50, deduped labels, defaulted invalid scope
+        assert_eq!(clean["content"][7]["attrs"]["labels"], json!(["spec"]));
+        assert_eq!(clean["content"][7]["attrs"]["scope"], "space");
+        assert_eq!(clean["content"][7]["attrs"]["limit"], 50);
+
+        // pagePropertiesReport clamped limit to 1
+        assert_eq!(clean["content"][8]["attrs"]["limit"], 1);
+
+        // inlineTasksReport clamped limit to 100
+        assert_eq!(clean["content"][9]["attrs"]["limit"], 100);
+
+        // Agent document must NEVER expand dynamic macros or anchors
+        let agent = agent_document(&clean);
+        let agent_str = agent.to_string();
+        assert!(!agent_str.contains("excerptInclude"));
+        assert!(!agent_str.contains("contentByLabel"));
+        assert!(!agent_str.contains("pagePropertiesReport"));
+        assert!(!agent_str.contains("inlineTasksReport"));
+        assert!(!agent_str.contains("sec_1-ok"));
+        assert!(agent_str.contains("2026-12-20"));
+        assert!(agent_str.contains("\"language\":\"mermaid\""));
+    }
+
+    #[test]
+    fn roundtrips_rich_blocks_macros_frontmatter_and_legacy_mermaid() {
+        let ctx = ImportLinkContext::default();
+        let md_input = r##"---
+title: Service Spec
+summary: Core architecture spec
+owner: Alice
+team: Platform
+priority: 1
+---
+# Service Spec
+
+<!-- code:{"filename":"server.rs","show_line_numbers":true,"word_wrap":true} -->
+```rust
+fn run() {}
+```
+
+```mermaid
+graph LR;
+  A-->B;
+```
+
+:::columns{count=2}
+:::column
+Left prose
+:::
+:::column
+Right prose
+:::
+:::
+
+:::tabs
+:::tab{title="Rust" language="rust"}
+```rust
+let a = 1;
+```
+:::
+:::tab{title="JSON"}
+```json
+{"a": 1}
+```
+:::
+:::
+
+:::excerpt{name="intro" hidden=false}
+Reusable intro with <!-- status:blue|Active --> and <!-- date:2026-12-25 --> and <!-- anchor:top-section -->.
+:::
+
+[[excerpt-include:42|intro]]
+
+<!-- macro:content-by-label {"labels":["rfc"],"scope":"space","limit":10,"show_excerpt":true} -->
+
+<!-- macro:page-properties-report {"labels":["rfc"],"columns":["owner","team"],"limit":15} -->
+
+<!-- macro:inline-tasks-report {"scope":"mine","status":"pending","limit":25} -->
+
+Paragraph with <span style="color:#ef4444">red</span> and <mark data-color="#fef08a">hi</mark> and <sub>2</sub> and <sup>3</sup>.
+"##;
+
+        let imported = markdown_to_doc(md_input, &ctx);
+        assert_eq!(imported.frontmatter.summary.as_deref(), Some("Core architecture spec"));
+        assert_eq!(imported.frontmatter.owner.as_deref(), Some("Alice"));
+        assert_eq!(
+            imported.frontmatter.custom.get("team").map(String::as_str),
+            Some("Platform")
+        );
+        assert_eq!(
+            imported.frontmatter.custom.get("priority").map(String::as_str),
+            Some("1")
+        );
+
+        let rt1 = to_markdown_roundtrip(&imported.doc, true, &HashMap::new());
+        let reimported = markdown_to_doc(&rt1, &ctx);
+        let rt2 = to_markdown_roundtrip(&reimported.doc, true, &HashMap::new());
+        assert_eq!(imported.doc, reimported.doc, "RT1:\n{rt1}\nRT2:\n{rt2}");
+        assert_eq!(rt1, rt2);
+
+        // Legacy codeBlock({ language: "mermaid" }) still renders as Mermaid in HTML and Markdown
+        let legacy = sanitize_doc_for_page(&json!({
+            "type": "doc",
+            "content": [{
+                "type": "codeBlock",
+                "attrs": { "language": "mermaid" },
+                "content": [{ "type": "text", "text": "graph TD; X-->Y;" }]
+            }]
+        }));
+        let legacy_html = to_clean_html("", &legacy, true, &HashMap::new());
+        assert!(legacy_html.contains("data-mermaid=\"true\""));
+        let legacy_md = to_markdown_roundtrip(&legacy, true, &HashMap::new());
+        assert!(legacy_md.contains("```mermaid"));
+
+        // Frontmatter export includes summary/owner/custom
+        let props = imported.frontmatter.to_properties_value();
+        let exported_md = to_markdown_with_frontmatter(
+            "Service Spec",
+            &imported.doc,
+            true,
+            &HashMap::new(),
+            &props,
+            &MacroRenderContext::default(),
+        );
+        assert!(exported_md.starts_with("---\n"));
+        assert!(exported_md.contains("summary: Core architecture spec"));
+        assert!(exported_md.contains("owner: Alice"));
+        assert!(exported_md.contains("team: Platform"));
+        assert!(exported_md.contains("[Restricted Page]"));
+    }
+
+    #[test]
+    fn extracts_inline_tasks_and_excerpts_and_validates_properties() {
+        let doc = sanitize_doc_for_page(&json!({
+            "type": "doc",
+            "content": [
+                {
+                    "type": "taskList",
+                    "content": [
+                        {
+                            "type": "taskItem",
+                            "attrs": { "checked": false },
+                            "content": [
+                                {
+                                    "type": "paragraph",
+                                    "content": [
+                                        { "type": "text", "text": "Ship API " },
+                                        { "type": "mention", "attrs": { "id": "user:7", "label": "Bob", "type": "user" } },
+                                        { "type": "text", "text": " by " },
+                                        { "type": "dateInline", "attrs": { "date": "2026-12-30" } }
+                                    ]
+                                },
+                                {
+                                    "type": "taskList",
+                                    "content": [
+                                        {
+                                            "type": "taskItem",
+                                            "attrs": { "checked": true, "assignee_id": 9, "due_date": "2026-12-28" },
+                                            "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Write tests" }] }]
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "type": "excerpt",
+                    "attrs": { "name": "lead", "hidden": true },
+                    "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Lead paragraph" }] }]
+                }
+            ]
+        }));
+
+        let tasks = extract_inline_tasks(&doc);
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[0].task_key, "t-0");
+        assert!(!tasks[0].checked);
+        assert_eq!(tasks[0].assignee_id, Some(7));
+        assert_eq!(tasks[0].due_date.as_deref(), Some("2026-12-30"));
+        assert!(tasks[0].body_text.contains("Ship API"));
+        assert!(!tasks[0].body_text.contains("Write tests"));
+
+        assert_eq!(tasks[1].task_key, "t-1");
+        assert!(tasks[1].checked);
+        assert_eq!(tasks[1].assignee_id, Some(9));
+        assert_eq!(tasks[1].due_date.as_deref(), Some("2026-12-28"));
+
+        let excerpts = extract_excerpts(&doc);
+        assert_eq!(excerpts.len(), 1);
+        assert_eq!(excerpts[0].name.as_deref(), Some("lead"));
+        assert!(excerpts[0].hidden);
+
+        assert!(sanitize_page_properties(&json!("not-object")).is_err());
+        let ok_props = sanitize_page_properties(&json!({
+            "summary": "  Concise summary  ",
+            "owner": "  Alice  ",
+            "custom": { "tier": "p0" }
+        }))
+        .unwrap();
+        assert_eq!(ok_props["summary"], "Concise summary");
+        assert_eq!(ok_props["owner"], "Alice");
+        assert_eq!(ok_props["custom"]["tier"], "p0");
+
+        // Calendar validation for ISO dates
+        assert!(!is_valid_iso_date("2026-02-31"));
+        assert!(!is_valid_iso_date("2026-04-31"));
+        assert!(!is_valid_iso_date("2025-02-29"));
+        assert!(!is_valid_iso_date("1900-02-29"));
+        assert!(is_valid_iso_date("2024-02-29"));
+        assert!(is_valid_iso_date("2000-02-29"));
     }
 }

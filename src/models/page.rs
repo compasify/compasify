@@ -30,7 +30,7 @@ impl PageAccess {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum PageScope {
     #[default]
@@ -128,6 +128,8 @@ pub struct Page {
     #[default]
     pub view_props: Value,
     #[default]
+    pub properties: Value,
+    #[default]
     pub content_json: Value,
     #[default]
     pub content_html: String,
@@ -209,6 +211,8 @@ pub struct PageVersion {
     pub content_stripped: Option<String>,
     #[default]
     pub snapshot_reason: PageVersionReason,
+    pub version_name: Option<String>,
+    pub version_note: Option<String>,
     pub created_by_id: u64,
     #[default]
     pub created_at: Timestamp,
@@ -351,6 +355,193 @@ pub struct PageTemplate {
     pub updated_at: Timestamp,
 }
 
+#[model]
+pub struct PageWatcher {
+    pub id: u64,
+    pub organization_id: u64,
+    pub page_id: u64,
+    pub user_id: u64,
+    #[default]
+    pub include_subpages: bool,
+    #[default]
+    pub created_at: Timestamp,
+
+    #[belongs_to]
+    pub page: BelongsTo<Page>,
+    #[belongs_to]
+    pub user: BelongsTo<User>,
+}
+
+impl PageWatcher {
+    pub async fn watch(
+        organization_id: u64,
+        page_id: u64,
+        user_id: u64,
+        include_subpages: bool,
+    ) -> laravel::Result<()> {
+        let oid = organization_id as i64;
+        let pid = page_id as i64;
+        let uid = user_id as i64;
+        let now = laravel::now();
+        laravel::db::query!(
+            "INSERT INTO page_watchers (organization_id, page_id, user_id, include_subpages, created_at)
+             VALUES ({oid}, {pid}, {uid}, {include_subpages}, {now})
+             ON CONFLICT (page_id, user_id) DO UPDATE SET include_subpages = EXCLUDED.include_subpages"
+        )
+        .insert()
+        .await?;
+        Ok(())
+    }
+
+    pub async fn unwatch(page_id: u64, user_id: u64) -> laravel::Result<()> {
+        let pid = page_id as i64;
+        let uid = user_id as i64;
+        laravel::db::query!("DELETE FROM page_watchers WHERE page_id = {pid} AND user_id = {uid}")
+            .delete()
+            .await?;
+        Ok(())
+    }
+
+    pub async fn is_watching(page_id: u64, user_id: u64) -> laravel::Result<bool> {
+        Self::query()
+            .filter(Self::page_id.eq(page_id) & Self::user_id.eq(user_id))
+            .exists()
+            .await
+    }
+
+    pub async fn effective_watcher_ids(page: &Page) -> laravel::Result<Vec<u64>> {
+        let pid = page.id as i64;
+        let rows = laravel::db::query!(
+            "WITH RECURSIVE ancestors AS (
+                 SELECT id, parent_id, 0 AS depth FROM pages WHERE id = {pid} AND deleted_at IS NULL
+                 UNION ALL
+                 SELECT p.id, p.parent_id, a.depth + 1
+                 FROM pages p
+                 INNER JOIN ancestors a ON p.id = a.parent_id
+                 WHERE p.deleted_at IS NULL AND a.depth < 64
+             )
+             SELECT DISTINCT pw.user_id
+             FROM page_watchers pw
+             INNER JOIN ancestors a ON a.id = pw.page_id
+             WHERE a.depth = 0 OR pw.include_subpages = TRUE
+             ORDER BY pw.user_id ASC"
+        )
+        .select()
+        .await?;
+        let mut ids = Vec::with_capacity(rows.len());
+        for row in rows {
+            let uid: i64 = row.try_get("user_id")?;
+            ids.push(uid as u64);
+        }
+        Ok(ids)
+    }
+}
+
+#[model]
+pub struct PageMute {
+    pub id: u64,
+    pub organization_id: u64,
+    pub page_id: u64,
+    pub user_id: u64,
+    #[default]
+    pub created_at: Timestamp,
+
+    #[belongs_to]
+    pub page: BelongsTo<Page>,
+    #[belongs_to]
+    pub user: BelongsTo<User>,
+}
+
+impl PageMute {
+    pub async fn mute(organization_id: u64, page_id: u64, user_id: u64) -> laravel::Result<()> {
+        let oid = organization_id as i64;
+        let pid = page_id as i64;
+        let uid = user_id as i64;
+        let now = laravel::now();
+        laravel::db::query!(
+            "INSERT INTO page_mutes (organization_id, page_id, user_id, created_at)
+             VALUES ({oid}, {pid}, {uid}, {now})
+             ON CONFLICT (page_id, user_id) DO NOTHING"
+        )
+        .insert()
+        .await?;
+        Ok(())
+    }
+
+    pub async fn unmute(page_id: u64, user_id: u64) -> laravel::Result<()> {
+        let pid = page_id as i64;
+        let uid = user_id as i64;
+        laravel::db::query!("DELETE FROM page_mutes WHERE page_id = {pid} AND user_id = {uid}")
+            .delete()
+            .await?;
+        Ok(())
+    }
+
+    pub async fn is_muted(user_id: u64, page_id: u64) -> laravel::Result<bool> {
+        Self::query()
+            .filter(Self::user_id.eq(user_id) & Self::page_id.eq(page_id))
+            .exists()
+            .await
+    }
+
+    pub async fn muted_page_ids(user_id: u64, organization_id: u64) -> laravel::Result<Vec<u64>> {
+        Self::query()
+            .filter(Self::user_id.eq(user_id) & Self::organization_id.eq(organization_id))
+            .order_by(Self::id.asc())
+            .pluck(Self::page_id)
+            .await
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, laravel::db::FromRow)]
+pub struct PageNotificationCooldown {
+    pub page_id: u64,
+    pub user_id: u64,
+    pub last_updated_notified_at: Timestamp,
+}
+
+impl PageNotificationCooldown {
+    pub async fn claim_update_window(page_id: u64, user_id: u64, cooldown_secs: i64) -> laravel::Result<bool> {
+        let pid = page_id as i64;
+        let uid = user_id as i64;
+        let now: Timestamp = laravel::now().into();
+        let cutoff = Timestamp::from_second(now.as_second() - cooldown_secs).unwrap_or(now);
+        let rows = laravel::db::query!(
+            "INSERT INTO page_notification_cooldowns (page_id, user_id, last_updated_notified_at)
+             VALUES ({pid}, {uid}, {now})
+             ON CONFLICT (page_id, user_id) DO UPDATE
+             SET last_updated_notified_at = EXCLUDED.last_updated_notified_at
+             WHERE page_notification_cooldowns.last_updated_notified_at <= {cutoff}
+             RETURNING page_id"
+        )
+        .select()
+        .await?;
+        Ok(!rows.is_empty())
+    }
+}
+
+#[model]
+pub struct PageInlineTask {
+    pub id: u64,
+    pub organization_id: u64,
+    pub page_id: u64,
+    pub task_key: String,
+    pub body_text: String,
+    #[default]
+    pub checked: bool,
+    pub assignee_id: Option<u64>,
+    pub due_date: Option<String>,
+    #[default]
+    pub position: i32,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub page: BelongsTo<Page>,
+    #[belongs_to(foreign_key = "assignee_id")]
+    pub assignee: BelongsTo<Option<User>>,
+}
+
 pub struct PagePolicy;
 
 #[policy]
@@ -484,9 +675,82 @@ impl PagePolicy {
             "You do not have permission to create docs in this project.",
         ))
     }
+
+    pub async fn view_trashed(user: &User, page: &Page) -> laravel::Result<Access> {
+        if !page.is_deleted() || Self::membership(user, page.organization_id).await?.is_none() {
+            return Ok(Access::deny_as_not_found());
+        }
+
+        let project = match page.scope {
+            PageScope::Workspace => None,
+            PageScope::Project => {
+                let Some(project) = page.project().await? else {
+                    return Ok(Access::deny_as_not_found());
+                };
+                if !PermissionService::can_project(user, &project, ProjectPermission::BrowseProjects).await? {
+                    return Ok(Access::deny_as_not_found());
+                }
+                Some(project)
+            }
+        };
+
+        if page.access == PageAccess::Public
+            || page.owned_by_id == user.id
+            || Self::share_role(user, page, project.as_ref()).await?.is_some()
+            || Self::is_org_admin(user, page.organization_id).await?
+        {
+            Ok(Access::allow())
+        } else {
+            Ok(Access::deny_as_not_found())
+        }
+    }
+
+    pub async fn restore_trashed(user: &User, page: &Page) -> laravel::Result<Access> {
+        let view = Self::view_trashed(user, page).await?;
+        if view != Access::allow() {
+            return Ok(view);
+        }
+        if page.owned_by_id == user.id
+            || (page.access == PageAccess::Public && Self::is_space_admin(user, page).await?)
+        {
+            Ok(Access::allow())
+        } else {
+            Ok(Access::deny("You do not have permission to restore this page."))
+        }
+    }
+
+    pub async fn purge_trashed(user: &User, page: &Page) -> laravel::Result<Access> {
+        let view = Self::view_trashed(user, page).await?;
+        if view != Access::allow() {
+            return Ok(view);
+        }
+        if !Self::is_space_admin(user, page).await? {
+            return Ok(Access::deny(
+                "Only administrators can permanently delete pages from trash.",
+            ));
+        }
+        if page.access == PageAccess::Public || page.owned_by_id == user.id {
+            Ok(Access::allow())
+        } else {
+            Ok(Access::deny(
+                "Only the owner of a private page can permanently delete it.",
+            ))
+        }
+    }
 }
 
 impl PagePolicy {
+    pub async fn is_space_admin(user: &User, page: &Page) -> laravel::Result<bool> {
+        match page.project().await? {
+            Some(project) => {
+                if PermissionService::can_project(user, &project, ProjectPermission::AdministerProjects).await? {
+                    return Ok(true);
+                }
+                Self::is_org_admin(user, page.organization_id).await
+            }
+            None => Self::is_org_admin(user, page.organization_id).await,
+        }
+    }
     pub async fn membership(user: &User, organization_id: u64) -> laravel::Result<Option<OrganizationMember>> {
         OrganizationMember::first_where(
             OrganizationMember::organization_id.eq(organization_id) & OrganizationMember::user_id.eq(user.id),

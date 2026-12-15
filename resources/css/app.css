@@ -685,6 +685,136 @@ body[data-doc-focus-mode='true'] div:has(> [aria-controls='docs-layout-tree']) {
     color: var(--text-secondary);
 }
 
+/* Multi-column layouts, tabs, enhanced code blocks, anchors, excerpts, diagrams & math */
+.doc-prose .layout-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+    margin: 0.75rem 0;
+}
+
+@media (min-width: 768px) {
+    .doc-prose .layout-columns[data-columns='2'] {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .doc-prose .layout-columns[data-columns='3'] {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+.doc-prose .layout-column {
+    min-width: 0;
+    border-radius: 0.5rem;
+    border: 1px dashed var(--border-subtle);
+    background-color: color-mix(in srgb, var(--bg-surface) 70%, transparent);
+    padding: 0.65rem;
+}
+
+.doc-prose .layout-column > *:first-child {
+    margin-top: 0;
+}
+
+.doc-prose .layout-column > *:last-child {
+    margin-bottom: 0;
+}
+
+.doc-prose .tabs-block {
+    margin: 0.75rem 0;
+    border-radius: 0.5rem;
+    border: 1px solid var(--border-default);
+    background-color: var(--bg-canvas);
+    overflow: hidden;
+}
+
+.doc-prose .tab-panel > *:first-child {
+    margin-top: 0;
+}
+
+.doc-prose .tab-panel > *:last-child {
+    margin-bottom: 0;
+}
+
+.doc-prose [data-testid='doc-code-block'] {
+    border: 1px solid var(--border-default);
+    border-radius: 0.5rem;
+    background-color: var(--bg-surface);
+    overflow: hidden;
+}
+
+.doc-prose [data-testid='doc-code-block'] pre {
+    background-color: transparent;
+    border-radius: 0;
+    margin: 0;
+}
+
+.doc-prose pre[data-line-numbers='true'] {
+    counter-reset: doc-code-line;
+}
+
+.doc-prose [data-word-wrap='true'] pre,
+.doc-prose pre[data-word-wrap='true'] code {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.doc-prose .doc-anchor-node,
+.doc-prose [data-anchor-node] {
+    scroll-margin-top: 5.5rem;
+}
+
+@keyframes doc-target-flash {
+    0% {
+        box-shadow: 0 0 0 3px var(--focus-ring);
+        background-color: var(--accent-subtle);
+    }
+    100% {
+        box-shadow: 0 0 0 0 transparent;
+    }
+}
+
+.doc-prose [data-anchor-node]:target,
+.doc-prose [id^='fn-']:target,
+.doc-prose [id^='fnref-']:target {
+    animation: doc-target-flash 1.6s ease-out;
+}
+
+.doc-prose .doc-excerpt {
+    margin: 0.75rem 0;
+    border-radius: 0.5rem;
+    border: 1px solid color-mix(in srgb, var(--accent-primary) 35%, transparent);
+    background-color: color-mix(in srgb, var(--accent-subtle) 35%, transparent);
+    padding: 0.65rem 0.85rem;
+}
+
+.doc-prose .excerpt-include {
+    margin: 0.75rem 0;
+}
+
+.doc-prose [data-testid='doc-excerpt-include'][data-restricted='true'] {
+    border-color: var(--border-default);
+    background-color: var(--bg-subtle);
+    color: var(--text-muted);
+}
+
+.doc-prose .mermaid-block,
+.doc-prose [data-testid='doc-mermaid-block'] {
+    margin: 0.75rem 0;
+}
+
+.doc-prose [data-testid='doc-math-block'] {
+    margin: 0.75rem 0;
+}
+
+.doc-prose [data-testid='doc-math-inline'] {
+    margin: 0 0.1rem;
+}
+
+.doc-prose .katex-display {
+    margin: 0.25rem 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
 /* Print rules */
 @media print {
     header,
@@ -708,8 +838,33 @@ body[data-doc-focus-mode='true'] div:has(> [aria-controls='docs-layout-tree']) {
     .doc-prose pre,
     .doc-callout,
     .doc-toc,
-    .doc-prose table {
+    .doc-prose table,
+    .doc-prose [data-testid='doc-mermaid-block'],
+    .doc-prose [data-testid='doc-math-block'],
+    .doc-prose [data-testid='doc-code-block'],
+    .doc-prose [data-testid='doc-tabs-block'],
+    .doc-prose [data-testid='doc-excerpt'],
+    .doc-prose [data-testid='doc-excerpt-include'],
+    .doc-prose [data-testid='doc-content-by-label'],
+    .doc-prose [data-testid='doc-properties-report'],
+    .doc-prose [data-testid='doc-inline-tasks-report'] {
         break-inside: avoid;
+    }
+
+    .doc-prose .layout-columns {
+        gap: 0.5rem;
+    }
+
+    .doc-prose .layout-column {
+        border-style: solid;
+        border-color: #d0d7de;
+        background: transparent !important;
+    }
+
+    .doc-prose [data-testid='doc-code-block'] button,
+    .doc-prose [data-testid='doc-mermaid-block'] button,
+    .doc-prose [data-testid='doc-excerpt-include'] button {
+        display: none !important;
     }
 
     .doc-comment-highlight {

@@ -8,12 +8,43 @@ import {
     useSensor,
     useSensors,
 } from '@dnd-kit/core';
-import { Link, router } from '@inertiajs/react';
-import { ChevronRight, EyeOff, FileText, Home, Lock, MoreHorizontal, Plus, Search, Star, Upload } from 'lucide-react';
+import { Link, router, usePage } from '@inertiajs/react';
+import {
+    Archive,
+    ArrowUpDown,
+    CheckSquare,
+    ChevronRight,
+    CopyPlus,
+    EyeOff,
+    FileText,
+    FolderInput,
+    Home,
+    Lock,
+    MoreHorizontal,
+    Plus,
+    Search,
+    Star,
+    Trash2,
+    Upload,
+    X,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { isSupportedDocsImportFile, PageImportModal } from '@/components/docs/PageImportModal';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Combobox } from '@/components/ui/combobox';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -21,14 +52,36 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { docsIndexUrl, docsRequest } from '@/lib/docsApi';
-import type { DocsIndexPayload, DocsSpace, PageTreeItem } from '@/types/docs';
+import type { SharedPageProps } from '@/types/auth';
+import type { DocsIndexPayload, DocsSpace, PageDto, PageTreeItem } from '@/types/docs';
 
 type TreeNode = PageTreeItem & { children: TreeNode[] };
 type TreeFilter = 'all' | 'public' | 'private' | 'favorites' | 'archived';
+type TreeSort = 'manual' | 'title_asc' | 'updated_desc';
 type DropMode = 'before' | 'after' | 'inside';
+
+const WORKSPACE = 'workspace';
+const ROOT = 'root';
+
+function sortTreeNodes(nodes: TreeNode[], sort: TreeSort): TreeNode[] {
+    if (sort === 'manual') return nodes;
+    const compare = (a: TreeNode, b: TreeNode): number => {
+        if (sort === 'title_asc') {
+            return (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base' });
+        }
+        return (b.updated_at || '').localeCompare(a.updated_at || '');
+    };
+    return [...nodes].sort(compare).map((node) => ({
+        ...node,
+        children: sortTreeNodes(node.children, sort),
+    }));
+}
 
 export function buildPageTree(items: PageTreeItem[]): TreeNode[] {
     const map = new Map<number, TreeNode>();
@@ -80,10 +133,15 @@ function TreeRow({
     expanded,
     onToggle,
     canCreate,
+    bulkMode,
+    selectedIds,
+    onToggleSelect,
     onCreateChild,
     onImportInto,
+    onDuplicate,
     dropTarget,
     draggingId,
+    dndEnabled,
 }: {
     node: TreeNode;
     depth: number;
@@ -91,17 +149,30 @@ function TreeRow({
     expanded: Set<number>;
     onToggle: (id: number) => void;
     canCreate: boolean;
+    bulkMode: boolean;
+    selectedIds: Set<number>;
+    onToggleSelect: (id: number) => void;
     onCreateChild: (parentId: number) => void;
     onImportInto: (parentId: number) => void;
+    onDuplicate: (item: PageTreeItem) => void;
     dropTarget: { id: number; mode: DropMode } | null;
     draggingId: number | null;
+    dndEnabled: boolean;
 }) {
     const { t } = useTranslation();
-    const { attributes, listeners, setNodeRef: setDragRef } = useDraggable({ id: node.id, disabled: !node.can_move });
-    const { setNodeRef: setDropRef } = useDroppable({ id: node.id });
+    const {
+        attributes,
+        listeners,
+        setNodeRef: setDragRef,
+    } = useDraggable({
+        id: node.id,
+        disabled: !dndEnabled || !node.can_move,
+    });
+    const { setNodeRef: setDropRef } = useDroppable({ id: node.id, disabled: !dndEnabled });
     const isOpen = expanded.has(node.id);
     const active = node.id === activePageId;
     const indicator = dropTarget?.id === node.id ? dropTarget.mode : null;
+    const checked = selectedIds.has(node.id);
 
     return (
         <li>
@@ -110,8 +181,8 @@ function TreeRow({
                     setDragRef(el);
                     setDropRef(el);
                 }}
-                {...attributes}
-                {...listeners}
+                {...(dndEnabled ? attributes : {})}
+                {...(dndEnabled ? listeners : {})}
                 data-testid={`page-tree-item-${node.id}`}
                 className={`group relative flex items-center gap-1 rounded-md py-1 pr-1 text-[13px] transition-colors ${
                     active
@@ -138,6 +209,16 @@ function TreeRow({
                 >
                     <ChevronRight className={`h-3.5 w-3.5 transition-transform ${isOpen ? 'rotate-90' : ''}`} />
                 </button>
+                {bulkMode && (
+                    <Checkbox
+                        checked={checked}
+                        onCheckedChange={() => onToggleSelect(node.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        aria-label={node.title || t('docs.untitled')}
+                        data-testid={`page-tree-checkbox-${node.id}`}
+                        className="mr-0.5 shrink-0"
+                    />
+                )}
                 <Link href={node.url} className="flex min-w-0 flex-1 items-center gap-1.5" preserveScroll>
                     {node.icon_emoji ? (
                         <span className="w-4 shrink-0 text-center text-sm leading-none">{node.icon_emoji}</span>
@@ -155,7 +236,7 @@ function TreeRow({
                     />
                 )}
                 {node.is_locked && <Lock className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />}
-                {canCreate && !node.archived_at && (
+                {canCreate && !node.archived_at && !bulkMode && (
                     <div className="flex shrink-0 items-center opacity-0 focus-within:opacity-100 group-hover:opacity-100">
                         <Tooltip>
                             <TooltipTrigger asChild>
@@ -189,6 +270,13 @@ function TreeRow({
                                     {t('docs.tree.addSubPage')}
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
+                                    onSelect={() => onDuplicate(node)}
+                                    data-testid={`page-tree-duplicate-${node.id}`}
+                                >
+                                    <CopyPlus className="h-3.5 w-3.5" />
+                                    {t('docs.tree.duplicate')}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
                                     onSelect={() => onImportInto(node.id)}
                                     data-testid={`page-tree-import-into-${node.id}`}
                                 >
@@ -211,10 +299,15 @@ function TreeRow({
                             expanded={expanded}
                             onToggle={onToggle}
                             canCreate={canCreate}
+                            bulkMode={bulkMode}
+                            selectedIds={selectedIds}
+                            onToggleSelect={onToggleSelect}
                             onCreateChild={onCreateChild}
                             onImportInto={onImportInto}
+                            onDuplicate={onDuplicate}
                             dropTarget={dropTarget}
                             draggingId={draggingId}
+                            dndEnabled={dndEnabled}
                         />
                     ))}
                 </ul>
@@ -255,13 +348,32 @@ export function PageTreeSidebar({
     onCreatePage: (parentId: number | null) => void;
 }) {
     const { t } = useTranslation();
+    const { props: pageProps } = usePage<SharedPageProps>();
+    const navProjects = pageProps.navProjects ?? [];
     const indexUrl = docsIndexUrl(space.scope, space.project?.id ?? null);
     const [query, setQuery] = useState('');
     const [filter, setFilter] = useState<TreeFilter>('all');
+    const [sortMode, setSortMode] = useState<TreeSort>('manual');
     const [archived, setArchived] = useState<PageTreeItem[] | null>(null);
     const [draggingId, setDraggingId] = useState<number | null>(null);
     const [dropTarget, setDropTarget] = useState<{ id: number; mode: DropMode } | null>(null);
     const [fileDragOver, setFileDragOver] = useState(false);
+    const [bulkMode, setBulkMode] = useState(false);
+    const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+    const [bulkBusy, setBulkBusy] = useState(false);
+    const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+    const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
+    const currentDestination = space.scope === 'project' && space.project ? String(space.project.id) : WORKSPACE;
+    const [bulkMoveDest, setBulkMoveDest] = useState(currentDestination);
+    const [bulkMoveParent, setBulkMoveParent] = useState(ROOT);
+    const [bulkMoveTree, setBulkMoveTree] = useState<PageTreeItem[]>(tree);
+    const [duplicateState, setDuplicateState] = useState<{
+        open: boolean;
+        page: PageTreeItem | null;
+        title: string;
+        includeSubpages: boolean;
+        busy: boolean;
+    }>({ open: false, page: null, title: '', includeSubpages: false, busy: false });
     const [importState, setImportState] = useState<{
         open: boolean;
         parentId: number | null;
@@ -298,20 +410,170 @@ export function PageTreeSidebar({
         };
     }, [filter, indexUrl]);
 
-    const roots = useMemo(() => buildPageTree(tree), [tree]);
+    useEffect(() => {
+        if (!bulkMoveOpen) return;
+        setBulkMoveDest(currentDestination);
+        setBulkMoveParent(ROOT);
+        setBulkMoveTree(tree);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [bulkMoveOpen]);
+
+    useEffect(() => {
+        if (!bulkMoveOpen) return;
+        if (bulkMoveDest === currentDestination) {
+            setBulkMoveTree(tree);
+            return;
+        }
+        setBulkMoveTree([]);
+        const url = docsIndexUrl(bulkMoveDest === WORKSPACE ? 'workspace' : 'project', Number(bulkMoveDest) || null);
+        void docsRequest<DocsIndexPayload>('GET', url).then((res) => {
+            if (res.ok && res.data) setBulkMoveTree(res.data.tree);
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [bulkMoveDest, bulkMoveOpen]);
+
+    const roots = useMemo(() => sortTreeNodes(buildPageTree(tree), sortMode), [tree, sortMode]);
     const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+    const dndEnabled = sortMode === 'manual' && !bulkMode;
 
     const flatResults = useMemo(() => {
         const q = query.trim().toLowerCase();
         if (filter === 'all' && !q) return null;
         const source = filter === 'archived' ? (archived ?? []) : tree;
-        return source.filter((p) => {
+        const filtered = source.filter((p) => {
             if (filter === 'public' && p.access !== 'public') return false;
             if (filter === 'private' && p.access !== 'private') return false;
             if (filter === 'favorites' && !p.is_favorite) return false;
             return !q || p.title.toLowerCase().includes(q);
         });
-    }, [archived, filter, query, tree]);
+        if (sortMode === 'title_asc') {
+            return [...filtered].sort((a, b) =>
+                (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base' }),
+            );
+        }
+        if (sortMode === 'updated_desc') {
+            return [...filtered].sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
+        }
+        return filtered;
+    }, [archived, filter, query, sortMode, tree]);
+
+    const toggleSelect = (id: number) => {
+        setSelectedIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+    };
+
+    const openDuplicateDialog = (item: PageTreeItem) => {
+        setDuplicateState({
+            open: true,
+            page: item,
+            title: `${item.title || t('docs.untitled')} (${
+                t('docs.conflict.copyTitle', { title: '' })
+                    .replace(/^\s*\(/, '')
+                    .replace(/\)$/, '')
+                    .trim() || 'Copy'
+            })`,
+            includeSubpages: false,
+            busy: false,
+        });
+    };
+
+    const submitDuplicate = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!duplicateState.page || duplicateState.busy) return;
+        setDuplicateState((prev) => ({ ...prev, busy: true }));
+        const res = await docsRequest<PageDto>('POST', `/docs/${duplicateState.page.id}/duplicate`, {
+            title: duplicateState.title.trim() || undefined,
+            include_subpages: duplicateState.includeSubpages,
+        });
+        setDuplicateState((prev) => ({ ...prev, busy: false }));
+        if (res.ok && res.data) {
+            setDuplicateState({ open: false, page: null, title: '', includeSubpages: false, busy: false });
+            toast.success(t('docs.tree.duplicatedToast'));
+            router.visit(res.data.url);
+        } else {
+            toast.error(res.message ?? t('docs.errors.generic'));
+        }
+    };
+
+    const selectedArray = useMemo(() => Array.from(selectedIds), [selectedIds]);
+
+    const bulkMoveExcluded = useMemo(() => {
+        const excluded = new Set<number>(selectedArray);
+        for (const id of selectedArray) {
+            for (const desc of descendantIds(bulkMoveTree, id)) excluded.add(desc);
+        }
+        return excluded;
+    }, [bulkMoveTree, selectedArray]);
+
+    const handleBulkArchive = async () => {
+        if (selectedArray.length === 0 || bulkBusy) return;
+        setBulkBusy(true);
+        const res = await docsRequest<{ ok: boolean; page_ids: number[] }>('POST', '/docs/bulk/archive', {
+            page_ids: selectedArray,
+            archived: true,
+        });
+        setBulkBusy(false);
+        if (res.ok) {
+            toast.success(t('docs.tree.bulkArchivedToast', { count: selectedArray.length }));
+            setSelectedIds(new Set());
+            setBulkMode(false);
+            router.reload({ only: ['docs'] });
+        } else {
+            toast.error(res.message ?? t('docs.errors.generic'));
+        }
+    };
+
+    const handleBulkMove = async () => {
+        if (selectedArray.length === 0 || bulkBusy) return;
+        setBulkBusy(true);
+        const body: Record<string, unknown> = {
+            page_ids: selectedArray,
+            scope: bulkMoveDest === WORKSPACE ? 'workspace' : 'project',
+            parent_id: bulkMoveParent === ROOT ? null : Number(bulkMoveParent),
+        };
+        if (bulkMoveDest !== WORKSPACE) body.project_id = Number(bulkMoveDest);
+        const res = await docsRequest<{ ok: boolean }>('POST', '/docs/bulk/move', body);
+        setBulkBusy(false);
+        if (res.ok) {
+            setBulkMoveOpen(false);
+            toast.success(t('docs.tree.bulkMovedToast', { count: selectedArray.length }));
+            setSelectedIds(new Set());
+            setBulkMode(false);
+            router.reload({ only: ['docs'] });
+        } else {
+            toast.error(res.message ?? t('docs.errors.moveFailed'));
+        }
+    };
+
+    const handleBulkDelete = async () => {
+        if (selectedArray.length === 0 || bulkBusy) return;
+        setBulkBusy(true);
+        const res = await docsRequest<{ ok: boolean; page_ids: number[] }>('POST', '/docs/bulk/delete', {
+            page_ids: selectedArray,
+        });
+        setBulkBusy(false);
+        setBulkDeleteOpen(false);
+        if (res.ok) {
+            toast.success(t('docs.tree.bulkDeletedToast', { count: selectedArray.length }));
+            const deletedActive =
+                activePageId !== null &&
+                (selectedIds.has(activePageId) ||
+                    selectedArray.some((id) => descendantIds(tree, id).has(activePageId)));
+            setSelectedIds(new Set());
+            setBulkMode(false);
+            if (deletedActive) {
+                router.visit(indexUrl);
+            } else {
+                router.reload({ only: ['docs'] });
+            }
+        } else {
+            toast.error(res.message ?? t('docs.errors.generic'));
+        }
+    };
 
     const toggle = (id: number) =>
         setExpanded((prev) => {
@@ -482,19 +744,130 @@ export function PageTreeSidebar({
                     ))}
                 </div>
                 {canCreate && (
-                    <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="w-full justify-start gap-1.5"
-                        onClick={() => onCreatePage(null)}
-                        data-testid="page-tree-new-page"
-                    >
-                        <Plus className="h-3.5 w-3.5" />
-                        {t('docs.newPage')}
-                    </Button>
+                    <div className="flex items-center gap-1">
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="flex-1 justify-start gap-1.5"
+                            onClick={() => onCreatePage(null)}
+                            data-testid="page-tree-new-page"
+                        >
+                            <Plus className="h-3.5 w-3.5" />
+                            {t('docs.newPage')}
+                        </Button>
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <Button
+                                    type="button"
+                                    size="icon"
+                                    variant={bulkMode ? 'secondary' : 'ghost'}
+                                    className="h-8 w-8 shrink-0"
+                                    onClick={() => {
+                                        setBulkMode((v) => !v);
+                                        setSelectedIds(new Set());
+                                    }}
+                                    aria-label={bulkMode ? t('docs.tree.cancelSelection') : t('docs.tree.selectPages')}
+                                    aria-pressed={bulkMode}
+                                    data-testid="page-tree-bulk-toggle"
+                                >
+                                    {bulkMode ? <X className="h-3.5 w-3.5" /> : <CheckSquare className="h-3.5 w-3.5" />}
+                                </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                                {bulkMode ? t('docs.tree.cancelSelection') : t('docs.tree.selectPages')}
+                            </TooltipContent>
+                        </Tooltip>
+                    </div>
                 )}
+                <div className="flex items-center gap-1.5">
+                    <ArrowUpDown className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                    <Select value={sortMode} onValueChange={(v) => setSortMode(v as TreeSort)}>
+                        <SelectTrigger
+                            className="h-7 flex-1 text-[11px]"
+                            aria-label={t('docs.tree.sortOrder')}
+                            data-testid="page-tree-sort"
+                        >
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value="manual" className="text-xs">
+                                {t('docs.tree.sortOrder')}
+                            </SelectItem>
+                            <SelectItem value="title_asc" className="text-xs">
+                                {t('docs.tree.sortTitleAsc')}
+                            </SelectItem>
+                            <SelectItem value="updated_desc" className="text-xs">
+                                {t('docs.tree.sortUpdatedDesc')}
+                            </SelectItem>
+                        </SelectContent>
+                    </Select>
+                </div>
             </div>
+
+            {bulkMode && selectedIds.size > 0 && (
+                <div
+                    data-testid="page-tree-bulk-bar"
+                    className="flex flex-wrap items-center justify-between gap-1 border-b border-[var(--border-subtle)] bg-[var(--accent-subtle)]/50 px-2.5 py-1.5"
+                >
+                    <span className="text-[11px] font-semibold text-[var(--accent-fg)]">
+                        {t('docs.tree.selectedCount', { count: selectedIds.size })}
+                    </span>
+                    <div className="flex items-center gap-0.5">
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-6 w-6"
+                                    disabled={bulkBusy}
+                                    onClick={() => void handleBulkArchive()}
+                                    aria-label={t('docs.tree.bulkArchive')}
+                                    data-testid="page-tree-bulk-archive"
+                                >
+                                    <Archive className="h-3.5 w-3.5" />
+                                </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>{t('docs.tree.bulkArchive')}</TooltipContent>
+                        </Tooltip>
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-6 w-6"
+                                    disabled={bulkBusy}
+                                    onClick={() => setBulkMoveOpen(true)}
+                                    aria-label={t('docs.tree.bulkMove')}
+                                    data-testid="page-tree-bulk-move"
+                                >
+                                    <FolderInput className="h-3.5 w-3.5" />
+                                </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>{t('docs.tree.bulkMove')}</TooltipContent>
+                        </Tooltip>
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-6 w-6 text-[var(--danger-fg)] hover:bg-[var(--danger-bg)]"
+                                    disabled={bulkBusy}
+                                    onClick={() => setBulkDeleteOpen(true)}
+                                    aria-label={t('docs.tree.bulkDelete')}
+                                    data-testid="page-tree-bulk-delete"
+                                >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>{t('docs.tree.bulkDelete')}</TooltipContent>
+                        </Tooltip>
+                    </div>
+                </div>
+            )}
 
             <div className="flex-1 overflow-y-auto p-2">
                 {flatResults ? (
@@ -506,20 +879,32 @@ export function PageTreeSidebar({
                         <ul className="space-y-0.5">
                             {flatResults.map((p) => (
                                 <li key={p.id}>
-                                    <Link
-                                        href={p.url}
+                                    <div
                                         className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-[13px] ${
                                             p.id === activePageId
                                                 ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
                                                 : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                                         }`}
                                     >
-                                        <span className="w-4 shrink-0 text-center text-sm">{p.icon_emoji ?? '📄'}</span>
-                                        <span className="truncate">{p.title || t('docs.untitled')}</span>
-                                        {p.is_favorite && (
-                                            <Star className="ml-auto h-3 w-3 shrink-0 fill-[#E2B203] text-[#E2B203]" />
+                                        {bulkMode && (
+                                            <Checkbox
+                                                checked={selectedIds.has(p.id)}
+                                                onCheckedChange={() => toggleSelect(p.id)}
+                                                aria-label={p.title || t('docs.untitled')}
+                                                data-testid={`page-tree-checkbox-${p.id}`}
+                                                className="shrink-0"
+                                            />
                                         )}
-                                    </Link>
+                                        <Link href={p.url} className="flex min-w-0 flex-1 items-center gap-1.5">
+                                            <span className="w-4 shrink-0 text-center text-sm">
+                                                {p.icon_emoji ?? '📄'}
+                                            </span>
+                                            <span className="truncate">{p.title || t('docs.untitled')}</span>
+                                            {p.is_favorite && (
+                                                <Star className="ml-auto h-3 w-3 shrink-0 fill-[#E2B203] text-[#E2B203]" />
+                                            )}
+                                        </Link>
+                                    </div>
                                 </li>
                             ))}
                         </ul>
@@ -547,10 +932,15 @@ export function PageTreeSidebar({
                                     expanded={expanded}
                                     onToggle={toggle}
                                     canCreate={canCreate}
+                                    bulkMode={bulkMode}
+                                    selectedIds={selectedIds}
+                                    onToggleSelect={toggleSelect}
                                     onCreateChild={(parentId) => onCreatePage(parentId)}
                                     onImportInto={(parentId) => setImportState({ open: true, parentId, file: null })}
+                                    onDuplicate={openDuplicateDialog}
                                     dropTarget={dropTarget}
                                     draggingId={draggingId}
+                                    dndEnabled={dndEnabled}
                                 />
                             ))}
                         </ul>
@@ -558,6 +948,151 @@ export function PageTreeSidebar({
                     </DndContext>
                 )}
             </div>
+
+            {space.scope === 'workspace' && (
+                <div className="border-t border-[var(--border-subtle)] p-2">
+                    <Link
+                        href="/docs/trash"
+                        data-testid="page-tree-trash-link"
+                        className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                    >
+                        <Trash2 className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                        <span>{t('docs.tree.workspaceTrash')}</span>
+                    </Link>
+                </div>
+            )}
+
+            <Dialog
+                open={duplicateState.open}
+                onOpenChange={(open) => !open && setDuplicateState((prev) => ({ ...prev, open: false }))}
+            >
+                <DialogContent className="max-w-md" data-testid="duplicate-page-modal">
+                    <DialogHeader>
+                        <DialogTitle>{t('docs.header.duplicateTitle')}</DialogTitle>
+                        <DialogDescription>{t('docs.header.duplicateDesc')}</DialogDescription>
+                    </DialogHeader>
+                    <form onSubmit={(e) => void submitDuplicate(e)} className="space-y-3">
+                        <div className="space-y-1">
+                            <Label htmlFor="duplicate-page-title">{t('docs.banner.titleLabel')}</Label>
+                            <Input
+                                id="duplicate-page-title"
+                                value={duplicateState.title}
+                                maxLength={500}
+                                onChange={(e) => setDuplicateState((prev) => ({ ...prev, title: e.target.value }))}
+                                data-testid="duplicate-page-title-input"
+                            />
+                        </div>
+                        <div className="flex items-center justify-between rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2">
+                            <span className="text-xs font-medium text-[var(--text-primary)]">
+                                {t('docs.header.duplicateSubpages')}
+                            </span>
+                            <Switch
+                                checked={duplicateState.includeSubpages}
+                                onCheckedChange={(checked) =>
+                                    setDuplicateState((prev) => ({ ...prev, includeSubpages: checked }))
+                                }
+                                aria-label={t('docs.header.duplicateSubpages')}
+                                data-testid="duplicate-page-subpages-switch"
+                            />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                onClick={() => setDuplicateState((prev) => ({ ...prev, open: false }))}
+                            >
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit" disabled={duplicateState.busy} data-testid="duplicate-page-submit">
+                                {t('docs.tree.duplicate')}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={bulkMoveOpen} onOpenChange={setBulkMoveOpen}>
+                <DialogContent className="max-w-md" data-testid="bulk-move-modal">
+                    <DialogHeader>
+                        <DialogTitle>{t('docs.tree.bulkMove')}</DialogTitle>
+                        <DialogDescription>{t('docs.move.description')}</DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-3">
+                        <div className="space-y-1">
+                            <Label>{t('docs.move.destination')}</Label>
+                            <Combobox
+                                options={[
+                                    { value: WORKSPACE, label: t('docs.workspaceDocs') },
+                                    ...navProjects.map((p) => ({
+                                        value: String(p.id),
+                                        label: `${p.name} (${p.key})`,
+                                        keywords: p.key,
+                                    })),
+                                ]}
+                                value={bulkMoveDest}
+                                onValueChange={(v) => {
+                                    setBulkMoveDest(v);
+                                    setBulkMoveParent(ROOT);
+                                }}
+                                searchPlaceholder={t('common.search')}
+                                emptyText={t('common.noResults')}
+                            />
+                        </div>
+                        <div className="space-y-1">
+                            <Label>{t('docs.move.parent')}</Label>
+                            <Combobox
+                                options={[
+                                    { value: ROOT, label: t('docs.move.topLevel') },
+                                    ...bulkMoveTree
+                                        .filter((p) => !bulkMoveExcluded.has(p.id) && !p.archived_at)
+                                        .map((p) => ({
+                                            value: String(p.id),
+                                            label: `${p.icon_emoji ?? '📄'} ${p.title || t('docs.untitled')}`,
+                                        })),
+                                ]}
+                                value={bulkMoveParent}
+                                onValueChange={setBulkMoveParent}
+                                searchPlaceholder={t('common.search')}
+                                emptyText={t('common.noResults')}
+                            />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                            <Button type="button" variant="ghost" onClick={() => setBulkMoveOpen(false)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button
+                                type="button"
+                                disabled={bulkBusy}
+                                onClick={() => void handleBulkMove()}
+                                data-testid="bulk-move-submit"
+                            >
+                                {t('docs.move.submit')}
+                            </Button>
+                        </div>
+                    </div>
+                </DialogContent>
+            </Dialog>
+
+            <AlertDialog open={bulkDeleteOpen} onOpenChange={setBulkDeleteOpen}>
+                <AlertDialogContent data-testid="bulk-delete-dialog">
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>{t('docs.tree.bulkDeleteTitle')}</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            {t('docs.tree.bulkDeleteDesc', { count: selectedIds.size })}
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+                        <AlertDialogAction
+                            onClick={() => void handleBulkDelete()}
+                            data-testid="bulk-delete-confirm"
+                            className="bg-[var(--danger-fg)] text-white hover:bg-[var(--danger-fg)]/90"
+                        >
+                            {t('docs.tree.bulkDelete')}
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
 
             {canCreate && (
                 <PageImportModal

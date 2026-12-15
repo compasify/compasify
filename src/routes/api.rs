@@ -248,14 +248,19 @@ pub fn routes(route: &mut Router) {
                 route.get("/docs/{page}/versions", api_v1::docs::versions_index);
                 route.get("/docs/{page}/versions/{page_version}", api_v1::docs::versions_show);
                 route.get("/docs/{page}/comments", api_v1::docs::comments_index);
+                route.get("/docs/{page}/versions/diff", api_v1::docs::versions_diff);
                 route.get("/docs/{page}/links", api_v1::docs::links_index);
             });
 
+                route.get("/docs/{page}/watchers", api_v1::docs::watchers_index);
             route.middleware(require_oauth_scope("write:docs")).group(|route| {
                 route.patch("/docs/{page}", api_v1::docs::update_page);
                 route.delete("/docs/{page}", api_v1::docs::destroy);
                 route.post("/docs/{page}/versions", api_v1::docs::versions_store);
                 route.post(
+                route.post("/docs/{page}/duplicate", api_v1::docs::duplicate);
+                route.post("/docs/{page}/watchers", api_v1::docs::watchers_store);
+                route.delete("/docs/{page}/watchers", api_v1::docs::watchers_destroy);
                     "/docs/{page}/versions/{page_version}/restore",
                     api_v1::docs::versions_restore,
                 );

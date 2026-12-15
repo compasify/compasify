@@ -129,16 +129,25 @@ export const MarkdownInputRules = Extension.create({
                 },
             }),
 
-            // ```mermaid  fenced code block
+            // ```mermaid  mermaid diagram block
             new InputRule({
                 find: /^```mermaid\s$/i,
                 handler: ({ state, range }) => {
-                    const codeBlockType = state.schema.nodes.codeBlock;
-                    if (!codeBlockType) return;
                     const $from = state.doc.resolve(range.from);
                     if ($from.parent.type.name !== 'paragraph') return;
                     const blockStart = $from.before($from.depth);
                     const blockEnd = $from.after($from.depth);
+                    const mermaidType = state.schema.nodes.mermaidBlock;
+                    if (mermaidType) {
+                        state.tr.replaceWith(
+                            blockStart,
+                            blockEnd,
+                            mermaidType.create({ code: '', view_mode: 'split' }),
+                        );
+                        return;
+                    }
+                    const codeBlockType = state.schema.nodes.codeBlock;
+                    if (!codeBlockType) return;
                     state.tr.replaceWith(blockStart, blockEnd, codeBlockType.create({ language: 'mermaid' }));
                     state.tr.setSelection(TextSelection.create(state.tr.doc, blockStart + 1));
                 },
@@ -159,10 +168,20 @@ export const MarkdownInputRules = Extension.create({
 
                 // ```mermaid + Enter
                 if (/^```mermaid$/i.test(line)) {
-                    const codeBlockType = state.schema.nodes.codeBlock;
-                    if (!codeBlockType) return false;
                     const start = $from.before($from.depth);
                     const end = $from.after($from.depth);
+                    const mermaidType = state.schema.nodes.mermaidBlock;
+                    if (mermaidType) {
+                        const tr = state.tr.replaceWith(
+                            start,
+                            end,
+                            mermaidType.create({ code: '', view_mode: 'split' }),
+                        );
+                        view.dispatch(tr);
+                        return true;
+                    }
+                    const codeBlockType = state.schema.nodes.codeBlock;
+                    if (!codeBlockType) return false;
                     const tr = state.tr.replaceWith(start, end, codeBlockType.create({ language: 'mermaid' }));
                     tr.setSelection(TextSelection.create(tr.doc, start + 1));
                     view.dispatch(tr);

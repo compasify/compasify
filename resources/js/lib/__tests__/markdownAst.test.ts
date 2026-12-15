@@ -2,6 +2,7 @@ import { Fragment, Schema, Slice } from '@tiptap/pm/model';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { en } from '@/i18n/en';
 import { vi as viDict } from '@/i18n/vi';
+import type { TipTapDoc } from '@/types/docs';
 import {
     htmlFragmentToMarkdown,
     isSafeUrl,
@@ -311,9 +312,12 @@ describe('markdownToTipTap and tipTapToMarkdown round-trip', () => {
         expect(tables[0].content?.[2].content).toHaveLength(3);
 
         const codeBlocks = collectNodes(doc, (n) => n.type === 'codeBlock');
-        expect(codeBlocks.map((c) => c.attrs?.language)).toEqual(['rust', 'mermaid']);
+        expect(codeBlocks.map((c) => c.attrs?.language)).toEqual(['rust']);
         expect(codeBlocks[0].content?.[0].text).toContain('fn round_trip');
-        expect(codeBlocks[1].content?.[0].text).toContain('graph TD;');
+
+        const mermaidBlocks = collectNodes(doc, (n) => n.type === 'mermaidBlock');
+        expect(mermaidBlocks).toHaveLength(1);
+        expect(mermaidBlocks[0].attrs?.code).toContain('graph TD;');
 
         const callouts = collectNodes(doc, (n) => n.type === 'callout');
         expect(callouts.map((c) => c.attrs?.tone)).toEqual(['info', 'info', 'success', 'warning', 'danger', 'success']);
@@ -389,6 +393,78 @@ describe('markdownToTipTap and tipTapToMarkdown round-trip', () => {
                 expect(richDoc).toEqual(baselineDoc);
             }
         }
+    });
+
+    it('supports legacy codeBlock(language=mermaid) compatibility and round-trips layout/macro nodes & rich marks', () => {
+        const legacyDoc: TipTapDoc = {
+            type: 'doc',
+            content: [
+                {
+                    type: 'codeBlock',
+                    attrs: { language: 'mermaid' },
+                    content: [{ type: 'text', text: 'graph LR; A-->B;' }],
+                },
+            ],
+        };
+        const legacyMd = tipTapToMarkdown(legacyDoc);
+        expect(legacyMd).toContain('```mermaid\ngraph LR; A-->B;\n```');
+        const reparsed = markdownToTipTap(legacyMd) as unknown as TipTapNode;
+        expect(collectNodes(reparsed, (n) => n.type === 'mermaidBlock')).toHaveLength(1);
+
+        const extendedMd = [
+            '<!-- code:{"filename":"app.ts","show_line_numbers":true,"word_wrap":true} -->',
+            '```ts',
+            'export const ok = true;',
+            '```',
+            '',
+            ':::columns{count=2}',
+            ':::column',
+            'Left column',
+            ':::',
+            ':::column',
+            'Right column',
+            ':::',
+            ':::',
+            '',
+            ':::tabs',
+            ':::tab{title="TypeScript" language="ts"}',
+            '```ts',
+            'const x = 1;',
+            '```',
+            ':::',
+            ':::tab{title="Notes"}',
+            'Plain tab body',
+            ':::',
+            ':::',
+            '',
+            ':::excerpt{name="intro" hidden=false}',
+            'Excerpt with <!-- date:2026-12-25 --> and <!-- anchor:top_sec --> and <span style="color:#2563eb">blue</span> <mark data-color="#fef08a">hi</mark> <sub>2</sub> <sup>3</sup>.',
+            ':::',
+            '',
+            '[[excerpt-include:42|intro]]',
+            '',
+            '<!-- macro:content-by-label {"labels":["spec"],"scope":"space","limit":10,"show_excerpt":true} -->',
+            '',
+            '<!-- macro:page-properties-report {"labels":["adr"],"columns":["owner"],"limit":15} -->',
+            '',
+            '<!-- macro:inline-tasks-report {"scope":"mine","status":"pending","limit":25} -->',
+        ].join('\n');
+
+        const doc1 = markdownToTipTap(extendedMd) as unknown as TipTapNode;
+        const rt1 = tipTapToMarkdown(doc1 as unknown as TipTapDoc);
+        const doc2 = markdownToTipTap(rt1) as unknown as TipTapNode;
+        expect(doc2).toEqual(doc1);
+
+        expect(collectNodes(doc1, (n) => n.type === 'codeBlock' && n.attrs?.filename === 'app.ts')).toHaveLength(1);
+        expect(collectNodes(doc1, (n) => n.type === 'layoutColumns')).toHaveLength(1);
+        expect(collectNodes(doc1, (n) => n.type === 'tabsBlock')).toHaveLength(1);
+        expect(collectNodes(doc1, (n) => n.type === 'excerpt')).toHaveLength(1);
+        expect(collectNodes(doc1, (n) => n.type === 'excerptInclude')).toHaveLength(1);
+        expect(collectNodes(doc1, (n) => n.type === 'contentByLabel')).toHaveLength(1);
+        expect(collectNodes(doc1, (n) => n.type === 'pagePropertiesReport')).toHaveLength(1);
+        expect(collectNodes(doc1, (n) => n.type === 'inlineTasksReport')).toHaveLength(1);
+        expect(collectNodes(doc1, (n) => n.type === 'dateInline')).toHaveLength(1);
+        expect(collectNodes(doc1, (n) => n.type === 'anchor')).toHaveLength(1);
     });
 });
 
@@ -617,6 +693,7 @@ describe('i18n parity for docs, commandPalette, and shortcuts.groups.docs', () =
     it('keeps identical key paths and non-empty strings across en.ts and vi.ts', () => {
         const sections: Array<{ name: string; enVal: unknown; viVal: unknown }> = [
             { name: 'docs', enVal: en.docs, viVal: viDict.docs },
+            { name: 'trash', enVal: en.trash, viVal: viDict.trash },
             { name: 'commandPalette', enVal: en.commandPalette, viVal: viDict.commandPalette },
             { name: 'shortcuts.groups.docs', enVal: en.shortcuts.groups.docs, viVal: viDict.shortcuts.groups.docs },
             { name: 'shortcuts', enVal: en.shortcuts, viVal: viDict.shortcuts },

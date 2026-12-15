@@ -1,13 +1,68 @@
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import inertia from '@inertiajs/vite';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import laravel from 'laravel-vite-plugin';
+import type { Plugin } from 'vite';
 import { defineConfig, lazyPlugins } from 'vite-plus';
 
 const isTest = process.env.VITEST === 'true';
 const isSsrBuild = process.argv.includes('--ssr');
 const enableInertiaSsr = process.env.INERTIA_SSR === 'true' || isSsrBuild;
+
+function splitMermaidParserPlugin(): Plugin {
+    const VIRTUAL_BASE_ID = 'virtual:mermaid-parser-base';
+    const RESOLVED_VIRTUAL_BASE_ID = `\0${VIRTUAL_BASE_ID}`;
+    const TARGET_SUFFIX = '@mermaid-js/parser/dist/chunks/mermaid-parser.core/chunk-NGNAAXSQ.mjs';
+    let cachedBaseCode: string | null = null;
+
+    const splitSource = (code: string): { baseCode: string; tailCode: string } | null => {
+        const marker = '\n// ../../node_modules/.pnpm/chevrotain-allstar';
+        const splitOffset = code.indexOf(marker);
+        if (splitOffset === -1) return null;
+
+        const partA = code.slice(0, splitOffset);
+        const partB = code.slice(splitOffset + 1);
+        const declNames = new Set<string>();
+        const declRegex = /^(?:var|let|const|function|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm;
+        let m: RegExpExecArray | null;
+        while ((m = declRegex.exec(partA)) !== null) {
+            declNames.add(m[1]);
+        }
+        const usedInB = [...declNames].filter((name) => new RegExp(`\\b${name}\\b`).test(partB));
+        if (usedInB.length === 0) return null;
+
+        const exportClause = usedInB.join(', ');
+        return {
+            baseCode: `${partA}\nexport { ${exportClause} };\n`,
+            tailCode: `import { ${exportClause} } from '${VIRTUAL_BASE_ID}';\n${partB}`,
+        };
+    };
+
+    return {
+        name: 'split-mermaid-parser-chunk',
+        enforce: 'pre',
+        resolveId(id) {
+            if (id === VIRTUAL_BASE_ID) return RESOLVED_VIRTUAL_BASE_ID;
+            return null;
+        },
+        load(id) {
+            if (id === RESOLVED_VIRTUAL_BASE_ID) {
+                return cachedBaseCode;
+            }
+            const normalized = id.replace(/\\/g, '/');
+            if (normalized.endsWith(TARGET_SUFFIX)) {
+                const raw = fs.readFileSync(id, 'utf8');
+                const split = splitSource(raw);
+                if (!split) return null;
+                cachedBaseCode = split.baseCode;
+                return split.tailCode;
+            }
+            return null;
+        },
+    };
+}
 
 export default defineConfig({
     lint: {
@@ -113,6 +168,26 @@ export default defineConfig({
                                 priority: 25,
                             },
                             {
+                                name: 'vendor-mermaid-parser-base',
+                                test: /virtual:mermaid-parser-base/,
+                                priority: 35,
+                            },
+                            {
+                                name: 'vendor-langium',
+                                test: /[\\/]node_modules[\\/]langium[\\/]/,
+                                priority: 25,
+                            },
+                            {
+                                name: 'vendor-chevrotain',
+                                test: /[\\/]node_modules[\\/](chevrotain|@chevrotain)[\\/]/,
+                                priority: 25,
+                            },
+                            {
+                                name: 'vendor-lodash',
+                                test: /[\\/]node_modules[\\/]lodash-es[\\/]/,
+                                priority: 25,
+                            },
+                            {
                                 name: 'vendor-tanstack',
                                 test: /[\\/]node_modules[\\/]@tanstack[\\/]/,
                                 priority: 25,
@@ -134,8 +209,18 @@ export default defineConfig({
         },
     }),
     // Unit tests need the client alias, not Laravel's development HMR server.
-    ...(isTest && { resolve: { alias: { '@': fileURLToPath(new URL('./resources/js', import.meta.url)) } } }),
+    resolve: {
+        alias: {
+            ...(isTest && { '@': fileURLToPath(new URL('./resources/js', import.meta.url)) }),
+            ...(!isSsrBuild && {
+                'elkjs/lib/elk.bundled.js': fileURLToPath(
+                    new URL('./resources/js/lib/elkWorkerShim.ts', import.meta.url),
+                ),
+            }),
+        },
+    },
     plugins: lazyPlugins(() => [
+        !isTest && !isSsrBuild && splitMermaidParserPlugin(),
         !isTest &&
             laravel({
                 input: 'resources/js/app.tsx',

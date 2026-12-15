@@ -2,10 +2,13 @@ import { Link } from '@inertiajs/react';
 import {
     Archive,
     ArchiveRestore,
+    Bell,
+    BellOff,
     ChevronRight,
     Code2,
     Columns2,
     Copy,
+    CopyPlus,
     Download,
     Eye,
     FileCode2,
@@ -23,6 +26,7 @@ import {
     Star,
     Trash2,
 } from 'lucide-react';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import {
     DropdownMenu,
@@ -31,10 +35,19 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { docsIndexUrl } from '@/lib/docsApi';
-import type { DocEditorViewMode, DocsPermissions, DocsSpace, PageDto, PageTreeItem } from '@/types/docs';
+import type {
+    DocEditorViewMode,
+    DocsPermissions,
+    DocsSpace,
+    PageDto,
+    PageTreeItem,
+    PageWatcherItem,
+} from '@/types/docs';
 import { ancestorsOf } from './PageTreeSidebar';
 import { PresenceSyncBar, type SyncStatus } from './PresenceSyncBar';
 
@@ -85,6 +98,11 @@ export function PageHeader({
     fullWidth,
     viewMode = 'rich',
     focusMode = false,
+    watchers = [],
+    isWatching = false,
+    watchIncludeSubpages = false,
+    isMuted = false,
+    watchBusy = false,
     onViewModeChange,
     onToggleFocusMode,
     onTogglePane,
@@ -93,6 +111,9 @@ export function PageHeader({
     onShare,
     onOpenComments,
     onMove,
+    onDuplicate,
+    onWatchChange,
+    onToggleMute,
     onToggleArchive,
     onDelete,
     onSaveTemplate,
@@ -113,6 +134,11 @@ export function PageHeader({
     fullWidth: boolean;
     viewMode?: DocEditorViewMode;
     focusMode?: boolean;
+    watchers?: PageWatcherItem[];
+    isWatching?: boolean;
+    watchIncludeSubpages?: boolean;
+    isMuted?: boolean;
+    watchBusy?: boolean;
     onViewModeChange?: (mode: DocEditorViewMode) => void;
     onToggleFocusMode?: () => void;
     onTogglePane: () => void;
@@ -121,6 +147,9 @@ export function PageHeader({
     onShare: () => void;
     onOpenComments: () => void;
     onMove: () => void;
+    onDuplicate?: () => void;
+    onWatchChange?: (watching: boolean, includeSubpages: boolean) => void;
+    onToggleMute?: () => void;
     onToggleArchive: () => void;
     onDelete: () => void;
     onSaveTemplate: () => void;
@@ -254,6 +283,144 @@ export function PageHeader({
                 >
                     <Star className={`h-4 w-4 ${page.is_favorite ? 'fill-[#E2B203] text-[#E2B203]' : ''}`} />
                 </IconAction>
+                {(onWatchChange || onToggleMute) && (
+                    <Popover>
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <PopoverTrigger asChild>
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        aria-label={isWatching ? t('docs.header.watching') : t('docs.header.watch')}
+                                        aria-pressed={isWatching}
+                                        data-testid="page-watch-trigger"
+                                        className={`relative h-8 w-8 ${
+                                            isMuted
+                                                ? 'text-[var(--text-muted)]'
+                                                : isWatching
+                                                  ? 'text-[var(--accent-fg)]'
+                                                  : ''
+                                        }`}
+                                    >
+                                        {isMuted ? (
+                                            <BellOff className="h-4 w-4" />
+                                        ) : (
+                                            <Bell className={`h-4 w-4 ${isWatching ? 'fill-current/15' : ''}`} />
+                                        )}
+                                        {watchers.length > 0 && (
+                                            <span className="absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--accent-primary)] px-1 text-[9px] font-bold text-white">
+                                                {watchers.length}
+                                            </span>
+                                        )}
+                                    </Button>
+                                </PopoverTrigger>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                                {isMuted
+                                    ? t('docs.header.muteNotifications')
+                                    : isWatching
+                                      ? t('docs.header.watching')
+                                      : t('docs.header.watch')}
+                            </TooltipContent>
+                        </Tooltip>
+                        <PopoverContent align="end" className="w-72 space-y-3 p-3" data-testid="page-watch-popover">
+                            <div className="flex items-start justify-between gap-2">
+                                <div>
+                                    <p className="text-xs font-semibold text-[var(--text-primary)]">
+                                        {t('docs.watchers.title')}
+                                    </p>
+                                    <p className="text-[11px] text-[var(--text-muted)]">
+                                        {t('docs.watchers.description')}
+                                    </p>
+                                </div>
+                                <span className="shrink-0 rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)]">
+                                    {t('docs.header.watchersCount', { count: watchers.length })}
+                                </span>
+                            </div>
+
+                            {onWatchChange && (
+                                <div className="space-y-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-xs font-medium text-[var(--text-primary)]">
+                                            {t('docs.watchers.selfWatch')}
+                                        </span>
+                                        <Switch
+                                            checked={isWatching}
+                                            disabled={watchBusy}
+                                            onCheckedChange={(checked) => onWatchChange(checked, watchIncludeSubpages)}
+                                            aria-label={t('docs.watchers.selfWatch')}
+                                            data-testid="page-watch-switch"
+                                        />
+                                    </div>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[11px] text-[var(--text-secondary)]">
+                                            {t('docs.header.watchSubtree')}
+                                        </span>
+                                        <Switch
+                                            checked={watchIncludeSubpages}
+                                            disabled={watchBusy}
+                                            onCheckedChange={(checked) => onWatchChange(true, checked)}
+                                            aria-label={t('docs.header.watchSubtree')}
+                                            data-testid="page-watch-subtree-switch"
+                                        />
+                                    </div>
+                                </div>
+                            )}
+
+                            {onToggleMute && (
+                                <div className="space-y-1">
+                                    <div className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-subtle)] px-2.5 py-2">
+                                        <span className="text-xs text-[var(--text-secondary)]">
+                                            {t('docs.header.muteNotifications')}
+                                        </span>
+                                        <Switch
+                                            checked={isMuted}
+                                            disabled={watchBusy}
+                                            onCheckedChange={() => onToggleMute()}
+                                            aria-label={t('docs.header.muteNotifications')}
+                                            data-testid="page-mute-switch"
+                                        />
+                                    </div>
+                                    {isMuted && (
+                                        <p className="text-[11px] text-[var(--text-muted)]">
+                                            {t('docs.watchers.mutedNotice')}
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+
+                            {watchers.length > 0 && (
+                                <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
+                                    <ul className="max-h-32 space-y-1 overflow-y-auto">
+                                        {watchers.map((w) => (
+                                            <li key={w.id} className="flex items-center justify-between gap-2 text-xs">
+                                                <div className="flex min-w-0 items-center gap-1.5">
+                                                    <Avatar className="h-5 w-5">
+                                                        {w.user.avatar_url && (
+                                                            <AvatarImage src={w.user.avatar_url} alt={w.user.name} />
+                                                        )}
+                                                        <AvatarFallback className="bg-[var(--accent-primary)] text-[9px] font-semibold text-white">
+                                                            {w.user.name.slice(0, 2).toUpperCase()}
+                                                        </AvatarFallback>
+                                                    </Avatar>
+                                                    <span className="truncate text-[var(--text-primary)]">
+                                                        {w.user.name}
+                                                    </span>
+                                                </div>
+                                                {w.include_subpages && (
+                                                    <span className="shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
+                                                        {t('docs.watchers.includeSubpages')}
+                                                    </span>
+                                                )}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </div>
+                            )}
+                        </PopoverContent>
+                    </Popover>
+                )}
                 {permissions.canManage && (
                     <IconAction
                         label={page.is_locked ? t('docs.header.unlock') : t('docs.header.lock')}
@@ -349,6 +516,12 @@ export function PageHeader({
                             <Copy className="h-3.5 w-3.5" />
                             {t('docs.share.copyLink')}
                         </DropdownMenuItem>
+                        {permissions.canCreate && onDuplicate && (
+                            <DropdownMenuItem onSelect={onDuplicate} data-testid="page-duplicate">
+                                <CopyPlus className="h-3.5 w-3.5" />
+                                {t('docs.header.duplicatePage')}
+                            </DropdownMenuItem>
+                        )}
                         {permissions.canManage && (
                             <DropdownMenuItem onSelect={onMove} data-testid="page-move">
                                 <FolderInput className="h-3.5 w-3.5" />

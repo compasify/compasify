@@ -98,7 +98,9 @@ pub(super) async fn write(
             rec.page.or_abort(409)?
         } else {
             let owner = User::find_or_fail(who.user as u64).await?;
-            let target = Box::pin(docs::create_page(
+            let create_fut: std::pin::Pin<
+                Box<dyn std::future::Future<Output = laravel::Result<crate::models::Page>> + Send + '_>,
+            > = Box::pin(docs::create_page(
                 &owner,
                 docs::NewPage {
                     organization_id: org as u64,
@@ -115,9 +117,8 @@ pub(super) async fn write(
                     content_json: None,
                     external: Some(("redmine", format!("{connection}:{source}"))),
                 },
-            ))
-            .await?
-            .id as i64;
+            ));
+            let target = create_fut.await?.id as i64;
             let id = rec.id;
             db::query!("UPDATE sync_graph_content SET page_id={target} WHERE id={id}")
                 .update()

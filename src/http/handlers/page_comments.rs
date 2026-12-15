@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use laravel::broadcast;
 use laravel::http::{Created, Response};
 use laravel::model::{create, update};
@@ -9,7 +11,7 @@ use crate::actions::issues::create::resolve_mentioned_targets;
 use crate::events::PageCommentChanged;
 use crate::http::handlers::pages::{comment_dto, comments_for, wants_json};
 use crate::models::{Page, PageComment, PageCommentPolicy, PageCommentReaction, PagePolicy, User};
-use crate::services::{docs, tiptap};
+use crate::services::{docs_notifications, tiptap};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -77,7 +79,8 @@ pub async fn store(
     let mentions = tiptap::extract_mentions(&body_json);
     let (mentioned_user_ids, _) = resolve_mentioned_targets(page.organization_id, &mentions).await?;
     let excerpt: String = body_text.chars().take(180).collect();
-    docs::notify_mentions(&page, &user, &mentioned_user_ids, &excerpt).await?;
+    docs_notifications::dispatch_page_mentions(&page, &user, &mentioned_user_ids, &excerpt).await?;
+    docs_notifications::dispatch_page_commented(&page, &user, &excerpt, &mentioned_user_ids).await?;
 
     broadcast_change(&page, &comment, &user, "created").await;
     respond_comment(comment, &user, &request, true).await
@@ -91,14 +94,27 @@ pub async fn update(
 ) -> laravel::Result<Response> {
     ensure_belongs(&page, &page_comment)?;
     user.authorize(PageCommentPolicy::update, &page_comment).await?;
+    let prev_body_json = page_comment.body_json.clone();
     let (form, request) = input.into_parts();
     let (body_json, body_text) = normalize_body(form.body_json, form.body_text)?;
     update!(page_comment {
-        body_json,
+        body_json: body_json.clone(),
         body_text: &body_text,
         edited_at: Some(laravel::now()),
     })
     .await?;
+
+    let prev_mentions = tiptap::extract_mentions(&prev_body_json);
+    let new_mentions = tiptap::extract_mentions(&body_json);
+    let (prev_user_ids, _) = resolve_mentioned_targets(page.organization_id, &prev_mentions).await?;
+    let (new_user_ids, _) = resolve_mentioned_targets(page.organization_id, &new_mentions).await?;
+    let prev_set: HashSet<u64> = prev_user_ids.into_iter().collect();
+    let delta_user_ids: Vec<u64> = new_user_ids.into_iter().filter(|uid| !prev_set.contains(uid)).collect();
+    if !delta_user_ids.is_empty() {
+        let excerpt: String = body_text.chars().take(180).collect();
+        docs_notifications::dispatch_page_mentions(&page, &user, &delta_user_ids, &excerpt).await?;
+    }
+
     broadcast_change(&page, &page_comment, &user, "updated").await;
     respond_comment(page_comment, &user, &request, false).await
 }

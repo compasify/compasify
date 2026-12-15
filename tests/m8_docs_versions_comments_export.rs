@@ -474,6 +474,16 @@ async fn exports_hydrate_issue_summaries_per_viewer(app: Application) -> laravel
 
     app.get(format!("/docs/{page_id}/export?format=docx"))
         .acting_as(&f.dev)
+        .await
+        .assert_ok()
+        .assert_header(
+            "content-type",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+        .assert_header_contains("content-disposition", ".docx");
+
+    app.get(format!("/docs/{page_id}/export?format=rtf"))
+        .acting_as(&f.dev)
         .header("accept", "application/json")
         .await
         .assert_status(422);

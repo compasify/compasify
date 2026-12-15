@@ -23,9 +23,57 @@ const INLINE_NODE_TYPES = new Set([
     'pageEmbed',
     'mention',
     'statusBadge',
+    'dateInline',
+    'anchor',
     'mathInline',
     'footnoteReference',
 ]);
+
+export function isSafeCssColor(raw: string): boolean {
+    const s = raw.trim();
+    if (/^#[0-9a-fA-F]{3,8}$/.test(s)) return true;
+    if (/^var\(--[A-Za-z0-9_-]{1,64}\)$/.test(s)) return true;
+    return false;
+}
+
+export function isValidIsoDate(raw: string): boolean {
+    const m = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return false;
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    if (month < 1 || month > 12 || day < 1) return false;
+    const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+    const maxDays = [31, isLeap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    return day <= maxDays[month - 1];
+}
+
+export function isSafeAnchorId(raw: string): boolean {
+    return /^[A-Za-z0-9_-]{1,64}$/.test(raw.trim());
+}
+
+function sanitizeCodeLanguage(raw: string): string | null {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > 32) return null;
+    return /^[A-Za-z0-9_.+-]+$/.test(trimmed) ? trimmed : null;
+}
+
+function sanitizeStringList(raw: unknown, maxItems: number, maxLen: number): string[] {
+    if (!Array.isArray(raw)) return [];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const item of raw) {
+        if (typeof item === 'string') {
+            const clean = item.trim().slice(0, maxLen);
+            if (clean && !seen.has(clean)) {
+                seen.add(clean);
+                out.push(clean);
+                if (out.length >= maxItems) break;
+            }
+        }
+    }
+    return out;
+}
 
 const CALLOUT_DEFAULT_ICONS: Record<string, string> = {
     info: '💡',
@@ -91,7 +139,12 @@ export function looksLikeMarkdown(text: string): boolean {
         else if (/^\s*([-*+]|\d+\.)\s+\S/.test(line)) score += 1;
         else if (/^\|.+\|\s*$/.test(line)) score += 2;
         else if (/^\s*([-*_])\1{2,}\s*$/.test(line) && lines.length > 1) score += 1;
-        else if (/^<(details)(\s+open)?>/i.test(line) || /^\[\[(toc|page:\d+|issue:[A-Z])/.test(line)) score += 2;
+        else if (
+            /^<(details)(\s+open)?>/i.test(line) ||
+            /^\[\[(toc|page:\d+|issue:[A-Z]|excerpt-include:\d+)/.test(line)
+        )
+            score += 2;
+        else if (/^:::(columns|tabs|excerpt|toggle)/i.test(line)) score += 2;
         else if (/^\$\$\s*$/.test(line)) score += 2;
     }
     if (score >= 2) return true;
@@ -157,6 +210,32 @@ function parseInline(text: string, depth = 0): TipTapNode[] {
             pushText(text[i + 1]);
             i += 2;
             continue;
+        }
+
+        // Date inline HTML comment <!-- date:YYYY-MM-DD -->
+        if (text.startsWith('<!-- date:', i)) {
+            const end = text.indexOf('-->', i);
+            if (end !== -1) {
+                const dateStr = text.slice(i + 10, end).trim();
+                if (isValidIsoDate(dateStr)) {
+                    nodes.push({ type: 'dateInline', attrs: { date: dateStr } });
+                    i = end + 3;
+                    continue;
+                }
+            }
+        }
+
+        // Anchor HTML comment <!-- anchor:id -->
+        if (text.startsWith('<!-- anchor:', i)) {
+            const end = text.indexOf('-->', i);
+            if (end !== -1) {
+                const id = text.slice(i + 12, end).trim();
+                if (isSafeAnchorId(id)) {
+                    nodes.push({ type: 'anchor', attrs: { id } });
+                    i = end + 3;
+                    continue;
+                }
+            }
         }
 
         // Status badge HTML comment <!-- status:color|label -->
@@ -231,6 +310,29 @@ function parseInline(text: string, depth = 0): TipTapNode[] {
                 });
                 i += m[0].length;
                 continue;
+            }
+        }
+
+        // [[excerpt-include:123|Name]] or [[excerpt-include:123]]
+        if (text.startsWith('[[excerpt-include:', i)) {
+            const close = text.indexOf(']]', i);
+            if (close !== -1) {
+                const spec = text.slice(i + 18, close);
+                const pipeIdx = spec.indexOf('|');
+                const idPart = (pipeIdx === -1 ? spec : spec.slice(0, pipeIdx)).trim();
+                const namePart = pipeIdx === -1 ? '' : spec.slice(pipeIdx + 1).trim();
+                if (/^\d+$/.test(idPart)) {
+                    nodes.push({
+                        type: 'excerptInclude',
+                        attrs: {
+                            page_id: Number(idPart),
+                            ...(namePart ? { excerpt_name: namePart.slice(0, 80) } : {}),
+                            show_panel: true,
+                        },
+                    });
+                    i = close + 2;
+                    continue;
+                }
             }
         }
 
@@ -356,6 +458,82 @@ function parseInline(text: string, depth = 0): TipTapNode[] {
             }
         }
 
+        // Subscript <sub>...</sub> and Superscript <sup>...</sup>
+        if (text.startsWith('<sub>', i) || text.startsWith('<sup>', i)) {
+            const isSub = text.startsWith('<sub>', i);
+            const closeTag = isSub ? '</sub>' : '</sup>';
+            const close = text.indexOf(closeTag, i + 5);
+            if (close !== -1) {
+                const inner = parseInline(text.slice(i + 5, close), depth + 1);
+                const mark: TipTapMark = { type: isSub ? 'subscript' : 'superscript' };
+                for (const n of inner) {
+                    if (n.type === 'text') {
+                        pushText(n.text ?? '', [...(n.marks ?? []), mark]);
+                    } else {
+                        nodes.push(n);
+                    }
+                }
+                i = close + 6;
+                continue;
+            }
+        }
+
+        // Highlight <mark ...>...</mark>
+        if (text.startsWith('<mark>', i) || text.startsWith('<mark ', i)) {
+            const openEnd = text.indexOf('>', i);
+            if (openEnd !== -1) {
+                const close = text.indexOf('</mark>', openEnd + 1);
+                if (close !== -1) {
+                    const openTag = text.slice(i, openEnd + 1);
+                    const colorMatch = openTag.match(/data-color="([^"]+)"/);
+                    const color = colorMatch && isSafeCssColor(colorMatch[1]) ? colorMatch[1].trim() : undefined;
+                    const mark: TipTapMark = color ? { type: 'highlight', attrs: { color } } : { type: 'highlight' };
+                    const inner = parseInline(text.slice(openEnd + 1, close), depth + 1);
+                    for (const n of inner) {
+                        if (n.type === 'text') {
+                            pushText(n.text ?? '', [...(n.marks ?? []), mark]);
+                        } else {
+                            nodes.push(n);
+                        }
+                    }
+                    i = close + 7;
+                    continue;
+                }
+            }
+        }
+
+        // TextStyle <span style="color:...">...</span>
+        if (text.startsWith('<span ', i)) {
+            const openEnd = text.indexOf('>', i);
+            if (openEnd !== -1) {
+                const close = text.indexOf('</span>', openEnd + 1);
+                if (close !== -1) {
+                    const openTag = text.slice(i, openEnd + 1);
+                    const styleMatch = openTag.match(/style="([^"]+)"/);
+                    const colorDecl = styleMatch?.[1]
+                        .split(';')
+                        .map((d) => d.trim())
+                        .find((d) => /^color\s*:/i.test(d));
+                    const rawColor = colorDecl ? colorDecl.split(':').slice(1).join(':').trim() : '';
+                    const inner = parseInline(text.slice(openEnd + 1, close), depth + 1);
+                    if (rawColor && isSafeCssColor(rawColor)) {
+                        const mark: TipTapMark = { type: 'textStyle', attrs: { color: rawColor } };
+                        for (const n of inner) {
+                            if (n.type === 'text') {
+                                pushText(n.text ?? '', [...(n.marks ?? []), mark]);
+                            } else {
+                                nodes.push(n);
+                            }
+                        }
+                    } else {
+                        for (const n of inner) nodes.push(n);
+                    }
+                    i = close + 7;
+                    continue;
+                }
+            }
+        }
+
         // Link [label](url)
         if (text[i] === '[') {
             const m = text.slice(i).match(/^\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/);
@@ -396,9 +574,31 @@ function parseInline(text: string, depth = 0): TipTapNode[] {
     return nodes;
 }
 
-function paragraphNode(text: string): TipTapNode {
-    const content = parseInline(text);
-    return content.length > 0 ? { type: 'paragraph', content } : { type: 'paragraph' };
+function splitInlineBlockMacros(inlineNodes: TipTapNode[]): TipTapNode[] {
+    const blocks: TipTapNode[] = [];
+    let currentInline: TipTapNode[] = [];
+    const flushInline = () => {
+        if (currentInline.length === 0) return;
+        const hasMeaningful = currentInline.some((n) => n.type !== 'text' || (n.text ?? '').trim().length > 0);
+        if (hasMeaningful) {
+            blocks.push({ type: 'paragraph', content: currentInline });
+        }
+        currentInline = [];
+    };
+    for (const node of inlineNodes) {
+        if (node.type === 'excerptInclude' || node.type === 'mathBlock') {
+            flushInline();
+            blocks.push(node);
+        } else {
+            currentInline.push(node);
+        }
+    }
+    flushInline();
+    return blocks.length > 0 ? blocks : [{ type: 'paragraph' }];
+}
+
+function paragraphNodes(text: string): TipTapNode[] {
+    return splitInlineBlockMacros(parseInline(text));
 }
 
 type ListKind = 'bullet' | 'ordered' | 'task';
@@ -469,7 +669,7 @@ function parseListBlock(lines: string[], startIndex: number, baseDepth = 0): { n
                 continue;
             }
 
-            const itemContent: TipTapNode[] = [paragraphNode(info.text)];
+            const itemContent: TipTapNode[] = paragraphNodes(info.text);
             i++;
 
             while (i < lines.length) {
@@ -538,6 +738,56 @@ function sanitizeMediaDirectiveAttrs(raw: Record<string, unknown>): Record<strin
     };
 }
 
+function extractColonContainerLines(lines: string[], startIndex: number): { body: string[]; nextIndex: number } | null {
+    const body: string[] = [];
+    let depth = 1;
+    let i = startIndex + 1;
+    let inFence: { ch: string; len: number } | null = null;
+    while (i < lines.length) {
+        const line = lines[i];
+        const t = line.trim();
+        if (inFence) {
+            body.push(line);
+            const closeRe = new RegExp(`^\\s*${inFence.ch}{${inFence.len},}\\s*$`);
+            if (closeRe.test(line)) inFence = null;
+            i++;
+            continue;
+        }
+        const fenceOpen = line.match(/^\s*(`{3,}|~{3,})\s*[A-Za-z0-9_+.-]*\s*$/);
+        if (fenceOpen) {
+            inFence = { ch: fenceOpen[1][0], len: fenceOpen[1].length };
+            body.push(line);
+            i++;
+            continue;
+        }
+        if (t.startsWith(':::') && t.length > 3) {
+            depth++;
+        } else if (t === ':::') {
+            depth--;
+            if (depth === 0) {
+                return { body, nextIndex: i + 1 };
+            }
+        }
+        body.push(line);
+        i++;
+    }
+    return null;
+}
+
+function sanitizeCodeMetaAttrs(raw: Record<string, unknown>): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    if (typeof raw.filename === 'string' && raw.filename.trim()) {
+        out.filename = raw.filename.trim().slice(0, 160);
+    }
+    if (raw.show_line_numbers === true) {
+        out.show_line_numbers = true;
+    }
+    if (raw.word_wrap === true) {
+        out.word_wrap = true;
+    }
+    return out;
+}
+
 function parseBlocks(lines: string[], depth = 0): TipTapNode[] {
     if (depth >= MAX_NESTING_DEPTH) {
         return lines
@@ -548,6 +798,7 @@ function parseBlocks(lines: string[], depth = 0): TipTapNode[] {
 
     const blocks: TipTapNode[] = [];
     let i = 0;
+    let pendingCodeMeta: Record<string, unknown> | null = null;
 
     while (i < lines.length) {
         const line = lines[i];
@@ -558,9 +809,129 @@ function parseBlocks(lines: string[], depth = 0): TipTapNode[] {
             continue;
         }
 
+        // Code block metadata directive <!-- code:{"filename":...} -->
+        if (trimmed.startsWith('<!-- code:') && trimmed.endsWith('-->')) {
+            try {
+                const raw = JSON.parse(trimmed.slice(10, -3).trim()) as unknown;
+                if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+                    pendingCodeMeta = sanitizeCodeMetaAttrs(raw as Record<string, unknown>);
+                }
+            } catch {
+                // ignore malformed code metadata comment
+            }
+            i++;
+            continue;
+        }
+
         // TOC directive
         if (trimmed === '[[toc]]' || trimmed === '<!-- compasify:toc -->') {
+            pendingCodeMeta = null;
             blocks.push({ type: 'tocBlock' });
+            i++;
+            continue;
+        }
+
+        // Macro block directives <!-- macro:... {...} -->
+        if (trimmed.startsWith('<!-- macro:') && trimmed.endsWith('-->')) {
+            pendingCodeMeta = null;
+            const inner = trimmed.slice(11, -3).trim();
+            const spaceIdx = inner.search(/\s/);
+            const macroName = spaceIdx === -1 ? inner : inner.slice(0, spaceIdx);
+            const jsonStr = spaceIdx === -1 ? '{}' : inner.slice(spaceIdx + 1).trim();
+            try {
+                const raw = JSON.parse(jsonStr) as Record<string, unknown>;
+                if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+                    if (macroName === 'content-by-label') {
+                        const scope =
+                            raw.scope === 'all' || raw.scope === 'subtree' || raw.scope === 'space'
+                                ? raw.scope
+                                : 'space';
+                        const limit =
+                            typeof raw.limit === 'number' && Number.isFinite(raw.limit)
+                                ? Math.min(50, Math.max(1, Math.floor(raw.limit)))
+                                : 20;
+                        blocks.push({
+                            type: 'contentByLabel',
+                            attrs: {
+                                labels: sanitizeStringList(raw.labels, 20, 80),
+                                scope,
+                                ...(typeof raw.parent_page_id === 'number' && Number.isFinite(raw.parent_page_id)
+                                    ? { parent_page_id: raw.parent_page_id }
+                                    : {}),
+                                limit,
+                                show_excerpt: raw.show_excerpt === true,
+                            },
+                        });
+                        i++;
+                        continue;
+                    }
+                    if (macroName === 'page-properties-report') {
+                        const limit =
+                            typeof raw.limit === 'number' && Number.isFinite(raw.limit)
+                                ? Math.min(50, Math.max(1, Math.floor(raw.limit)))
+                                : 20;
+                        blocks.push({
+                            type: 'pagePropertiesReport',
+                            attrs: {
+                                labels: sanitizeStringList(raw.labels, 20, 80),
+                                ...(typeof raw.parent_page_id === 'number' && Number.isFinite(raw.parent_page_id)
+                                    ? { parent_page_id: raw.parent_page_id }
+                                    : {}),
+                                columns: sanitizeStringList(raw.columns, 20, 64),
+                                limit,
+                            },
+                        });
+                        i++;
+                        continue;
+                    }
+                    if (macroName === 'inline-tasks-report') {
+                        const scope =
+                            raw.scope === 'all' || raw.scope === 'page' || raw.scope === 'mine' || raw.scope === 'space'
+                                ? raw.scope
+                                : 'space';
+                        const status =
+                            raw.status === 'pending' || raw.status === 'completed' || raw.status === 'all'
+                                ? raw.status
+                                : 'pending';
+                        const limit =
+                            typeof raw.limit === 'number' && Number.isFinite(raw.limit)
+                                ? Math.min(100, Math.max(1, Math.floor(raw.limit)))
+                                : 50;
+                        blocks.push({
+                            type: 'inlineTasksReport',
+                            attrs: {
+                                scope,
+                                status,
+                                ...(typeof raw.assignee_id === 'number' && Number.isFinite(raw.assignee_id)
+                                    ? { assignee_id: raw.assignee_id }
+                                    : {}),
+                                limit,
+                            },
+                        });
+                        i++;
+                        continue;
+                    }
+                }
+            } catch {
+                // fall through
+            }
+            i++;
+            continue;
+        }
+
+        // Standalone excerptInclude [[excerpt-include:123|Name]]
+        const excerptIncMatch = trimmed.match(/^\[\[excerpt-include:(\d+)(?:\|([^\]]*))?\]\]$/);
+        if (excerptIncMatch) {
+            pendingCodeMeta = null;
+            const excerptName = (excerptIncMatch[2] ?? '').trim().slice(0, 80);
+            blocks.push({
+                type: 'excerptInclude',
+                attrs: {
+                    page_id: Number(excerptIncMatch[1]),
+                    ...(excerptName ? { excerpt_name: excerptName } : {}),
+                    show_panel: true,
+                },
+            });
             i++;
             continue;
         }
@@ -643,6 +1014,8 @@ function parseBlocks(lines: string[], depth = 0): TipTapNode[] {
             const fenceChar = fenceMatch[1][0];
             const fenceLen = fenceMatch[1].length;
             const language = fenceMatch[2] || null;
+            const codeMeta = pendingCodeMeta;
+            pendingCodeMeta = null;
             const codeLines: string[] = [];
             i++;
             while (i < lines.length) {
@@ -655,11 +1028,18 @@ function parseBlocks(lines: string[], depth = 0): TipTapNode[] {
                 i++;
             }
             const text = codeLines.join('\n');
-            blocks.push({
-                type: 'codeBlock',
-                attrs: { language },
-                content: text ? [{ type: 'text', text }] : [],
-            });
+            if (language && language.toLowerCase() === 'mermaid') {
+                blocks.push({
+                    type: 'mermaidBlock',
+                    attrs: { code: text.slice(0, 32768), view_mode: 'preview' },
+                });
+            } else {
+                blocks.push({
+                    type: 'codeBlock',
+                    attrs: { language, ...codeMeta },
+                    content: text ? [{ type: 'text', text }] : [],
+                });
+            }
             continue;
         }
 
@@ -698,35 +1078,132 @@ function parseBlocks(lines: string[], depth = 0): TipTapNode[] {
             continue;
         }
 
+        // :::columns{count=2|3}
+        if (trimmed.startsWith(':::columns')) {
+            pendingCodeMeta = null;
+            const container = extractColonContainerLines(lines, i);
+            if (container) {
+                const count = trimmed.includes('count=3') ? 3 : 2;
+                const colNodes: TipTapNode[] = [];
+                let j = 0;
+                while (j < container.body.length) {
+                    if (container.body[j].trim().startsWith(':::column')) {
+                        const colContainer = extractColonContainerLines(container.body, j);
+                        if (colContainer) {
+                            const innerBlocks = parseBlocks(colContainer.body, depth + 1);
+                            colNodes.push({
+                                type: 'layoutColumn',
+                                content: innerBlocks.length > 0 ? innerBlocks : [{ type: 'paragraph' }],
+                            });
+                            j = colContainer.nextIndex;
+                            continue;
+                        }
+                    }
+                    j++;
+                }
+                while (colNodes.length < count) {
+                    colNodes.push({ type: 'layoutColumn', content: [{ type: 'paragraph' }] });
+                }
+                blocks.push({
+                    type: 'layoutColumns',
+                    attrs: { columns: count },
+                    content: colNodes.slice(0, count),
+                });
+                i = container.nextIndex;
+                continue;
+            }
+        }
+
+        // :::tabs
+        if (trimmed.startsWith(':::tabs')) {
+            pendingCodeMeta = null;
+            const container = extractColonContainerLines(lines, i);
+            if (container) {
+                const panels: TipTapNode[] = [];
+                let j = 0;
+                while (j < container.body.length && panels.length < 12) {
+                    const tabHeader = container.body[j].trim();
+                    if (tabHeader.startsWith(':::tab')) {
+                        const titleMatch = tabHeader.match(/title="([^"]*)"/);
+                        const langMatch = tabHeader.match(/language="([^"]*)"/);
+                        const title = (titleMatch?.[1] ?? 'Tab').trim().slice(0, 80) || 'Tab';
+                        const language = langMatch?.[1] ? sanitizeCodeLanguage(langMatch[1]) : null;
+                        const tabContainer = extractColonContainerLines(container.body, j);
+                        if (tabContainer) {
+                            const innerBlocks = parseBlocks(tabContainer.body, depth + 1);
+                            panels.push({
+                                type: 'tabPanel',
+                                attrs: { title, ...(language ? { language } : {}) },
+                                content: innerBlocks.length > 0 ? innerBlocks : [{ type: 'paragraph' }],
+                            });
+                            j = tabContainer.nextIndex;
+                            continue;
+                        }
+                    }
+                    j++;
+                }
+                if (panels.length > 0) {
+                    blocks.push({
+                        type: 'tabsBlock',
+                        attrs: { active_tab: 0 },
+                        content: panels,
+                    });
+                }
+                i = container.nextIndex;
+                continue;
+            }
+        }
+
+        // :::excerpt{name="..." hidden=false}
+        if (trimmed.startsWith(':::excerpt')) {
+            pendingCodeMeta = null;
+            const container = extractColonContainerLines(lines, i);
+            if (container) {
+                const nameMatch = trimmed.match(/name="([^"]*)"/);
+                const name = nameMatch?.[1]?.trim().slice(0, 80) || undefined;
+                const hidden = trimmed.includes('hidden=true');
+                const innerBlocks = parseBlocks(container.body, depth + 1);
+                blocks.push({
+                    type: 'excerpt',
+                    attrs: { ...(name ? { name } : {}), hidden },
+                    content: innerBlocks.length > 0 ? innerBlocks : [{ type: 'paragraph' }],
+                });
+                i = container.nextIndex;
+                continue;
+            }
+        }
+
         // :::toggle{title="..."}
         const colonToggle = trimmed.match(/^:::toggle(?:\{title="([^"]*)"(?:\s+open=(true|false))?\})?\s*$/);
         if (colonToggle) {
+            pendingCodeMeta = null;
             const title = colonToggle[1] ?? '';
             const open = colonToggle[2] !== 'false';
-            const innerLines: string[] = [];
-            i++;
-            while (i < lines.length && lines[i].trim() !== ':::') {
-                innerLines.push(lines[i]);
-                i++;
+            const container = extractColonContainerLines(lines, i);
+            if (container) {
+                const innerBlocks = parseBlocks(container.body, depth + 1);
+                blocks.push({
+                    type: 'toggleBlock',
+                    attrs: { title, open },
+                    content: innerBlocks.length > 0 ? innerBlocks : [{ type: 'paragraph' }],
+                });
+                i = container.nextIndex;
+                continue;
             }
-            if (i < lines.length) i++;
-            const innerBlocks = parseBlocks(innerLines, depth + 1);
-            blocks.push({
-                type: 'toggleBlock',
-                attrs: { title, open },
-                content: innerBlocks.length > 0 ? innerBlocks : [{ type: 'paragraph' }],
-            });
-            continue;
         }
 
         // ATX Heading
         const headingMatch = line.match(/^(#{1,6})\s+(.+?)\s*#*$/);
         if (headingMatch) {
+            const rawInline = parseInline(headingMatch[2]);
+            const headingContent = rawInline.filter((n) => n.type !== 'excerptInclude' && n.type !== 'mathBlock');
+            const lifted = rawInline.filter((n) => n.type === 'excerptInclude' || n.type === 'mathBlock');
             blocks.push({
                 type: 'heading',
                 attrs: { level: headingMatch[1].length },
-                content: parseInline(headingMatch[2]),
+                content: headingContent,
             });
+            blocks.push(...lifted);
             i++;
             continue;
         }
@@ -816,7 +1293,7 @@ function parseBlocks(lines: string[], depth = 0): TipTapNode[] {
             const headerCells = splitTableRow(lines[i]).map((cell) => ({
                 type: 'tableHeader',
                 attrs: { colspan: 1, rowspan: 1 },
-                content: [paragraphNode(cell)],
+                content: paragraphNodes(cell),
             }));
             const rows: TipTapNode[] = [{ type: 'tableRow', content: headerCells }];
             i += 2;
@@ -828,7 +1305,7 @@ function parseBlocks(lines: string[], depth = 0): TipTapNode[] {
                     content: rowCells.slice(0, headerCells.length).map((cell) => ({
                         type: 'tableCell',
                         attrs: { colspan: 1, rowspan: 1 },
-                        content: [paragraphNode(cell)],
+                        content: paragraphNodes(cell),
                     })),
                 });
                 i++;
@@ -846,12 +1323,13 @@ function parseBlocks(lines: string[], depth = 0): TipTapNode[] {
         }
 
         // Paragraph (consume consecutive non-block lines)
+        pendingCodeMeta = null;
         const paraLines: string[] = [line];
         i++;
         while (
             i < lines.length &&
             lines[i].trim() !== '' &&
-            !/^(#{1,6}\s|>\s?|`{3,}|~{3,}|<details|\[\[toc\]\]|\[\[page:\d+\||<!-- (smartlink|media):|\$\$|\[\^)/.test(
+            !/^(#{1,6}\s|>\s?|`{3,}|~{3,}|<details|:::(columns|tabs|excerpt|toggle)|\[\[toc\]\]|\[\[page:\d+\||\[\[excerpt-include:\d+|<!-- (smartlink|media|code|macro):|\$\$|\[\^)/.test(
                 lines[i].trim(),
             ) &&
             !matchListLine(lines[i])
@@ -860,7 +1338,7 @@ function parseBlocks(lines: string[], depth = 0): TipTapNode[] {
             paraLines.push(lines[i]);
             i++;
         }
-        blocks.push(paragraphNode(paraLines.join(' ')));
+        blocks.push(...paragraphNodes(paraLines.join(' ')));
     }
 
     return blocks;
@@ -895,7 +1373,21 @@ function serializeInline(nodes: TipTapNode[] | undefined, clean: boolean): strin
                         else if (mark.type === 'italic') out = `*${out}*`;
                         else if (mark.type === 'strike') out = `~~${out}~~`;
                         else if (mark.type === 'underline') out = `<u>${out}</u>`;
-                        else if (mark.type === 'link') {
+                        else if (mark.type === 'subscript') out = `<sub>${out}</sub>`;
+                        else if (mark.type === 'superscript') out = `<sup>${out}</sup>`;
+                        else if (mark.type === 'highlight') {
+                            const color =
+                                typeof mark.attrs?.color === 'string' && isSafeCssColor(mark.attrs.color)
+                                    ? mark.attrs.color.trim()
+                                    : '';
+                            out = color ? `<mark data-color="${color}">${out}</mark>` : `<mark>${out}</mark>`;
+                        } else if (mark.type === 'textStyle') {
+                            const color =
+                                typeof mark.attrs?.color === 'string' && isSafeCssColor(mark.attrs.color)
+                                    ? mark.attrs.color.trim()
+                                    : '';
+                            if (color) out = `<span style="color:${color}">${out}</span>`;
+                        } else if (mark.type === 'link') {
                             const href = typeof mark.attrs?.href === 'string' ? mark.attrs.href : '';
                             if (href) out = `[${out}](${href})`;
                         }
@@ -925,6 +1417,24 @@ function serializeInline(nodes: TipTapNode[] | undefined, clean: boolean): strin
                     const label = strAttr(node.attrs, 'label');
                     const color = strAttr(node.attrs, 'color', 'neutral');
                     return clean ? `[${label}]` : `<!-- status:${color}|${label} -->`;
+                }
+                case 'dateInline': {
+                    const date = strAttr(node.attrs, 'date');
+                    if (!isValidIsoDate(date)) return '';
+                    return clean ? date : `<!-- date:${date} -->`;
+                }
+                case 'anchor': {
+                    const id = strAttr(node.attrs, 'id');
+                    if (!isSafeAnchorId(id)) return '';
+                    return clean ? '' : `<!-- anchor:${id} -->`;
+                }
+                case 'excerptInclude': {
+                    const pageId = Number(node.attrs?.page_id ?? 0);
+                    const excerptName = strAttr(node.attrs, 'excerpt_name').trim();
+                    if (!pageId) return '';
+                    return excerptName
+                        ? `[[excerpt-include:${pageId}|${excerptName}]]`
+                        : `[[excerpt-include:${pageId}]]`;
                 }
                 case 'mathInline':
                     return `$${strAttr(node.attrs, 'latex')}$`;
@@ -1011,8 +1521,67 @@ function serializeBlock(node: TipTapNode, clean: boolean): string {
             const lang = typeof node.attrs?.language === 'string' && node.attrs.language ? node.attrs.language : '';
             const code = (node.content ?? []).map((c) => c.text ?? '').join('');
             const fence = code.includes('```') ? '````' : '```';
-            return `${fence}${lang}\n${code}\n${fence}`;
+            if (lang.toLowerCase() === 'mermaid') {
+                return `${fence}mermaid\n${code}\n${fence}`;
+            }
+            const meta: Record<string, unknown> = {};
+            if (typeof node.attrs?.filename === 'string' && node.attrs.filename.trim()) {
+                meta.filename = node.attrs.filename.trim();
+            }
+            if (node.attrs?.show_line_numbers === true) meta.show_line_numbers = true;
+            if (node.attrs?.word_wrap === true) meta.word_wrap = true;
+            const fenced = `${fence}${lang}\n${code}\n${fence}`;
+            if (!clean && Object.keys(meta).length > 0) {
+                return `<!-- code:${JSON.stringify(meta)} -->\n${fenced}`;
+            }
+            return fenced;
         }
+        case 'mermaidBlock': {
+            const code = strAttr(node.attrs, 'code');
+            const fence = code.includes('```') ? '````' : '```';
+            return `${fence}mermaid\n${code}\n${fence}`;
+        }
+        case 'layoutColumns': {
+            const cols = Number(node.attrs?.columns ?? 2) === 3 ? 3 : 2;
+            const inner = (node.content ?? [])
+                .filter((c) => c.type === 'layoutColumn')
+                .map((col) => `:::column\n${serializeBlocks(col.content, clean)}\n:::`)
+                .join('\n');
+            return `:::columns{count=${cols}}\n${inner}\n:::`;
+        }
+        case 'tabsBlock': {
+            const inner = (node.content ?? [])
+                .filter((c) => c.type === 'tabPanel')
+                .map((panel) => {
+                    const title = strAttr(panel.attrs, 'title', 'Tab').replace(/"/g, "'");
+                    const lang =
+                        typeof panel.attrs?.language === 'string' && panel.attrs.language.trim()
+                            ? ` language="${panel.attrs.language.trim()}"`
+                            : '';
+                    return `:::tab{title="${title}"${lang}}\n${serializeBlocks(panel.content, clean)}\n:::`;
+                })
+                .join('\n');
+            return `:::tabs\n${inner}\n:::`;
+        }
+        case 'excerpt': {
+            const name = strAttr(node.attrs, 'name').trim().replace(/"/g, "'");
+            const hidden = node.attrs?.hidden === true;
+            const attrsParts = [name ? `name="${name}"` : '', `hidden=${hidden}`].filter(Boolean).join(' ');
+            const inner = serializeBlocks(node.content, clean);
+            return `:::excerpt{${attrsParts}}\n${inner}\n:::`;
+        }
+        case 'excerptInclude': {
+            const pageId = Number(node.attrs?.page_id ?? 0);
+            const excerptName = strAttr(node.attrs, 'excerpt_name').trim();
+            if (!pageId) return '';
+            return excerptName ? `[[excerpt-include:${pageId}|${excerptName}]]` : `[[excerpt-include:${pageId}]]`;
+        }
+        case 'contentByLabel':
+            return clean ? '' : `<!-- macro:content-by-label ${JSON.stringify(node.attrs ?? {})} -->`;
+        case 'pagePropertiesReport':
+            return clean ? '' : `<!-- macro:page-properties-report ${JSON.stringify(node.attrs ?? {})} -->`;
+        case 'inlineTasksReport':
+            return clean ? '' : `<!-- macro:inline-tasks-report ${JSON.stringify(node.attrs ?? {})} -->`;
         case 'blockquote': {
             const inner = serializeBlocks(node.content, clean);
             return inner
@@ -1119,6 +1688,9 @@ const BLOCK_CONTAINER_TYPES = new Set([
     'blockquote',
     'callout',
     'toggleBlock',
+    'layoutColumn',
+    'tabPanel',
+    'excerpt',
     'listItem',
     'taskItem',
     'tableHeader',
@@ -1128,12 +1700,20 @@ const BLOCK_CONTAINER_TYPES = new Set([
 
 function normalizeNodeTree(node: TipTapNode): TipTapNode {
     if (!Array.isArray(node.content)) return node;
-    const nextContent = node.content.map((child) => {
+    const nextContent = node.content.flatMap((child): TipTapNode[] => {
         const normalizedChild = normalizeNodeTree(child);
-        if (BLOCK_CONTAINER_TYPES.has(node.type) && normalizedChild.type === 'pageEmbed') {
-            return { type: 'paragraph', content: [normalizedChild] };
+        if (BLOCK_CONTAINER_TYPES.has(node.type)) {
+            if (normalizedChild.type === 'pageEmbed') {
+                return [{ type: 'paragraph', content: [normalizedChild] }];
+            }
+            if (
+                normalizedChild.type === 'paragraph' &&
+                normalizedChild.content?.some((c) => c.type === 'excerptInclude' || c.type === 'mathBlock')
+            ) {
+                return splitInlineBlockMacros(normalizedChild.content);
+            }
         }
-        return normalizedChild;
+        return [normalizedChild];
     });
     return { ...node, content: nextContent };
 }
@@ -1184,7 +1764,21 @@ function domNodeToTipTap(el: Element): TipTapNode[] {
                 else if (ct === 's' || ct === 'del' || ct === 'strike')
                     out.push(...extractInlineDom(c, [...activeMarks, { type: 'strike' }]));
                 else if (ct === 'code') out.push(...extractInlineDom(c, [...activeMarks, { type: 'code' }]));
-                else if (ct === 'a') {
+                else if (ct === 'sub') out.push(...extractInlineDom(c, [...activeMarks, { type: 'subscript' }]));
+                else if (ct === 'sup') out.push(...extractInlineDom(c, [...activeMarks, { type: 'superscript' }]));
+                else if (ct === 'mark') {
+                    const color = c.getAttribute('data-color') ?? '';
+                    const mark: TipTapMark = isSafeCssColor(color)
+                        ? { type: 'highlight', attrs: { color: color.trim() } }
+                        : { type: 'highlight' };
+                    out.push(...extractInlineDom(c, [...activeMarks, mark]));
+                } else if (ct === 'time' && c.hasAttribute('data-date-inline')) {
+                    const date = c.getAttribute('data-date-inline') ?? '';
+                    if (isValidIsoDate(date)) out.push({ type: 'dateInline', attrs: { date: date.trim() } });
+                } else if (ct === 'span' && c.hasAttribute('data-anchor-node')) {
+                    const id = c.getAttribute('data-anchor-node') ?? '';
+                    if (isSafeAnchorId(id)) out.push({ type: 'anchor', attrs: { id: id.trim() } });
+                } else if (ct === 'a') {
                     const href = c.getAttribute('href') ?? '';
                     const marks = isSafeUrl(href) ? [...activeMarks, { type: 'link', attrs: { href } }] : activeMarks;
                     out.push(...extractInlineDom(c, marks));
@@ -1210,7 +1804,15 @@ function domNodeToTipTap(el: Element): TipTapNode[] {
                 else if (ct === 'em' || ct === 'i') res.push(...extractInlineDom(c, [...marks, { type: 'italic' }]));
                 else if (ct === 's' || ct === 'del') res.push(...extractInlineDom(c, [...marks, { type: 'strike' }]));
                 else if (ct === 'code') res.push(...extractInlineDom(c, [...marks, { type: 'code' }]));
-                else if (ct === 'a') {
+                else if (ct === 'sub') res.push(...extractInlineDom(c, [...marks, { type: 'subscript' }]));
+                else if (ct === 'sup') res.push(...extractInlineDom(c, [...marks, { type: 'superscript' }]));
+                else if (ct === 'mark') {
+                    const color = c.getAttribute('data-color') ?? '';
+                    const mark: TipTapMark = isSafeCssColor(color)
+                        ? { type: 'highlight', attrs: { color: color.trim() } }
+                        : { type: 'highlight' };
+                    res.push(...extractInlineDom(c, [...marks, mark]));
+                } else if (ct === 'a') {
                     const href = c.getAttribute('href') ?? '';
                     const nextMarks = isSafeUrl(href) ? [...marks, { type: 'link', attrs: { href } }] : marks;
                     res.push(...extractInlineDom(c, nextMarks));
@@ -1232,6 +1834,9 @@ function domNodeToTipTap(el: Element): TipTapNode[] {
         const cls = codeEl?.getAttribute('class') ?? '';
         const langMatch = cls.match(/language-([A-Za-z0-9_+.-]+)/);
         const text = (codeEl ?? el).textContent ?? '';
+        if (el.hasAttribute('data-mermaid') || langMatch?.[1]?.toLowerCase() === 'mermaid') {
+            return [{ type: 'mermaidBlock', attrs: { code: text.slice(0, 32768), view_mode: 'preview' } }];
+        }
         return [
             {
                 type: 'codeBlock',

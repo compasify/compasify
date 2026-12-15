@@ -409,7 +409,8 @@ fn docs_paths() -> Value {
                         "content_json": { "type": "object" },
                         "content_markdown": { "type": "string" },
                         "content_html": { "type": "string" },
-                        "content_text": { "type": "string" }
+                        "content_text": { "type": "string" },
+                        "properties": { "$ref": "#/components/schemas/PageProperties" }
                     }
                 }
             }
@@ -431,6 +432,7 @@ fn docs_paths() -> Value {
                         "content_markdown": { "type": "string" },
                         "content_html": { "type": "string" },
                         "content_text": { "type": "string" },
+                        "properties": { "$ref": "#/components/schemas/PageProperties" },
                         "expected_version": { "type": "integer" }
                     }
                 }
@@ -582,6 +584,79 @@ fn docs_paths() -> Value {
                 "responses": { "200": { "description": "Page deleted" } }
             }
         },
+        "/docs/{page}/duplicate": {
+            "post": {
+                "summary": "Duplicate a docs page (single page or full visible subtree with cloned assets)",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "include_subpages": { "type": "boolean", "default": false },
+                                    "parent_id": { "type": ["integer", "null"] },
+                                    "title": { "type": "string", "maxLength": 500 }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "201": { "description": "Page duplicated" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" }, "422": { "description": "Validation error" } }
+            }
+        },
+        "/docs/{page}/watchers": {
+            "get": {
+                "summary": "List watchers and current user watch/mute state for a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Watchers list and current user watch/mute flags" }, "404": { "description": "Not found" } }
+            },
+            "post": {
+                "summary": "Watch a docs page (or subtree) or add a watcher",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "user_id": { "type": "integer", "description": "Optional target user ID (requires manage access when adding another user)" },
+                                    "include_subpages": { "type": "boolean", "default": false }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "200": { "description": "Watcher saved" }, "403": { "description": "Forbidden" }, "422": { "description": "Validation error" } }
+            },
+            "delete": {
+                "summary": "Unwatch a docs page or remove a watcher",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "user_id", "in": "query", "required": false, "schema": { "type": "integer" } }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "user_id": { "type": "integer" }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "200": { "description": "Watcher removed" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" } }
+            }
+        },
         "/docs/{page}/versions": {
             "get": {
                 "summary": "List version history snapshots for a docs page",
@@ -590,10 +665,36 @@ fn docs_paths() -> Value {
                 "responses": { "200": { "description": "Page versions list" } }
             },
             "post": {
-                "summary": "Create a manual version snapshot",
+                "summary": "Create a manual (optionally named) version snapshot",
                 "tags": ["Docs"],
                 "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
-                "responses": { "201": { "description": "Snapshot created" } }
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "version_name": { "type": ["string", "null"], "maxLength": 160 },
+                                    "version_note": { "type": ["string", "null"], "maxLength": 2000 }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "201": { "description": "Snapshot created" }, "422": { "description": "Validation error" } }
+            }
+        },
+        "/docs/{page}/versions/diff": {
+            "get": {
+                "summary": "Compute block-by-block and inline diff between two versions of a docs page",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "from", "in": "query", "required": true, "schema": { "type": "integer" } },
+                    { "name": "to", "in": "query", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Visual diff blocks between from and to versions" }, "404": { "description": "Page or version not found" }, "422": { "description": "Validation error" } }
             }
         },
         "/docs/{page}/versions/{page_version}": {
@@ -1091,6 +1192,18 @@ pub fn build_openapi_spec(server_url: &str) -> Value {
                         "story_points": { "type": ["number", "null"] }
                     }
                 },
+                "PageProperties": {
+                    "type": "object",
+                    "properties": {
+                        "summary": { "type": ["string", "null"], "maxLength": 1000 },
+                        "owner": { "type": ["string", "null"], "maxLength": 160 },
+                        "custom": {
+                            "type": "object",
+                            "maxProperties": 20,
+                            "additionalProperties": { "type": "string", "maxLength": 500 }
+                        }
+                    }
+                },
                 "Page": {
                     "type": "object",
                     "properties": {
@@ -1099,7 +1212,8 @@ pub fn build_openapi_spec(server_url: &str) -> Value {
                         "scope": { "type": "string", "enum": ["workspace", "project"] },
                         "access": { "type": "string", "enum": ["public", "private"] },
                         "content_version": { "type": "integer" },
-                        "content_json": { "type": "object" }
+                        "content_json": { "type": "object" },
+                        "properties": { "$ref": "#/components/schemas/PageProperties" }
                     }
                 },
                 "Goal": {

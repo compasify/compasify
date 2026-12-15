@@ -1,0 +1,18 @@
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    <h1>{{ page_title }}</h1>
+    <p>
+        <strong>{{ actor_name }}</strong> — {{ event_label }}
+    </p>
+    {% if body %}
+        <p>{{ body }}</p>
+    {% endif %}
+
+    {{ mail.button("View page", page_url) }}
+
+    <p>
+        You are receiving this alert because you watch or were mentioned on this page.
+    </p>
+{% endblock %}
