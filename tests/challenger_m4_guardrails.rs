@@ -1218,10 +1218,10 @@ async fn probe_3b_api_v1_auth_403_404_and_openapi_schema(app: Application) -> la
 }
 
 #[laravel::test(app = app::testing::create)]
-async fn probe_4_oauth_stub_and_mail_work_without_external_credentials(app: Application) -> laravel::Result<()> {
+async fn probe_4_unconfigured_oauth_providers_are_disabled_without_stub(app: Application) -> laravel::Result<()> {
     let _mail = mail::fake();
 
-    // Default OAuthConfig with empty credentials resolves to Stub mode for all 3 providers
+    // Default OAuthConfig with empty credentials resolves to Disabled for all 3 providers
     let cfg = OAuthConfig {
         mode: "auto".to_owned(),
         google_client_id: None,
@@ -1235,39 +1235,14 @@ async fn probe_4_oauth_stub_and_mail_work_without_external_credentials(app: Appl
         microsoft_tenant: "common".to_owned(),
         microsoft_redirect_uri: None,
     };
-    assert_eq!(resolve_mode(&Provider::GOOGLE, &cfg), OAuthMode::Stub);
-    assert_eq!(resolve_mode(&Provider::GITHUB, &cfg), OAuthMode::Stub);
-    assert_eq!(resolve_mode(&Provider::MICROSOFT, &cfg), OAuthMode::Stub);
+    assert_eq!(resolve_mode(&Provider::GOOGLE, &cfg), OAuthMode::Disabled);
+    assert_eq!(resolve_mode(&Provider::GITHUB, &cfg), OAuthMode::Disabled);
+    assert_eq!(resolve_mode(&Provider::MICROSOFT, &cfg), OAuthMode::Disabled);
 
-    // End-to-end stub OAuth sign-in without live credentials
+    // Unconfigured providers return 404 on redirect and stub endpoints do not exist
     for provider in ["google", "github", "microsoft"] {
-        let redir = app.get(format!("/auth/{provider}/redirect")).await;
-        redir.assert_redirect();
-        let location = redir.header("location").unwrap().to_owned();
-        assert!(location.starts_with(&format!("/auth/{provider}/stub?state=")));
-        let state = location.split("state=").nth(1).unwrap().to_owned();
-
-        app.get(&location)
-            .with_cookies_from(&redir)
-            .await
-            .assert_ok()
-            .assert_inertia()
-            .component("Auth/OAuthStub");
-
-        let submit_resp = app
-            .post(format!("/auth/{provider}/stub"))
-            .with_cookies_from(&redir)
-            .json(json!({
-                "name": format!("{provider} Stub User"),
-                "email": format!("{provider}.stub@example.test"),
-                "provider_id": format!("{provider}-id-1"),
-                "verified": true,
-                "state": state,
-            }))
-            .await;
-        submit_resp.assert_redirect();
-        let cb_url = submit_resp.header("location").unwrap().to_owned();
-        app.get(&cb_url).with_cookies_from(&submit_resp).await.assert_redirect();
+        app.get(format!("/auth/{provider}/redirect")).await.assert_not_found();
+        app.get(format!("/auth/{provider}/stub?state=test")).await.assert_not_found();
     }
 
     Ok(())

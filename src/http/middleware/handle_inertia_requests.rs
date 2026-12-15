@@ -1,19 +1,18 @@
 use std::collections::{HashMap, HashSet};
 
-use laravel::auth::social::Provider;
 use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::actions::organizations::bootstrap::find_user_active_organization;
-use crate::config::services::OAuthConfig;
+use crate::config::services::{OAuthConfig, SocialPolicyConfig};
 use crate::models::{
     Board, BoardColumn, Issue, Notification, OrgRole, Organization, OrganizationInvitation, OrganizationMember,
     OrganizationPolicy, Project, ProjectFavorite, ProjectPolicy, ProjectTeam, ProjectTemplate, TeamMember, User,
     WorkflowScheme,
 };
-use crate::services::oauth::{self, OAuthMode};
+use crate::services::oauth;
 use crate::services::permissions::PermissionService;
 use crate::services::plugin_registry::PluginService;
 
@@ -80,6 +79,7 @@ impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
         let config = laravel::config();
         let oauth_cfg = config.section::<OAuthConfig>();
+        let policy_cfg = config.section::<SocialPolicyConfig>();
         let status = request
             .session()
             .ok()
@@ -118,15 +118,44 @@ impl inertia::Middleware for HandleInertiaRequests {
             .unwrap_or("comfortable")
             .to_owned();
 
-        let stub_mode = oauth::resolve_mode(&Provider::GOOGLE, oauth_cfg) == OAuthMode::Stub
-            || oauth::resolve_mode(&Provider::GITHUB, oauth_cfg) == OAuthMode::Stub
-            || oauth::resolve_mode(&Provider::MICROSOFT, oauth_cfg) == OAuthMode::Stub;
+        let effective_providers = oauth::load_all_effective_providers(oauth_cfg, policy_cfg).await?;
+        let find_provider = |slug: &str| effective_providers.iter().find(|p| p.slug == slug);
+        let google_p = find_provider("google");
+        let github_p = find_provider("github");
+        let microsoft_p = find_provider("microsoft");
+
+        let google_visible = google_p.is_some_and(|p| p.runtime_mode.is_visible());
+        let github_visible = github_p.is_some_and(|p| p.runtime_mode.is_visible());
+        let microsoft_visible = microsoft_p.is_some_and(|p| p.runtime_mode.is_visible());
+
+        let microsoft_tenant_kind = microsoft_p
+            .map(|p| match p.microsoft_tenant.trim().to_ascii_lowercase().as_str() {
+                "common" | "" => "common",
+                "organizations" => "organizations",
+                "consumers" => "consumers",
+                _ => "single_tenant",
+            })
+            .unwrap_or("common");
 
         let oauth_providers = serde_json::json!({
-            "google": true,
-            "github": true,
-            "microsoft": true,
-            "stubMode": stub_mode,
+            "google": google_visible,
+            "github": github_visible,
+            "microsoft": microsoft_visible,
+            "providers": {
+                "google": {
+                    "enabled": google_visible,
+                    "mode": google_p.map(|p| p.runtime_mode.as_str()).unwrap_or("disabled"),
+                },
+                "github": {
+                    "enabled": github_visible,
+                    "mode": github_p.map(|p| p.runtime_mode.as_str()).unwrap_or("disabled"),
+                },
+                "microsoft": {
+                    "enabled": microsoft_visible,
+                    "mode": microsoft_p.map(|p| p.runtime_mode.as_str()).unwrap_or("disabled"),
+                    "tenant": microsoft_tenant_kind,
+                },
+            },
         });
 
         let can_create_project;

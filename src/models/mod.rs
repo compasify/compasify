@@ -37,6 +37,7 @@ mod project_memory;
 mod project_parity;
 mod project_template;
 mod security_scheme;
+mod social_auth;
 mod sprint;
 mod system_setting;
 mod table_view;
@@ -72,7 +73,7 @@ pub use dashboard::{
 pub use dev_integration::{DevIntegration, DevIntegrationPolicy, DevLinkKind, DevProvider, IssueDevLink};
 pub use directory::{
     DirectoryConfig, DirectoryConfigFactory, DirectoryConfigPolicy, ExternalIdentity, ExternalIdentityFactory,
-    OidcProvider, OidcProviderFactory, OidcProviderPolicy,
+    OidcProvider, OidcProviderFactory, OidcProviderPolicy, OrganizationDomain, OrganizationDomainPolicy,
 };
 pub use enterprise::{AuditLog, Webhook, WebhookDelivery, WebhookPolicy};
 pub use enterprise_integrations::*;
@@ -140,6 +141,7 @@ pub use security_scheme::{
     IssueSecurityLevel, IssueSecurityLevelFactory, IssueSecurityLevelMember, IssueSecurityScheme,
     IssueSecuritySchemeFactory, SecurityMemberType,
 };
+pub use social_auth::{SocialAuthProvider, UserSocialAccount};
 pub use sprint::{Sprint, SprintEvent, SprintEventType, SprintFactory, SprintPolicy, SprintState};
 pub use system_setting::SystemSetting;
 pub use table_view::{TableView, TableViewFactory, TableViewPolicy};

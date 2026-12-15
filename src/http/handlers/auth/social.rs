@@ -1,180 +1,253 @@
-use std::collections::HashMap;
-
 use laravel::auth::Auth;
 use laravel::auth::social::{self, Provider};
 use laravel::config::Section;
-use laravel::inertia::{self, Page, props};
+use laravel::inertia;
 use laravel::prelude::*;
-use serde::{Deserialize, Serialize};
 
-use crate::config::services::OAuthConfig;
-use crate::http::handlers::auth::login;
+use crate::config::services::{OAuthConfig, SocialPolicyConfig};
+use crate::http::handlers::auth::{login, sessions, two_factor as two_factor_handler};
 use crate::http::handlers::your_work;
 use crate::models::User;
-use crate::services::oauth::{self, OAuthMode, OAuthProfile};
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct StubProfileEntry {
-    provider: String,
-    provider_id: String,
-    name: String,
-    email: String,
-    verified: bool,
-    state: String,
-}
-
-#[laravel::query]
-pub struct StubQuery {
-    #[default]
-    pub state: String,
-}
+use crate::services::oauth::{
+    self, DisconnectSocialOutcome, DynamicOAuthError, LinkSocialOutcome, OAuthProfile, ProviderRuntimeMode,
+    SocialAuthOutcome,
+};
+use crate::services::two_factor;
 
 #[laravel::query]
 pub struct CallbackQuery {
-    pub stub_token: Option<String>,
     pub state: Option<String>,
-}
-
-#[laravel::input]
-#[validate(anyone)]
-pub struct StubSubmitInput {
-    #[validate(required, max_length(255))]
-    pub name: String,
-    #[transform(lowercase)]
-    #[validate(required, email, max_length(255))]
-    pub email: String,
-    #[validate(required, max_length(255))]
-    pub provider_id: String,
-    #[serde(default = "default_true")]
-    pub verified: bool,
-    #[validate(required)]
-    pub state: String,
-}
-
-fn default_true() -> bool {
-    true
+    pub code: Option<String>,
+    pub error: Option<String>,
+    pub error_description: Option<String>,
 }
 
 pub async fn redirect(
     Params(provider): Params<Provider>,
     oauth_cfg: Section<OAuthConfig>,
+    policy_cfg: Section<SocialPolicyConfig>,
+    auth: Auth<User>,
     session: Session,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    laravel::abort_unless(oauth::is_supported_provider(&provider), 404)?;
+    if auth.user().await?.is_some() {
+        return Ok(Redirect::to("/your-work"));
+    }
+
+    let effective = oauth::load_effective_provider(&provider, &oauth_cfg, &policy_cfg).await?;
+    session.forget(&format!("social_link_user.{}", effective.slug));
+
+    start_provider_redirect(&effective, &provider, &session, request.header("x-inertia").is_some())
+}
+
+pub async fn connect(
+    Params(provider): Params<Provider>,
+    oauth_cfg: Section<OAuthConfig>,
+    policy_cfg: Section<SocialPolicyConfig>,
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    request: Request,
 ) -> laravel::Result<Redirect> {
     laravel::abort_unless(oauth::is_supported_provider(&provider), 404)?;
 
-    match oauth::resolve_mode(&provider, &oauth_cfg) {
-        OAuthMode::Live => social::redirect(provider),
-        OAuthMode::Stub => {
-            let state = laravel::str::random(32);
-            let provider_slug = oauth::provider_name(&provider);
-            session.put(&format!("oauth_stub_state.{provider_slug}"), &state);
+    let effective = oauth::load_effective_provider(&provider, &oauth_cfg, &policy_cfg).await?;
+    laravel::abort_if(effective.runtime_mode == ProviderRuntimeMode::Disabled, 404)?;
 
-            Ok(Redirect::to(format!("/auth/{provider_slug}/stub?state={state}")))
+    session.put(&format!("social_link_user.{}", effective.slug), user.id);
+    start_provider_redirect(&effective, &provider, &session, request.header("x-inertia").is_some())
+}
+
+pub async fn disconnect(
+    Params(provider): Params<Provider>,
+    Authenticated(mut user): Authenticated<User>,
+) -> laravel::Result<Redirect> {
+    laravel::abort_unless(oauth::is_supported_provider(&provider), 404)?;
+
+    match oauth::disconnect_social_account(&mut user, &provider).await? {
+        DisconnectSocialOutcome::Disconnected => {
+            let label = provider_display_name(&provider);
+            inertia::flash("toast", format!("Disconnected {label} account."))?;
+        }
+        DisconnectSocialOutcome::NotConnected => {
+            inertia::flash("toast", "That social account is not connected.")?;
+        }
+        DisconnectSocialOutcome::CannotRemoveLastAuthMethod => {
+            inertia::flash(
+                "toast",
+                "Set a password or connect another login provider before disconnecting your only sign-in method.",
+            )?;
         }
     }
+
+    Ok(Redirect::to("/profile"))
 }
 
-pub async fn stub_page(
-    Params(provider): Params<Provider>,
-    Query(query): Query<StubQuery>,
-    oauth_cfg: Section<OAuthConfig>,
-) -> laravel::Result<Page> {
-    laravel::abort_unless(oauth::is_supported_provider(&provider), 404)?;
-    laravel::abort_unless(oauth::resolve_mode(&provider, &oauth_cfg) == OAuthMode::Stub, 404)?;
-
-    let provider_slug = oauth::provider_name(&provider);
-    Ok(inertia::render(
-        "Auth/OAuthStub",
-        props! {
-            "provider" => provider_slug,
-            "state" => query.state,
-        },
-    ))
-}
-
-pub async fn stub_submit(
-    Params(provider): Params<Provider>,
-    oauth_cfg: Section<OAuthConfig>,
-    session: Session,
-    Valid(input): Valid<StubSubmitInput>,
+fn start_provider_redirect(
+    effective: &oauth::EffectiveSocialProviderConfig,
+    provider: &Provider,
+    session: &Session,
+    is_inertia: bool,
 ) -> laravel::Result<Redirect> {
-    laravel::abort_unless(oauth::is_supported_provider(&provider), 404)?;
-    laravel::abort_unless(oauth::resolve_mode(&provider, &oauth_cfg) == OAuthMode::Stub, 404)?;
-
-    let provider_slug = oauth::provider_name(&provider);
-    let expected_state: Option<String> = session.get(&format!("oauth_stub_state.{provider_slug}"));
-    laravel::abort_unless(expected_state.as_deref() == Some(input.state.as_str()), 403)?;
-
-    let stub_token = laravel::str::random(40);
-    let mut profiles: HashMap<String, StubProfileEntry> = session.get("oauth_stub_profiles").unwrap_or_default();
-    profiles.insert(
-        stub_token.clone(),
-        StubProfileEntry {
-            provider: provider_slug.to_owned(),
-            provider_id: input.provider_id,
-            name: input.name,
-            email: input.email,
-            verified: input.verified,
-            state: input.state.clone(),
-        },
-    );
-    session.put("oauth_stub_profiles", profiles);
-
-    Ok(Redirect::to(format!(
-        "/auth/{provider_slug}/callback?stub_token={stub_token}&state={}",
-        input.state
-    )))
+    match effective.runtime_mode {
+        ProviderRuntimeMode::Disabled => Err(laravel::abort(404)),
+        ProviderRuntimeMode::LiveDynamic => oauth::start_dynamic_redirect(effective, session, is_inertia),
+        ProviderRuntimeMode::LiveFramework => social::redirect(provider.clone()),
+    }
 }
 
 pub async fn callback(
     Params(provider): Params<Provider>,
     Query(query): Query<CallbackQuery>,
     oauth_cfg: Section<OAuthConfig>,
+    policy_cfg: Section<SocialPolicyConfig>,
     auth: Auth<User>,
     session: Session,
+    request: Request,
 ) -> laravel::Result<Redirect> {
     laravel::abort_unless(oauth::is_supported_provider(&provider), 404)?;
-    let profile: OAuthProfile = match oauth::resolve_mode(&provider, &oauth_cfg) {
-        OAuthMode::Live => match social::user(provider).await {
-            Ok(user) => user.into(),
-            Err(social::Error::Denied) => {
-                return Ok(redirect!(login::show).with("status", "OAuth sign-in was cancelled."));
-            }
-            Err(error) => return Err(error.into()),
-        },
-        OAuthMode::Stub => {
-            let provider_slug = oauth::provider_name(&provider);
-            let expected_state: Option<String> = session.pull(&format!("oauth_stub_state.{provider_slug}"));
-            let stub_token = query.stub_token.as_deref().unwrap_or_default();
-            let mut profiles: HashMap<String, StubProfileEntry> =
-                session.pull("oauth_stub_profiles").unwrap_or_default();
-            let entry = profiles.remove(stub_token).or_abort(403)?;
+    let effective = oauth::load_effective_provider(&provider, &oauth_cfg, &policy_cfg).await?;
+    let current_user = auth.user().await?;
+    let is_linking = current_user.is_some();
 
-            laravel::abort_unless(
-                entry.provider == provider_slug
-                    && expected_state.as_deref() == query.state.as_deref()
-                    && Some(entry.state.as_str()) == query.state.as_deref(),
-                403,
-            )?;
-
-            OAuthProfile {
-                provider,
-                id: entry.provider_id,
-                name: Some(entry.name),
-                email: Some(entry.email),
-                email_verified: entry.verified,
-            }
+    let failure_redirect = |message: &str| {
+        if is_linking {
+            let _ = inertia::flash("toast", message.to_owned());
+            Redirect::to("/profile").with("status", message.to_owned())
+        } else {
+            redirect!(login::show).with("status", message.to_owned())
         }
     };
+
+    let profile: OAuthProfile = match effective.runtime_mode {
+        ProviderRuntimeMode::Disabled => return Err(laravel::abort(404)),
+        ProviderRuntimeMode::LiveDynamic => {
+            match oauth::complete_dynamic_callback(
+                &effective,
+                &session,
+                query.code.as_deref(),
+                query.state.as_deref(),
+                query.error.as_deref(),
+                query.error_description.as_deref(),
+            )
+            .await
+            {
+                Ok(p) => p,
+                Err(DynamicOAuthError::Denied) => return Ok(failure_redirect("OAuth sign-in was cancelled.")),
+                Err(DynamicOAuthError::InvalidState) => return Err(laravel::abort(403)),
+                Err(DynamicOAuthError::Provider(msg)) => {
+                    tracing::warn!(provider = effective.slug, error = %msg, "OAuth callback failed");
+                    return Ok(failure_redirect(&format!(
+                        "{} sign-in failed: {msg}",
+                        provider_display_name(&provider)
+                    )));
+                }
+            }
+        }
+        ProviderRuntimeMode::LiveFramework => match social::user(provider.clone()).await {
+            Ok(user) => user.into(),
+            Err(social::Error::Denied) => return Ok(failure_redirect("OAuth sign-in was cancelled.")),
+            Err(error) => return Err(error.into()),
+        },
+    };
+
+    if let Some(mut signed_in_user) = current_user {
+        let link_user_id: Option<u64> = session.pull(&format!("social_link_user.{}", effective.slug));
+        laravel::abort_unless(link_user_id == Some(signed_in_user.id), 403)?;
+
+        match oauth::link_social_profile_to_user(&mut signed_in_user, &profile, &effective).await? {
+            LinkSocialOutcome::Linked => {
+                let label = provider_display_name(&provider);
+                inertia::flash("toast", format!("Connected {label} account."))?;
+                return Ok(Redirect::to("/profile"));
+            }
+            LinkSocialOutcome::AlreadyLinkedToAnotherUser => {
+                return Ok(failure_redirect(
+                    "That external account is already linked to another user.",
+                ));
+            }
+            LinkSocialOutcome::DomainNotAllowed { .. } => {
+                return Ok(failure_redirect(
+                    "Your Google Workspace domain is not permitted by system policy.",
+                ));
+            }
+            LinkSocialOutcome::TenantNotAllowed { .. } => {
+                return Ok(failure_redirect(
+                    "Your Microsoft organization tenant is not permitted by system policy.",
+                ));
+            }
+        }
+    }
 
     if !User::query().exists().await? {
         return Ok(Redirect::to("/setup"));
     }
-    let Some(user) = oauth::find_or_create_user(&profile).await? else {
-        return Ok(redirect!(login::show).with("status", "We couldn't confirm your email address or account."));
+
+    let user = match oauth::authenticate_social_profile(&profile, &effective).await? {
+        SocialAuthOutcome::Authenticated(u) => *u,
+        SocialAuthOutcome::Suspended => {
+            return Ok(redirect!(login::show).with("status", "This account has been suspended."));
+        }
+        SocialAuthOutcome::BreakGlassProtected => {
+            return Ok(redirect!(login::show).with(
+                "status",
+                "Local super-admin accounts must sign in with password and link social providers from Profile Settings.",
+            ));
+        }
+        SocialAuthOutcome::UnverifiedEmail { is_microsoft_org } => {
+            let msg = if is_microsoft_org {
+                "Your Microsoft organization account email could not be verified. Ensure the `xms_edov` optional claim is enabled on the Entra ID app or trust the tenant in System Settings."
+            } else {
+                "We couldn't confirm your email address or account."
+            };
+            return Ok(redirect!(login::show).with("status", msg));
+        }
+        SocialAuthOutcome::MissingEmail => {
+            return Ok(redirect!(login::show).with("status", "We couldn't confirm your email address or account."));
+        }
+        SocialAuthOutcome::DomainNotAllowed { .. } => {
+            return Ok(redirect!(login::show).with(
+                "status",
+                "Your Google Workspace domain is not permitted to sign in to this instance.",
+            ));
+        }
+        SocialAuthOutcome::TenantNotAllowed { .. } => {
+            return Ok(redirect!(login::show).with(
+                "status",
+                "Your Microsoft organization tenant is not permitted to sign in to this instance.",
+            ));
+        }
     };
+
+    if user.has_two_factor_enabled() {
+        two_factor_handler::start_login_challenge(&session, user.id, true);
+        return Ok(Redirect::to("/two-factor-challenge"));
+    }
 
     auth.login(&user).remember(true).await?;
 
+    let ip = Some(request.ip().to_string());
+    let ua = request.header("user-agent").map(str::to_owned);
+    let _ = sessions::record_session(user.id, &session.id(), ip.as_deref(), ua.as_deref()).await;
+
+    if two_factor::user_requires_two_factor_setup(&user).await? {
+        return Ok(Redirect::to("/profile").with(
+            "status",
+            "Your organization requires two-factor authentication. Please enable 2FA to continue.",
+        ));
+    }
+
     Ok(Redirect::intended(your_work::index, ()))
+}
+
+fn provider_display_name(provider: &Provider) -> &'static str {
+    if *provider == Provider::GOOGLE {
+        "Google"
+    } else if *provider == Provider::MICROSOFT {
+        "Microsoft"
+    } else if *provider == Provider::GITHUB {
+        "GitHub"
+    } else {
+        "Social"
+    }
 }

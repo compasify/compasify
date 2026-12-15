@@ -1,18 +1,25 @@
+use laravel::config::Section;
+use laravel::db::Json as DbJson;
 use laravel::inertia::{self, Page, props};
-use laravel::model::update;
+use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::{Sometimes, invalid};
+use serde::Serialize;
 use serde_json::json;
 
 use crate::actions::apps::development;
-use crate::models::{SystemSetting, User};
+use crate::config::services::{OAuthConfig, SocialPolicyConfig};
+use crate::models::{SocialAuthProvider, SystemSetting, User};
 use crate::services::file_storage::{self, StorageDriver};
+use crate::services::oauth;
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct UpdateSystemSettingsInput {
     pub allow_development_packages: Sometimes<bool>,
     pub allow_self_service_organizations: Sometimes<bool>,
+    #[validate(max_length(32))]
+    pub oidc_login_display_mode: Sometimes<String>,
     #[validate(max_length(16))]
     pub storage_driver: Sometimes<String>,
     #[validate(max_length(500))]
@@ -32,9 +39,72 @@ pub struct UpdateSystemSettingsInput {
     pub default_org_storage_quota_bytes: Sometimes<i64>,
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+#[derive(Debug, Serialize)]
+pub struct SystemSocialProviderDto {
+    pub provider: String,
+    pub enabled: bool,
+    pub client_id: Option<String>,
+    pub has_client_secret: bool,
+    pub redirect_uri: Option<String>,
+    pub default_callback_url: String,
+    pub tenant: Option<String>,
+    pub allowed_domains: Vec<String>,
+    pub allowed_tenants: Vec<String>,
+    pub trusted_tenants: Vec<String>,
+    pub enterprise_url: Option<String>,
+    pub effective_mode: String,
+    pub credential_source: String,
+    pub env_configured: bool,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateSocialProviderInput {
+    pub enabled: Sometimes<bool>,
+    #[validate(max_length(255))]
+    pub client_id: Sometimes<Option<String>>,
+    #[validate(max_length(500))]
+    pub client_secret: Sometimes<Option<String>>,
+    pub clear_client_secret: Sometimes<bool>,
+    #[validate(max_length(500))]
+    pub redirect_uri: Sometimes<Option<String>>,
+    #[validate(max_length(128))]
+    pub tenant: Sometimes<Option<String>>,
+    pub allowed_domains: Sometimes<Vec<String>>,
+    pub allowed_tenants: Sometimes<Vec<String>>,
+    pub trusted_tenants: Sometimes<Vec<String>>,
+    #[validate(max_length(500))]
+    pub enterprise_url: Sometimes<Option<String>>,
+}
+
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    oauth_cfg: Section<OAuthConfig>,
+    policy_cfg: Section<SocialPolicyConfig>,
+) -> laravel::Result<Page> {
     laravel::abort_unless(user.is_super_admin, 403)?;
     let settings = SystemSetting::current().await?;
+
+    let effective_social = oauth::load_all_effective_providers(&oauth_cfg, &policy_cfg).await?;
+    let social_providers: Vec<SystemSocialProviderDto> = effective_social
+        .into_iter()
+        .map(|p| SystemSocialProviderDto {
+            provider: p.slug.to_owned(),
+            enabled: p.enabled,
+            client_id: p.client_id,
+            has_client_secret: p.has_client_secret,
+            redirect_uri: p.configured_redirect_uri,
+            default_callback_url: p.default_callback_url,
+            tenant: (p.slug == "microsoft").then_some(p.microsoft_tenant),
+            allowed_domains: p.allowed_domains,
+            allowed_tenants: p.allowed_tenants,
+            trusted_tenants: p.trusted_tenants,
+            enterprise_url: (p.slug == "github").then_some(p.github_url),
+            effective_mode: p.runtime_mode.as_str().to_owned(),
+            credential_source: p.credential_source.to_owned(),
+            env_configured: p.env_configured,
+        })
+        .collect();
 
     let dev = development::configured().await?;
     Ok(inertia::render(
@@ -43,6 +113,8 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
             "allowDevelopmentPackages" => dev,
             "developmentAvailable" => development::available(),
             "allowSelfServiceOrganizations" => settings.allow_self_service_organizations,
+            "oidcLoginDisplayMode" => settings.oidc_login_display_mode,
+            "socialProviders" => social_providers,
             "storageSettings" => json!({
                 "storage_driver": settings.storage_driver,
                 "s3_endpoint": settings.s3_endpoint,
@@ -71,6 +143,7 @@ pub async fn update(
         // failure must never leave unsigned package intake enabled.
         laravel::abort_unless(
             !matches!(&input.allow_self_service_organizations, Sometimes::Present(_))
+                && !matches!(&input.oidc_login_display_mode, Sometimes::Present(_))
                 && !matches!(&input.storage_driver, Sometimes::Present(_))
                 && !matches!(&input.s3_endpoint, Sometimes::Present(_))
                 && !matches!(&input.s3_bucket, Sometimes::Present(_))
@@ -89,6 +162,17 @@ pub async fn update(
     if let Sometimes::Present(allow) = input.allow_self_service_organizations {
         update!(settings {
             allow_self_service_organizations: allow,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(mode_raw) = input.oidc_login_display_mode {
+        let mode = match mode_raw.trim() {
+            "direct_buttons" => "direct_buttons",
+            "sso_button" => "sso_button",
+            _ => invalid!(oidc_login_display_mode => "Choose either 'sso_button' or 'direct_buttons'."),
+        };
+        update!(settings {
+            oidc_login_display_mode: mode,
         })
         .await?;
     }
@@ -159,5 +243,139 @@ pub async fn update(
     }
 
     inertia::flash("toast", "System settings updated.")?;
+    Ok(Redirect::to("/admin/system-settings"))
+}
+
+pub async fn update_social_provider(
+    Authenticated(user): Authenticated<User>,
+    Params(provider): Params<String>,
+    Valid(input): Valid<UpdateSocialProviderInput>,
+) -> laravel::Result<Redirect> {
+    laravel::abort_unless(user.is_super_admin, 403)?;
+
+    let normalized_provider = provider.trim().to_ascii_lowercase();
+    laravel::abort_unless(
+        matches!(normalized_provider.as_str(), "google" | "microsoft" | "github"),
+        404,
+    )?;
+
+    if let Sometimes::Present(Some(ref raw_redirect)) = input.redirect_uri {
+        let trimmed = raw_redirect.trim();
+        if !trimmed.is_empty() && !trimmed.starts_with('/') {
+            let parsed = url::Url::parse(trimmed).ok();
+            let valid = parsed.is_some_and(|u| matches!(u.scheme(), "http" | "https"));
+            if !valid {
+                invalid!(redirect_uri => "Redirect URI must be a relative path or an http/https URL.");
+            }
+        }
+    }
+
+    if let Sometimes::Present(Some(ref raw_enterprise)) = input.enterprise_url {
+        let trimmed = raw_enterprise.trim();
+        if !trimmed.is_empty() {
+            let parsed = url::Url::parse(trimmed).ok();
+            let valid = parsed.is_some_and(|u| matches!(u.scheme(), "http" | "https"));
+            if !valid {
+                invalid!(enterprise_url => "GitHub Enterprise URL must be a valid http/https URL.");
+            }
+        }
+    }
+
+    let mut record = match SocialAuthProvider::first_where(SocialAuthProvider::provider.eq(&normalized_provider)).await? {
+        Some(existing) => existing,
+        None => {
+            create!(SocialAuthProvider {
+                provider: &normalized_provider,
+                enabled: true,
+                tenant: (normalized_provider == "microsoft").then_some("common"),
+            })
+            .await?
+        }
+    };
+
+    if let Sometimes::Present(enabled) = input.enabled {
+        update!(record { enabled }).await?;
+    }
+
+    if let Sometimes::Present(client_id) = input.client_id {
+        let cleaned = client_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        update!(record { client_id: cleaned }).await?;
+    }
+
+    if matches!(input.clear_client_secret, Sometimes::Present(true)) {
+        update!(record {
+            client_secret_encrypted: None::<String>,
+        })
+        .await?;
+    } else if let Sometimes::Present(secret_opt) = input.client_secret {
+        if let Some(plain) = secret_opt.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let encrypted = oauth::encrypt_provider_secret(&normalized_provider, plain)?;
+            update!(record {
+                client_secret_encrypted: Some(encrypted),
+            })
+            .await?;
+        }
+    }
+
+    if let Sometimes::Present(redirect_uri) = input.redirect_uri {
+        let cleaned = redirect_uri.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        update!(record { redirect_uri: cleaned }).await?;
+    }
+
+    if normalized_provider == "microsoft"
+        && let Sometimes::Present(tenant) = input.tenant
+    {
+        let cleaned = tenant
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("common");
+        if cleaned.contains(['/', '\\', '?', '#']) || cleaned.chars().any(char::is_whitespace) {
+            invalid!(tenant => "Microsoft tenant must be `common`, `organizations`, `consumers`, or a valid tenant ID.");
+        }
+        update!(record { tenant: Some(cleaned) }).await?;
+    }
+
+    if let Sometimes::Present(domains) = input.allowed_domains {
+        let cleaned: Vec<String> = oauth::normalize_string_list(&domains)
+            .into_iter()
+            .map(|d| d.to_ascii_lowercase())
+            .collect();
+        update!(record {
+            allowed_domains: DbJson(cleaned),
+        })
+        .await?;
+    }
+
+    if let Sometimes::Present(tenants) = input.allowed_tenants {
+        let cleaned = oauth::normalize_string_list(&tenants);
+        update!(record {
+            allowed_tenants: DbJson(cleaned),
+        })
+        .await?;
+    }
+
+    if let Sometimes::Present(tenants) = input.trusted_tenants {
+        let cleaned = oauth::normalize_string_list(&tenants);
+        update!(record {
+            trusted_tenants: DbJson(cleaned),
+        })
+        .await?;
+    }
+
+    if normalized_provider == "github"
+        && let Sometimes::Present(enterprise_url) = input.enterprise_url
+    {
+        let cleaned = enterprise_url
+            .as_deref()
+            .map(|s| s.trim().trim_end_matches('/'))
+            .filter(|s| !s.is_empty());
+        update!(record {
+            enterprise_url: cleaned,
+        })
+        .await?;
+    }
+
+    inertia::flash("toast", "Social login provider settings updated.")?;
     Ok(Redirect::to("/admin/system-settings"))
 }

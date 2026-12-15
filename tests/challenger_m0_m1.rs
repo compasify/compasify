@@ -1053,84 +1053,63 @@ async fn probe_session_idor_path_traversal_and_oauth_stub_csrf(app: Application)
         );
     }
 
-    // OAuth stub state-CSRF mismatch probes
+    // Live OAuth state-CSRF mismatch & suspended-user probes
+    let super_admin = create!(User::factory() { is_super_admin: true }).await?;
+    for (slug, cid, secret) in [
+        ("github", "gh-csrf-client", "gh-csrf-secret"),
+        ("google", "g-csrf-client", "g-csrf-secret"),
+    ] {
+        app.patch(format!("/admin/system-settings/social-providers/{slug}"))
+            .acting_as(&super_admin)
+            .json(json!({
+                "enabled": true,
+                "client_id": cid,
+                "client_secret": secret,
+            }))
+            .await
+            .assert_redirect_to("/admin/system-settings");
+    }
+
+    let extract_state = |url: &str| -> String {
+        url.split('?')
+            .nth(1)
+            .unwrap_or("")
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("state="))
+            .expect("state param")
+            .to_owned()
+    };
+
     let redir_a = app.get("/auth/github/redirect").await;
     redir_a.assert_redirect();
-    let state_a = redir_a
-        .header("location")
-        .unwrap()
-        .split("state=")
-        .nth(1)
-        .unwrap()
-        .to_owned();
+    let state_a = extract_state(redir_a.header("location").unwrap());
 
     let redir_b = app.get("/auth/github/redirect").await;
     redir_b.assert_redirect();
 
     // 1. Cross-session state replay (Session B tries Session A's state) -> 403
-    app.post("/auth/github/stub")
+    app.get(format!("/auth/github/callback?code=fake&state={state_a}"))
         .with_cookies_from(&redir_b)
-        .form([
-            ("name", "Attacker"),
-            ("email", "attacker@example.com"),
-            ("provider_id", "gh-evil-1"),
-            ("verified", "true"),
-            ("state", state_a.as_str()),
-        ])
         .await
         .assert_forbidden();
 
-    // 2. Provider mismatch (github state submitted to google stub) -> 403
-    app.post("/auth/google/stub")
+    // 2. Provider mismatch (github state submitted to google callback) -> 403
+    app.get(format!("/auth/google/callback?code=fake&state={state_a}"))
         .with_cookies_from(&redir_a)
-        .form([
-            ("name", "Attacker"),
-            ("email", "attacker@example.com"),
-            ("provider_id", "g-evil-1"),
-            ("verified", "true"),
-            ("state", state_a.as_str()),
-        ])
         .await
         .assert_forbidden();
 
-    // 3. Valid submit, then verify callback state mismatch & token replay -> 403
-    let valid_submit = app
-        .post("/auth/github/stub")
+    // 3. Callback with tampered state -> 403, and consumed state cannot be replayed -> 403
+    app.get("/auth/github/callback?code=fake&state=wrong-state")
         .with_cookies_from(&redir_a)
-        .form([
-            ("name", "Legit Dev"),
-            ("email", "legit.oauth@example.com"),
-            ("provider_id", "gh-legit-1"),
-            ("verified", "true"),
-            ("state", state_a.as_str()),
-        ])
-        .await;
-    valid_submit.assert_redirect();
-    let cb_url = valid_submit.header("location").unwrap().to_owned();
-    let stub_token = cb_url
-        .split("stub_token=")
-        .nth(1)
-        .unwrap()
-        .split('&')
-        .next()
-        .unwrap()
-        .to_owned();
-
-    // Callback with tampered state -> 403
-    app.get(format!(
-        "/auth/github/callback?stub_token={stub_token}&state=wrong-state"
-    ))
-    .with_cookies_from(&valid_submit)
-    .await
-    .assert_forbidden();
-
-    // Consumed profile cannot be replayed on callback -> 403
-    app.get(&cb_url)
-        .with_cookies_from(&valid_submit)
+        .await
+        .assert_forbidden();
+    app.get(format!("/auth/github/callback?code=fake&state={state_a}"))
+        .with_cookies_from(&redir_a)
         .await
         .assert_forbidden();
 
-    // 4. Suspended user cannot sign in via OAuth stub
+    // 4. Suspended user cannot sign in via live OAuth
     let mut suspended_oauth = create!(User::factory() {
         email: "suspended.oauth@example.com",
         password: "password123",
@@ -1141,30 +1120,36 @@ async fn probe_session_idor_path_traversal_and_oauth_stub_csrf(app: Application)
     })
     .await?;
     let redir_s = app.get("/auth/github/redirect").await;
-    let state_s = redir_s
-        .header("location")
-        .unwrap()
-        .split("state=")
-        .nth(1)
-        .unwrap()
-        .to_owned();
-    let sub_s = app
-        .post("/auth/github/stub")
-        .with_cookies_from(&redir_s)
-        .form([
-            ("name", "Suspended"),
-            ("email", "suspended.oauth@example.com"),
-            ("provider_id", "gh-susp-1"),
-            ("verified", "true"),
-            ("state", state_s.as_str()),
-        ])
-        .await;
-    sub_s.assert_redirect();
-    app.get(sub_s.header("location").unwrap())
-        .with_cookies_from(&sub_s)
-        .await
-        .assert_redirect_to("/login")
-        .assert_guest();
+    redir_s.assert_redirect();
+    let state_s = extract_state(redir_s.header("location").unwrap());
+    {
+        let _http = laravel::http::client::fake()
+            .on_host(
+                "github.com",
+                laravel::http::client::Response::json(json!({ "access_token": "gh-susp-token" })),
+            )
+            .on_path(
+                "/user",
+                laravel::http::client::Response::json(json!({
+                    "id": 99001,
+                    "login": "suspended",
+                    "name": "Suspended",
+                    "email": "suspended.oauth@example.com",
+                })),
+            )
+            .on_path(
+                "/user/emails",
+                laravel::http::client::Response::json(json!([
+                    { "email": "suspended.oauth@example.com", "primary": true, "verified": true }
+                ])),
+            );
+
+        app.get(format!("/auth/github/callback?code=gh-susp-code&state={state_s}"))
+            .with_cookies_from(&redir_s)
+            .await
+            .assert_redirect_to("/login")
+            .assert_guest();
+    }
 
     Ok(())
 }

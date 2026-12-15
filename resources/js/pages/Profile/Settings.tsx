@@ -1,6 +1,7 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
-import { Copy, FolderLock, Key, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { Copy, FolderLock, Key, Link2, ShieldCheck, Trash2, Unlink, Upload } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { SocialProviderIcon } from '@/components/auth/SocialLoginButtons';
 import { SessionManager } from '@/components/profile/SessionManager';
 import { TwoFactorSettings } from '@/components/profile/TwoFactorSettings';
 import { AgentRuntimePreference, type AgentRuntimeSetting } from '@/components/settings/AgentRuntimePreference';
@@ -16,7 +17,14 @@ import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
 import { getInitials } from '@/lib/utils';
-import type { Locale, SharedPageProps, ThemeMode, UserSummary } from '@/types/auth';
+import type {
+    ConnectedSocialAccountDto,
+    Locale,
+    SharedPageProps,
+    SocialProviderName,
+    ThemeMode,
+    UserSummary,
+} from '@/types/auth';
 import type { ActiveSessionRow, PersonalApiToken, TokenScopeProjectOption, TwoFactorStatusDto } from '@/types/org';
 
 const DEFAULT_TWO_FACTOR: TwoFactorStatusDto = {
@@ -35,6 +43,8 @@ export default function ProfileSettings({
     availableProjects = [],
     availableTokenScopes = [],
     agentRuntime,
+    connectedSocialAccounts = [],
+    canDisconnectSocial = true,
 }: {
     profile: UserSummary;
     sessions: ActiveSessionRow[];
@@ -43,10 +53,13 @@ export default function ProfileSettings({
     availableProjects?: TokenScopeProjectOption[];
     availableTokenScopes?: string[];
     agentRuntime?: AgentRuntimeSetting;
+    connectedSocialAccounts?: ConnectedSocialAccountDto[];
+    canDisconnectSocial?: boolean;
 }) {
     const { t, locale } = useTranslation();
     const { theme, setTheme } = useTheme();
     const page = usePage<SharedPageProps>();
+    const { oauthProviders } = page.props;
     const newApiToken = typeof page.flash?.new_api_token === 'string' ? page.flash.new_api_token : null;
     const [copied, setCopied] = useState(false);
     const [projectScopeMode, setProjectScopeMode] = useState<'all' | 'specific'>('all');
@@ -380,6 +393,104 @@ export default function ProfileSettings({
                 </div>
 
                 <TwoFactorSettings twoFactor={twoFactor} hasPassword={profile.has_password} />
+
+                <Card data-testid="connected-social-accounts-card">
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2">
+                            <Link2 className="h-4 w-4 text-[var(--accent-fg)]" />
+                            <span>{t('profile.connectedAccountsTitle')}</span>
+                        </CardTitle>
+                        <CardDescription>{t('profile.connectedAccountsSubtitle')}</CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-3">
+                        {(['google', 'microsoft', 'github'] as SocialProviderName[]).map((provider) => {
+                            const account = connectedSocialAccounts.find((a) => a.provider === provider);
+                            const providerEnabled =
+                                oauthProviders.providers?.[provider]?.enabled ?? oauthProviders[provider];
+                            const label =
+                                provider === 'google' ? 'Google' : provider === 'microsoft' ? 'Microsoft' : 'GitHub';
+
+                            if (!account && !providerEnabled) {
+                                return null;
+                            }
+
+                            return (
+                                <div
+                                    key={provider}
+                                    className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5"
+                                    data-testid={`connected-social-row-${provider}`}
+                                >
+                                    <div className="flex min-w-0 items-center gap-3">
+                                        <SocialProviderIcon provider={provider} className="h-5 w-5" />
+                                        <div className="min-w-0">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <span className="text-sm font-medium">{label}</span>
+                                                {account && (
+                                                    <Badge variant="success" className="text-[10px]">
+                                                        {t('profile.connectedBadge')}
+                                                    </Badge>
+                                                )}
+                                                {account?.account_type === 'organization' && (
+                                                    <Badge variant="outline" className="text-[10px]">
+                                                        {t('auth.accountTypeOrganization')}
+                                                    </Badge>
+                                                )}
+                                                {account?.account_type === 'personal' && provider === 'microsoft' && (
+                                                    <Badge variant="outline" className="text-[10px]">
+                                                        {t('auth.accountTypePersonal')}
+                                                    </Badge>
+                                                )}
+                                            </div>
+                                            <p className="truncate text-xs text-[var(--text-muted)]">
+                                                {account
+                                                    ? account.email || account.nickname || t('profile.connectedBadge')
+                                                    : t('profile.notConnected')}
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    {account ? (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={!canDisconnectSocial}
+                                            title={
+                                                !canDisconnectSocial
+                                                    ? t('profile.cannotDisconnectLastMethod')
+                                                    : undefined
+                                            }
+                                            onClick={() =>
+                                                router.delete(`/profile/social/${provider}`, {
+                                                    preserveScroll: true,
+                                                })
+                                            }
+                                            data-testid={`disconnect-social-${provider}`}
+                                        >
+                                            <Unlink className="h-3.5 w-3.5" />
+                                            <span>{t('profile.disconnectAccount')}</span>
+                                        </Button>
+                                    ) : (
+                                        <Button asChild size="sm" variant="outline">
+                                            <a
+                                                href={`/profile/social/${provider}/connect`}
+                                                data-testid={`connect-social-${provider}`}
+                                            >
+                                                <Link2 className="h-3.5 w-3.5" />
+                                                <span>{t('profile.connectAccount')}</span>
+                                            </a>
+                                        </Button>
+                                    )}
+                                </div>
+                            );
+                        })}
+                        {!canDisconnectSocial && (
+                            <p className="text-xs text-[var(--text-muted)]">
+                                {t('profile.cannotDisconnectLastMethod')}
+                            </p>
+                        )}
+                    </CardContent>
+                </Card>
 
                 <div className="grid gap-6 lg:grid-cols-2">
                     <SessionManager sessions={sessions} hasPassword={profile.has_password} />

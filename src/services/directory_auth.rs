@@ -5,7 +5,7 @@ use laravel::model::{create, update};
 use crate::actions::directory::sync::{
     build_provider_config, directory_provider_key, ensure_org_membership, reconcile_user_mapped_groups,
 };
-use crate::models::{DirectoryConfig, ExternalIdentity, OrgRole, OrganizationMember, User};
+use crate::models::{DirectoryConfig, ExternalIdentity, OrgRole, OrganizationDomain, OrganizationMember, User};
 
 pub enum DirectoryAuthOutcome {
     Authenticated(Box<User>),
@@ -14,16 +14,49 @@ pub enum DirectoryAuthOutcome {
 }
 
 pub async fn authenticate_via_directories(identifier: &str, password: &str) -> laravel::Result<DirectoryAuthOutcome> {
+    authenticate_via_directories_scoped(identifier, password, None).await
+}
+
+pub async fn authenticate_via_directories_scoped(
+    identifier: &str,
+    password: &str,
+    organization_id: Option<u64>,
+) -> laravel::Result<DirectoryAuthOutcome> {
     let trimmed = identifier.trim();
     if trimmed.is_empty() || password.is_empty() {
         return Ok(DirectoryAuthOutcome::NoMatch { warnings: Vec::new() });
     }
 
-    let configs = DirectoryConfig::query()
-        .filter(DirectoryConfig::is_active.eq(true))
-        .order_by(DirectoryConfig::id.asc())
-        .get()
-        .await?;
+    let resolved_org_id = if let Some(org_id) = organization_id {
+        Some(org_id)
+    } else if let Some((_, domain_raw)) = trimmed.split_once('@') {
+        let domain = domain_raw.trim().to_ascii_lowercase();
+        if domain.is_empty() {
+            None
+        } else {
+            OrganizationDomain::first_where(
+                OrganizationDomain::domain.eq(&domain) & OrganizationDomain::verified_at.is_not_null(),
+            )
+            .await?
+            .map(|d| d.organization_id)
+        }
+    } else {
+        None
+    };
+
+    let configs = if let Some(org_id) = resolved_org_id {
+        DirectoryConfig::query()
+            .filter(DirectoryConfig::is_active.eq(true) & DirectoryConfig::organization_id.eq(org_id))
+            .order_by(DirectoryConfig::id.asc())
+            .get()
+            .await?
+    } else {
+        DirectoryConfig::query()
+            .filter(DirectoryConfig::is_active.eq(true))
+            .order_by(DirectoryConfig::id.asc())
+            .get()
+            .await?
+    };
 
     if configs.is_empty() {
         return Ok(DirectoryAuthOutcome::NoMatch { warnings: Vec::new() });

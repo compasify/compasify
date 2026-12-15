@@ -90,6 +90,16 @@ export type DirectoryTlsMode = 'none' | 'start_tls' | 'ldaps';
 
 export type DirectoryFlavor = 'generic' | 'active_directory' | 'open_ldap' | 'free_ipa';
 
+export interface OrganizationDomainDto {
+    id: number;
+    domain: string;
+    verification_token: string;
+    txt_host: string;
+    txt_value: string;
+    verified_at: string | null;
+    sso_enforced: boolean;
+}
+
 export interface DirectoryConfigDto {
     id: number;
     organization_id: number;

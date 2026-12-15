@@ -497,81 +497,123 @@ async fn profile_update_and_password_change_work(app: Application) -> laravel::R
     Ok(())
 }
 
-/// M0-GAP-07: Microsoft OAuth (stub + live), account linking with existing local user, and stub state tampering.
+/// M0-GAP-07: Microsoft live OAuth account linking with existing local user and CSRF/verification checks.
 #[laravel::test]
-async fn microsoft_oauth_and_stub_security_work(app: Application) -> laravel::Result<()> {
-    // 1. Microsoft stub flow linking to an existing email account
+async fn microsoft_oauth_and_security_checks_work(app: Application) -> laravel::Result<()> {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use laravel::http::client;
+
+    let super_admin = create!(User::factory() { is_super_admin: true }).await?;
     let existing = create!(User::factory() {
         email: "existing.ms@example.com",
         password: "password123",
     })
     .await?;
 
+    // Configure Microsoft OAuth via System Settings
+    app.patch("/admin/system-settings/social-providers/microsoft")
+        .acting_as(&super_admin)
+        .json(json!({
+            "enabled": true,
+            "client_id": "ms-test-client",
+            "client_secret": "ms-test-secret",
+            "tenant": "common",
+        }))
+        .await
+        .assert_redirect_to("/admin/system-settings");
+
+    let extract_param = |url: &str, key: &str| -> String {
+        url.split('?')
+            .nth(1)
+            .unwrap_or("")
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(&format!("{key}=")))
+            .expect("query param")
+            .to_owned()
+    };
+    let make_jwt = |claims: serde_json::Value| -> String {
+        let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"RS256","typ":"JWT"}"#);
+        let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap());
+        format!("{header}.{payload}.sig")
+    };
+
+    // 1. Tampered state rejected with 403
     let redirect = app.get("/auth/microsoft/redirect").await;
     redirect.assert_redirect();
-    let location = redirect.header("location").expect("microsoft stub redirect");
-    assert!(location.starts_with("/auth/microsoft/stub?state="));
-    let state = location.split("state=").nth(1).unwrap().to_owned();
+    let location = redirect.header("location").expect("microsoft redirect");
+    assert!(location.starts_with("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?"));
+    let state = extract_param(location, "state");
+    let nonce = extract_param(location, "nonce");
 
-    // Tampered state rejected with 403
-    app.post("/auth/microsoft/stub")
+    app.get("/auth/microsoft/callback?code=ms-code-1&state=tampered-state")
         .with_cookies_from(&redirect)
-        .form([
-            ("name", "Evil"),
-            ("email", "existing.ms@example.com"),
-            ("provider_id", "ms-99"),
-            ("verified", "true"),
-            ("state", "tampered-state"),
-        ])
         .await
         .assert_forbidden();
 
-    // Unverified stub profile rejected (redirects back to /login with status)
-    let unverified_submit = app
-        .post("/auth/microsoft/stub")
-        .with_cookies_from(&redirect)
-        .form([
-            ("name", "Unverified MS"),
-            ("email", "existing.ms@example.com"),
-            ("provider_id", "ms-99"),
-            ("verified", "false"),
-            ("state", state.as_str()),
-        ])
-        .await;
-    unverified_submit.assert_redirect();
-    app.get(unverified_submit.header("location").unwrap())
-        .with_cookies_from(&unverified_submit)
-        .await
-        .assert_redirect_to("/login")
-        .assert_guest();
+    // 2. Unverified Microsoft org email (no xms_edov, non-consumer tenant) rejected -> /login + guest
+    let exp = laravel::now().timestamp() + 3600;
+    let unverified_id_token = make_jwt(json!({
+        "iss": "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0",
+        "aud": "ms-test-client",
+        "exp": exp,
+        "nonce": nonce,
+        "sub": "ms-unverified-99",
+        "tid": "11111111-1111-1111-1111-111111111111",
+        "name": "Unverified MS",
+        "preferred_username": "existing.ms@example.com",
+    }));
+    {
+        let _http = client::fake()
+            .on_host(
+                "login.microsoftonline.com",
+                client::Response::json(json!({
+                    "access_token": "ms-access-1",
+                    "id_token": unverified_id_token,
+                })),
+            )
+            .on_host("graph.microsoft.com", client::Response::status(403));
 
-    // Valid verified Microsoft stub links to existing user
+        app.get(format!("/auth/microsoft/callback?code=ms-code-1&state={state}"))
+            .with_cookies_from(&redirect)
+            .await
+            .assert_redirect_to("/login")
+            .assert_guest();
+    }
+
+    // 3. Verified Microsoft account links to existing local user
     let redirect2 = app.get("/auth/microsoft/redirect").await;
-    let state2 = redirect2
-        .header("location")
-        .unwrap()
-        .split("state=")
-        .nth(1)
-        .unwrap()
-        .to_owned();
-    let valid_submit = app
-        .post("/auth/microsoft/stub")
-        .with_cookies_from(&redirect2)
-        .form([
-            ("name", "Existing MS"),
-            ("email", "existing.ms@example.com"),
-            ("provider_id", "ms-linked-1"),
-            ("verified", "true"),
-            ("state", state2.as_str()),
-        ])
-        .await;
-    valid_submit.assert_redirect();
+    redirect2.assert_redirect();
+    let loc2 = redirect2.header("location").unwrap();
+    let state2 = extract_param(loc2, "state");
+    let nonce2 = extract_param(loc2, "nonce");
+    let verified_id_token = make_jwt(json!({
+        "iss": "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0",
+        "aud": "ms-test-client",
+        "exp": exp,
+        "nonce": nonce2,
+        "sub": "ms-linked-1",
+        "tid": "9188040d-6c67-4c5b-b112-36a304b66dad",
+        "name": "Existing MS",
+        "email": "existing.ms@example.com",
+    }));
+    {
+        let _http = client::fake()
+            .on_host(
+                "login.microsoftonline.com",
+                client::Response::json(json!({
+                    "access_token": "ms-access-2",
+                    "id_token": verified_id_token,
+                })),
+            )
+            .on_host("graph.microsoft.com", client::Response::status(403));
 
-    app.get(valid_submit.header("location").unwrap())
-        .with_cookies_from(&valid_submit)
-        .await
-        .assert_redirect_to("/your-work")
-        .assert_authenticated_as(&existing);
+        app.get(format!("/auth/microsoft/callback?code=ms-code-2&state={state2}"))
+            .with_cookies_from(&redirect2)
+            .await
+            .assert_redirect_to("/your-work")
+            .assert_authenticated_as(&existing);
+    }
 
     Ok(())
 }

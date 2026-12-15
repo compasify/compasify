@@ -3,7 +3,8 @@ use laravel::http::middleware::{PreventRequestForgery, Throttle};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_user_suspensions, agent_accounts,
+    admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_org_domains, admin_user_suspensions,
+    agent_accounts,
     agent_runtime_settings, api_tokens, audit_logs, auth, automation_rules, backlog, board_columns, board_settings,
     boards, bulk_issues, collaboration_sync, comment_reactions, components, custom_fields, dashboard_gadgets,
     dashboards, dev_integrations, editor_uploads, enterprise_integrations, field_screens, filter_subscriptions,
@@ -37,8 +38,16 @@ pub fn routes(route: &mut Router) {
         .without_middleware::<PreventRequestForgery>()
         .middleware(Throttle::per_minute(30).bucket("public-intake"));
 
+    route.get("/auth/{provider}/redirect", auth::social::redirect);
+    route.get("/auth/{provider}/callback", auth::social::callback);
+
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", auth::login::show);
+        route.get("/login/org/{slug}", auth::login::show_org);
+        route.get("/login/sso", auth::login::sso_show);
+        route
+            .post("/login/sso/discover", auth::login::sso_discover)
+            .middleware(Throttle::per_minute(20).bucket("sso-discover"));
         route.post("/login", auth::login::store);
 
         route.get("/register", auth::register::show);
@@ -51,11 +60,6 @@ pub fn routes(route: &mut Router) {
 
         route.get("/auth/oidc/{slug}/redirect", auth::oidc::redirect);
         route.get("/auth/oidc/{slug}/callback", auth::oidc::callback);
-
-        route.get("/auth/{provider}/redirect", auth::social::redirect);
-        route.get("/auth/{provider}/stub", auth::social::stub_page);
-        route.post("/auth/{provider}/stub", auth::social::stub_submit);
-        route.get("/auth/{provider}/callback", auth::social::callback);
 
         route.get("/two-factor-challenge", auth::two_factor::challenge_show);
         route.post("/two-factor-challenge", auth::two_factor::challenge_store);
@@ -113,6 +117,10 @@ pub fn routes(route: &mut Router) {
         route.get("/admin/managed-apps", managed_apps::index);
         route.post("/admin/managed-apps", managed_apps::change);
         route.patch("/admin/system-settings", system_settings::update);
+        route.patch(
+            "/admin/system-settings/social-providers/{provider}",
+            system_settings::update_social_provider,
+        );
 
         route.post("/setup/organization", setup::store_organization);
         route.post("/setup/project", setup::store_project);
@@ -126,6 +134,8 @@ pub fn routes(route: &mut Router) {
         route.put("/profile/password", profile::update_password);
         route.post("/profile/avatar", profile::upload_avatar);
         route.get("/profile/avatar/{user}", profile::avatar);
+        route.get("/profile/social/{provider}/connect", auth::social::connect);
+        route.delete("/profile/social/{provider}", auth::social::disconnect);
         route.get("/profile/sessions", auth::sessions::index);
         route.delete("/profile/sessions/{session_id}", auth::sessions::destroy);
         route.post("/profile/sessions/revoke-others", auth::sessions::revoke_others);
@@ -573,6 +583,20 @@ pub fn routes(route: &mut Router) {
         route.post(
             "/admin/oidc-providers/{oidc_provider}/test-discovery",
             admin_oidc_providers::test_discovery,
+        );
+
+        route.post("/admin/organization-domains", admin_org_domains::store);
+        route.post(
+            "/admin/organization-domains/{organization_domain}/verify",
+            admin_org_domains::verify,
+        );
+        route.patch(
+            "/admin/organization-domains/{organization_domain}",
+            admin_org_domains::update_domain,
+        );
+        route.delete(
+            "/admin/organization-domains/{organization_domain}",
+            admin_org_domains::destroy,
         );
 
         route.post("/admin/oauth-apps", admin_oauth_apps::store);

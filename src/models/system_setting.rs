@@ -20,6 +20,8 @@ pub struct SystemSetting {
     pub max_upload_file_bytes: i64,
     #[default]
     pub default_org_storage_quota_bytes: i64,
+    #[default]
+    pub oidc_login_display_mode: String,
 }
 
 impl SystemSetting {

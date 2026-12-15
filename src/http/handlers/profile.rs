@@ -11,9 +11,20 @@ use serde::Serialize;
 
 use crate::http::handlers::api_tokens::AVAILABLE_TOKEN_SCOPES;
 use crate::http::handlers::auth::{sessions, two_factor as two_factor_handler};
-use crate::models::{OrganizationMember, PersonalApiToken, User};
+use crate::models::{OrganizationMember, PersonalApiToken, User, UserSocialAccount};
 use crate::services::dev_mailbox;
 use crate::services::permissions::PermissionService;
+
+#[derive(Debug, Serialize)]
+pub struct ConnectedSocialAccountDto {
+    pub provider: String,
+    pub email: Option<String>,
+    pub nickname: Option<String>,
+    pub tenant_id: Option<String>,
+    pub account_type: Option<String>,
+    pub last_login_at: Option<laravel::time::Timestamp>,
+    pub created_at: laravel::time::Timestamp,
+}
 
 #[derive(Debug, Serialize)]
 pub struct TokenScopeProjectOption {
@@ -95,6 +106,25 @@ pub async fn show(Authenticated(user): Authenticated<User>, session: Session) ->
     }
     available_projects.sort_by(|a, b| a.key.cmp(&b.key).then_with(|| a.id.cmp(&b.id)));
 
+    let social_rows = UserSocialAccount::query()
+        .filter(UserSocialAccount::user_id.eq(user.id))
+        .order_by(UserSocialAccount::created_at.asc())
+        .get()
+        .await?;
+    let connected_social_accounts: Vec<ConnectedSocialAccountDto> = social_rows
+        .into_iter()
+        .map(|row| ConnectedSocialAccountDto {
+            provider: row.provider,
+            email: row.email,
+            nickname: row.nickname,
+            tenant_id: row.tenant_id,
+            account_type: row.account_type,
+            last_login_at: row.last_login_at,
+            created_at: row.created_at,
+        })
+        .collect();
+    let can_disconnect_social = user.password.is_some() || connected_social_accounts.len() > 1;
+
     Ok(inertia::render(
         "Profile/Settings",
         props! {
@@ -105,6 +135,8 @@ pub async fn show(Authenticated(user): Authenticated<User>, session: Session) ->
             "twoFactor" => two_factor_status,
             "availableProjects" => available_projects,
             "availableTokenScopes" => scopes,
+            "connectedSocialAccounts" => connected_social_accounts,
+            "canDisconnectSocial" => can_disconnect_social,
         },
     ))
 }

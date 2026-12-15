@@ -115,6 +115,48 @@ pub struct OidcProvider {
     pub organization: BelongsTo<Organization>,
 }
 
+#[model]
+pub struct OrganizationDomain {
+    pub id: u64,
+    pub organization_id: u64,
+    pub domain: String,
+    pub verification_token: String,
+    pub verified_at: Option<Timestamp>,
+    #[default]
+    pub sso_enforced: bool,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub organization: BelongsTo<Organization>,
+}
+
+pub struct OrganizationDomainPolicy;
+
+#[policy]
+impl OrganizationDomainPolicy {
+    pub async fn manage(user: &User, domain: &OrganizationDomain) -> laravel::Result<Access> {
+        if user.is_super_admin {
+            return Ok(Access::allow());
+        }
+        let Some(member) = OrganizationMember::first_where(
+            OrganizationMember::organization_id.eq(domain.organization_id) & OrganizationMember::user_id.eq(user.id),
+        )
+        .await?
+        else {
+            return Ok(Access::deny_as_not_found());
+        };
+
+        if member.role.is_admin() {
+            Ok(Access::allow())
+        } else {
+            Ok(Access::deny(
+                "Only organization owners or administrators can manage organization domains.",
+            ))
+        }
+    }
+}
+
 pub struct DirectoryConfigPolicy;
 
 #[policy]

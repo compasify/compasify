@@ -341,38 +341,10 @@ async fn live_oauth_social_fake_signs_in_without_creating_org(app: Application) 
 }
 
 #[laravel::test]
-async fn stub_oauth_flow_signs_in_user(app: Application) -> laravel::Result<()> {
+async fn unconfigured_oauth_provider_returns_404_without_stub(app: Application) -> laravel::Result<()> {
     create!(User::factory() { is_super_admin: true }).await?;
-    let redirect = app.get("/auth/github/redirect").await;
-    redirect.assert_redirect();
-    let location = redirect.header("location").expect("location header");
-    assert!(location.starts_with("/auth/github/stub?state="));
-
-    let state = location.split("state=").nth(1).unwrap().to_owned();
-
-    app.get(location)
-        .with_cookies_from(&redirect)
-        .await
-        .assert_ok()
-        .assert_inertia()
-        .component("Auth/OAuthStub");
-
-    let submit = app
-        .post("/auth/github/stub")
-        .with_cookies_from(&redirect)
-        .form([
-            ("name", "Stub Developer"),
-            ("email", "stub.dev@example.com"),
-            ("provider_id", "gh-stub-42"),
-            ("verified", "true"),
-            ("state", state.as_str()),
-        ])
-        .await;
-    submit.assert_redirect();
-    let cb_location = submit.header("location").expect("callback location");
-
-    let cb = app.get(cb_location).with_cookies_from(&submit).await;
-    cb.assert_redirect_to("/your-work").assert_authenticated();
+    app.get("/auth/github/redirect").await.assert_not_found();
+    app.get("/auth/github/stub?state=test").await.assert_not_found();
 
     Ok(())
 }

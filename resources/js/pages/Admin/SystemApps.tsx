@@ -8,7 +8,7 @@ import { SystemPackages } from '@/components/integrations/SystemPackages';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
-import { AppShell } from '@/layouts/AppShell';
+import { SystemSettingsLayout } from '@/layouts/SystemSettingsLayout';
 import { local, releaseState, sendAppCommand } from '@/lib/managedApps';
 import type { PackageIndex } from '@/lib/systemPackages';
 import type { SharedPageProps } from '@/types/auth';
@@ -451,43 +451,62 @@ export default function SystemApps({
     const vi = locale === 'vi';
     const t = local(vi);
     const title = t('App releases and policies', 'Phiên bản và chính sách ứng dụng');
+    const subtitle = t(
+        'Review signed app packages, distribute releases across organizations, and manage instance-wide policies.',
+        'Duyệt các gói ứng dụng đã ký, phân phối phiên bản tới tổ chức và quản lý chính sách toàn hệ thống.',
+    );
     return (
-        <AppShell>
+        <SystemSettingsLayout
+            activeSection="system-apps"
+            title={title}
+            subtitle={subtitle}
+            headerActions={
+                <Button type="button" size="sm" variant="outline" onClick={() => router.reload()}>
+                    {t('Reload progress', 'Tải lại tiến độ')}
+                </Button>
+            }
+        >
             <Head title={title} />
-            <main className="max-w-4xl space-y-4">
-                <h1 className="text-2xl font-bold">{title}</h1>
+            <div className="space-y-6">
                 {auth?.user?.is_super_admin === true && packages && <SystemPackages index={packages} vi={vi} />}
                 {auth?.user?.is_super_admin === true && !!catalog.bundled?.length && (
-                    <section>
-                        <h2 className="text-lg font-semibold">
+                    <section className="space-y-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-5">
+                        <h2 className="text-base font-semibold">
                             {t(
                                 'Verified image packages seen by this instance',
                                 'Gói trong image đã được xác minh trên hệ thống này',
                             )}
                         </h2>
-                        <p>
+                        <p className="text-sm text-[var(--text-muted)]">
                             {t(
                                 'Import with app:import, then review separately. No automatic installs.',
                                 'Nhập bằng app:import, sau đó duyệt riêng. Không tự cài.',
                             )}
                         </p>
-                        {catalog.bundled.map((b) => (
-                            <p className="break-all" key={b.digest}>
-                                {b.app} · {b.version} · {b.digest}
-                            </p>
-                        ))}
+                        <div className="space-y-1 pt-1 font-mono text-xs text-[var(--text-secondary)]">
+                            {catalog.bundled.map((b) => (
+                                <p className="break-all" key={b.digest}>
+                                    {b.app} · {b.version} · {b.digest}
+                                </p>
+                            ))}
+                        </div>
                     </section>
                 )}
-                <h2 className="text-lg font-semibold">{t('Release distribution', 'Phân phối phiên bản')}</h2>
-                <Button type="button" variant="outline" onClick={() => router.reload()}>
-                    {t('Reload progress', 'Tải lại tiến độ')}
-                </Button>
-                {catalog.apps.length === 0 && <p>{t('No approved releases.', 'Chưa có bản phát hành được duyệt.')}</p>}
-                {auth?.user?.is_super_admin === true &&
-                    catalog.apps.map((item) => (
-                        <SystemCard key={item.product.app + ':' + item.product.revision} item={item} vi={vi} />
-                    ))}
-            </main>
-        </AppShell>
+                <section className="space-y-4">
+                    <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                        {t('Release distribution', 'Phân phối phiên bản')}
+                    </h2>
+                    {catalog.apps.length === 0 && (
+                        <p className="rounded-lg border border-dashed border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-6 text-center text-sm text-[var(--text-muted)]">
+                            {t('No approved releases.', 'Chưa có bản phát hành được duyệt.')}
+                        </p>
+                    )}
+                    {auth?.user?.is_super_admin === true &&
+                        catalog.apps.map((item) => (
+                            <SystemCard key={item.product.app + ':' + item.product.revision} item={item} vi={vi} />
+                        ))}
+                </section>
+            </div>
+        </SystemSettingsLayout>
     );
 }

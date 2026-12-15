@@ -7,16 +7,21 @@ use serde_json::Value;
 
 use crate::actions::directory::sync::{ensure_org_membership, reconcile_user_mapped_groups};
 use crate::actions::organizations::bootstrap::sync_active_organization;
-use crate::http::handlers::auth::login;
+use crate::http::handlers::auth::{login, sessions, two_factor as two_factor_handler};
 use crate::http::handlers::your_work;
 use crate::models::{ExternalIdentity, OidcProvider, OrgRole, OrganizationMember, User};
-use crate::services::oidc;
+use crate::services::{oidc, two_factor};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct OidcPendingSession {
     state: String,
     nonce: String,
     code_verifier: String,
+}
+
+#[laravel::query]
+pub struct OidcRedirectQuery {
+    pub login_hint: Option<String>,
 }
 
 #[laravel::query]
@@ -27,7 +32,11 @@ pub struct OidcCallbackQuery {
     pub error_description: Option<String>,
 }
 
-pub async fn redirect(Params(slug): Params<String>, session: Session) -> laravel::Result<Response> {
+pub async fn redirect(
+    Params(slug): Params<String>,
+    Query(query): Query<OidcRedirectQuery>,
+    session: Session,
+) -> laravel::Result<Response> {
     let provider = OidcProvider::first_where(OidcProvider::slug.eq(&slug) & OidcProvider::is_active.eq(true))
         .await?
         .or_abort(404)?;
@@ -67,16 +76,27 @@ pub async fn redirect(Params(slug): Params<String>, session: Session) -> laravel
 
     let mut auth_url = url::Url::parse(&discovery.authorization_endpoint)
         .map_err(|err| laravel::Error::msg(format!("invalid OIDC authorization_endpoint: {err}")))?;
-    auth_url
-        .query_pairs_mut()
-        .append_pair("response_type", "code")
-        .append_pair("client_id", &provider.client_id)
-        .append_pair("redirect_uri", &redirect_uri)
-        .append_pair("scope", &scope_str)
-        .append_pair("state", &state)
-        .append_pair("nonce", &nonce)
-        .append_pair("code_challenge", &code_challenge)
-        .append_pair("code_challenge_method", "S256");
+    {
+        let mut pairs = auth_url.query_pairs_mut();
+        pairs
+            .append_pair("response_type", "code")
+            .append_pair("client_id", &provider.client_id)
+            .append_pair("redirect_uri", &redirect_uri)
+            .append_pair("scope", &scope_str)
+            .append_pair("state", &state)
+            .append_pair("nonce", &nonce)
+            .append_pair("code_challenge", &code_challenge)
+            .append_pair("code_challenge_method", "S256");
+
+        if let Some(hint) = query
+            .login_hint
+            .as_deref()
+            .map(str::trim)
+            .filter(|h| !h.is_empty() && h.len() <= 255 && !h.chars().any(char::is_control))
+        {
+            pairs.append_pair("login_hint", hint);
+        }
+    }
 
     Ok(Redirect::to(auth_url.to_string()).into_response())
 }
@@ -86,6 +106,7 @@ pub async fn callback(
     Query(query): Query<OidcCallbackQuery>,
     auth: Auth<User>,
     session: Session,
+    request: Request,
 ) -> laravel::Result<Redirect> {
     let provider = OidcProvider::first_where(OidcProvider::slug.eq(&slug) & OidcProvider::is_active.eq(true))
         .await?
@@ -152,13 +173,15 @@ pub async fn callback(
         }
     };
 
-    let mut verified = match oidc::verify_id_token(
+    let mut verified = match oidc::verify_id_token_with_context(
         id_token,
         &jwks,
         &discovery.issuer,
         &provider.client_id,
         &pending.nonce,
         &provider.group_claim,
+        Some(&provider.provider_preset),
+        Some(&provider.issuer_url),
     ) {
         Ok(id) => id,
         Err(err) => {
@@ -330,8 +353,24 @@ pub async fn callback(
     )
     .await?;
 
+    if user.has_two_factor_enabled() {
+        two_factor_handler::start_login_challenge(&session, user.id, true);
+        return Ok(Redirect::to("/two-factor-challenge"));
+    }
+
     sync_active_organization(&mut user).await?;
     auth.login(&user).remember(true).await?;
+
+    let ip = Some(request.ip().to_string());
+    let ua = request.header("user-agent").map(str::to_owned);
+    let _ = sessions::record_session(user.id, &session.id(), ip.as_deref(), ua.as_deref()).await;
+
+    if two_factor::user_requires_two_factor_setup(&user).await? {
+        return Ok(Redirect::to("/profile").with(
+            "status",
+            "Your organization requires two-factor authentication. Please enable 2FA to continue.",
+        ));
+    }
 
     Ok(Redirect::intended(your_work::index, ()))
 }

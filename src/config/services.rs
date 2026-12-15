@@ -40,6 +40,18 @@ pub struct OAuthConfig {
 }
 
 #[derive(Debug, Clone, Section)]
+pub struct SocialPolicyConfig {
+    #[env("GOOGLE_ALLOWED_DOMAINS")]
+    pub google_allowed_domains: Option<String>,
+    #[env("MICROSOFT_ALLOWED_TENANTS")]
+    pub microsoft_allowed_tenants: Option<String>,
+    #[env("MICROSOFT_TRUSTED_TENANTS")]
+    pub microsoft_trusted_tenants: Option<String>,
+    #[env("GITHUB_URL")]
+    pub github_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Section)]
 pub struct GitIntegrationsConfig {
     #[env("GITHUB_APP_SLUG", default = "compasify-dev")]
     pub github_app_slug: String,

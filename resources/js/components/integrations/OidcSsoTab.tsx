@@ -50,8 +50,9 @@ const PRESET_TEMPLATES: Record<
         groupClaim: 'groups',
     },
     entra_id: {
-        issuerHint: 'https://login.microsoftonline.com/<tenant-id>/v2.0',
-        discoveryHint: 'https://login.microsoftonline.com/<tenant-id>/v2.0/.well-known/openid-configuration',
+        issuerHint: 'https://login.microsoftonline.com/<tenant-id-or-organizations>/v2.0',
+        discoveryHint:
+            'https://login.microsoftonline.com/<tenant-id-or-organizations>/v2.0/.well-known/openid-configuration',
         scopes: 'openid, profile, email',
         groupClaim: 'groups',
     },

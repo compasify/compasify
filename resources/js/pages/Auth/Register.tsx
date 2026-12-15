@@ -1,4 +1,5 @@
 import { Head, Link, useForm } from '@inertiajs/react';
+import { SocialLoginButtons } from '@/components/auth/SocialLoginButtons';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -85,6 +86,8 @@ export default function Register() {
                     {t('auth.registerButton')}
                 </Button>
             </form>
+
+            <SocialLoginButtons />
 
             <p className="mt-5 text-center text-xs text-[var(--text-muted)]">
                 {t('auth.alreadyHaveAccount')}{' '}

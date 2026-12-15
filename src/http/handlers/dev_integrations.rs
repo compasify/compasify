@@ -13,7 +13,8 @@ use crate::config::services::{confluence_env_defaults, gitlab_env_defaults, ldap
 use crate::models::{
     AlertIncident, ChatConnection, CiAlertReceiver, ConfluenceInstance, DevIntegration, DevIntegrationPolicy,
     DevProvider, DirectoryConfig, GitLabInstance, Group, IntegrationDeliveryLog, MailIngestConfig, OauthApp,
-    OidcProvider, OrganizationMember, OrganizationPolicy, PluginInstallation, PluginSyncLog, Project, User,
+    OidcProvider, OrganizationDomain, OrganizationMember, OrganizationPolicy, PluginInstallation, PluginSyncLog,
+    Project, User,
 };
 use crate::services::audit_logger::AuditLogger;
 use crate::services::enterprise_integrations::{
@@ -339,10 +340,33 @@ pub async fn index(Authenticated(mut user): Authenticated<User>, request: Reques
         }
     }
 
+    let org_domains_raw = OrganizationDomain::query()
+        .filter(OrganizationDomain::organization_id.eq(org.id))
+        .order_by(OrganizationDomain::domain.asc())
+        .get()
+        .await?;
+    let org_domains: Vec<Value> = org_domains_raw
+        .into_iter()
+        .map(|d| {
+            json!({
+                "id": d.id,
+                "domain": d.domain,
+                "verification_token": d.verification_token,
+                "txt_host": format!("_compasify-verify.{}", d.domain),
+                "txt_value": format!("compasify-verify={}", d.verification_token),
+                "verified_at": d.verified_at,
+                "sso_enforced": d.sso_enforced,
+            })
+        })
+        .collect();
+    let org_login_url = laravel::url::to(&format!("/login/org/{}", org.slug));
+
     Ok(inertia::render(
         "Admin/Integrations",
         props! {
             "organization" => org,
+            "orgLoginUrl" => org_login_url,
+            "organizationDomains" => org_domains,
             "integrations" => dtos,
             "catalog" => catalog,
             "installations" => installations,

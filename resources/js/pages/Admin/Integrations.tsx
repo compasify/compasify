@@ -29,6 +29,7 @@ import { LogsTab } from '@/components/integrations/LogsTab';
 import { MailIngestTab } from '@/components/integrations/MailIngestTab';
 import { OAuthAppsTab } from '@/components/integrations/OAuthAppsTab';
 import { OidcSsoTab } from '@/components/integrations/OidcSsoTab';
+import { OrganizationDomainsCard } from '@/components/integrations/OrganizationDomainsCard';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -55,6 +56,7 @@ import type {
     LdapEnvStatusDto,
     OauthAppDto,
     OidcProviderDto,
+    OrganizationDomainDto,
     PluginDescriptor,
     PluginInstallationDto,
     PluginSyncLogDto,
@@ -94,6 +96,8 @@ function getInitialTab(): string {
 
 export default function AdminIntegrations({
     organization,
+    orgLoginUrl,
+    organizationDomains = [],
     integrations,
     catalog = [],
     installations = [],
@@ -115,6 +119,8 @@ export default function AdminIntegrations({
     alertIncidents = [],
 }: {
     organization: Organization;
+    orgLoginUrl?: string;
+    organizationDomains?: OrganizationDomainDto[];
     integrations: DevIntegrationDto[];
     catalog?: PluginDescriptor[];
     installations?: PluginInstallationDto[];
@@ -285,6 +291,11 @@ export default function AdminIntegrations({
 
                     <TabsContent value="oidc">
                         <OidcSsoTab providers={oidcProviders} />
+                        <OrganizationDomainsCard
+                            domains={organizationDomains}
+                            orgLoginUrl={orgLoginUrl ?? `/login/org/${organization.slug}`}
+                            hasActiveOidc={oidcProviders.some((p) => p.is_active)}
+                        />
                     </TabsContent>
 
                     <TabsContent value="oauth">

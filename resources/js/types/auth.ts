@@ -68,11 +68,50 @@ export interface OnboardingProp {
     items: OnboardingItemDto[];
 }
 
+export type SocialProviderName = 'google' | 'microsoft' | 'github';
+
+export interface SocialProviderState {
+    enabled: boolean;
+    mode: 'live' | 'disabled';
+    tenant?: 'common' | 'organizations' | 'consumers' | 'single_tenant';
+}
+
 export interface OAuthProviders {
     google: boolean;
     github: boolean;
     microsoft: boolean;
-    stubMode: boolean;
+    providers?: {
+        google: SocialProviderState;
+        microsoft: SocialProviderState;
+        github: SocialProviderState;
+    };
+}
+
+export interface ConnectedSocialAccountDto {
+    provider: string;
+    email: string | null;
+    nickname: string | null;
+    tenant_id: string | null;
+    account_type: string | null;
+    last_login_at: string | null;
+    created_at: string;
+}
+
+export interface SystemSocialProviderDto {
+    provider: SocialProviderName;
+    enabled: boolean;
+    client_id: string | null;
+    has_client_secret: boolean;
+    redirect_uri: string | null;
+    default_callback_url: string;
+    tenant: string | null;
+    allowed_domains: string[];
+    allowed_tenants: string[];
+    trusted_tenants: string[];
+    enterprise_url: string | null;
+    effective_mode: 'live' | 'disabled';
+    credential_source: 'database' | 'env' | 'none';
+    env_configured: boolean;
 }
 
 export interface SharedAuth {
