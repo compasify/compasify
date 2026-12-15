@@ -317,13 +317,16 @@ pub async fn dispatch_due() -> laravel::Result<()> {
         generation: i64,
     }
     let rows = db::query!(
-        "SELECT m.connection_id,m.generation FROM sync_exchange_modes m
+        "WITH candidates AS (SELECT m.connection_id FROM sync_exchange_modes m
          JOIN sync_app_links l ON l.connection_id=m.connection_id AND l.epoch=m.app_epoch
          JOIN sync_connections c ON c.id=m.connection_id JOIN users u ON u.id=c.created_by
          JOIN organization_members o ON o.organization_id=c.organization_id AND o.user_id=u.id
          WHERE m.mode='bidirectional' AND sync_app_eligible(m.connection_id)
            AND u.suspended_at IS NULL AND u.auth_source<>'agent' AND o.role IN ('admin','owner')
-         ORDER BY m.connection_id LIMIT 100"
+           AND (m.last_selected_at IS NULL OR m.last_selected_at < date_trunc('minute',statement_timestamp()))
+         ORDER BY m.last_selected_at NULLS FIRST,m.connection_id LIMIT 100 FOR UPDATE OF m SKIP LOCKED)
+         UPDATE sync_exchange_modes m SET last_selected_at=statement_timestamp()
+         FROM candidates c WHERE m.connection_id=c.connection_id RETURNING m.connection_id,m.generation"
     )
     .select_as::<Due>()
     .await?;

@@ -131,7 +131,8 @@ async fn probe_1a_automation_self_recursion_loops_halt_at_depth_limit(app: Appli
         .order_by(AutomationRuleRun::id.asc())
         .get()
         .await?;
-    assert_eq!(edit_runs.len(), 4, "depth 0,1,2 execute and depth 3 skips");
+    assert_eq!(edit_runs.len(), 2, "the originating rule must stop on first re-entry");
+    assert_eq!(edit_runs[0].status, AutomationRunStatus::Success);
     assert_eq!(edit_runs.last().unwrap().status, AutomationRunStatus::SkippedCycleGuard);
 
     let mut edit_mut = edit_loop_rule;
@@ -175,7 +176,9 @@ async fn probe_1a_automation_self_recursion_loops_halt_at_depth_limit(app: Appli
             .any(|r| r.status == AutomationRunStatus::SkippedCycleGuard),
         "comment_added -> add_comment loop must halt with skipped_cycle_guard"
     );
-    assert_eq!(comment_runs.len(), 4);
+    assert_eq!(comment_runs.len(), 2);
+    assert_eq!(comment_runs[0].status, AutomationRunStatus::Success);
+    assert_eq!(comment_runs[1].status, AutomationRunStatus::SkippedCycleGuard);
 
     let mut comment_mut = comment_loop_rule;
     update!(comment_mut { is_enabled: false }).await?;
@@ -1070,11 +1073,18 @@ async fn probe_3b_api_v1_auth_403_404_and_openapi_schema(app: Application) -> la
         .json(json!({ "project_id": pid_a, "summary": "Blocked" }))
         .await
         .assert_forbidden();
+    // An edit must not disclose an issue that the member cannot view.
+    assert!(
+        !member_a
+            .can(app::models::IssuePolicy::view, &Issue::find_or_fail(iid_a).await?)
+            .await?
+    );
     app.patch(format!("/api/v1/issues/{key_a}"))
         .header("Authorization", format!("Bearer {tok_m}"))
         .json(json!({ "summary": "Blocked Edit" }))
         .await
-        .assert_forbidden();
+        .assert_not_found();
+    assert_eq!(Issue::find_or_fail(iid_a).await?.summary, "API A Issue");
     app.delete(format!("/api/v1/issues/{key_a}"))
         .header("Authorization", format!("Bearer {tok_m}"))
         .await

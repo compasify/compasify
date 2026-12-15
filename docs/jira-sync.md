@@ -1,5 +1,13 @@
 # Jira → Compasify: read-only pilot
 
+## CSV and JSON archives
+
+The file importer checks the operator and all destination projects before writing import data. A project installation covers only that project. An archive containing another unauthorized destination is rejected in full. Creating a project requires an active organization installation and project creation permission. Existing projects require browse and administration rights. Imported users and issue types still use the organization directory and catalog.
+
+The worker checks the Jira scope revision saved at submission. After a Jira scope change in the organization, resubmit pending archives. A missing file ends the job as failed. Check the import history before retrying.
+
+## Live connector
+
 **Not enabled by default.** This is an operator-provisioned import into one pre-existing project. It is not a migration sign-off, cutover, background scheduler, replacement for the archive importer, or permission to write upstream. No Cloud, Data Center or Server site has been accepted. See [adapter contracts and version matrix](jira-sync-adapter.md).
 
 ## Installation and recovery (M13)

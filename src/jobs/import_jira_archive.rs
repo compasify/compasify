@@ -1,6 +1,6 @@
 use laravel::broadcast;
-use laravel::prelude::*;
 use laravel::model::update;
+use laravel::prelude::*;
 use laravel::queue::{Queueable, job};
 use laravel::storage;
 use serde_json::{Value, json};
@@ -27,35 +27,38 @@ impl ImportJiraArchive {
         .await?;
 
         let res = async {
-        let bytes = async { storage::disk("local")?.get(&job.file_path).await }
-            .await
-            .map_err(|_| laravel::Error::msg("Cannot read the Jira import file."))?;
-        let default_key = job
-            .mapping_config
-            .get("default_project_key")
-            .and_then(Value::as_str)
-            .unwrap_or(match job.source_type {
-                ImportSourceType::JiraJson => "IMP",
-                ImportSourceType::JiraCsv => "CSV",
-            })
-            .to_owned();
-        let default_name = job
-            .mapping_config
-            .get("default_project_name")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+            let bytes = async { storage::disk("local")?.get(&job.file_path).await }
+                .await
+                .map_err(|_| laravel::Error::msg("Cannot read the Jira import file."))?;
+            let default_key = job
+                .mapping_config
+                .get("default_project_key")
+                .and_then(Value::as_str)
+                .unwrap_or(match job.source_type {
+                    ImportSourceType::JiraJson => "IMP",
+                    ImportSourceType::JiraCsv => "CSV",
+                })
+                .to_owned();
+            let default_name = job
+                .mapping_config
+                .get("default_project_name")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
 
-        let parsed = match job.source_type {
-            ImportSourceType::JiraJson => sync_jira::archive::parse_jira_json(&bytes, &default_key, default_name.as_deref()),
-            ImportSourceType::JiraCsv => sync_jira::archive::parse_jira_csv(&bytes, &default_key, default_name.as_deref()),
-        };
+            let parsed = match job.source_type {
+                ImportSourceType::JiraJson => {
+                    sync_jira::archive::parse_jira_json(&bytes, &default_key, default_name.as_deref())
+                }
+                ImportSourceType::JiraCsv => {
+                    sync_jira::archive::parse_jira_csv(&bytes, &default_key, default_name.as_deref())
+                }
+            };
 
-        let archive = parsed.map_err(laravel::Error::msg)?;
-        let revision = self.revision.or_abort(409)?;
-        laravel::db::transaction(async |_| {
-            Box::pin(apply_archive(&mut job, archive, revision)).await
-        }).await
-        }.await;
+            let archive = parsed.map_err(laravel::Error::msg)?;
+            let revision = self.revision.or_abort(409)?;
+            laravel::db::transaction(async |_| Box::pin(apply_archive(&mut job, archive, revision)).await).await
+        }
+        .await;
 
         let finish = laravel::now();
         match res {

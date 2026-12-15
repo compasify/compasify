@@ -87,11 +87,31 @@ async fn all_twelve_opt_in_one_at_a_time_and_no_legacy_activation(app: Applicati
     let (owner, actor) = fresh("Explicit apps").await?;
     let (_, other) = fresh("No inheritance across tenants").await?;
     assert_eq!(apps::options(actor).await?["sources"], json!([]));
-    app.assert_database_empty("app_bindings").await;
-    app.assert_database_empty("sync_app_links").await;
-    let count = db::query!("SELECT count(*) FROM sync_app_products")
+    // The concurrent ledger test commits rows in a separate tenant in this slot.
+    let org = actor.org;
+    let sibling = other.org;
+    assert_eq!(
+        db::query!("SELECT count(*) FROM app_bindings WHERE org IN ({org},{sibling})")
+            .scalar::<i64>()
+            .await?,
+        Some(0)
+    );
+    assert_eq!(
+        db::query!(
+            "SELECT count(*) FROM sync_app_links l JOIN sync_connections c ON c.id=l.connection_id
+        WHERE c.organization_id IN ({org},{sibling})"
+        )
         .scalar::<i64>()
-        .await?;
+        .await?,
+        Some(0)
+    );
+    let count = db::query!(
+        "SELECT count(*) FROM sync_app_products a JOIN app_products p USING(app)
+        JOIN app_releases r ON r.id=a.release WHERE p.display_name IS NOT NULL
+        AND r.digest=encode(sha256(convert_to('native:sync-v1:'||r.manifest::text,'UTF8')),'hex')"
+    )
+    .scalar::<i64>()
+    .await?;
     assert_eq!(count, Some(12));
     for name in SYNC_IDS {
         let provider = &name[5..];
@@ -110,6 +130,9 @@ async fn all_twelve_opt_in_one_at_a_time_and_no_legacy_activation(app: Applicati
         configure(actor, provider, None).await?;
         let visible = apps::options(actor).await?;
         let rows = visible["sources"].as_array().unwrap();
+        if provider == "github" {
+            assert_eq!(rows[0]["name"], "GitHub");
+        }
         for candidate in SYNC_IDS {
             assert_eq!(rows.iter().any(|x| x["provider"] == &candidate[5..]), candidate == name);
         }
@@ -129,10 +152,112 @@ async fn all_twelve_opt_in_one_at_a_time_and_no_legacy_activation(app: Applicati
         assert_eq!(apps::options(actor).await?["sources"], json!([]));
     }
     app.get("/admin/sync/redmine").acting_as(&owner).await.assert_ok();
-    app.assert_database_empty("sync_connections").await;
-    app.assert_database_empty("sync_runs").await;
+    assert_eq!(
+        db::query!("SELECT count(*) FROM sync_connections WHERE organization_id IN ({org},{sibling})")
+            .scalar::<i64>()
+            .await?,
+        Some(0)
+    );
+    assert_eq!(
+        db::query!(
+            "SELECT count(*) FROM sync_runs r JOIN sync_connections c ON c.id=r.connection_id
+        WHERE c.organization_id IN ({org},{sibling})"
+        )
+        .scalar::<i64>()
+        .await?,
+        Some(0)
+    );
     wizard::connection(actor, "sample").await?;
     assert!(wizard::connection(actor, "redmine").await.is_err());
+    Ok(())
+}
+
+#[laravel::test]
+async fn jira_archive_checks_every_project_before_import(app: Application) -> laravel::Result<()> {
+    let (owner, actor) = fresh("Archive targets").await?;
+    let sample = wizard::connection(actor, "sample").await?["connection_id"]
+        .as_i64()
+        .unwrap();
+    let local = wizard::provision(actor, sample, "LOCAL", "Local").await?["id"]
+        .as_i64()
+        .unwrap();
+    wizard::provision(actor, sample, "OTHER", "Other").await?;
+    grant(actor, "jira", Some(local)).await?;
+    let project = json!({"key":"LOCAL","issues":[{"key":"LOCAL-1","summary":"Scoped issue"}]});
+    for key in ["OTHER", "NEW"] {
+        let payload = json!({"projects":[project,{"key":key}]}).to_string();
+        app.post("/admin/importer")
+            .acting_as(&owner)
+            .json(json!({"source_type":"jira_json","payload":payload}))
+            .await
+            .assert_status(422);
+    }
+    let org = actor.org;
+    assert_eq!(
+        db::query!("SELECT count(*) FROM projects WHERE organization_id={org} AND key='NEW'")
+            .scalar::<i64>()
+            .await?,
+        Some(0)
+    );
+    assert_eq!(
+        db::query!("SELECT count(*) FROM issues WHERE project_id={local}")
+            .scalar::<i64>()
+            .await?,
+        Some(0)
+    );
+    let revision = db::query!("SELECT max(revision) FROM app_scopes WHERE app='sync-jira' AND org={org}")
+        .scalar::<i64>()
+        .await?;
+    for (source, payload) in [
+        ("jira_json", json!({"projects":[project]}).to_string()),
+        (
+            "jira_csv",
+            "Project key,Issue key,Summary\nLOCAL,LOCAL-2,Scoped CSV".to_string(),
+        ),
+    ] {
+        let response: Value = app
+            .post("/admin/importer")
+            .acting_as(&owner)
+            .json(json!({"source_type":source,"payload":payload}))
+            .await
+            .assert_status(201)
+            .json();
+        assert_eq!(response["summary"]["issues_imported"], 1);
+    }
+    let id = db::query!("SELECT max(id) FROM import_jobs WHERE organization_id={org}")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    change(actor, "jira", Some(local), json!({"action":"disable"})).await?;
+    change(actor, "jira", Some(local), json!({"action":"enable"})).await?;
+    let queued = app::jobs::ImportJiraArchive {
+        import_job_id: id as u64,
+        revision,
+    };
+    queued.clone().handle().await?;
+    assert_eq!(
+        db::query!("SELECT count(*) FROM issues WHERE project_id={local}")
+            .scalar::<i64>()
+            .await?,
+        Some(2)
+    );
+    assert_eq!(
+        db::query!("SELECT status FROM import_jobs WHERE id={id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("failed")
+    );
+    db::query!("UPDATE import_jobs SET file_path='imports/missing-archive-test',finished_at=NULL WHERE id={id}")
+        .statement()
+        .await?;
+    queued.handle().await?;
+    let failed = app::models::ImportJob::find_or_fail(id as u64).await?;
+    assert!(failed.finished_at.is_some());
+    assert_eq!(
+        failed.error_log.as_array().unwrap().last().unwrap(),
+        "Cannot read the Jira import file."
+    );
     Ok(())
 }
 
@@ -216,6 +341,11 @@ pub(super) async fn uninstall(actor: Actor) -> laravel::Result<()> {
 /// Ineligible heads sort *before* the live row for both scheduler windows.
 /// A second tenant used to fill the window cannot access the live tenant.
 pub(super) async fn fill_disabled() -> laravel::Result<()> {
+    let actor = fill_exchange_batch().await?;
+    change(actor, "redmine", None, json!({"action":"disable"})).await
+}
+
+async fn fill_exchange_batch() -> laravel::Result<Actor> {
     let (_, actor) = fresh("Disabled scheduler tenant").await?;
     let installation = grant(actor, "redmine", None).await?;
     let Actor { org, user } = actor;
@@ -247,7 +377,29 @@ pub(super) async fn fill_disabled() -> laravel::Result<()> {
     )
     .statement()
     .await?;
-    change(actor, "redmine", None, json!({"action":"disable"})).await?;
+    Ok(actor)
+}
+
+#[laravel::test]
+async fn exchange_rotates_even_when_session_validation_fails(_app: Application) -> laravel::Result<()> {
+    fill_exchange_batch().await?;
+    app::actions::sync::exchange::dispatch_due().await?;
+    assert_eq!(
+        db::query!("SELECT count(*) FROM sync_exchange_modes WHERE last_selected_at IS NULL")
+            .scalar::<i64>()
+            .await?,
+        Some(5)
+    );
+    db::query!("UPDATE sync_exchange_modes SET last_selected_at=last_selected_at-interval '2 minutes'")
+        .statement()
+        .await?;
+    app::actions::sync::exchange::dispatch_due().await?;
+    assert_eq!(
+        db::query!("SELECT count(*) FROM sync_exchange_modes WHERE last_selected_at IS NULL")
+            .scalar::<i64>()
+            .await?,
+        Some(0)
+    );
     Ok(())
 }
 

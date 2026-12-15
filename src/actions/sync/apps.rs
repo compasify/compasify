@@ -104,17 +104,24 @@ pub(crate) async fn archive_targets(
 ) -> laravel::Result<std::collections::HashMap<String, Project>> {
     use crate::actions::importer::normalize_project_key;
     use crate::models::{Organization, OrganizationPolicy};
-    let actor = Actor { user: job.started_by as i64, org: job.organization_id as i64 };
+    let actor = Actor {
+        user: job.started_by as i64,
+        org: job.organization_id as i64,
+    };
     SyncPolicy::authorize(actor.user, actor.org).await?;
     abort_unless(jira_archive_revision(job.organization_id).await? == Some(revision), 409)?;
-    let keys = archive.projects.iter().map(|p| normalize_project_key(&p.key))
+    let keys = archive
+        .projects
+        .iter()
+        .map(|p| normalize_project_key(&p.key))
         .chain(archive.issues.iter().map(|i| normalize_project_key(&i.project_key)))
         .collect::<std::collections::BTreeSet<_>>();
     let mut projects = std::collections::HashMap::new();
     let org = actor.org;
     for key in &keys {
         let id = db::query!("SELECT id FROM projects WHERE organization_id={org} AND key={key} FOR UPDATE")
-            .scalar::<i64>().await?;
+            .scalar::<i64>()
+            .await?;
         if let Some(id) = id {
             effective(actor, "jira", id).await?;
             projects.insert(key.clone(), Project::find_or_fail(id as u64).await?);
@@ -125,7 +132,10 @@ pub(crate) async fn archive_targets(
     }
     if projects.len() < keys.len() {
         let organization = Organization::find_or_fail(job.organization_id).await?;
-        User::find_or_fail(job.started_by).await?.authorize(OrganizationPolicy::create_project, &organization).await?;
+        User::find_or_fail(job.started_by)
+            .await?
+            .authorize(OrganizationPolicy::create_project, &organization)
+            .await?;
     }
     Ok(projects)
 }
