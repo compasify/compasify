@@ -94,7 +94,8 @@ function ConnectionForm({
         const form = new FormData(event.currentTarget);
         const installation = Number(form.get('installation'));
         if (!scopes.some((x) => x.installation === installation)) return;
-        const existing = String(form.get('relink') ?? '').trim();
+        const relink = form.get('relink');
+        const existing = typeof relink === 'string' ? relink.trim() : '';
         const renew = reauthenticateId ?? (existing ? Number(existing) : undefined);
         if (renew !== undefined && (!Number.isSafeInteger(renew) || renew <= 0)) return;
         // Never put credentials in React state, Inertia props or storage.

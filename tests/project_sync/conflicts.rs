@@ -768,11 +768,14 @@ async fn sync_apps_exchange_after_disabled_batch_and_receipt_only_recovery() -> 
             assert!(f.run(1).await.is_err());
             assert!(exchange::reconcile(f.owner, id, op).await.is_err());
             let installed = super::sync_apps::grant(f.owner, "redmine", None).await?;
+            // Reauthorize the new installation with the bridge's fixed sandbox identity.
+            let mut settings = server.settings(installed, Some(id));
+            settings["password"] = "fixture-key".into();
             server
                 .app
                 .post("/admin/sync/redmine/connections")
                 .acting_as(&f.user)
-                .json(server.settings(installed, Some(id)))
+                .json(settings)
                 .await
                 .assert_ok();
             assert!(f.run(1).await.is_err());

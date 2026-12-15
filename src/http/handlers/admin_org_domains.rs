@@ -49,7 +49,9 @@ fn normalize_domain(raw: &str) -> Result<String, &'static str> {
             || label.len() > 63
             || label.starts_with('-')
             || label.ends_with('-')
-            || !label.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            || !label
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         {
             return Err("Domain labels may only contain letters, digits, and hyphens.");
         }
@@ -134,7 +136,13 @@ pub async fn store(
     )
     .await;
 
-    inertia::flash("toast", format!("Domain '{}' added. Verify DNS TXT record to activate SSO routing.", created.domain))?;
+    inertia::flash(
+        "toast",
+        format!(
+            "Domain '{}' added. Verify DNS TXT record to activate SSO routing.",
+            created.domain
+        ),
+    )?;
     Ok(Redirect::to("/admin/integrations"))
 }
 
@@ -178,10 +186,7 @@ pub async fn verify(
     }
 
     let now = laravel::now();
-    update!(org_domain {
-        verified_at: Some(now),
-    })
-    .await?;
+    update!(org_domain { verified_at: Some(now) }).await?;
 
     let _ = AuditLogger::record_from_request(
         &req,

@@ -220,8 +220,7 @@ pub async fn load_all_effective_providers(
     policy_cfg: &SocialPolicyConfig,
 ) -> laravel::Result<Vec<EffectiveSocialProviderConfig>> {
     let rows = SocialAuthProvider::query().get().await?;
-    let by_slug: HashMap<String, SocialAuthProvider> =
-        rows.into_iter().map(|r| (r.provider.clone(), r)).collect();
+    let by_slug: HashMap<String, SocialAuthProvider> = rows.into_iter().map(|r| (r.provider.clone(), r)).collect();
 
     Ok([Provider::GOOGLE, Provider::MICROSOFT, Provider::GITHUB]
         .into_iter()
@@ -239,7 +238,12 @@ pub async fn load_effective_provider(
 ) -> laravel::Result<EffectiveSocialProviderConfig> {
     let slug = provider_name(provider);
     let row = SocialAuthProvider::first_where(SocialAuthProvider::provider.eq(slug)).await?;
-    Ok(build_effective_config(provider.clone(), row.as_ref(), oauth_cfg, policy_cfg))
+    Ok(build_effective_config(
+        provider.clone(),
+        row.as_ref(),
+        oauth_cfg,
+        policy_cfg,
+    ))
 }
 
 fn build_effective_config(
@@ -363,11 +367,7 @@ fn build_effective_config(
     }
 }
 
-pub fn resolve_runtime_mode(
-    enabled: bool,
-    mode_flag: &str,
-    credential_source: &str,
-) -> ProviderRuntimeMode {
+pub fn resolve_runtime_mode(enabled: bool, mode_flag: &str, credential_source: &str) -> ProviderRuntimeMode {
     let mode = mode_flag.trim().to_ascii_lowercase();
     if !enabled || mode == "disabled" {
         ProviderRuntimeMode::Disabled
@@ -568,7 +568,9 @@ pub async fn complete_dynamic_callback(
             let claims = decode_and_validate_jwt_claims(id_token, client_id, Some(&pending.nonce))?;
             let iss = claims.get("iss").and_then(Value::as_str).unwrap_or("");
             if !matches!(iss, "https://accounts.google.com" | "accounts.google.com") {
-                return Err(DynamicOAuthError::Provider(format!("Unexpected Google issuer `{iss}`.")));
+                return Err(DynamicOAuthError::Provider(format!(
+                    "Unexpected Google issuer `{iss}`."
+                )));
             }
             let sub = claims
                 .get("sub")
@@ -673,7 +675,10 @@ pub async fn complete_dynamic_callback(
             ) && tid.eq_ignore_ascii_case(configured_tenant);
             let is_trusted_tenant = cfg.trusted_tenants.iter().any(|t| t.eq_ignore_ascii_case(&tid));
             let email_verified = email.is_some()
-                && (is_consumer || microsoft_xms_edov_verified(&claims) || is_single_tenant_pinned || is_trusted_tenant);
+                && (is_consumer
+                    || microsoft_xms_edov_verified(&claims)
+                    || is_single_tenant_pinned
+                    || is_trusted_tenant);
 
             Ok(OAuthProfile {
                 provider: Provider::MICROSOFT,
@@ -877,7 +882,10 @@ fn derive_tenant_and_account_type(provider: &Provider, raw: &Value) -> (Option<S
     }
 }
 
-fn validate_profile_policy(profile: &OAuthProfile, cfg: &EffectiveSocialProviderConfig) -> Result<(), SocialAuthOutcome> {
+fn validate_profile_policy(
+    profile: &OAuthProfile,
+    cfg: &EffectiveSocialProviderConfig,
+) -> Result<(), SocialAuthOutcome> {
     if cfg.slug == "google" && !cfg.allowed_domains.is_empty() {
         let hd = profile.tenant_id.as_deref().map(str::trim).unwrap_or("");
         let allowed = !hd.is_empty() && cfg.allowed_domains.iter().any(|d| d.eq_ignore_ascii_case(hd));
@@ -967,8 +975,8 @@ pub async fn authenticate_social_profile(
     }
 
     if !profile.email_verified {
-        let is_microsoft_org = profile.provider == Provider::MICROSOFT
-            && profile.account_type.as_deref() == Some("organization");
+        let is_microsoft_org =
+            profile.provider == Provider::MICROSOFT && profile.account_type.as_deref() == Some("organization");
         if is_microsoft_org {
             tracing::warn!(
                 tenant_id = ?profile.tenant_id,
@@ -1088,18 +1096,17 @@ pub async fn link_social_profile_to_user(
     Ok(LinkSocialOutcome::Linked)
 }
 
-pub async fn disconnect_social_account(user: &mut User, provider: &Provider) -> laravel::Result<DisconnectSocialOutcome> {
+pub async fn disconnect_social_account(
+    user: &mut User,
+    provider: &Provider,
+) -> laravel::Result<DisconnectSocialOutcome> {
     let slug = provider_name(provider);
     let all_accounts = UserSocialAccount::query()
         .filter(UserSocialAccount::user_id.eq(user.id))
         .get()
         .await?;
 
-    let matching: Vec<UserSocialAccount> = all_accounts
-        .iter()
-        .filter(|a| a.provider == slug)
-        .cloned()
-        .collect();
+    let matching: Vec<UserSocialAccount> = all_accounts.iter().filter(|a| a.provider == slug).cloned().collect();
     let legacy_matches = user.provider.as_ref() == Some(provider);
 
     if matching.is_empty() && !legacy_matches {
@@ -1204,7 +1211,11 @@ pub fn normalize_string_list(items: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     for item in items {
         let trimmed = item.trim();
-        if !trimmed.is_empty() && !out.iter().any(|existing: &String| existing.eq_ignore_ascii_case(trimmed)) {
+        if !trimmed.is_empty()
+            && !out
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(trimmed))
+        {
             out.push(trimmed.to_owned());
         }
     }

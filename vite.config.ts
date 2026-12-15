@@ -11,7 +11,15 @@ const enableInertiaSsr = process.env.INERTIA_SSR === 'true' || isSsrBuild;
 
 export default defineConfig({
     lint: {
-        ignorePatterns: ['public/**', 'bootstrap/ssr/**', 'storage/**', 'target/**', '**/target/**'],
+        ignorePatterns: [
+            '.agents/**',
+            '.claude/**',
+            'public/**',
+            'bootstrap/ssr/**',
+            'storage/**',
+            'target/**',
+            '**/target/**',
+        ],
         options: { denyWarnings: true, typeAware: true, typeCheck: true },
     },
     fmt: {
@@ -20,6 +28,11 @@ export default defineConfig({
         singleQuote: true,
         ignorePatterns: [
             '**/*.md',
+            '.agents/**',
+            '.claude/**',
+            // Preserve provider wire fixtures and embedded GraphQL query text.
+            'crates/sync-*/tests/fixtures/**',
+            'crates/sync-*/src/**/*.graphql',
             'resources/views/**',
             '**/target/**',
             'public/**',

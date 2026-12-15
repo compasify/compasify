@@ -1242,7 +1242,9 @@ async fn probe_4_unconfigured_oauth_providers_are_disabled_without_stub(app: App
     // Unconfigured providers return 404 on redirect and stub endpoints do not exist
     for provider in ["google", "github", "microsoft"] {
         app.get(format!("/auth/{provider}/redirect")).await.assert_not_found();
-        app.get(format!("/auth/{provider}/stub?state=test")).await.assert_not_found();
+        app.get(format!("/auth/{provider}/stub?state=test"))
+            .await
+            .assert_not_found();
     }
 
     Ok(())

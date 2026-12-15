@@ -281,17 +281,18 @@ pub async fn update_social_provider(
         }
     }
 
-    let mut record = match SocialAuthProvider::first_where(SocialAuthProvider::provider.eq(&normalized_provider)).await? {
-        Some(existing) => existing,
-        None => {
-            create!(SocialAuthProvider {
-                provider: &normalized_provider,
-                enabled: true,
-                tenant: (normalized_provider == "microsoft").then_some("common"),
-            })
-            .await?
-        }
-    };
+    let mut record =
+        match SocialAuthProvider::first_where(SocialAuthProvider::provider.eq(&normalized_provider)).await? {
+            Some(existing) => existing,
+            None => {
+                create!(SocialAuthProvider {
+                    provider: &normalized_provider,
+                    enabled: true,
+                    tenant: (normalized_provider == "microsoft").then_some("common"),
+                })
+                .await?
+            }
+        };
 
     if let Sometimes::Present(enabled) = input.enabled {
         update!(record { enabled }).await?;

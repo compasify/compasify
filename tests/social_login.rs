@@ -25,9 +25,7 @@ const TEST_RSA_N_B64U: &str = "l_aq3CF7bo6bolaSJqz7PSvPcEcZGfI8pEnxtV3k58FhOvd64
 const TEST_RSA_E_B64U: &str = "AQAB";
 
 fn disabled_oauth_app() -> Application {
-    app::testing::configure()
-        .with_env("OAUTH_MODE", "disabled")
-        .create()
+    app::testing::configure().with_env("OAUTH_MODE", "disabled").create()
 }
 
 fn unsigned_jwt(claims: Value) -> String {
@@ -47,12 +45,7 @@ fn parse_query_map(location: &str) -> HashMap<String, String> {
         .collect()
 }
 
-async fn configure_provider_as_super_admin(
-    app: &Application,
-    super_admin: &User,
-    provider: &str,
-    payload: Value,
-) {
+async fn configure_provider_as_super_admin(app: &Application, super_admin: &User, provider: &str, payload: Value) {
     app.patch(format!("/admin/system-settings/social-providers/{provider}"))
         .acting_as(super_admin)
         .json(payload)
@@ -382,9 +375,7 @@ async fn live_google_microsoft_personal_and_org_and_github_work_simultaneously(
 }
 
 #[laravel::test]
-async fn microsoft_tenant_policies_and_xms_edov_verification_are_enforced(
-    app: Application,
-) -> laravel::Result<()> {
+async fn microsoft_tenant_policies_and_xms_edov_verification_are_enforced(app: Application) -> laravel::Result<()> {
     let super_admin = create!(User::factory() { is_super_admin: true }).await?;
     let now_secs = laravel::now().timestamp().as_second();
 
@@ -895,7 +886,10 @@ async fn enterprise_oidc_supports_microsoft_entra_tenantid_template_and_xms_edov
     *nonce_slot.lock().unwrap() = Some(query["nonce"].clone());
 
     let cb = app
-        .get(format!("/auth/oidc/corp-entra/callback?code=e-code&state={}", query["state"]))
+        .get(format!(
+            "/auth/oidc/corp-entra/callback?code=e-code&state={}",
+            query["state"]
+        ))
         .with_cookies_from(&redir)
         .await;
     cb.assert_redirect_to("/your-work").assert_authenticated();

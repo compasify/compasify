@@ -40,7 +40,7 @@ import {
     Wrench,
 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
-import { PROJECT_SPACE_ARTWORKS, type ProjectSpaceArtworkKey, resolveSpaceArtwork } from './ProjectSpaceArtworks';
+import { type ProjectSpaceArtworkKey, resolveSpaceArtwork } from './ProjectSpaceArtworks';
 import type { StatusCategory } from '@/types/issue';
 import { cn } from '@/lib/utils';
 
@@ -413,7 +413,7 @@ export function StatusBadge({
 
 export { PROJECT_SPACE_ARTWORKS, type ProjectSpaceArtworkKey } from './ProjectSpaceArtworks';
 
-export type ProjectSpaceIconKey = ProjectSpaceArtworkKey | 'key';
+export type ProjectSpaceIconKey = ProjectSpaceArtworkKey;
 
 export function getProjectAvatarColor(raw?: string | null): string {
     const bg = (raw || '#0C66E4').split('|')[0]?.trim();

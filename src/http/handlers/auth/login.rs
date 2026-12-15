@@ -87,7 +87,10 @@ async fn render_login_page(org_slug: Option<&str>, prefill_email: Option<&str>) 
             .exists()
             .await?;
 
-        let icon_url = org.icon_path.as_ref().map(|_| format!("/organizations/{}/logo", org.id));
+        let icon_url = org
+            .icon_path
+            .as_ref()
+            .map(|_| format!("/organizations/{}/logo", org.id));
 
         return Ok(inertia::render(
             "Auth/Login",
@@ -287,8 +290,7 @@ pub async fn store(auth: Auth<User>, session: Session, login: ValidRequest<Login
     {
         let org_has_oidc = OidcProvider::query()
             .filter(
-                OidcProvider::organization_id.eq(enforced_domain.organization_id)
-                    & OidcProvider::is_active.eq(true),
+                OidcProvider::organization_id.eq(enforced_domain.organization_id) & OidcProvider::is_active.eq(true),
             )
             .exists()
             .await?;
