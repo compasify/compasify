@@ -133,7 +133,11 @@ it('keeps unready release and schema controls closed for System Admin', () => {
     };
     const html = renderToStaticMarkup(<SystemCard item={product} vi={false} />);
     expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>Offer for new installs/);
-    expect(html).toMatch(/<button[^>]*\sdisabled=""[^>]*>Request schema deletion/);
+    expect(html).not.toContain('Request schema deletion');
+    const supported = { ...product, product: { ...product.product, app: 'test-cases' } };
+    expect(renderToStaticMarkup(<SystemCard item={supported} vi={false} />)).toMatch(
+        /<button[^>]*\sdisabled=""[^>]*>Request schema deletion/,
+    );
     expect(html).not.toContain('Apply to every organization');
 });
 

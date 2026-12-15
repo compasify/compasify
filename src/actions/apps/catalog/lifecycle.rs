@@ -359,6 +359,8 @@ pub(super) async fn remove(t: Target<'_>, b: &Binding, actor: i64, tombstone: bo
 /// under the same lock before reading, releasing a file or deleting anything.
 async fn retention(t: Target<'_>, actor: i64, region: Region, operation: &str) -> laravel::Result<()> {
     let Target { app, org, scope } = t;
+    // Existing requests must remain cancellable even without a host executor.
+    abort_unless(operation == "cancel" || app == "test-cases", 409)?;
     let Region { id, revision, records } = region;
     let state = db::query!(
         "SELECT state FROM app_regions WHERE id={id} AND org={org} AND scope={scope} AND app={app}

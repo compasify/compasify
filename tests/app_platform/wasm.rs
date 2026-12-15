@@ -687,26 +687,47 @@ async fn dual_runtime_discovery_is_idempotent_and_never_installs(_app: Applicati
 
 #[laravel::test]
 async fn dual_runtime_missing_binary_does_not_block_organization_bootstrap(_app: Application) -> laravel::Result<()> {
+    unavailable_policy(false).await
+}
+
+#[laravel::test]
+async fn revoked_required_package_blocks_rollout_without_blocking_organization(
+    _app: Application,
+) -> laravel::Result<()> {
+    unavailable_policy(true).await
+}
+
+async fn unavailable_policy(revoked: bool) -> laravel::Result<()> {
     use app::actions::apps::catalog;
     let admin = User::factory().super_admin().create().await?;
     let owner = User::factory().create().await?;
     let actor = admin.id as i64;
-    // Model a saved required policy from a previous, removed source digest.
-    // No guest, role provisioning or data migration is needed for this check.
+    // A saved policy can outlive the signer or the installed native binary.
     let manifest = include_str!("../../src/actions/apps/host/profiles/v1.json");
     let absent = "0".repeat(64);
     db::query!("INSERT INTO app_products(app,publisher) VALUES('test-cases','compasify') ON CONFLICT DO NOTHING")
         .statement()
         .await?;
-    db::query!(
-        "INSERT INTO app_native_builds(app,publisher,version,digest,manifest)
+    let (origin, runtime) = if revoked {
+        db::query!("INSERT INTO app_publishers(publisher,verified_by) VALUES('compasify',{actor})")
+            .statement()
+            .await?;
+        db::query!("INSERT INTO app_signers(public_key,publisher,verified_by,revoked) VALUES({absent},'compasify',{actor},true)").statement().await?;
+        db::query!("INSERT INTO app_packages(app,version,publisher,public_key,manifest,digest,channel,policy,scanner,state,reason,uploader,disk,storage_key)
+            VALUES('test-cases','1.0.0','compasify',{absent},{manifest}::text::jsonb,{absent},'private','private-review-v1','cpk1-component-v2','revoked','key_revoked',{actor},'local','revoked')").statement().await?;
+        ("package", "wasm")
+    } else {
+        db::query!(
+            "INSERT INTO app_native_builds(app,publisher,version,digest,manifest)
         VALUES('test-cases','compasify','1.0.0',{absent},{manifest}::text::jsonb)"
-    )
-    .statement()
-    .await?;
+        )
+        .statement()
+        .await?;
+        ("self", "native")
+    };
     let release = db::query!(
         "INSERT INTO app_releases(app,publisher,origin,runtime,version,digest,manifest,approved_by)
-        VALUES('test-cases','compasify','self','native','1.0.0',{absent},{manifest}::text::jsonb,{actor}) RETURNING id"
+        VALUES('test-cases','compasify',{origin},{runtime},'1.0.0',{absent},{manifest}::text::jsonb,{actor}) RETURNING id"
     )
     .scalar::<i64>()
     .await?
@@ -730,7 +751,7 @@ async fn dual_runtime_missing_binary_does_not_block_organization_bootstrap(_app:
     let policy=db::query!("INSERT INTO app_policies(app,release,mode,auto_enable,defaults,grants,actor,executor,revision,generation)
         VALUES('test-cases',{release},'required',false,jsonb_build_object(),'[]',{actor},{actor},{revision},{revision}) RETURNING id")
         .scalar::<i64>().await?.unwrap();
-    let org = Box::pin(create_organization_with_defaults(&owner, "Missing native", None))
+    let org = Box::pin(create_organization_with_defaults(&owner, "Unavailable app", None))
         .await?
         .id as i64;
     assert_eq!(
@@ -738,7 +759,7 @@ async fn dual_runtime_missing_binary_does_not_block_organization_bootstrap(_app:
             .scalar::<String>()
             .await?
             .as_deref(),
-        Some("skipped")
+        Some(if revoked { "blocked" } else { "skipped" })
     );
     assert_eq!(
         db::query!("SELECT count(*) FROM app_bindings WHERE org={org} AND app='test-cases'")

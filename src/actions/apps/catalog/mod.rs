@@ -170,6 +170,8 @@ struct State {
 #[derive(Deserialize, Serialize)]
 struct Product {
     app: String,
+    #[serde(skip_serializing)]
+    display_name: Option<String>,
     publisher: String,
     revision: i64,
     offered: Option<i64>,

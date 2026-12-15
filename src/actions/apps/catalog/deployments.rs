@@ -359,6 +359,9 @@ async fn control(user: &User, input: SystemCommand) -> laravel::Result<Option<(i
 /// Guard for a request only. The physical deployer must also reconcile its
 /// inventory and check external dependencies before touching any objects.
 pub(super) async fn drop_ready(app: &str) -> laravel::Result<bool> {
+    if app != "test-cases" {
+        return Ok(false);
+    }
     let n=db::query!("SELECT count(*) FROM app_products p WHERE p.app={app} AND NOT p.distributing AND NOT p.dropping
         AND NOT EXISTS(SELECT 1 FROM app_policies WHERE app={app} AND mode<>'retired')
         AND NOT EXISTS(SELECT 1 FROM app_bindings WHERE app={app})

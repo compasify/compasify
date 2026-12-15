@@ -233,16 +233,12 @@ async fn exercise() -> laravel::Result<()> {
     let state = row(&a, scope).await?;
     let region = &state["regions"][0];
     assert_eq!(region["id"], stored["id"]);
-    if region["state"] == "purging" {
-        assert_eq!(region["operation"], "purge");
-        assert!(state["binding"].is_null());
-    } else {
-        assert_eq!(region["state"], "attached");
-        assert!(region["operation"].is_null());
-        assert_eq!(state["binding"]["enabled"], false);
-        assert_eq!(state["binding"]["grants"], json!([]));
-        assert_ne!(state["binding"]["installation"], installed["binding"]["installation"]);
-    }
+    // This app has no purge executor. Restore must win in either lock order.
+    assert_eq!(region["state"], "attached");
+    assert!(region["operation"].is_null());
+    assert_eq!(state["binding"]["enabled"], false);
+    assert_eq!(state["binding"]["grants"], json!([]));
+    assert_ne!(state["binding"]["installation"], installed["binding"]["installation"]);
     Ok(())
 }
 

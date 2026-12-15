@@ -137,6 +137,11 @@ Other commands all require `--actor`:
   `app:reject APP@VERSION --digest PIN --reason REASON`,
   `app:revoke --public-key HEX`. Revoke invalidates pending and approved
   private decisions for that key. A valid signature alone cannot restore them.
+  A required Test Cases package that loses approval leaves new organizations
+  usable. Bootstrap records a `blocked` rollout and creates no binding. Review
+  the replacement release and update the policy before retrying distribution.
+  Only Test Cases has an executor for export, purge and schema deletion.
+  Older requests for unsupported apps can still be cancelled.
 - `app:rollback APP@VERSION --digest PIN` never promotes a review fixture.
   For Test Cases it verifies the target before a separate binding switch.
 - `app:withdraw APP`, `app:install-system APP --mode default|required [--auto-enable]`,

@@ -60,6 +60,9 @@ pub(super) async fn save(
         abort_unless(p.distributing && p.target_org.is_none(), 409)?;
         let v = version(app, p.offered.or_abort(409)?).await?;
         abort_unless(v.installable() && configuration::safe_defaults(&v, &defaults), 409)?;
+        if app == "test-cases" && v.origin == "package" {
+            super::super::wasm::approved_schema(v.id).await?.or_abort(409)?;
+        }
         abort_unless(if auto { grants == v.grants() } else { grants.is_empty() }, 422)?;
         v.id
     };
@@ -130,7 +133,11 @@ pub(super) async fn apply(t: Target<'_>, r: &Rule, resolver: Option<i64>) -> lar
         } else {
             "skipped"
         }
-    } else if blocked && resolver.is_none() {
+    } else if (blocked && resolver.is_none())
+        || (app == "test-cases"
+            && version(app, r.release).await?.origin == "package"
+            && super::super::wasm::approved_schema(r.release).await?.is_none())
+    {
         "blocked"
     } else if let Some(mut b) = row {
         if b.policy != Some(id) && resolver.is_none() {

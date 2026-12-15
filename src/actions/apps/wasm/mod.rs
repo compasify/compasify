@@ -172,9 +172,17 @@ pub(super) async fn ready(release: i64) -> laravel::Result<()> {
         abort_unless(actual >= version, 409)?;
         return schema::verify(&name, actual).await;
     }
+    let ver = approved_schema(release).await?.or_abort(409)?;
+    let (schema, actual) = schema::identity().await?;
+    abort_unless(ver >= 1 && actual >= ver, 409)?;
+    schema::verify(&schema, actual).await
+}
+
+/// Hold the signer and package locks through installation.
+pub(super) async fn approved_schema(release: i64) -> laravel::Result<Option<i64>> {
     let scanner = packages::SCANNER;
     let policy = packages::POLICY;
-    let ver = db::query!(
+    db::query!(
         "SELECT d.schema_version FROM app_releases r JOIN app_deployments d ON d.release=r.id
         JOIN app_packages p ON p.app=r.app AND p.digest=r.digest AND p.publisher=r.publisher
         JOIN app_signers s ON s.publisher=p.publisher AND s.public_key=p.public_key
@@ -184,11 +192,7 @@ pub(super) async fn ready(release: i64) -> laravel::Result<()> {
         FOR SHARE OF p,s"
     )
     .scalar::<i64>()
-    .await?
-    .or_abort(409)?;
-    let (schema, actual) = schema::identity().await?;
-    abort_unless(ver >= 1 && actual >= ver, 409)?;
-    schema::verify(&schema, actual).await
+    .await
 }
 
 pub async fn asset(digest: &str) -> laravel::Result<Vec<u8>> {

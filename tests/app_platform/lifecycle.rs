@@ -338,7 +338,20 @@ async fn retention_does_not_reuse_authority_or_unblock_projects(_app: Applicatio
     assert_eq!(after["regions"][0]["state"], "retained");
     let r = &after["regions"][0];
     let claim = json!({"id":r["id"],"revision":r["revision"],"records":r["records"]});
-    f.change(p, json!({"action":"purge","region":claim})).await?;
+    for operation in ["export", "purge"] {
+        assert!(f.change(p, json!({"action":operation,"region":claim})).await.is_err());
+        assert_eq!(f.view(p).await?["regions"], after["regions"]);
+    }
+    // Requests accepted by older versions must remain cancellable.
+    let id = r["id"].as_i64().unwrap();
+    let actor = f.owner.id as i64;
+    db::query!(
+        "WITH legacy AS (UPDATE app_regions SET state='purging' WHERE id={id} RETURNING *)
+        INSERT INTO app_retention_requests(app,org,scope,region,operation,revision,actor)
+        SELECT app,org,scope,id,'purge',revision,{actor} FROM legacy"
+    )
+    .statement()
+    .await?;
     assert!(f.change(p, json!({"action":"install","restore":claim})).await.is_err());
     let pending = f.view(p).await?;
     let r = &pending["regions"][0];
