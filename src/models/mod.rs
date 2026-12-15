@@ -104,8 +104,8 @@ pub use oauth_app::{
     OauthAuthorizationCodeFactory,
 };
 pub use organization::{
-    OrgRole, Organization, OrganizationFactory, OrganizationInvitation, OrganizationMember, OrganizationMemberFactory,
-    OrganizationPolicy,
+    OrgGlobalPermissions, OrgRole, Organization, OrganizationFactory, OrganizationInvitation, OrganizationMember,
+    OrganizationMemberFactory, OrganizationPolicy,
 };
 pub use page::{
     Page, PageAccess, PageAsset, PageAssetKind, PageComment, PageCommentPolicy, PageCommentReaction, PageFactory,

@@ -168,6 +168,11 @@ pub fn routes(route: &mut Router) {
         );
 
         route.get("/organizations/members", invitations::index);
+        route.patch("/organizations/members/{member}", invitations::update_member);
+        route.patch(
+            "/organizations/global-permissions",
+            invitations::update_global_permissions,
+        );
         route.post("/organizations/invitations", invitations::store);
         route.delete("/organizations/invitations/{invitation}", invitations::destroy);
 

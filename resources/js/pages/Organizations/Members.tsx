@@ -1,10 +1,11 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
-import { Copy, Link2, Mail, Trash2 } from 'lucide-react';
+import { Copy, FolderPlus, Link2, Mail, ShieldCheck, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -13,23 +14,90 @@ import { useTranslation } from '@/i18n';
 import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import { getInitials } from '@/lib/utils';
 import type { OrgRole, SharedPageProps } from '@/types/auth';
-import type { MemberRow, Organization, OrganizationInvitation } from '@/types/org';
+import type {
+    CreateProjectPermissionMode,
+    GroupOptionRow,
+    MemberRow,
+    OrgGlobalPermissionsDto,
+    Organization,
+    OrganizationInvitation,
+} from '@/types/org';
 
 export default function OrganizationMembers({
     organization,
     members,
     invitations,
     canManage,
+    groups = [],
+    globalPermissions,
 }: {
     organization: Organization;
     members: MemberRow[];
     invitations: OrganizationInvitation[];
     canManage: boolean;
+    groups?: GroupOptionRow[];
+    globalPermissions?: OrgGlobalPermissionsDto;
 }) {
     const { t } = useTranslation();
     const page = usePage<SharedPageProps>();
+    const currentUserId = page.props.auth.user?.id ?? null;
     const inviteUrl = typeof page.flash?.invite_url === 'string' ? page.flash.invite_url : null;
     const [copied, setCopied] = useState(false);
+
+    const [permMode, setPermMode] = useState<CreateProjectPermissionMode>(
+        globalPermissions?.create_project_mode ?? 'admins_only',
+    );
+    const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>(
+        globalPermissions?.create_project_group_ids ?? [],
+    );
+    const [savingPerms, setSavingPerms] = useState(false);
+    const [busyMemberId, setBusyMemberId] = useState<number | null>(null);
+
+    const toggleGroup = (groupId: number, checked: boolean) => {
+        setSelectedGroupIds((prev) =>
+            checked ? (prev.includes(groupId) ? prev : [...prev, groupId]) : prev.filter((id) => id !== groupId),
+        );
+    };
+
+    const saveGlobalPermissions = (e: React.FormEvent) => {
+        e.preventDefault();
+        setSavingPerms(true);
+        router.patch(
+            '/organizations/global-permissions',
+            {
+                create_project_mode: permMode,
+                create_project_group_ids: permMode === 'selected' ? selectedGroupIds : [],
+            },
+            {
+                preserveScroll: true,
+                onFinish: () => setSavingPerms(false),
+            },
+        );
+    };
+
+    const updateMemberRole = (memberId: number, role: OrgRole) => {
+        setBusyMemberId(memberId);
+        router.patch(
+            `/organizations/members/${memberId}`,
+            { role },
+            {
+                preserveScroll: true,
+                onFinish: () => setBusyMemberId(null),
+            },
+        );
+    };
+
+    const toggleMemberCreateProjects = (memberId: number, nextValue: boolean) => {
+        setBusyMemberId(memberId);
+        router.patch(
+            `/organizations/members/${memberId}`,
+            { can_create_projects: nextValue },
+            {
+                preserveScroll: true,
+                onFinish: () => setBusyMemberId(null),
+            },
+        );
+    };
 
     const form = useForm({
         email: '',
@@ -149,6 +217,80 @@ export default function OrganizationMembers({
                     </Card>
                 )}
 
+                {canManage && (
+                    <Card>
+                        <CardHeader>
+                            <CardTitle className="flex items-center gap-2">
+                                <ShieldCheck className="h-4 w-4 text-[var(--accent-fg)]" />
+                                <span>{t('orgs.projectCreationTitle')}</span>
+                            </CardTitle>
+                        </CardHeader>
+                        <CardContent>
+                            <form onSubmit={saveGlobalPermissions} className="space-y-4">
+                                <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
+                                    <div className="space-y-1">
+                                        <Label className="text-xs">{t('orgs.projectCreationModeLabel')}</Label>
+                                        <Select
+                                            value={permMode}
+                                            onValueChange={(v: CreateProjectPermissionMode) => setPermMode(v)}
+                                        >
+                                            <SelectTrigger data-testid="project-creation-mode-select">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="admins_only">
+                                                    {t('orgs.projectCreationAdminsOnly')}
+                                                </SelectItem>
+                                                <SelectItem value="selected">
+                                                    {t('orgs.projectCreationSelected')}
+                                                </SelectItem>
+                                                <SelectItem value="all_members">
+                                                    {t('orgs.projectCreationAllMembers')}
+                                                </SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <div className="flex sm:justify-end">
+                                        <Button
+                                            type="submit"
+                                            size="sm"
+                                            disabled={savingPerms}
+                                            data-testid="save-global-permissions-btn"
+                                        >
+                                            {t('common.save')}
+                                        </Button>
+                                    </div>
+                                </div>
+
+                                {permMode === 'selected' && groups.length > 0 && (
+                                    <div className="space-y-2 rounded-md border border-[var(--border-subtle)] p-3">
+                                        <p className="text-xs font-medium text-[var(--text-primary)]">
+                                            {t('orgs.projectCreationGroupsLabel')}
+                                        </p>
+                                        <div className="flex flex-wrap gap-3">
+                                            {groups.map((g) => {
+                                                const checked = selectedGroupIds.includes(g.id);
+                                                return (
+                                                    <label
+                                                        key={g.id}
+                                                        className="flex items-center gap-2 text-xs cursor-pointer"
+                                                    >
+                                                        <Checkbox
+                                                            checked={checked}
+                                                            onCheckedChange={(v) => toggleGroup(g.id, Boolean(v))}
+                                                        />
+                                                        <span>{g.name}</span>
+                                                    </label>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                )}
+                            </form>
+                        </CardContent>
+                    </Card>
+                )}
+
                 <Card>
                     <CardHeader>
                         <CardTitle>
@@ -156,23 +298,83 @@ export default function OrganizationMembers({
                         </CardTitle>
                     </CardHeader>
                     <CardContent className="divide-y divide-[var(--border-subtle)]">
-                        {members.map((m) => (
-                            <div key={m.id} className="flex items-center justify-between py-3">
-                                <div className="flex items-center gap-3">
-                                    <Avatar className="h-8 w-8">
-                                        {m.avatar_url && <AvatarImage src={m.avatar_url} alt={m.name} />}
-                                        <AvatarFallback className="text-xs">{getInitials(m.name)}</AvatarFallback>
-                                    </Avatar>
-                                    <div>
-                                        <p className="text-sm font-medium">{m.name}</p>
-                                        <p className="text-xs text-[var(--text-muted)]">{m.email}</p>
+                        {members.map((m) => {
+                            const isSelf = currentUserId === m.user_id;
+                            const isOwner = m.role === 'owner';
+                            const isAdminRole = m.role === 'owner' || m.role === 'admin';
+                            const effectiveMode = globalPermissions?.create_project_mode ?? 'admins_only';
+                            const busy = busyMemberId === m.id;
+
+                            return (
+                                <div
+                                    key={m.id}
+                                    className="flex flex-wrap items-center justify-between gap-3 py-3"
+                                    data-testid={`org-member-row-${m.user_id}`}
+                                >
+                                    <div className="flex items-center gap-3">
+                                        <Avatar className="h-8 w-8">
+                                            {m.avatar_url && <AvatarImage src={m.avatar_url} alt={m.name} />}
+                                            <AvatarFallback className="text-xs">{getInitials(m.name)}</AvatarFallback>
+                                        </Avatar>
+                                        <div>
+                                            <p className="text-sm font-medium">{m.name}</p>
+                                            <p className="text-xs text-[var(--text-muted)]">{m.email}</p>
+                                        </div>
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center gap-3">
+                                        {canManage && !isAdminRole && (
+                                            <div className="flex items-center gap-2">
+                                                {effectiveMode === 'all_members' ? (
+                                                    <Badge variant="outline" className="gap-1 text-[11px] font-normal">
+                                                        <FolderPlus className="h-3 w-3" />
+                                                        {t('orgs.canCreateProjectsAllBadge')}
+                                                    </Badge>
+                                                ) : m.can_create_projects_via_group ? (
+                                                    <Badge variant="outline" className="gap-1 text-[11px] font-normal">
+                                                        <FolderPlus className="h-3 w-3" />
+                                                        {t('orgs.canCreateProjectsGroupBadge')}
+                                                    </Badge>
+                                                ) : (
+                                                    <label className="flex items-center gap-2 text-xs text-[var(--text-muted)] cursor-pointer">
+                                                        <Switch
+                                                            checked={Boolean(m.can_create_projects_direct)}
+                                                            disabled={busy}
+                                                            onCheckedChange={(checked) =>
+                                                                toggleMemberCreateProjects(m.id, checked)
+                                                            }
+                                                            data-testid={`member-create-project-toggle-${m.user_id}`}
+                                                        />
+                                                        <span>{t('orgs.canCreateProjectsToggle')}</span>
+                                                    </label>
+                                                )}
+                                            </div>
+                                        )}
+
+                                        {canManage && !isOwner && !isSelf ? (
+                                            <Select
+                                                value={m.role}
+                                                disabled={busy}
+                                                onValueChange={(val: OrgRole) => updateMemberRole(m.id, val)}
+                                            >
+                                                <SelectTrigger
+                                                    className="h-8 w-28 text-xs"
+                                                    data-testid={`member-role-select-${m.user_id}`}
+                                                >
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="member">{t('common.member')}</SelectItem>
+                                                    <SelectItem value="admin">{t('common.admin')}</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        ) : (
+                                            <Badge variant={isAdminRole ? 'primary' : 'default'}>{m.role}</Badge>
+                                        )}
                                     </div>
                                 </div>
-                                <Badge variant={m.role === 'owner' || m.role === 'admin' ? 'primary' : 'default'}>
-                                    {m.role}
-                                </Badge>
-                            </div>
-                        ))}
+                            );
+                        })}
                     </CardContent>
                 </Card>
 

@@ -28,7 +28,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -474,22 +474,23 @@ export function GitLabTab({
                                     ? t('enterpriseIntegrations.gitlab.editInstance')
                                     : t('enterpriseIntegrations.gitlab.addInstance')}
                             </DialogTitle>
-                            <DialogDescription>{t('enterpriseIntegrations.gitlab.subtitle')}</DialogDescription>
                         </DialogHeader>
                     }
                 >
-                    <div className="pb-4">
-                        <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={loadEnvDefaults}
-                            data-testid="load-gitlab-env-defaults-btn"
-                        >
-                            <Download className="mr-1.5 h-3.5 w-3.5" />
-                            {t('enterpriseIntegrations.gitlab.loadEnvDefaults')}
-                        </Button>
-                    </div>
+                    {Boolean(envDefaults?.configured && envDefaults.base_url) && (
+                        <div className="pb-4">
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={loadEnvDefaults}
+                                data-testid="load-gitlab-env-defaults-btn"
+                            >
+                                <Download className="mr-1.5 h-3.5 w-3.5" />
+                                {t('enterpriseIntegrations.gitlab.loadEnvDefaults')}
+                            </Button>
+                        </div>
+                    )}
 
                     <form onSubmit={submitForm} className="space-y-4">
                         {formError && (

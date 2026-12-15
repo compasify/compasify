@@ -48,6 +48,7 @@ pub struct CreateProjectRoleInput {
     pub name: String,
     #[validate(max_length(500))]
     pub description: Option<String>,
+    pub copy_from_role_id: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -301,11 +302,55 @@ pub async fn roles_store(
         invalid!(name => "A project role with this name already exists.");
     }
 
-    create!(ProjectRole {
-        organization_id: org.id,
-        name: input.name.trim(),
-        description: input.description.as_deref(),
-        is_system: false,
+    let source_role = if let Some(source_id) = input.copy_from_role_id {
+        let candidate = ProjectRole::first_where(
+            ProjectRole::id.eq(source_id) & ProjectRole::organization_id.eq(org.id),
+        )
+        .await?;
+        if candidate.is_none() {
+            invalid!(copy_from_role_id => "Selected template role was not found in this organization.");
+        }
+        candidate
+    } else {
+        None
+    };
+
+    db::transaction(async |_| {
+        let created_role = create!(ProjectRole {
+            organization_id: org.id,
+            name: input.name.trim(),
+            description: input.description.as_deref(),
+            is_system: false,
+        })
+        .await?;
+
+        if let Some(ref template_role) = source_role {
+            let org_scheme_ids: Vec<u64> = PermissionScheme::query()
+                .filter(PermissionScheme::organization_id.eq(org.id))
+                .pluck(PermissionScheme::id)
+                .await?;
+            if !org_scheme_ids.is_empty() {
+                let template_grants = PermissionSchemeGrant::query()
+                    .filter(
+                        PermissionSchemeGrant::permission_scheme_id.is_in(org_scheme_ids)
+                            & PermissionSchemeGrant::grantee_type.eq(GranteeType::ProjectRole)
+                            & PermissionSchemeGrant::grantee_id.eq(template_role.id),
+                    )
+                    .get()
+                    .await?;
+                for g in template_grants {
+                    create!(PermissionSchemeGrant {
+                        permission_scheme_id: g.permission_scheme_id,
+                        permission: g.permission,
+                        grantee_type: GranteeType::ProjectRole,
+                        grantee_id: Some(created_role.id),
+                    })
+                    .await?;
+                }
+            }
+        }
+
+        Ok::<(), laravel::Error>(())
     })
     .await?;
 
@@ -327,7 +372,26 @@ pub async fn roles_destroy(
         laravel::abort!(422, "System project roles cannot be deleted.");
     }
 
-    role.delete().await?;
+    db::transaction(async |_| {
+        let org_scheme_ids: Vec<u64> = PermissionScheme::query()
+            .filter(PermissionScheme::organization_id.eq(org.id))
+            .pluck(PermissionScheme::id)
+            .await?;
+        if !org_scheme_ids.is_empty() {
+            PermissionSchemeGrant::query()
+                .filter(
+                    PermissionSchemeGrant::permission_scheme_id.is_in(org_scheme_ids)
+                        & PermissionSchemeGrant::grantee_type.eq(GranteeType::ProjectRole)
+                        & PermissionSchemeGrant::grantee_id.eq(role.id),
+                )
+                .delete()
+                .await?;
+        }
+        role.delete().await?;
+        Ok::<(), laravel::Error>(())
+    })
+    .await?;
+
     inertia::flash("toast", "Project role deleted.")?;
     Ok(Redirect::back())
 }

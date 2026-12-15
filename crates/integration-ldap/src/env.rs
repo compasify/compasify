@@ -119,8 +119,8 @@ impl LdapEnvDefaults {
             "tls_mode": self.resolved_tls_mode(),
             "has_custom_ca_pem": self.custom_ca_pem.is_some(),
             "allow_insecure_tls": self.allow_insecure_tls,
-            "user_filter": self.user_filter.clone().unwrap_or_else(|| "(objectClass=inetOrgPerson)".to_owned()),
-            "group_filter": self.group_filter.clone().unwrap_or_else(|| "(|(objectClass=groupOfNames)(objectClass=groupOfUniqueNames)(objectClass=posixGroup)(objectClass=group))".to_owned()),
+            "user_filter": self.user_filter,
+            "group_filter": self.group_filter,
             "user_search_base": self.user_search_base,
             "group_search_base": self.group_search_base,
         })

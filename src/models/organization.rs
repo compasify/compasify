@@ -3,9 +3,48 @@ use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, mod
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::models::{Group, PermissionScheme, Project, ProjectRole, SystemSetting, Team, User};
+use crate::models::{Group, GroupMember, PermissionScheme, Project, ProjectRole, SystemSetting, Team, User};
+
+fn default_create_project_mode() -> String {
+    "admins_only".to_owned()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrgGlobalPermissions {
+    #[serde(default = "default_create_project_mode")]
+    pub create_project_mode: String,
+    #[serde(default)]
+    pub create_project_group_ids: Vec<u64>,
+    #[serde(default)]
+    pub create_project_user_ids: Vec<u64>,
+}
+
+impl Default for OrgGlobalPermissions {
+    fn default() -> Self {
+        Self {
+            create_project_mode: default_create_project_mode(),
+            create_project_group_ids: Vec::new(),
+            create_project_user_ids: Vec::new(),
+        }
+    }
+}
+
+impl OrgGlobalPermissions {
+    pub fn normalized(mut self) -> Self {
+        self.create_project_mode = match self.create_project_mode.trim() {
+            "all_members" => "all_members".to_owned(),
+            "selected" => "selected".to_owned(),
+            _ => "admins_only".to_owned(),
+        };
+        self.create_project_group_ids.sort_unstable();
+        self.create_project_group_ids.dedup();
+        self.create_project_user_ids.sort_unstable();
+        self.create_project_user_ids.dedup();
+        self
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -59,6 +98,26 @@ pub struct Organization {
     pub project_roles: HasMany<ProjectRole>,
     #[has_many]
     pub projects: HasMany<Project>,
+}
+
+impl Organization {
+    pub fn global_permissions(&self) -> OrgGlobalPermissions {
+        self.settings
+            .get("global_permissions")
+            .cloned()
+            .and_then(|v| serde_json::from_value::<OrgGlobalPermissions>(v).ok())
+            .map(OrgGlobalPermissions::normalized)
+            .unwrap_or_default()
+    }
+
+    pub fn with_global_permissions_settings(&self, perms: &OrgGlobalPermissions) -> Value {
+        let mut obj = match &self.settings {
+            Value::Object(map) => map.clone(),
+            _ => serde_json::Map::new(),
+        };
+        obj.insert("global_permissions".to_owned(), json!(perms.clone().normalized()));
+        Value::Object(obj)
+    }
 }
 
 #[model]
@@ -138,7 +197,43 @@ impl OrganizationPolicy {
     }
 
     pub async fn create_project(user: &User, organization: &Organization) -> laravel::Result<Access> {
-        Self::require_admin(user, organization).await
+        let Some(member) = Self::membership(user, organization).await? else {
+            return Ok(Access::deny_as_not_found());
+        };
+
+        if member.role.is_admin() {
+            return Ok(Access::allow());
+        }
+
+        let perms = organization.global_permissions();
+        if perms.create_project_mode == "all_members" {
+            return Ok(Access::allow());
+        }
+
+        if perms.create_project_user_ids.contains(&user.id) {
+            return Ok(Access::allow());
+        }
+
+        if !perms.create_project_group_ids.is_empty() {
+            let valid_org_group_ids: Vec<u64> = Group::query()
+                .filter(
+                    Group::organization_id.eq(organization.id) & Group::id.is_in(perms.create_project_group_ids),
+                )
+                .pluck(Group::id)
+                .await?;
+            if !valid_org_group_ids.is_empty()
+                && GroupMember::query()
+                    .filter(GroupMember::user_id.eq(user.id) & GroupMember::group_id.is_in(valid_org_group_ids))
+                    .exists()
+                    .await?
+            {
+                return Ok(Access::allow());
+            }
+        }
+
+        Ok(Access::deny(
+            "Only authorized organization members can create projects.",
+        ))
     }
 }
 

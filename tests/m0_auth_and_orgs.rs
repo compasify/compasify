@@ -541,3 +541,114 @@ async fn organizations_seeder_populates_multi_org_workspace(app: Application) ->
 
     Ok(())
 }
+
+#[laravel::test]
+async fn org_global_project_creation_permissions_and_member_role_updates(app: Application) -> laravel::Result<()> {
+    use app::actions::organizations::bootstrap::create_organization_with_defaults;
+    use app::models::{Group, GroupMember, OrgRole, OrganizationMember};
+
+    let mut owner = create!(User::factory() { is_super_admin: true }).await?;
+    let mut member = User::factory().create().await?;
+    let org = create_organization_with_defaults(&owner, "Perm Org", Some("perm-org")).await?;
+    laravel::model::update!(owner {
+        active_organization_id: Some(org.id),
+    })
+    .await?;
+
+    let membership = create!(OrganizationMember {
+        organization_id: org.id,
+        user_id: member.id,
+        role: OrgRole::Member,
+        joined_at: laravel::now(),
+    })
+    .await?;
+    laravel::model::update!(member {
+        active_organization_id: Some(org.id),
+    })
+    .await?;
+
+    // 1. By default, a regular member cannot create projects.
+    app.get("/your-work")
+        .acting_as(&member)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("canCreateProject", false);
+    app.get("/projects/create").acting_as(&member).await.assert_forbidden();
+
+    // 2. Owner grants direct project creation permission to member without promoting to org admin.
+    app.patch(format!("/organizations/members/{}", membership.id))
+        .acting_as(&owner)
+        .json(json!({ "can_create_projects": true }))
+        .await
+        .assert_redirect();
+
+    app.get("/your-work")
+        .acting_as(&member)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("canCreateProject", true);
+    app.get("/projects/create").acting_as(&member).await.assert_ok();
+
+    // Member still cannot manage org global permissions.
+    app.patch("/organizations/global-permissions")
+        .acting_as(&member)
+        .json(json!({ "create_project_mode": "all_members", "create_project_group_ids": [] }))
+        .await
+        .assert_forbidden();
+
+    // 3. Revoke direct grant and grant via a User Group.
+    app.patch(format!("/organizations/members/{}", membership.id))
+        .acting_as(&owner)
+        .json(json!({ "can_create_projects": false }))
+        .await
+        .assert_redirect();
+    app.get("/projects/create").acting_as(&member).await.assert_forbidden();
+
+    let pm_group = create!(Group {
+        organization_id: org.id,
+        name: "Project Leads",
+        slug: "project-leads",
+        is_system: false,
+    })
+    .await?;
+    create!(GroupMember {
+        group_id: pm_group.id,
+        user_id: member.id,
+        created_at: laravel::now(),
+    })
+    .await?;
+
+    app.patch("/organizations/global-permissions")
+        .acting_as(&owner)
+        .json(json!({
+            "create_project_mode": "selected",
+            "create_project_group_ids": [pm_group.id],
+        }))
+        .await
+        .assert_redirect();
+    app.get("/projects/create").acting_as(&member).await.assert_ok();
+
+    // 4. Owner can promote member to admin, and owner cannot be demoted.
+    app.patch(format!("/organizations/members/{}", membership.id))
+        .acting_as(&owner)
+        .json(json!({ "role": "admin" }))
+        .await
+        .assert_redirect();
+    let updated_membership = OrganizationMember::find_or_fail(membership.id).await?;
+    assert_eq!(updated_membership.role, OrgRole::Admin);
+
+    let owner_membership = OrganizationMember::first_where(
+        OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(owner.id),
+    )
+    .await?
+    .expect("owner membership");
+    app.patch(format!("/organizations/members/{}", owner_membership.id))
+        .acting_as(&member)
+        .json(json!({ "role": "member" }))
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}

@@ -20,6 +20,23 @@ export interface MemberRow {
     job_title: string | null;
     role: OrgRole;
     joined_at: string;
+    can_create_projects?: boolean;
+    can_create_projects_direct?: boolean;
+    can_create_projects_via_group?: boolean;
+}
+
+export interface GroupOptionRow {
+    id: number;
+    name: string;
+    slug: string;
+}
+
+export type CreateProjectPermissionMode = 'admins_only' | 'selected' | 'all_members';
+
+export interface OrgGlobalPermissionsDto {
+    create_project_mode: CreateProjectPermissionMode;
+    create_project_group_ids: number[];
+    create_project_user_ids: number[];
 }
 
 export interface OrganizationInvitation {

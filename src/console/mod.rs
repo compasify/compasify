@@ -196,7 +196,7 @@ pub async fn dispatch_due_directory_syncs() -> laravel::Result<usize> {
         {
             continue;
         }
-        if !cron_matches_timestamp(&cfg.sync_cron, &now_dt) {
+        if cfg.sync_cron.trim().is_empty() || !cron_matches_timestamp(&cfg.sync_cron, &now_dt) {
             continue;
         }
 

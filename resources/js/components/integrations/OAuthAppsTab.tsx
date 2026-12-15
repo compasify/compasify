@@ -302,7 +302,6 @@ export function OAuthAppsTab({ apps }: { apps: OauthAppDto[] }) {
                             <DialogTitle>
                                 {editing ? t('integrations.oauth.editApp') : t('integrations.oauth.addApp')}
                             </DialogTitle>
-                            <DialogDescription>{t('integrations.oauth.subtitle')}</DialogDescription>
                         </DialogHeader>
                     }
                 >

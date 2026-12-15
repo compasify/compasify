@@ -182,7 +182,6 @@ pub async fn store(
             .sync_cron
             .as_deref()
             .map(str::trim)
-            .filter(|s| !s.is_empty())
             .unwrap_or("0 * * * *"),
         auto_provision: form.auto_provision.unwrap_or(true),
         auto_suspend: form.auto_suspend.unwrap_or(true),
@@ -330,9 +329,7 @@ pub async fn update(
     {
         update!(cfg { group_mapping: gm }).await?;
     }
-    if let Sometimes::Present(cron) = form.sync_cron
-        && !cron.trim().is_empty()
-    {
+    if let Sometimes::Present(cron) = form.sync_cron {
         update!(cfg { sync_cron: cron.trim() }).await?;
     }
     if let Sometimes::Present(ap) = form.auto_provision {
