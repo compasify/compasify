@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { Keyboard, Menu, PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react';
+import { BookOpen, Keyboard, Menu, PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react';
 import { useState } from 'react';
 import { CompasifyLogo } from '@/components/icons/JiraIcons';
 import { Button } from '@/components/ui/button';
@@ -30,9 +30,11 @@ export function TopNav({
     onOpenCreate: () => void;
     onOpenShortcuts?: () => void;
 }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const { props } = usePage<SharedPageProps>();
     const [mobileOpen, setMobileOpen] = useState(false);
+    const guidesBase = (props.guidesUrl || 'https://docs.compasify.com').replace(/\/+$/, '');
+    const guidesHref = locale === 'vi' ? `${guidesBase}/vi/` : `${guidesBase}/`;
     const sidebarLabel = sidebarCollapsed ? t('projects.sidebar.expand') : t('projects.sidebar.collapse');
     const SidebarIcon = sidebarCollapsed ? PanelLeftOpen : PanelLeftClose;
 
@@ -69,21 +71,39 @@ export function TopNav({
                                     <LocaleToggle />
                                     <ThemeToggle />
                                 </div>
-                                {onOpenShortcuts && (
+                                <div className="flex items-center gap-1">
                                     <Button
-                                        type="button"
+                                        asChild
                                         variant="ghost"
                                         size="icon"
-                                        onClick={() => {
-                                            setMobileOpen(false);
-                                            onOpenShortcuts();
-                                        }}
-                                        aria-label={t('shortcuts.title')}
                                         className="h-8 w-8"
+                                        title={t('nav.guides')}
                                     >
-                                        <Keyboard className="h-4 w-4" />
+                                        <a
+                                            href={guidesHref}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            aria-label={t('nav.guides')}
+                                        >
+                                            <BookOpen className="h-4 w-4" />
+                                        </a>
                                     </Button>
-                                )}
+                                    {onOpenShortcuts && (
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon"
+                                            onClick={() => {
+                                                setMobileOpen(false);
+                                                onOpenShortcuts();
+                                            }}
+                                            aria-label={t('shortcuts.title')}
+                                            className="h-8 w-8"
+                                        >
+                                            <Keyboard className="h-4 w-4" />
+                                        </Button>
+                                    )}
+                                </div>
                             </div>
                         </div>
                     </SheetContent>
@@ -152,6 +172,18 @@ export function TopNav({
                     <DensityToggle />
                     <LocaleToggle />
                     <ThemeToggle />
+                    <Button
+                        asChild
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8"
+                        title={t('nav.guides')}
+                        data-testid="guides-trigger"
+                    >
+                        <a href={guidesHref} target="_blank" rel="noopener noreferrer" aria-label={t('nav.guides')}>
+                            <BookOpen className="h-4 w-4" />
+                        </a>
+                    </Button>
                     {onOpenShortcuts && (
                         <Button
                             type="button"

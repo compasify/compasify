@@ -629,6 +629,8 @@ export const en = {
         auditLog: 'Audit log',
         webhooks: 'Webhooks',
         apiDocs: 'REST API docs',
+        guides: 'User guides',
+        home: 'Home page',
         allIssues: 'All Issues',
         profileSettings: 'Profile & account',
         logout: 'Log out',
@@ -1600,6 +1602,14 @@ export const en = {
                 'Applies uniformly across SaaS and self-hosted deployments. System super-admins can always create organizations.',
             policyEnabledNote: 'Self-service enabled: any signed-in user can create a new organization.',
             policyDisabledNote: 'Restricted mode: only system super-admins can create new organizations.',
+            homePageTitle: 'Public home page',
+            homePageDesc:
+                'Control what unauthenticated visitors see at the root URL (/). Signed-in users still go directly to Your Work, and first-run setup always runs on an empty database.',
+            homePageToggleLabel: 'Show public home page at /',
+            homePageToggleHelp:
+                'Enable for SaaS or public-facing portals. Disable on private self-hosted intranets to redirect guests directly to /login.',
+            homePageEnabledNote: 'Public home enabled: guests visiting / see the Compasify landing page and guides.',
+            homePageDisabledNote: 'Private login mode: guests visiting / are redirected straight to /login.',
         },
         auth: {
             oidcCardTitle: 'Login screen SSO presentation',
@@ -2723,6 +2733,8 @@ export const en = {
         goFilters: 'Go to Filters',
         goDashboards: 'Go to Dashboards',
         goTeams: 'Go to Teams',
+        goGuides: 'Open User Guides',
+        goHome: 'Open Home Page',
         toggleDensity: 'Toggle density (Compact / Comfortable)',
         themeLight: 'Switch theme to Light',
         themeDark: 'Switch theme to Dark',

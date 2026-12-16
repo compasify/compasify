@@ -27,6 +27,7 @@ use crate::http::middleware::block_guest_workspace_routes;
 
 pub fn routes(route: &mut Router) {
     route.get("/", welcome::root);
+    route.get("/home", welcome::home);
     route.get("/setup", setup::show);
     route.post("/setup/admin", setup::store_admin);
 

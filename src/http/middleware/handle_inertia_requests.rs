@@ -308,8 +308,15 @@ impl inertia::Middleware for HandleInertiaRequests {
             )
         };
 
+        let guides_url = std::env::var("GUIDES_URL")
+            .ok()
+            .map(|value| value.trim().trim_end_matches('/').to_owned())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "https://docs.compasify.com".to_owned());
+
         Ok(props! {
             "appName" => config.app.name.clone(),
+            "guidesUrl" => guides_url,
             "locale" => locale,
             "theme" => theme,
             "uiDensity" => ui_density,

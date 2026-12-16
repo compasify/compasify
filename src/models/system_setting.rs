@@ -22,6 +22,8 @@ pub struct SystemSetting {
     pub default_org_storage_quota_bytes: i64,
     #[default]
     pub oidc_login_display_mode: String,
+    #[default]
+    pub show_public_home_page: bool,
 }
 
 impl SystemSetting {

@@ -18,6 +18,7 @@ use crate::services::{oauth, page_ai};
 pub struct UpdateSystemSettingsInput {
     pub allow_development_packages: Sometimes<bool>,
     pub allow_self_service_organizations: Sometimes<bool>,
+    pub show_public_home_page: Sometimes<bool>,
     #[validate(max_length(32))]
     pub oidc_login_display_mode: Sometimes<String>,
     #[validate(max_length(16))]
@@ -114,6 +115,7 @@ pub async fn show(
             "allowDevelopmentPackages" => dev,
             "developmentAvailable" => development::available(),
             "allowSelfServiceOrganizations" => settings.allow_self_service_organizations,
+            "showPublicHomePage" => settings.show_public_home_page,
             "oidcLoginDisplayMode" => settings.oidc_login_display_mode,
             "socialProviders" => social_providers,
             "aiConfig" => ai_config,
@@ -145,6 +147,7 @@ pub async fn update(
         // failure must never leave unsigned package intake enabled.
         laravel::abort_unless(
             !matches!(&input.allow_self_service_organizations, Sometimes::Present(_))
+                && !matches!(&input.show_public_home_page, Sometimes::Present(_))
                 && !matches!(&input.oidc_login_display_mode, Sometimes::Present(_))
                 && !matches!(&input.storage_driver, Sometimes::Present(_))
                 && !matches!(&input.s3_endpoint, Sometimes::Present(_))
@@ -164,6 +167,12 @@ pub async fn update(
     if let Sometimes::Present(allow) = input.allow_self_service_organizations {
         update!(settings {
             allow_self_service_organizations: allow,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(show) = input.show_public_home_page {
+        update!(settings {
+            show_public_home_page: show,
         })
         .await?;
     }

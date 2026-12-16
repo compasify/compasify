@@ -123,6 +123,7 @@ export interface SharedAuth {
 
 export interface SharedPageProps {
     appName: string;
+    guidesUrl?: string;
     locale: Locale;
     theme: ThemeMode;
     uiDensity?: DensityMode;

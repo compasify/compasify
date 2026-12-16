@@ -631,6 +631,8 @@ export const vi: TranslationDict = {
         auditLog: 'Nhật ký kiểm toán',
         webhooks: 'Webhooks',
         apiDocs: 'Tài liệu REST API',
+        guides: 'Hướng dẫn sử dụng',
+        home: 'Trang chủ',
         allIssues: 'Tất cả công việc',
         profileSettings: 'Hồ sơ & tài khoản',
         logout: 'Đăng xuất',
@@ -1605,6 +1607,15 @@ export const vi: TranslationDict = {
                 'Áp dụng thống nhất cho cả mô hình SaaS và self-hosted. Super-admin luôn có quyền tạo tổ chức mới.',
             policyEnabledNote: 'Đang bật tự tạo: mọi người dùng đã đăng nhập đều có thể tạo tổ chức mới.',
             policyDisabledNote: 'Chế độ hạn chế: chỉ quản trị viên hệ thống (super-admin) mới được tạo tổ chức mới.',
+            homePageTitle: 'Trang chủ công khai (Home Page)',
+            homePageDesc:
+                'Điều khiển nội dung khách chưa đăng nhập nhìn thấy tại đường dẫn gốc (/). Người dùng đã đăng nhập vẫn vào thẳng Công việc của bạn, và trình cài đặt lần đầu luôn chạy khi DB trống.',
+            homePageToggleLabel: 'Hiển thị trang chủ công khai tại /',
+            homePageToggleHelp:
+                'Bật cho SaaS hoặc cổng thông tin công khai. Tắt trên mạng nội bộ self-hosted để chuyển thẳng khách chưa đăng nhập sang /login.',
+            homePageEnabledNote:
+                'Đang bật trang chủ công khai: khách truy cập / sẽ thấy trang giới thiệu Compasify và hướng dẫn.',
+            homePageDisabledNote: 'Chế độ đăng nhập nội bộ: khách truy cập / sẽ được chuyển thẳng tới /login.',
         },
         auth: {
             oidcCardTitle: 'Hiển thị SSO trên màn đăng nhập',
@@ -2727,6 +2738,8 @@ export const vi: TranslationDict = {
         goFilters: 'Đi tới Bộ lọc',
         goDashboards: 'Đi tới Bảng điều khiển',
         goTeams: 'Đi tới Nhóm',
+        goGuides: 'Mở Tài liệu hướng dẫn',
+        goHome: 'Mở Trang chủ',
         toggleDensity: 'Đổi mật độ hiển thị (Gọn / Thoáng)',
         themeLight: 'Chuyển giao diện Sáng',
         themeDark: 'Chuyển giao diện Tối',

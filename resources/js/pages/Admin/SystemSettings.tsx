@@ -50,6 +50,7 @@ function getInitialSection(): SystemSettingsInlineSection {
 
 export default function SystemSettings({
     allowSelfServiceOrganizations,
+    showPublicHomePage = true,
     oidcLoginDisplayMode = 'sso_button',
     allowDevelopmentPackages,
     developmentAvailable,
@@ -58,6 +59,7 @@ export default function SystemSettings({
     aiConfig = DEFAULT_AI_CONFIG,
 }: {
     allowSelfServiceOrganizations: boolean;
+    showPublicHomePage?: boolean;
     oidcLoginDisplayMode?: 'sso_button' | 'direct_buttons';
     allowDevelopmentPackages?: boolean;
     developmentAvailable?: boolean;
@@ -129,6 +131,7 @@ export default function SystemSettings({
                 <div className="space-y-6">
                     <GeneralSystemSettings
                         allowSelfServiceOrganizations={allowSelfServiceOrganizations}
+                        showPublicHomePage={showPublicHomePage}
                     />
                     <AiProviderSettingsCard scope="system" initialConfig={aiConfig} endpointBase="/admin/settings/ai" />
                 </div>

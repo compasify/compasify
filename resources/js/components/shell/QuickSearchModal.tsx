@@ -1,5 +1,6 @@
 import { router, usePage } from '@inertiajs/react';
 import {
+    BookOpen,
     Code2,
     Columns2,
     Copy,
@@ -13,6 +14,7 @@ import {
     FolderPlus,
     Globe,
     History,
+    Home,
     Keyboard,
     Layers,
     LayoutDashboard,
@@ -129,7 +131,7 @@ export function QuickSearchModal({
     onOpenShortcuts?: () => void;
 }) {
     const { t, locale } = useTranslation();
-    const { canCreateProject } = usePage<SharedPageProps>().props;
+    const { canCreateProject, guidesUrl } = usePage<SharedPageProps>().props;
     const { setTheme } = useTheme();
     const { toggleDensity } = useDensity();
 
@@ -286,6 +288,25 @@ export function QuickSearchModal({
                 label: t('commandPalette.goTeams'),
                 icon: Users,
                 onSelect: () => go('/teams'),
+            },
+            {
+                id: 'go-guides',
+                group: 'navigation' as const,
+                label: t('commandPalette.goGuides'),
+                icon: BookOpen,
+                onSelect: () => {
+                    onOpenChange(false);
+                    const guidesBase = (guidesUrl || 'https://docs.compasify.com').replace(/\/+$/, '');
+                    const targetUrl = locale === 'vi' ? `${guidesBase}/vi/` : `${guidesBase}/`;
+                    window.open(targetUrl, '_blank', 'noopener,noreferrer');
+                },
+            },
+            {
+                id: 'go-home',
+                group: 'navigation' as const,
+                label: t('commandPalette.goHome'),
+                icon: Home,
+                onSelect: () => go('/home'),
             },
             {
                 id: 'toggle-density',
