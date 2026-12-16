@@ -64,6 +64,25 @@ function splitMermaidParserPlugin(): Plugin {
     };
 }
 
+function elkWorkerShimPlugin(): Plugin {
+    const shimPath = fileURLToPath(new URL('./resources/js/lib/elkWorkerShim.ts', import.meta.url));
+    return {
+        name: 'elk-worker-shim',
+        // Keep the ?url Web Worker shim scoped to production client builds:
+        // Vite's dev dependency optimizer (Rolldown) does not run the ?url asset loader.
+        apply: 'build',
+        config() {
+            return {
+                resolve: {
+                    alias: {
+                        'elkjs/lib/elk.bundled.js': shimPath,
+                    },
+                },
+            };
+        },
+    };
+}
+
 export default defineConfig({
     lint: {
         ignorePatterns: [
@@ -209,17 +228,9 @@ export default defineConfig({
         },
     }),
     // Unit tests need the client alias, not Laravel's development HMR server.
-    resolve: {
-        alias: {
-            ...(isTest && { '@': fileURLToPath(new URL('./resources/js', import.meta.url)) }),
-            ...(!isSsrBuild && {
-                'elkjs/lib/elk.bundled.js': fileURLToPath(
-                    new URL('./resources/js/lib/elkWorkerShim.ts', import.meta.url),
-                ),
-            }),
-        },
-    },
+    ...(isTest && { resolve: { alias: { '@': fileURLToPath(new URL('./resources/js', import.meta.url)) } } }),
     plugins: lazyPlugins(() => [
+        !isTest && !isSsrBuild && elkWorkerShimPlugin(),
         !isTest && !isSsrBuild && splitMermaidParserPlugin(),
         !isTest &&
             laravel({
