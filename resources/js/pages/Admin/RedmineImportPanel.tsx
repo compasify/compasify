@@ -8,8 +8,10 @@ import {
     FolderPlus,
     Info,
     Loader2,
+    Plus,
     RefreshCw,
     ShieldAlert,
+    Sparkles,
     Users,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -17,11 +19,13 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { request } from '@/lib/sync';
 
+type StatusCategory = 'to_do' | 'in_progress' | 'done';
 type NamedId = { id: number; name: string };
-type TargetOption = { id: number; name: string; key?: string };
+type TargetOption = { id: number; name: string; key?: string; category?: StatusCategory };
+type TargetUserOption = { id: number; name: string; email: string; username?: string };
 
 type ImportOptions = {
     connection_id: number;
@@ -40,12 +44,14 @@ type ImportOptions = {
         issue_types: TargetOption[];
         statuses: TargetOption[];
         priorities: TargetOption[];
-        users: TargetOption[];
+        users: TargetUserOption[];
     };
     suggested: {
+        projects?: Record<string, number>;
         trackers: Record<string, number>;
         statuses: Record<string, number>;
         priorities: Record<string, number>;
+        users?: Record<string, number>;
     };
 };
 
@@ -80,6 +86,35 @@ function toNumberRecord(map: MapState): Record<string, number> {
     return out;
 }
 
+function guessStatusCategory(name: string): StatusCategory {
+    const lower = name.trim().toLowerCase();
+    if (/(resolved|closed|done|reject|cancel|complet|finish|hoàn thành|đóng|hủy|từ chối)/.test(lower)) {
+        return 'done';
+    }
+    if (/(progress|assigned|review|test|qa|verif|doing|dev|active|implement|đang|kiểm thử|duyệt)/.test(lower)) {
+        return 'in_progress';
+    }
+    return 'to_do';
+}
+
+function statusCategoryKey(category: StatusCategory | undefined): TranslationKey {
+    switch (category) {
+        case 'done':
+            return 'redmine.import.statusCategories.done';
+        case 'in_progress':
+            return 'redmine.import.statusCategories.in_progress';
+        default:
+            return 'redmine.import.statusCategories.to_do';
+    }
+}
+
+function formatUserOption(user: TargetUserOption): string {
+    if (user.username) {
+        return `${user.name} (@${user.username})`;
+    }
+    return user.email ? `${user.name} · ${user.email}` : user.name;
+}
+
 export default function RedmineImportPanel({
     connectionId,
     scannedTotal,
@@ -87,8 +122,7 @@ export default function RedmineImportPanel({
     connectionId: number;
     scannedTotal: number;
 }) {
-    const { locale } = useTranslation();
-    const vi = locale === 'vi';
+    const { t } = useTranslation();
     const [options, setOptions] = useState<ImportOptions>();
     const [loading, setLoading] = useState(false);
     const [submitting, setSubmitting] = useState(false);
@@ -105,6 +139,16 @@ export default function RedmineImportPanel({
     const [newTemplate, setNewTemplate] = useState<'kanban' | 'scrum'>('scrum');
     const [creatingProject, setCreatingProject] = useState(false);
 
+    const [newIssueTypeName, setNewIssueTypeName] = useState('');
+    const [creatingIssueType, setCreatingIssueType] = useState(false);
+    const [quickCreatingTrackerId, setQuickCreatingTrackerId] = useState<number | null>(null);
+
+    const [showNewStatus, setShowNewStatus] = useState(false);
+    const [newStatusName, setNewStatusName] = useState('');
+    const [newStatusCategory, setNewStatusCategory] = useState<StatusCategory>('in_progress');
+    const [pendingStatusSourceId, setPendingStatusSourceId] = useState<number | null>(null);
+    const [creatingStatus, setCreatingStatus] = useState(false);
+
     const [preview, setPreview] = useState<ImportPreview>();
     const [result, setResult] = useState<ImportResult>();
 
@@ -118,8 +162,14 @@ export default function RedmineImportPanel({
             setProjectMap((prev) => {
                 const next = { ...prev };
                 for (const p of data.source.projects) {
-                    if (!next[String(p.id)] && data.targets.projects.length === 1) {
-                        next[String(p.id)] = String(data.targets.projects[0].id);
+                    const key = String(p.id);
+                    if (!next[key]) {
+                        const suggested = data.suggested.projects?.[key];
+                        if (suggested) {
+                            next[key] = String(suggested);
+                        } else if (data.targets.projects.length === 1) {
+                            next[key] = String(data.targets.projects[0].id);
+                        }
                     }
                 }
                 return next;
@@ -148,16 +198,21 @@ export default function RedmineImportPanel({
                 }
                 return next;
             });
+            setUserMap((prev) => {
+                const next: MapState = { ...prev };
+                for (const u of data.source.users) {
+                    const key = String(u.id);
+                    if (!(key in next)) {
+                        const suggested = data.suggested.users?.[key];
+                        if (suggested) {
+                            next[key] = String(suggested);
+                        }
+                    }
+                }
+                return next;
+            });
         } catch (code) {
-            setError(
-                code === 403
-                    ? vi
-                        ? 'Bạn không có quyền đọc dữ liệu quét của kết nối này.'
-                        : 'You do not have permission to read staged data for this connection.'
-                    : vi
-                      ? 'Không tải được dữ liệu ánh xạ. Hãy tải lại trang hoặc quét lại.'
-                      : 'Could not load mapping options. Reload or rescan first.',
-            );
+            setError(code === 403 ? t('redmine.import.errors.loadForbidden') : t('redmine.import.errors.loadFailed'));
         } finally {
             setLoading(false);
         }
@@ -223,15 +278,130 @@ export default function RedmineImportPanel({
         } catch (code) {
             setError(
                 code === 422
-                    ? vi
-                        ? 'Mã dự án (2–10 ký tự chữ/số) hoặc tên dự án không hợp lệ / đã tồn tại.'
-                        : 'Project key (2–10 alphanumeric chars) or name is invalid or already exists.'
-                    : vi
-                      ? 'Không thể tạo dự án mới. Kiểm tra quyền tạo dự án trong tổ chức.'
-                      : 'Could not create target project. Check your organization project permissions.',
+                    ? t('redmine.import.errors.createProjectInvalid')
+                    : t('redmine.import.errors.createProjectForbidden'),
             );
         } finally {
             setCreatingProject(false);
+        }
+    }
+
+    async function handleCreateIssueType(nameInput?: string, bindTrackerId?: number) {
+        const trimmed = (nameInput ?? newIssueTypeName).trim();
+        if (!trimmed || creatingIssueType) return;
+        setCreatingIssueType(true);
+        if (bindTrackerId !== undefined) setQuickCreatingTrackerId(bindTrackerId);
+        setError('');
+        try {
+            const created = await request<{ id: number; name: string }>(`redmine/${connectionId}/import/issue-type`, {
+                name: trimmed,
+            });
+            setOptions((prev) =>
+                prev
+                    ? {
+                          ...prev,
+                          targets: {
+                              ...prev.targets,
+                              issue_types: [...prev.targets.issue_types, created],
+                          },
+                      }
+                    : prev,
+            );
+            if (bindTrackerId !== undefined) {
+                setTrackerMap((prev) => ({ ...prev, [String(bindTrackerId)]: String(created.id) }));
+            } else if (options) {
+                const lower = created.name.trim().toLowerCase();
+                const matching = options.source.trackers.filter((t) => t.name.trim().toLowerCase() === lower);
+                if (matching.length > 0) {
+                    setTrackerMap((prev) => {
+                        const next = { ...prev };
+                        for (const item of matching) {
+                            next[String(item.id)] = String(created.id);
+                        }
+                        return next;
+                    });
+                }
+            }
+            if (nameInput === undefined) setNewIssueTypeName('');
+            setPreview(undefined);
+        } catch (code) {
+            setError(
+                code === 422
+                    ? t('redmine.import.errors.createIssueTypeInvalid')
+                    : t('redmine.import.errors.createIssueTypeForbidden'),
+            );
+        } finally {
+            setCreatingIssueType(false);
+            setQuickCreatingTrackerId(null);
+        }
+    }
+
+    function openCreateStatusFor(src: NamedId) {
+        setNewStatusName(src.name);
+        setNewStatusCategory(guessStatusCategory(src.name));
+        setPendingStatusSourceId(src.id);
+        setShowNewStatus(true);
+    }
+
+    async function handleCreateStatus() {
+        const trimmed = newStatusName.trim();
+        if (!trimmed || creatingStatus) return;
+        setCreatingStatus(true);
+        setError('');
+        try {
+            const targetProjectIds = Array.from(
+                new Set(
+                    Object.values(projectMap)
+                        .map(Number)
+                        .filter((n) => Number.isSafeInteger(n) && n > 0),
+                ),
+            );
+            const created = await request<{ id: number; name: string; category: StatusCategory }>(
+                `redmine/${connectionId}/import/status`,
+                {
+                    name: trimmed,
+                    category: newStatusCategory,
+                    target_project_ids: targetProjectIds,
+                },
+            );
+            setOptions((prev) =>
+                prev
+                    ? {
+                          ...prev,
+                          targets: {
+                              ...prev.targets,
+                              statuses: [...prev.targets.statuses, created],
+                          },
+                      }
+                    : prev,
+            );
+            if (pendingStatusSourceId !== null) {
+                setStatusMap((prev) => ({ ...prev, [String(pendingStatusSourceId)]: String(created.id) }));
+            } else if (options) {
+                const lower = created.name.trim().toLowerCase();
+                const matching = options.source.statuses.filter((s) => s.name.trim().toLowerCase() === lower);
+                if (matching.length > 0) {
+                    setStatusMap((prev) => {
+                        const next = { ...prev };
+                        for (const item of matching) {
+                            next[String(item.id)] = String(created.id);
+                        }
+                        return next;
+                    });
+                }
+            }
+            setNewStatusName('');
+            setPendingStatusSourceId(null);
+            setShowNewStatus(false);
+            setPreview(undefined);
+        } catch (code) {
+            setError(
+                code === 422
+                    ? t('redmine.import.errors.createStatusInvalid')
+                    : t('redmine.import.errors.createStatusForbidden'),
+            );
+        } finally {
+            setCreatingStatus(false);
         }
     }
 
@@ -248,16 +418,10 @@ export default function RedmineImportPanel({
         } catch (code) {
             setError(
                 code === 403
-                    ? vi
-                        ? 'Dự án đích không nằm trong phạm vi bản cài sync-redmine hoặc bạn thiếu quyền quản trị dự án đó.'
-                        : 'Target project is outside the enabled sync-redmine scope or you lack project admin permission.'
+                    ? t('redmine.import.errors.previewForbidden')
                     : code === 422
-                      ? vi
-                          ? 'Vui lòng chọn đầy đủ dự án đích, loại công việc, trạng thái và độ ưu tiên.'
-                          : 'Please complete all required project, tracker, status, and priority mappings.'
-                      : vi
-                        ? 'Không tạo được bản xem trước. Hãy thử làm mới dữ liệu.'
-                        : 'Could not generate preview. Refresh mapping options and try again.',
+                      ? t('redmine.import.errors.previewInvalid')
+                      : t('redmine.import.errors.previewFailed'),
             );
         } finally {
             setSubmitting(false);
@@ -279,16 +443,10 @@ export default function RedmineImportPanel({
         } catch (code) {
             setError(
                 code === 409
-                    ? vi
-                        ? 'Dữ liệu quét hoặc cấu hình đã thay đổi sau bước xem trước. Hãy bấm Xem trước lại.'
-                        : 'Staged inventory or mapping changed since preview. Run Preview again.'
+                    ? t('redmine.import.errors.applyStale')
                     : code === 403
-                      ? vi
-                          ? 'Thiếu quyền tạo công việc trên dự án đích hoặc bản cài sync-redmine đã thay đổi.'
-                          : 'Missing create-issue permission on the target project or sync-redmine installation changed.'
-                      : vi
-                        ? 'Import thất bại. Hãy kiểm tra lại ánh xạ và thử lại.'
-                        : 'Import failed. Review your mappings and try again.',
+                      ? t('redmine.import.errors.applyForbidden')
+                      : t('redmine.import.errors.applyFailed'),
             );
         } finally {
             setSubmitting(false);
@@ -306,13 +464,11 @@ export default function RedmineImportPanel({
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
                 <div className="flex flex-wrap items-center gap-2">
                     <FolderInput className="size-4 text-[var(--accent-fg)]" />
-                    <h3 className="font-semibold text-[var(--text-primary)]">
-                        {vi ? 'Import dữ liệu đã quét vào Compasify' : 'Import staged data into Compasify'}
-                    </h3>
+                    <h3 className="font-semibold text-[var(--text-primary)]">{t('redmine.import.title')}</h3>
                     {options && (
                         <>
                             <Badge variant="primary">
-                                {options.source.total_issues} {vi ? 'công việc' : 'issues'}
+                                {t('redmine.import.issuesCount', { count: options.source.total_issues })}
                             </Badge>
                             <Badge
                                 variant={
@@ -321,12 +477,14 @@ export default function RedmineImportPanel({
                                         : 'warning'
                                 }
                             >
-                                {options.source.detailed_issues}/{options.source.total_issues}{' '}
-                                {vi ? 'chi tiết' : 'details'}
+                                {t('redmine.import.detailsCount', {
+                                    detailed: options.source.detailed_issues,
+                                    total: options.source.total_issues,
+                                })}
                             </Badge>
                             {options.source.already_imported > 0 && (
                                 <Badge variant="success">
-                                    {options.source.already_imported} {vi ? 'đã import' : 'imported'}
+                                    {t('redmine.import.importedCount', { count: options.source.already_imported })}
                                 </Badge>
                             )}
                         </>
@@ -340,7 +498,7 @@ export default function RedmineImportPanel({
                     onClick={() => void loadOptions()}
                 >
                     <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
-                    {vi ? 'Làm mới ánh xạ' : 'Refresh mapping'}
+                    {t('redmine.import.refreshMapping')}
                 </Button>
             </div>
 
@@ -348,7 +506,7 @@ export default function RedmineImportPanel({
                 {loading && !options && (
                     <p className="flex items-center gap-2 text-[var(--text-muted)]">
                         <Loader2 className="size-4 animate-spin" />
-                        <span>{vi ? 'Đang đọc dữ liệu đã quét…' : 'Loading staged Redmine inventory…'}</span>
+                        <span>{t('redmine.import.loading')}</span>
                     </p>
                 )}
 
@@ -366,22 +524,20 @@ export default function RedmineImportPanel({
                     <div className="space-y-3 rounded-lg border border-[var(--status-done-fg)]/25 bg-[var(--status-done-bg)] p-4 text-[var(--status-done-fg)]">
                         <div className="flex items-center gap-2 text-sm font-semibold">
                             <CheckCircle2 className="size-4 shrink-0" />
-                            <span>
-                                {vi ? 'Import thành công vào Compasify!' : 'Successfully imported into Compasify!'}
-                            </span>
+                            <span>{t('redmine.import.resultTitle')}</span>
                         </div>
                         <div className="flex flex-wrap gap-3 text-xs">
                             <span>
-                                {vi ? 'Tạo mới' : 'Created'}: <strong>{result.created}</strong>
+                                {t('redmine.import.createdLabel')}: <strong>{result.created}</strong>
                             </span>
                             <span>
-                                {vi ? 'Đã có (bỏ qua)' : 'Skipped'}: <strong>{result.skipped}</strong>
+                                {t('redmine.import.skippedLabel')}: <strong>{result.skipped}</strong>
                             </span>
                             <span>
-                                {vi ? 'Bình luận' : 'Comments'}: <strong>{result.comments_imported}</strong>
+                                {t('redmine.import.commentsLabel')}: <strong>{result.comments_imported}</strong>
                             </span>
                             <span>
-                                {vi ? 'Liên kết' : 'Links'}: <strong>{result.links_imported}</strong>
+                                {t('redmine.import.linksLabel')}: <strong>{result.links_imported}</strong>
                             </span>
                         </div>
                         {result.target_projects.length > 0 && (
@@ -390,7 +546,7 @@ export default function RedmineImportPanel({
                                     <Button key={p.id} asChild size="sm" variant="outline">
                                         <a href={p.url}>
                                             <span>
-                                                {vi ? 'Mở dự án' : 'Open project'} {p.key} · {p.name}
+                                                {t('redmine.import.openProject')} {p.key} · {p.name}
                                             </span>
                                             <ExternalLink className="size-3.5" />
                                         </a>
@@ -401,7 +557,7 @@ export default function RedmineImportPanel({
                         {result.warnings.length > 0 && (
                             <details className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5 text-[var(--text-secondary)]">
                                 <summary className="cursor-pointer font-medium">
-                                    {vi ? 'Cảnh báo quy trình' : 'Workflow notices'} ({result.warnings.length})
+                                    {t('redmine.import.workflowNotices')} ({result.warnings.length})
                                 </summary>
                                 <ul className="mt-2 list-disc space-y-1 pl-4">
                                     {result.warnings.map((w, i) => (
@@ -419,9 +575,10 @@ export default function RedmineImportPanel({
                             <div className="flex items-start gap-2 rounded-md border border-[var(--warning-fg)]/25 bg-[var(--warning-bg)] px-3.5 py-2.5 text-[var(--warning-fg)]">
                                 <Info className="mt-0.5 size-4 shrink-0" />
                                 <p>
-                                    {vi
-                                        ? `Đang có ${options.source.detailed_issues}/${options.source.total_issues} chi tiết công việc (bình luận & liên kết). Bạn có thể bấm "Quét ngay" ở trên để tải thêm chi tiết trước, hoặc Import ngay toàn bộ ${options.source.total_issues} công việc rồi import bổ sung bình luận/liên kết sau (không tạo trùng công việc).`
-                                        : `${options.source.detailed_issues}/${options.source.total_issues} issue details (comments & relations) have been fetched. You can click Scan again to fetch more details, or import all ${options.source.total_issues} issues now and re-run later to backfill comments/links without duplicates.`}
+                                    {t('redmine.import.partialDetailsBanner', {
+                                        detailed: options.source.detailed_issues,
+                                        total: options.source.total_issues,
+                                    })}
                                 </p>
                             </div>
                         )}
@@ -429,7 +586,7 @@ export default function RedmineImportPanel({
                         {/* Step 1: Target Projects */}
                         <div className="space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
                             <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {vi ? '1. Chọn dự án đích tại Compasify' : '1. Choose Compasify target project'}
+                                {t('redmine.import.stepTargetProject')}
                             </h4>
 
                             <div className="space-y-2.5">
@@ -455,9 +612,7 @@ export default function RedmineImportPanel({
                                                 data-testid={`redmine-map-proj-${src.id}`}
                                             >
                                                 <SelectValue
-                                                    placeholder={
-                                                        vi ? 'Chọn dự án đích Compasify…' : 'Select Compasify project…'
-                                                    }
+                                                    placeholder={t('redmine.import.selectProjectPlaceholder')}
                                                 />
                                             </SelectTrigger>
                                             <SelectContent>
@@ -477,21 +632,21 @@ export default function RedmineImportPanel({
                                 <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-[var(--text-primary)] select-none hover:bg-[var(--bg-hover)]/50">
                                     <span className="flex items-center gap-1.5">
                                         <FolderPlus className="size-3.5 text-[var(--accent-fg)]" />
-                                        <span>{vi ? 'Tạo dự án Compasify mới' : 'Create a new Compasify project'}</span>
+                                        <span>{t('redmine.import.createProjectToggle')}</span>
                                     </span>
                                     <ChevronDown className="size-3.5 text-[var(--text-muted)] transition-transform group-open:rotate-180" />
                                 </summary>
                                 <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] p-3">
                                     <Input
                                         className="max-w-32"
-                                        placeholder={vi ? 'Mã (VD: ACME)' : 'Key (e.g. ACME)'}
+                                        placeholder={t('redmine.import.newProjectKeyPlaceholder')}
                                         value={newKey}
                                         maxLength={10}
                                         onChange={(e) => setNewKey(e.target.value.toUpperCase())}
                                     />
                                     <Input
                                         className="min-w-[180px] flex-1"
-                                        placeholder={vi ? 'Tên dự án mới' : 'New project name'}
+                                        placeholder={t('redmine.import.newProjectNamePlaceholder')}
                                         value={newName}
                                         maxLength={120}
                                         onChange={(e) => setNewName(e.target.value)}
@@ -516,12 +671,8 @@ export default function RedmineImportPanel({
                                         onClick={() => void handleCreateProject()}
                                     >
                                         {creatingProject
-                                            ? vi
-                                                ? 'Đang tạo…'
-                                                : 'Creating…'
-                                            : vi
-                                              ? 'Tạo & chọn'
-                                              : 'Create & select'}
+                                            ? t('redmine.import.creating')
+                                            : t('redmine.import.createAndSelect')}
                                     </Button>
                                 </div>
                             </details>
@@ -532,71 +683,230 @@ export default function RedmineImportPanel({
                             {/* Trackers */}
                             <div className="space-y-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
                                 <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                    {vi ? '2a. Loại công việc (Trackers)' : '2a. Issue Types (Trackers)'}
+                                    {t('redmine.import.stepTrackers')}
                                 </h4>
-                                {options.source.trackers.map((src) => (
-                                    <div key={src.id} className="space-y-1">
-                                        <span className="block truncate font-medium text-[var(--text-primary)]">
-                                            {src.name}
+                                {options.source.trackers.map((src) => {
+                                    const hasExactType = options.targets.issue_types.some(
+                                        (t) => t.name.trim().toLowerCase() === src.name.trim().toLowerCase(),
+                                    );
+                                    const isQuickCreating = quickCreatingTrackerId === src.id;
+                                    return (
+                                        <div key={src.id} className="space-y-1">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="truncate font-medium text-[var(--text-primary)]">
+                                                    {src.name}
+                                                </span>
+                                                {!hasExactType && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={creatingIssueType}
+                                                        title={t('redmine.import.quickCreateIssueTypeTitle', {
+                                                            name: src.name,
+                                                        })}
+                                                        onClick={() => void handleCreateIssueType(src.name, src.id)}
+                                                        className="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-subtle)] disabled:opacity-50"
+                                                        data-testid={`redmine-quick-type-${src.id}`}
+                                                    >
+                                                        {isQuickCreating ? (
+                                                            <Loader2 className="size-3 animate-spin" />
+                                                        ) : (
+                                                            <Plus className="size-3" />
+                                                        )}
+                                                        <span>{t('redmine.import.createNew')}</span>
+                                                    </button>
+                                                )}
+                                            </div>
+                                            <Select
+                                                value={trackerMap[String(src.id)] ?? ''}
+                                                onValueChange={(val) => {
+                                                    setTrackerMap((prev) => ({ ...prev, [String(src.id)]: val }));
+                                                    setPreview(undefined);
+                                                }}
+                                            >
+                                                <SelectTrigger className="h-8 w-full text-xs">
+                                                    <SelectValue
+                                                        placeholder={t('redmine.import.selectTypePlaceholder')}
+                                                    />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    {options.targets.issue_types.map((dst) => (
+                                                        <SelectItem key={dst.id} value={String(dst.id)}>
+                                                            {dst.name}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                    );
+                                })}
+                                <details className="group rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)]">
+                                    <summary className="flex cursor-pointer list-none items-center justify-between gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-primary)] select-none hover:bg-[var(--bg-hover)]/50">
+                                        <span className="flex items-center gap-1">
+                                            <Plus className="size-3 text-[var(--accent-fg)]" />
+                                            <span>{t('redmine.import.newIssueTypeToggle')}</span>
                                         </span>
-                                        <Select
-                                            value={trackerMap[String(src.id)] ?? ''}
-                                            onValueChange={(val) => {
-                                                setTrackerMap((prev) => ({ ...prev, [String(src.id)]: val }));
-                                                setPreview(undefined);
-                                            }}
+                                        <ChevronDown className="size-3 text-[var(--text-muted)] transition-transform group-open:rotate-180" />
+                                    </summary>
+                                    <div className="flex items-center gap-1.5 border-t border-[var(--border-subtle)] p-2">
+                                        <Input
+                                            className="h-7 flex-1 text-xs"
+                                            placeholder={t('redmine.import.newIssueTypePlaceholder')}
+                                            value={newIssueTypeName}
+                                            maxLength={60}
+                                            onChange={(e) => setNewIssueTypeName(e.target.value)}
+                                        />
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            className="h-7 px-2 text-xs"
+                                            disabled={creatingIssueType || !newIssueTypeName.trim()}
+                                            onClick={() => void handleCreateIssueType()}
                                         >
-                                            <SelectTrigger className="h-8 w-full text-xs">
-                                                <SelectValue placeholder={vi ? 'Chọn loại…' : 'Select type…'} />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                {options.targets.issue_types.map((dst) => (
-                                                    <SelectItem key={dst.id} value={String(dst.id)}>
-                                                        {dst.name}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
+                                            {creatingIssueType && quickCreatingTrackerId === null ? (
+                                                <Loader2 className="size-3 animate-spin" />
+                                            ) : (
+                                                t('redmine.import.createButton')
+                                            )}
+                                        </Button>
                                     </div>
-                                ))}
+                                </details>
                             </div>
 
                             {/* Statuses */}
                             <div className="space-y-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
                                 <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                    {vi ? '2b. Trạng thái (Statuses)' : '2b. Statuses'}
+                                    {t('redmine.import.stepStatuses')}
                                 </h4>
-                                {options.source.statuses.map((src) => (
-                                    <div key={src.id} className="space-y-1">
-                                        <span className="block truncate font-medium text-[var(--text-primary)]">
-                                            {src.name}
+                                {options.source.statuses.map((src) => {
+                                    const hasExactStatus = options.targets.statuses.some(
+                                        (s) => s.name.trim().toLowerCase() === src.name.trim().toLowerCase(),
+                                    );
+                                    return (
+                                        <div key={src.id} className="space-y-1">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="truncate font-medium text-[var(--text-primary)]">
+                                                    {src.name}
+                                                </span>
+                                                {!hasExactStatus && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={creatingStatus}
+                                                        title={t('redmine.import.quickCreateStatusTitle', {
+                                                            name: src.name,
+                                                        })}
+                                                        onClick={() => openCreateStatusFor(src)}
+                                                        className="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-subtle)] disabled:opacity-50"
+                                                        data-testid={`redmine-quick-status-${src.id}`}
+                                                    >
+                                                        <Plus className="size-3" />
+                                                        <span>{t('redmine.import.createNew')}</span>
+                                                    </button>
+                                                )}
+                                            </div>
+                                            <Select
+                                                value={statusMap[String(src.id)] ?? ''}
+                                                onValueChange={(val) => {
+                                                    setStatusMap((prev) => ({ ...prev, [String(src.id)]: val }));
+                                                    setPreview(undefined);
+                                                }}
+                                            >
+                                                <SelectTrigger className="h-8 w-full text-xs">
+                                                    <SelectValue
+                                                        placeholder={t('redmine.import.selectStatusPlaceholder')}
+                                                    />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    {options.targets.statuses.map((dst) => (
+                                                        <SelectItem key={dst.id} value={String(dst.id)}>
+                                                            {dst.name}
+                                                            {dst.category
+                                                                ? ` (${t(statusCategoryKey(dst.category))})`
+                                                                : ''}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                    );
+                                })}
+                                <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)]">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setShowNewStatus((open) => {
+                                                if (open) setPendingStatusSourceId(null);
+                                                return !open;
+                                            });
+                                        }}
+                                        className="flex w-full items-center justify-between gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-primary)] select-none hover:bg-[var(--bg-hover)]/50"
+                                    >
+                                        <span className="flex items-center gap-1">
+                                            <Plus className="size-3 text-[var(--accent-fg)]" />
+                                            <span>{t('redmine.import.newStatusToggle')}</span>
                                         </span>
-                                        <Select
-                                            value={statusMap[String(src.id)] ?? ''}
-                                            onValueChange={(val) => {
-                                                setStatusMap((prev) => ({ ...prev, [String(src.id)]: val }));
-                                                setPreview(undefined);
-                                            }}
-                                        >
-                                            <SelectTrigger className="h-8 w-full text-xs">
-                                                <SelectValue placeholder={vi ? 'Chọn trạng thái…' : 'Select status…'} />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                {options.targets.statuses.map((dst) => (
-                                                    <SelectItem key={dst.id} value={String(dst.id)}>
-                                                        {dst.name}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-                                ))}
+                                        <ChevronDown
+                                            className={`size-3 text-[var(--text-muted)] transition-transform ${showNewStatus ? 'rotate-180' : ''}`}
+                                        />
+                                    </button>
+                                    {showNewStatus && (
+                                        <div className="space-y-2 border-t border-[var(--border-subtle)] p-2.5">
+                                            <Input
+                                                className="h-7 w-full text-xs"
+                                                placeholder={t('redmine.import.newStatusPlaceholder')}
+                                                value={newStatusName}
+                                                maxLength={80}
+                                                onChange={(e) => setNewStatusName(e.target.value)}
+                                            />
+                                            <div className="flex items-center gap-1.5">
+                                                <Select
+                                                    value={newStatusCategory}
+                                                    onValueChange={(v) => setNewStatusCategory(v as StatusCategory)}
+                                                >
+                                                    <SelectTrigger className="h-7 flex-1 text-xs">
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="to_do">
+                                                            {t('redmine.import.statusCategoryOptions.to_do')}
+                                                        </SelectItem>
+                                                        <SelectItem value="in_progress">
+                                                            {t('redmine.import.statusCategoryOptions.in_progress')}
+                                                        </SelectItem>
+                                                        <SelectItem value="done">
+                                                            {t('redmine.import.statusCategoryOptions.done')}
+                                                        </SelectItem>
+                                                    </SelectContent>
+                                                </Select>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="outline"
+                                                    className="h-7 shrink-0 px-2 text-xs"
+                                                    disabled={creatingStatus || !newStatusName.trim()}
+                                                    onClick={() => void handleCreateStatus()}
+                                                >
+                                                    {creatingStatus ? (
+                                                        <Loader2 className="size-3 animate-spin" />
+                                                    ) : pendingStatusSourceId !== null ? (
+                                                        t('redmine.import.createAndSelect')
+                                                    ) : (
+                                                        t('redmine.import.createButton')
+                                                    )}
+                                                </Button>
+                                            </div>
+                                            <p className="text-[11px] leading-snug text-[var(--text-muted)]">
+                                                {t('redmine.import.newStatusHint')}
+                                            </p>
+                                        </div>
+                                    )}
+                                </div>
                             </div>
 
                             {/* Priorities */}
                             <div className="space-y-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
                                 <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                    {vi ? '2c. Độ ưu tiên (Priorities)' : '2c. Priorities'}
+                                    {t('redmine.import.stepPriorities')}
                                 </h4>
                                 {options.source.priorities.map((src) => (
                                     <div key={src.id} className="space-y-1">
@@ -612,7 +922,7 @@ export default function RedmineImportPanel({
                                         >
                                             <SelectTrigger className="h-8 w-full text-xs">
                                                 <SelectValue
-                                                    placeholder={vi ? 'Chọn độ ưu tiên…' : 'Select priority…'}
+                                                    placeholder={t('redmine.import.selectPriorityPlaceholder')}
                                                 />
                                             </SelectTrigger>
                                             <SelectContent>
@@ -629,67 +939,93 @@ export default function RedmineImportPanel({
                         </div>
 
                         {/* Optional user mapping */}
-                        {options.source.users.length > 0 && (
-                            <details className="group rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)]">
-                                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] select-none hover:bg-[var(--bg-hover)]/50">
-                                    <span className="flex items-center gap-2">
-                                        <Users className="size-3.5 text-[var(--accent-fg)]" />
-                                        <span>
-                                            {vi
-                                                ? `Ánh xạ người dùng Redmine (${options.source.users.length} — tùy chọn)`
-                                                : `Map Redmine users (${options.source.users.length} — optional)`}
-                                        </span>
-                                    </span>
-                                    <ChevronDown className="size-4 text-[var(--text-muted)] transition-transform group-open:rotate-180" />
-                                </summary>
-                                <div className="grid gap-2.5 border-t border-[var(--border-subtle)] p-4 sm:grid-cols-2">
-                                    {options.source.users.map((u) => (
-                                        <div key={u.id} className="space-y-1">
-                                            <span className="block truncate font-medium text-[var(--text-primary)]">
-                                                {u.name}{' '}
-                                                <span className="font-mono text-[var(--text-muted)]">#{u.id}</span>
+                        {options.source.users.length > 0 &&
+                            (() => {
+                                const matchedCount = options.source.users.filter(
+                                    (u) => Number(userMap[String(u.id)]) > 0,
+                                ).length;
+                                return (
+                                    <details className="group rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)]">
+                                        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] select-none hover:bg-[var(--bg-hover)]/50">
+                                            <span className="flex flex-wrap items-center gap-2">
+                                                <Users className="size-3.5 text-[var(--accent-fg)]" />
+                                                <span>
+                                                    {t('redmine.import.mapUsersSummary', {
+                                                        count: options.source.users.length,
+                                                    })}
+                                                </span>
+                                                <Badge variant={matchedCount > 0 ? 'success' : 'default'}>
+                                                    {t('redmine.import.matchedUsersBadge', {
+                                                        matched: matchedCount,
+                                                        total: options.source.users.length,
+                                                    })}
+                                                </Badge>
                                             </span>
-                                            <Select
-                                                value={userMap[String(u.id)] || '__unmapped__'}
-                                                onValueChange={(val) => {
-                                                    setUserMap((prev) => {
-                                                        const next = { ...prev };
-                                                        if (val === '__unmapped__') delete next[String(u.id)];
-                                                        else next[String(u.id)] = val;
-                                                        return next;
-                                                    });
-                                                    setPreview(undefined);
-                                                }}
-                                            >
-                                                <SelectTrigger className="h-8 w-full text-xs">
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="__unmapped__">
-                                                        {vi
-                                                            ? '— Giữ tác giả lịch sử (không gán)'
-                                                            : '— Keep historical author (unassigned)'}
-                                                    </SelectItem>
-                                                    {options.targets.users.map((dst) => (
-                                                        <SelectItem key={dst.id} value={String(dst.id)}>
-                                                            {dst.name}
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
+                                            <ChevronDown className="size-4 text-[var(--text-muted)] transition-transform group-open:rotate-180" />
+                                        </summary>
+                                        <div className="space-y-3 border-t border-[var(--border-subtle)] p-4">
+                                            <p className="text-[11px] text-[var(--text-muted)]">
+                                                {t('redmine.import.mapUsersHint')}
+                                            </p>
+                                            <div className="grid gap-2.5 sm:grid-cols-2">
+                                                {options.source.users.map((u) => {
+                                                    const key = String(u.id);
+                                                    const suggestedId = options.suggested.users?.[key];
+                                                    const currentVal = userMap[key] || '__unmapped__';
+                                                    const isAutoMatched =
+                                                        suggestedId !== undefined && currentVal === String(suggestedId);
+                                                    return (
+                                                        <div key={u.id} className="space-y-1">
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <span className="truncate font-medium text-[var(--text-primary)]">
+                                                                    {u.name}{' '}
+                                                                    <span className="font-mono text-[var(--text-muted)]">
+                                                                        #{u.id}
+                                                                    </span>
+                                                                </span>
+                                                                {isAutoMatched && (
+                                                                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-[var(--status-done-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--status-done-fg)]">
+                                                                        <Sparkles className="size-2.5" />
+                                                                        {t('redmine.import.autoMatched')}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <Select
+                                                                value={currentVal}
+                                                                onValueChange={(val) => {
+                                                                    setUserMap((prev) => ({
+                                                                        ...prev,
+                                                                        [key]: val,
+                                                                    }));
+                                                                    setPreview(undefined);
+                                                                }}
+                                                            >
+                                                                <SelectTrigger className="h-8 w-full text-xs">
+                                                                    <SelectValue />
+                                                                </SelectTrigger>
+                                                                <SelectContent>
+                                                                    <SelectItem value="__unmapped__">
+                                                                        {t('redmine.import.keepHistoricalAuthor')}
+                                                                    </SelectItem>
+                                                                    {options.targets.users.map((dst) => (
+                                                                        <SelectItem key={dst.id} value={String(dst.id)}>
+                                                                            {formatUserOption(dst)}
+                                                                        </SelectItem>
+                                                                    ))}
+                                                                </SelectContent>
+                                                            </Select>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
                                         </div>
-                                    ))}
-                                </div>
-                            </details>
-                        )}
+                                    </details>
+                                );
+                            })()}
 
                         {/* Step 3: Preview & Apply */}
                         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                            <p className="text-[var(--text-muted)]">
-                                {vi
-                                    ? 'Hỗ trợ map nhiều-về-1 cho trạng thái/loại công việc/độ ưu tiên. Chạy lại sẽ không tạo trùng công việc đã import.'
-                                    : 'Many-to-1 mapping is supported for statuses, trackers, and priorities. Re-running skips already imported issues.'}
-                            </p>
+                            <p className="text-[var(--text-muted)]">{t('redmine.import.manyToOneHint')}</p>
                             <Button
                                 type="button"
                                 size="sm"
@@ -703,7 +1039,7 @@ export default function RedmineImportPanel({
                                 ) : (
                                     <ArrowRight className="size-3.5" />
                                 )}
-                                {vi ? 'Xem trước kết quả Import' : 'Preview Import'}
+                                {t('redmine.import.previewButton')}
                             </Button>
                         </div>
 
@@ -711,20 +1047,26 @@ export default function RedmineImportPanel({
                             <div className="space-y-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-4">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                     <h4 className="text-sm font-semibold text-[var(--text-primary)]">
-                                        {vi ? 'Xác nhận trước khi Import' : 'Confirm before importing'}
+                                        {t('redmine.import.confirmBeforeImporting')}
                                     </h4>
                                     <div className="flex flex-wrap gap-1.5">
                                         <Badge variant="success">
-                                            {vi ? 'Tạo mới' : 'Create'}: {preview.to_create}
+                                            {t('redmine.import.previewCreateBadge', { count: preview.to_create })}
                                         </Badge>
                                         <Badge variant="default">
-                                            {vi ? 'Đã có (bỏ qua)' : 'Skip existing'}: {preview.already_imported}
+                                            {t('redmine.import.previewSkipBadge', {
+                                                count: preview.already_imported,
+                                            })}
                                         </Badge>
                                         <Badge variant="outline">
-                                            {vi ? 'Bình luận' : 'Comments'}: {preview.comments_available}
+                                            {t('redmine.import.previewCommentsBadge', {
+                                                count: preview.comments_available,
+                                            })}
                                         </Badge>
                                         <Badge variant="outline">
-                                            {vi ? 'Liên kết' : 'Links'}: {preview.relations_available}
+                                            {t('redmine.import.previewLinksBadge', {
+                                                count: preview.relations_available,
+                                            })}
                                         </Badge>
                                     </div>
                                 </div>
@@ -732,9 +1074,9 @@ export default function RedmineImportPanel({
                                     <p className="flex items-start gap-2 rounded-md border border-[var(--warning-fg)]/25 bg-[var(--warning-bg)] px-3 py-2 text-[var(--warning-fg)]">
                                         <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                                         <span>
-                                            {vi
-                                                ? `Còn ${preview.pending_details} công việc chưa tải chi tiết (bình luận/liên kết). Công việc vẫn được import đầy đủ tiêu đề/mô tả/trạng thái; bạn có thể quét tiếp và import lại sau để bổ sung bình luận.`
-                                                : `${preview.pending_details} issues have not fetched details yet. Their core fields will be imported now; you can finish scanning and re-import later to backfill comments/links.`}
+                                            {t('redmine.import.pendingDetailsNotice', {
+                                                count: preview.pending_details,
+                                            })}
                                         </span>
                                     </p>
                                 )}
@@ -747,9 +1089,7 @@ export default function RedmineImportPanel({
                                         onClick={() => void handleApply()}
                                     >
                                         {submitting && <Loader2 className="size-3.5 animate-spin" />}
-                                        {vi
-                                            ? `Xác nhận Import (${preview.to_create} tạo mới)`
-                                            : `Confirm Import (${preview.to_create} new)`}
+                                        {t('redmine.import.confirmApplyButton', { count: preview.to_create })}
                                     </Button>
                                 </div>
                             </div>

@@ -197,6 +197,22 @@ pub struct CreateRedmineTargetProject {
 
 #[laravel::input]
 #[validate(authenticated)]
+pub struct CreateRedmineTargetIssueType {
+    pub name: String,
+    pub hierarchy_level: Option<i32>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct CreateRedmineTargetStatus {
+    pub name: String,
+    pub category: String,
+    #[serde(default)]
+    pub target_project_ids: Vec<i64>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
 pub struct RedmineImportPreviewInput {
     pub mapping: Value,
 }
@@ -212,9 +228,7 @@ pub async fn import_options(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
 ) -> laravel::Result<Json<Value>> {
-    Ok(Json(
-        Box::pin(redmine::import_options(actor(&user).await?, id)).await?,
-    ))
+    Ok(Json(Box::pin(redmine::import_options(actor(&user).await?, id)).await?))
 }
 
 pub async fn create_import_project(
@@ -229,6 +243,39 @@ pub async fn create_import_project(
             &input.key,
             &input.name,
             input.template.as_deref(),
+        ))
+        .await?,
+    ))
+}
+
+pub async fn create_import_issue_type(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    input: ValidRequest<CreateRedmineTargetIssueType>,
+) -> laravel::Result<Json<Value>> {
+    Ok(Json(
+        Box::pin(redmine::create_target_issue_type(
+            actor(&user).await?,
+            id,
+            &input.name,
+            input.hierarchy_level,
+        ))
+        .await?,
+    ))
+}
+
+pub async fn create_import_status(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    input: ValidRequest<CreateRedmineTargetStatus>,
+) -> laravel::Result<Json<Value>> {
+    Ok(Json(
+        Box::pin(redmine::create_target_status(
+            actor(&user).await?,
+            id,
+            &input.name,
+            &input.category,
+            &input.target_project_ids,
         ))
         .await?,
     ))

@@ -54,7 +54,7 @@ function ConnectionForm({
     perform: Perform;
     connected: (source: Discovery, scan?: Scan) => void;
 }) {
-    const { t, locale } = useTranslation();
+    const { t } = useTranslation();
     const [url, setUrl] = useState('');
     const [installationId, setInstallationId] = useState(() =>
         scopes.length === 1 ? String(scopes[0].installation) : '',
@@ -175,7 +175,7 @@ function ConnectionForm({
                 <div className="grid gap-3 text-sm sm:grid-cols-2">
                     <div className="space-y-1.5">
                         <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                            {locale === 'vi' ? 'Bản cài tại Compasify' : 'Compasify installation'}
+                            {t('redmine.installation')}
                         </span>
                         <Select
                             name="installation"
@@ -187,23 +187,15 @@ function ConnectionForm({
                             }}
                         >
                             <SelectTrigger className="w-full">
-                                <SelectValue
-                                    placeholder={
-                                        locale === 'vi'
-                                            ? 'Chọn phạm vi trước khi kết nối'
-                                            : 'Select a scope before discovery'
-                                    }
-                                />
+                                <SelectValue placeholder={t('redmine.selectScope')} />
                             </SelectTrigger>
                             <SelectContent>
                                 {scopes.map((scope) => (
                                     <SelectItem key={scope.installation} value={String(scope.installation)}>
                                         #{scope.installation} ·{' '}
                                         {scope.project_id
-                                            ? (locale === 'vi' ? 'Dự án #' : 'Project #') + scope.project_id
-                                            : locale === 'vi'
-                                              ? 'Tổ chức'
-                                              : 'Organization'}
+                                            ? t('redmine.scopeProject', { id: scope.project_id })
+                                            : t('redmine.scopeOrganization')}
                                     </SelectItem>
                                 ))}
                             </SelectContent>
@@ -211,9 +203,7 @@ function ConnectionForm({
                     </div>
                     {!reauthenticateId && (
                         <label className="space-y-1">
-                            {locale === 'vi'
-                                ? 'Liên kết lại sau khi bật hoặc cài lại: ID kết nối cũ (để trống nếu tạo mới)'
-                                : 'Relink after enabling or reinstalling: existing connection ID (blank for new)'}
+                            {t('redmine.relink')}
                             <Input name="relink" inputMode="numeric" pattern="[1-9][0-9]*" />
                         </label>
                     )}
@@ -332,8 +322,7 @@ function ProjectScope({
     projects: RedmineProject[];
     approve: (ids: number[], scheduled: boolean) => void;
 }) {
-    const { t, locale } = useTranslation();
-    const vi = locale === 'vi';
+    const { t } = useTranslation();
     const [ids, setSelection] = useState<number[]>([]);
     const [scheduled, setScheduled] = useState(false);
     const [query, setQuery] = useState('');
@@ -362,7 +351,7 @@ function ProjectScope({
                 <span className="text-xs text-[var(--text-muted)]">
                     {query.trim()
                         ? `${filtered.length} / ${projects.length}`
-                        : `${projects.length} ${vi ? 'dự án' : 'projects'}`}
+                        : t('redmine.projectCount', { count: projects.length })}
                 </span>
             </div>
             <div className="relative">
@@ -370,7 +359,7 @@ function ProjectScope({
                 <Input
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
-                    placeholder={vi ? 'Tìm dự án theo tên hoặc ID…' : 'Search projects by name or ID…'}
+                    placeholder={t('redmine.searchProjectsPlaceholder')}
                     className="pr-9 pl-9 text-sm"
                     data-testid="redmine-project-search"
                 />
@@ -378,7 +367,7 @@ function ProjectScope({
                     <button
                         type="button"
                         onClick={() => setQuery('')}
-                        aria-label={vi ? 'Xóa tìm kiếm' : 'Clear search'}
+                        aria-label={t('redmine.clearSearch')}
                         className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                     >
                         <X className="size-3.5" />
@@ -388,7 +377,7 @@ function ProjectScope({
             <div className="max-h-72 divide-y divide-[var(--border-default)] overflow-y-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3">
                 {filtered.length === 0 ? (
                     <p className="py-6 text-center text-xs text-[var(--text-muted)]">
-                        {vi ? 'Không tìm thấy dự án phù hợp.' : 'No matching projects found.'}
+                        {t('redmine.noMatchingProjects')}
                     </p>
                 ) : (
                     filtered.map(({ id, name, parent_id }) => (
@@ -480,7 +469,7 @@ function ScanStatus({
     command: (action: 'scan' | 'pause') => void;
     schedule: () => void;
 }) {
-    const { t, locale } = useTranslation();
+    const { t } = useTranslation();
     const active = scan.state === 'running' || scan.state === 'queued';
     const resume = scan.state === 'paused' || scan.state === 'failed';
     return (
@@ -512,9 +501,7 @@ function ScanStatus({
                 )}
                 {!scan.scheduled && scan.state === 'complete' && scan.schedule_seal && (
                     <Button type="button" data-testid="redmine-reschedule" variant="outline" onClick={schedule}>
-                        {locale === 'vi'
-                            ? 'Duyệt lịch quét cho các dự án trên'
-                            : 'Approve scheduled scans for the projects above'}
+                        {t('redmine.approveScheduledScans')}
                     </Button>
                 )}
                 {scan.state !== 'denied' && (active || scan.scheduled) && (

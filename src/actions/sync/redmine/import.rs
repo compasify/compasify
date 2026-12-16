@@ -15,10 +15,12 @@ use sync_redmine::staged::{StagedIssue, parse_staged_issue, summarize_inventory}
 use super::{Actor, Connection, lock, vault};
 use crate::actions::importer::{ensure_project_allows_issue_type, insert_issue_link_if_missing, parse_link_type};
 use crate::actions::issues::create::{CreateIssueParams, create_imported_issue};
+use crate::actions::organizations::bootstrap::ensure_organization_metadata_defaults;
 use crate::actions::projects::create::{CreateProjectParams, create_sync_project};
 use crate::models::{
-    ActivityAction, Comment, DefaultAssignee, Issue, IssueActivity, IssueLinkType, Organization, Project,
-    ProjectPolicy, ProjectTemplate, Status, User,
+    ActivityAction, Board, BoardColumn, Comment, DefaultAssignee, Issue, IssueActivity, IssueLinkType, IssueType,
+    Organization, OrganizationPolicy, Project, ProjectPolicy, ProjectTemplate, Status, StatusCategory, User, Workflow,
+    WorkflowStatus, WorkflowTransition,
 };
 use crate::services::audit_logger::AuditLogger;
 use crate::services::tiptap;
@@ -41,6 +43,23 @@ struct TargetOption {
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    category: Option<String>,
+}
+
+#[derive(db::FromRow, Serialize)]
+struct TargetUserOption {
+    id: i64,
+    name: String,
+    email: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    username: Option<String>,
+}
+
+#[derive(db::FromRow)]
+struct IdentityUsernameRow {
+    user_id: i64,
+    external_username: String,
 }
 
 #[derive(db::FromRow)]
@@ -95,11 +114,9 @@ async fn load_staged(conn: &Connection) -> laravel::Result<Vec<StagedIssue>> {
 }
 
 async fn existing_origins(connection_id: i64) -> laravel::Result<HashMap<i64, u64>> {
-    let rows = db::query!(
-        "SELECT source_id,issue_id FROM sync_issue_origins WHERE connection_id={connection_id}"
-    )
-    .select_as::<OriginRow>()
-    .await?;
+    let rows = db::query!("SELECT source_id,issue_id FROM sync_issue_origins WHERE connection_id={connection_id}")
+        .select_as::<OriginRow>()
+        .await?;
     let mut map = HashMap::with_capacity(rows.len());
     for row in rows {
         if let Ok(sid) = row.source_id.parse::<i64>() {
@@ -110,8 +127,8 @@ async fn existing_origins(connection_id: i64) -> laravel::Result<HashMap<i64, u6
 }
 
 fn suggest_target(source_name: &str, targets: &[TargetOption]) -> Option<i64> {
-    let lower = source_name.trim().to_ascii_lowercase();
-    if let Some(exact) = targets.iter().find(|t| t.name.to_ascii_lowercase() == lower) {
+    let lower = source_name.trim().to_lowercase();
+    if let Some(exact) = targets.iter().find(|t| t.name.trim().to_lowercase() == lower) {
         return Some(exact.id);
     }
     // Common Redmine -> Compasify aliases
@@ -125,11 +142,109 @@ fn suggest_target(source_name: &str, targets: &[TargetOption]) -> Option<i64> {
         _ => None,
     };
     if let Some(target_alias) = alias
-        && let Some(found) = targets.iter().find(|t| t.name.to_ascii_lowercase() == target_alias)
+        && let Some(found) = targets.iter().find(|t| t.name.trim().to_lowercase() == target_alias)
     {
         return Some(found.id);
     }
     targets.first().map(|t| t.id)
+}
+
+fn suggest_project(source_name: &str, targets: &[TargetOption]) -> Option<i64> {
+    let needle = source_name.trim().to_lowercase();
+    if needle.is_empty() {
+        return None;
+    }
+    let matches: Vec<i64> = targets
+        .iter()
+        .filter(|p| {
+            p.name.trim().to_lowercase() == needle
+                || p.key.as_deref().is_some_and(|k| k.trim().to_lowercase() == needle)
+        })
+        .map(|p| p.id)
+        .collect();
+    if matches.len() == 1 { Some(matches[0]) } else { None }
+}
+
+fn bare_username(raw: &str) -> String {
+    let trimmed = raw.trim().to_lowercase();
+    let after_slash = trimmed.rsplit('\\').next().unwrap_or(&trimmed);
+    after_slash.split('@').next().unwrap_or(after_slash).trim().to_owned()
+}
+
+fn email_local_part(email: &str) -> Option<String> {
+    let (local, _) = email.trim().split_once('@')?;
+    let norm = local.trim().to_lowercase();
+    (!norm.is_empty()).then_some(norm)
+}
+
+/// Auto-match a Redmine user display/login name to an active organization member.
+/// Checks LDAP/external usernames first, then email, email local-part, and display name.
+/// Returns `Some(id)` only when a tier yields a single unambiguous user.
+fn suggest_user(
+    source_name: &str,
+    users: &[TargetUserOption],
+    extra_usernames: &HashMap<i64, Vec<String>>,
+) -> Option<i64> {
+    let needle = source_name.trim().to_lowercase();
+    if needle.is_empty() {
+        return None;
+    }
+    let needle_bare = bare_username(&needle);
+
+    let all_usernames = |u: &TargetUserOption| -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(primary) = &u.username {
+            let trimmed = primary.trim().to_lowercase();
+            if !trimmed.is_empty() {
+                out.push(trimmed);
+            }
+        }
+        if let Some(extras) = extra_usernames.get(&u.id) {
+            for ext in extras {
+                let trimmed = ext.trim().to_lowercase();
+                if !trimmed.is_empty() && !out.contains(&trimmed) {
+                    out.push(trimmed);
+                }
+            }
+        }
+        out
+    };
+
+    let check_tier = |predicate: &dyn Fn(&TargetUserOption) -> bool| -> Option<Option<i64>> {
+        let matched: BTreeSet<i64> = users.iter().filter(|u| predicate(u)).map(|u| u.id).collect();
+        match matched.len() {
+            0 => None,
+            1 => Some(matched.into_iter().next()),
+            _ => Some(None),
+        }
+    };
+
+    // 1. Exact external/LDAP username match
+    if let Some(res) = check_tier(&|u| all_usernames(u).iter().any(|un| un == &needle)) {
+        return res;
+    }
+    // 2. Bare external/LDAP username match (strips DOMAIN\ or @realm)
+    if !needle_bare.is_empty()
+        && let Some(res) = check_tier(&|u| all_usernames(u).iter().any(|un| bare_username(un) == needle_bare))
+    {
+        return res;
+    }
+    // 3. Exact full email match
+    if let Some(res) = check_tier(&|u| u.email.trim().to_lowercase() == needle) {
+        return res;
+    }
+    // 4. Email local-part match (e.g. "mau.tv" <-> "mau.tv@example.com")
+    if !needle_bare.is_empty()
+        && let Some(res) = check_tier(&|u| email_local_part(&u.email).is_some_and(|local| local == needle_bare))
+    {
+        return res;
+    }
+    // 5. Exact display name match
+    if let Some(res) = check_tier(&|u| u.name.trim().to_lowercase() == needle) {
+        return res;
+    }
+
+    None
 }
 
 fn compute_seal(actor: Actor, connection_id: i64, mapping: &ImportMapping, issues: &[StagedIssue]) -> String {
@@ -191,7 +306,10 @@ async fn validate_mapping(
     let mut project_models = HashMap::new();
     for pid in target_project_ids {
         let project = Project::find_or_fail(pid as u64).await?;
-        abort_unless(project.organization_id == org as u64 && project.archived_at.is_none(), 422)?;
+        abort_unless(
+            project.organization_id == org as u64 && project.archived_at.is_none(),
+            422,
+        )?;
         user.authorize(ProjectPolicy::administer, &project).await?;
         user.authorize(ProjectPolicy::browse, &project).await?;
         user.authorize(ProjectPolicy::create_issues, &project).await?;
@@ -252,36 +370,70 @@ pub async fn import_options(actor: Actor, id: i64) -> laravel::Result<Value> {
         let already_imported = issues.iter().filter(|i| origins.contains_key(&i.id)).count();
 
         let projects = db::query!(
-            "SELECT id, name, key FROM projects WHERE organization_id={org} AND archived_at IS NULL ORDER BY name, id"
+            "SELECT id, name, key, NULL::text AS category FROM projects
+             WHERE organization_id={org} AND archived_at IS NULL ORDER BY name, id"
         )
         .select_as::<TargetOption>()
         .await?;
         let issue_types = db::query!(
-            "SELECT id, name, NULL::text AS key FROM issue_types
+            "SELECT id, name, NULL::text AS key, NULL::text AS category FROM issue_types
              WHERE organization_id={org} AND NOT is_subtask AND hierarchy_level > 0
              ORDER BY (slug = 'task') DESC, id"
         )
         .select_as::<TargetOption>()
         .await?;
         let statuses = db::query!(
-            "SELECT id, name, NULL::text AS key FROM statuses WHERE organization_id={org} ORDER BY id"
+            "SELECT id, name, NULL::text AS key, category::text AS category FROM statuses
+             WHERE organization_id={org} ORDER BY id"
         )
         .select_as::<TargetOption>()
         .await?;
         let priorities = db::query!(
-            "SELECT id, name, NULL::text AS key FROM priorities WHERE organization_id={org} ORDER BY is_default DESC, rank ASC, id"
+            "SELECT id, name, NULL::text AS key, NULL::text AS category FROM priorities
+             WHERE organization_id={org} ORDER BY is_default DESC, rank ASC, id"
         )
         .select_as::<TargetOption>()
         .await?;
         let users = db::query!(
-            "SELECT u.id, u.name, NULL::text AS key FROM users u
+            "SELECT u.id, u.name, u.email,
+                    (SELECT ei.external_username
+                     FROM external_identities ei
+                     WHERE ei.organization_id = {org}
+                       AND ei.user_id = u.id
+                       AND ei.external_username IS NOT NULL
+                       AND BTRIM(ei.external_username) <> ''
+                     ORDER BY (ei.provider_type = 'ldap') DESC, ei.last_synced_at DESC NULLS LAST, ei.id DESC
+                     LIMIT 1) AS username
+             FROM users u
              JOIN organization_members m ON m.user_id=u.id
              WHERE m.organization_id={org} AND u.suspended_at IS NULL AND u.auth_source<>'agent'
              ORDER BY u.name, u.id"
         )
-        .select_as::<TargetOption>()
+        .select_as::<TargetUserOption>()
         .await?;
+        let identity_rows = db::query!(
+            "SELECT ei.user_id, ei.external_username
+             FROM external_identities ei
+             JOIN organization_members m ON m.organization_id = ei.organization_id AND m.user_id = ei.user_id
+             WHERE ei.organization_id = {org}
+               AND ei.external_username IS NOT NULL
+               AND BTRIM(ei.external_username) <> ''"
+        )
+        .select_as::<IdentityUsernameRow>()
+        .await?;
+        let mut extra_usernames: HashMap<i64, Vec<String>> = HashMap::new();
+        for row in identity_rows {
+            extra_usernames
+                .entry(row.user_id)
+                .or_default()
+                .push(row.external_username);
+        }
 
+        let suggested_projects: BTreeMap<i64, i64> = catalog
+            .projects
+            .iter()
+            .filter_map(|p| suggest_project(&p.name, &projects).map(|pid| (p.id, pid)))
+            .collect();
         let suggested_trackers: BTreeMap<i64, i64> = catalog
             .trackers
             .iter()
@@ -296,6 +448,11 @@ pub async fn import_options(actor: Actor, id: i64) -> laravel::Result<Value> {
             .priorities
             .iter()
             .filter_map(|p| suggest_target(&p.name, &priorities).map(|pid| (p.id, pid)))
+            .collect();
+        let suggested_users: BTreeMap<i64, i64> = catalog
+            .users
+            .iter()
+            .filter_map(|u| suggest_user(&u.name, &users, &extra_usernames).map(|uid| (u.id, uid)))
             .collect();
 
         Ok(json!({
@@ -318,9 +475,11 @@ pub async fn import_options(actor: Actor, id: i64) -> laravel::Result<Value> {
                 "users": users,
             },
             "suggested": {
+                "projects": suggested_projects,
                 "trackers": suggested_trackers,
                 "statuses": suggested_statuses,
                 "priorities": suggested_priorities,
+                "users": suggested_users,
             }
         }))
     })
@@ -371,17 +530,244 @@ pub async fn create_target_project(
     .await
 }
 
+pub async fn create_target_issue_type(
+    actor: Actor,
+    id: i64,
+    name: &str,
+    hierarchy_level: Option<i32>,
+) -> laravel::Result<Value> {
+    let name = name.trim();
+    abort_unless(!name.is_empty() && name.chars().count() <= 60, 422)?;
+    let slug = name.slug();
+    abort_unless(!slug.is_empty(), 422)?;
+    let level = match hierarchy_level {
+        Some(2) => 2,
+        _ => 1,
+    };
+    let lower = name.to_lowercase();
+    let (icon, color) = if level == 2 {
+        ("zap", "#904EE2")
+    } else if lower.contains("bug") || lower.contains("defect") || lower.contains("lỗi") {
+        ("bug", "#C9372C")
+    } else {
+        ("bookmark", "#0C66E4")
+    };
+
+    db::transaction(async |_| {
+        let _ = lock(actor, id).await?;
+        let user = User::find_or_fail(actor.user as u64).await?;
+        let organization = Organization::find_or_fail(actor.org as u64).await?;
+        user.authorize(OrganizationPolicy::manage_schemes, &organization)
+            .await?;
+        ensure_organization_metadata_defaults(organization.id).await?;
+
+        let exists = IssueType::query()
+            .filter(IssueType::organization_id.eq(organization.id) & IssueType::slug.eq(&slug))
+            .exists()
+            .await?;
+        abort_unless(!exists, 422)?;
+
+        let created = create!(IssueType {
+            organization_id: organization.id,
+            name,
+            slug: &slug,
+            icon,
+            color,
+            hierarchy_level: level,
+            is_subtask: false,
+            is_system: false,
+        })
+        .await?;
+
+        Ok(json!({ "id": created.id, "name": created.name }))
+    })
+    .await
+}
+
+pub async fn create_target_status(
+    actor: Actor,
+    id: i64,
+    name: &str,
+    category: &str,
+    target_project_ids: &[i64],
+) -> laravel::Result<Value> {
+    let name = name.trim();
+    abort_unless(!name.is_empty() && name.chars().count() <= 80, 422)?;
+    let slug = name.slug();
+    abort_unless(!slug.is_empty(), 422)?;
+    let status_category = match category.trim().to_ascii_lowercase().as_str() {
+        "to_do" => StatusCategory::ToDo,
+        "in_progress" => StatusCategory::InProgress,
+        "done" => StatusCategory::Done,
+        _ => return Err(laravel::abort(422)),
+    };
+
+    let unique_project_ids: BTreeSet<i64> = target_project_ids.iter().copied().filter(|pid| *pid > 0).collect();
+
+    db::transaction(async |_| {
+        let _ = lock(actor, id).await?;
+        let user = User::find_or_fail(actor.user as u64).await?;
+        let organization = Organization::find_or_fail(actor.org as u64).await?;
+        user.authorize(OrganizationPolicy::manage_schemes, &organization)
+            .await?;
+        ensure_organization_metadata_defaults(organization.id).await?;
+
+        let status = Status::insert_if_slug_available(organization.id, name, &slug, status_category, None)
+            .await?
+            .or_abort(422)?;
+
+        let mut workflow_ids = BTreeSet::new();
+        if let Some(default_wf) =
+            Workflow::first_where(Workflow::organization_id.eq(organization.id) & Workflow::is_default.eq(true)).await?
+        {
+            workflow_ids.insert(default_wf.id);
+        }
+
+        let mut admin_projects = Vec::new();
+        let org_issue_type_ids: Vec<u64> = IssueType::query()
+            .filter(IssueType::organization_id.eq(organization.id))
+            .pluck(IssueType::id)
+            .await?;
+
+        for pid in unique_project_ids {
+            if let Some(project) = Project::find(pid as u64).await?
+                && project.organization_id == organization.id
+                && project.archived_at.is_none()
+                && user.can(ProjectPolicy::administer, &project).await?
+            {
+                for &type_id in &org_issue_type_ids {
+                    if project.allows_issue_type(type_id)
+                        && let Some(wf) = WorkflowEngine::resolve_workflow(&project, type_id).await?
+                    {
+                        workflow_ids.insert(wf.id);
+                    }
+                }
+                admin_projects.push(project);
+            }
+        }
+
+        let org_i64 = organization.id as i64;
+        for workflow_id in workflow_ids {
+            let wid = workflow_id as i64;
+            db::query!("SELECT id FROM workflows WHERE id = {wid} AND organization_id = {org_i64} FOR UPDATE")
+                .scalar::<i64>()
+                .await?
+                .or_abort(404)?;
+
+            let existing_nodes = WorkflowStatus::query()
+                .filter(WorkflowStatus::workflow_id.eq(workflow_id))
+                .get()
+                .await?;
+            if existing_nodes.iter().any(|n| n.status_id == status.id) {
+                continue;
+            }
+            let next_x = existing_nodes.iter().map(|n| n.pos_x).max().map_or(100, |x| x + 240);
+            create!(WorkflowStatus {
+                workflow_id,
+                status_id: status.id,
+                pos_x: next_x,
+                pos_y: 160,
+                is_initial: false,
+            })
+            .await?;
+
+            let has_transition = WorkflowTransition::query()
+                .filter(
+                    WorkflowTransition::workflow_id.eq(workflow_id) & WorkflowTransition::to_status_id.eq(status.id),
+                )
+                .exists()
+                .await?;
+            if !has_transition {
+                let post_functions = if status_category == StatusCategory::Done {
+                    json!([{"type": "set_resolved_at"}])
+                } else {
+                    json!([{"type": "clear_resolution"}])
+                };
+                create!(WorkflowTransition {
+                    workflow_id,
+                    from_status_id: None,
+                    to_status_id: status.id,
+                    name: &status.name,
+                    description: Some(&format!("Move issue to {}", status.name)),
+                    post_functions,
+                })
+                .await?;
+            }
+        }
+
+        if !admin_projects.is_empty() {
+            let status_categories: HashMap<u64, StatusCategory> = Status::query()
+                .filter(Status::organization_id.eq(organization.id))
+                .get()
+                .await?
+                .into_iter()
+                .map(|s| (s.id, s.category))
+                .collect();
+
+            for project in admin_projects {
+                let Some(board) = Board::first_where(Board::project_id.eq(project.id)).await? else {
+                    continue;
+                };
+                let bid = board.id as i64;
+                db::query!("SELECT id FROM boards WHERE id = {bid} FOR NO KEY UPDATE")
+                    .scalar::<i64>()
+                    .await?;
+                let columns = BoardColumn::query()
+                    .filter(BoardColumn::board_id.eq(board.id))
+                    .order_by(BoardColumn::position)
+                    .get()
+                    .await?;
+                if columns.is_empty() {
+                    continue;
+                }
+                let already_mapped = columns.iter().any(|col| {
+                    serde_json::from_value::<Vec<u64>>(col.status_ids.clone())
+                        .unwrap_or_default()
+                        .contains(&status.id)
+                });
+                if already_mapped {
+                    continue;
+                }
+                let target_col = columns
+                    .iter()
+                    .find(|col| {
+                        serde_json::from_value::<Vec<u64>>(col.status_ids.clone())
+                            .unwrap_or_default()
+                            .iter()
+                            .any(|sid| status_categories.get(sid) == Some(&status_category))
+                    })
+                    .or_else(|| match status_category {
+                        StatusCategory::ToDo => columns.first(),
+                        StatusCategory::Done => columns.last(),
+                        StatusCategory::InProgress => columns.get(columns.len() / 2),
+                    })
+                    .cloned();
+                if let Some(mut col) = target_col {
+                    let mut ids: Vec<u64> = serde_json::from_value(col.status_ids.clone()).unwrap_or_default();
+                    if !ids.contains(&status.id) {
+                        ids.push(status.id);
+                        update!(col { status_ids: json!(ids) }).await?;
+                    }
+                }
+            }
+        }
+
+        Ok(json!({
+            "id": status.id,
+            "name": status.name,
+            "category": status.category,
+        }))
+    })
+    .await
+}
+
 pub async fn import_preview(actor: Actor, id: i64, mapping: ImportMapping) -> laravel::Result<Value> {
     db::transaction(async |_| {
         let conn = lock(actor, id).await?;
         let issues = load_staged(&conn).await?;
         let _ = validate_mapping(actor, id, &issues, &mapping, false).await?;
         let origins = existing_origins(id).await?;
-        let known_issue_ids: BTreeSet<i64> = issues
-            .iter()
-            .map(|i| i.id)
-            .chain(origins.keys().copied())
-            .collect();
+        let known_issue_ids: BTreeSet<i64> = issues.iter().map(|i| i.id).chain(origins.keys().copied()).collect();
 
         let to_create = issues.iter().filter(|i| !origins.contains_key(&i.id)).count();
         let already_imported = issues.len().saturating_sub(to_create);
@@ -455,10 +841,8 @@ pub async fn import_apply(
         let actual_seal = compute_seal(actor, id, &mapping, &issues);
         abort_unless(actual_seal == expected_seal, 409)?;
 
-        let mut projects_cache: HashMap<String, Project> = projects_by_id
-            .values()
-            .map(|p| (p.key.clone(), p.clone()))
-            .collect();
+        let mut projects_cache: HashMap<String, Project> =
+            projects_by_id.values().map(|p| (p.key.clone(), p.clone())).collect();
 
         // Ensure target projects allow all mapped issue types
         for (&src_pid, &dst_pid) in &mapping.projects {
@@ -542,10 +926,13 @@ pub async fn import_apply(
             let description_json = item.description.as_deref().map(tiptap::plain_text_to_doc);
             let start_date = item.start_date.as_deref().and_then(|s| s.parse::<Date>().ok());
             let due_date = item.due_date.as_deref().and_then(|s| s.parse::<Date>().ok());
-            let original_estimate_minutes = item
-                .estimated_hours
-                .map(|h| (h * 60.0).round())
-                .and_then(|m| if m >= 0.0 && m <= i32::MAX as f64 { Some(m as i32) } else { None });
+            let original_estimate_minutes = item.estimated_hours.map(|h| (h * 60.0).round()).and_then(|m| {
+                if m >= 0.0 && m <= i32::MAX as f64 {
+                    Some(m as i32)
+                } else {
+                    None
+                }
+            });
 
             let created = create_imported_issue(
                 CreateIssueParams {
@@ -575,11 +962,7 @@ pub async fn import_apply(
             .await?;
 
             let (author_source_id, author_display, author_user_id) = match &item.author {
-                Some(a) => (
-                    a.id.to_string(),
-                    a.name.clone(),
-                    mapping.users.get(&a.id).copied(),
-                ),
+                Some(a) => (a.id.to_string(), a.name.clone(), mapping.users.get(&a.id).copied()),
                 None => ("0".to_owned(), "Redmine".to_owned(), None),
             };
             let hist_author_id =
@@ -737,4 +1120,93 @@ pub async fn import_apply(
     .await;
 
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_users() -> Vec<TargetUserOption> {
+        vec![
+            TargetUserOption {
+                id: 1,
+                name: "Trần Văn Mẫu".to_owned(),
+                email: "mau.tv@example.com".to_owned(),
+                username: Some("mau.tv".to_owned()),
+            },
+            TargetUserOption {
+                id: 2,
+                name: "Nguyen Van An".to_owned(),
+                email: "an.nv@example.com".to_owned(),
+                username: Some("ACME\\an.nv".to_owned()),
+            },
+            TargetUserOption {
+                id: 3,
+                name: "Le Minh".to_owned(),
+                email: "minh.le@example.com".to_owned(),
+                username: None,
+            },
+            TargetUserOption {
+                id: 4,
+                name: "Admin One".to_owned(),
+                email: "admin@a.local".to_owned(),
+                username: None,
+            },
+            TargetUserOption {
+                id: 5,
+                name: "Admin Two".to_owned(),
+                email: "admin@b.local".to_owned(),
+                username: None,
+            },
+        ]
+    }
+
+    #[test]
+    fn suggest_user_matches_ldap_username_email_and_display_name_unambiguously() {
+        let users = sample_users();
+        let mut extras = HashMap::new();
+        extras.insert(1, vec!["mau.tv".to_owned(), "MAU.TV".to_owned()]);
+        extras.insert(3, vec!["le.minh.ldap".to_owned()]);
+
+        // Tier 1: exact external_username (even with duplicate identity rows for same user)
+        assert_eq!(suggest_user("mau.tv", &users, &extras), Some(1));
+        assert_eq!(suggest_user("MAU.TV", &users, &extras), Some(1));
+        assert_eq!(suggest_user("le.minh.ldap", &users, &extras), Some(3));
+
+        // Tier 2: bare external_username strips DOMAIN\ prefix
+        assert_eq!(suggest_user("an.nv", &users, &extras), Some(2));
+
+        // Tier 3: exact full email
+        assert_eq!(suggest_user("admin@b.local", &users, &extras), Some(5));
+
+        // Tier 4: email local-part when no external_username matches
+        assert_eq!(suggest_user("minh.le", &users, &extras), Some(3));
+        // Ambiguous email local-part across two users returns None
+        assert_eq!(suggest_user("admin", &users, &extras), None);
+
+        // Tier 5: Unicode display name fallback
+        assert_eq!(suggest_user("trần văn mẫu", &users, &extras), Some(1));
+        assert_eq!(suggest_user("unknown.user", &users, &extras), None);
+    }
+
+    #[test]
+    fn suggest_project_matches_unique_name_or_key() {
+        let projects = vec![
+            TargetOption {
+                id: 10,
+                name: "ACME Platform".to_owned(),
+                key: Some("ACME".to_owned()),
+                category: None,
+            },
+            TargetOption {
+                id: 11,
+                name: "Core".to_owned(),
+                key: Some("CORE".to_owned()),
+                category: None,
+            },
+        ];
+        assert_eq!(suggest_project("ACME Platform", &projects), Some(10));
+        assert_eq!(suggest_project("acme", &projects), Some(10));
+        assert_eq!(suggest_project("Other", &projects), None);
+    }
 }

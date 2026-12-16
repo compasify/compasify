@@ -148,8 +148,7 @@ export default function AdminIntegrations({
     jiraArchiveEnabled?: boolean;
     importJobs?: ImportJobDto[];
 }) {
-    const { t, locale } = useTranslation();
-    const vi = locale === 'vi';
+    const { t } = useTranslation();
     const [activeTab, setActiveTab] = useState<string>(getInitialTab);
     const [copiedId, setCopiedId] = useState<number | null>(null);
     const [showForm, setShowForm] = useState(integrations.length === 0);
@@ -162,80 +161,58 @@ export default function AdminIntegrations({
             icon: Blocks,
         },
         sync: {
-            title: vi ? 'Đồng bộ & Nhập dữ liệu (Sync)' : 'Sync & Data Import',
-            subtitle: vi
-                ? 'Kết nối, ánh xạ và đồng bộ dự án, công việc từ Redmine, Jira và các công cụ bên ngoài.'
-                : 'Connect, map, and sync projects and issues from Redmine, Jira, and external trackers.',
+            title: t('integrations.hub.tabSyncTitle'),
+            subtitle: t('integrations.hub.tabSyncSubtitle'),
             icon: RefreshCw,
         },
         directory: {
             title: t('integrations.hub.tabDirectory'),
-            subtitle: vi
-                ? 'Đồng bộ người dùng và nhóm từ máy chủ LDAP / Active Directory.'
-                : 'Sync users and groups from LDAP or Active Directory servers.',
+            subtitle: t('integrations.hub.tabDirectorySubtitle'),
             icon: Server,
         },
         oidc: {
             title: t('integrations.hub.tabOidc'),
-            subtitle: vi
-                ? 'Cấu hình đăng nhập một lần (SSO) qua OpenID Connect và tên miền tổ chức.'
-                : 'Configure OpenID Connect Single Sign-On and verified organization domains.',
+            subtitle: t('integrations.hub.tabOidcSubtitle'),
             icon: Globe,
         },
         oauth: {
             title: t('integrations.hub.tabOAuth'),
-            subtitle: vi
-                ? 'Quản lý ứng dụng OAuth 2.0 được phép truy cập API Compasify.'
-                : 'Manage OAuth 2.0 applications authorized to access the Compasify API.',
+            subtitle: t('integrations.hub.tabOAuthSubtitle'),
             icon: KeyRound,
         },
         confluence: {
             title: t('enterpriseIntegrations.hub.tabConfluence'),
-            subtitle: vi
-                ? 'Kết nối không gian tài liệu Confluence Wiki với dự án.'
-                : 'Connect Confluence Wiki spaces with your organization projects.',
+            subtitle: t('integrations.hub.tabConfluenceSubtitle'),
             icon: BookOpen,
         },
         gitlab: {
             title: t('enterpriseIntegrations.hub.tabGitlab'),
-            subtitle: vi
-                ? 'Liên kết kho mã nguồn, merge request và pipeline CI từ GitLab.'
-                : 'Link GitLab repositories, merge requests, and CI pipelines.',
+            subtitle: t('integrations.hub.tabGitlabSubtitle'),
             icon: GitMerge,
         },
         chatops: {
             title: t('enterpriseIntegrations.hub.tabChatops'),
-            subtitle: vi
-                ? 'Kết nối Slack, Microsoft Teams hoặc hệ thống chat nội bộ để nhận thông báo.'
-                : 'Connect Slack, Microsoft Teams, or chat channels for notifications and actions.',
+            subtitle: t('integrations.hub.tabChatopsSubtitle'),
             icon: MessageSquare,
         },
         mail: {
             title: t('enterpriseIntegrations.hub.tabMail'),
-            subtitle: vi
-                ? 'Tự động tạo hoặc cập nhật công việc từ email gửi đến.'
-                : 'Automatically create and update issues from incoming email.',
+            subtitle: t('integrations.hub.tabMailSubtitle'),
             icon: Mail,
         },
         ci_alerts: {
             title: t('enterpriseIntegrations.hub.tabCiAlerts'),
-            subtitle: vi
-                ? 'Tiếp nhận cảnh báo CI/CD và sự cố vận hành để theo dõi tập trung.'
-                : 'Receive CI/CD alerts and operational incidents in one place.',
+            subtitle: t('integrations.hub.tabCiAlertsSubtitle'),
             icon: Activity,
         },
         git: {
             title: t('integrations.hub.tabGit'),
-            subtitle: vi
-                ? 'Cấu hình webhook Git và tự động chuyển trạng thái công việc theo commit/PR.'
-                : 'Configure Git webhooks and smart issue transitions from commits and pull requests.',
+            subtitle: t('integrations.hub.tabGitSubtitle'),
             icon: GitBranch,
         },
         logs: {
             title: t('integrations.hub.tabLogs'),
-            subtitle: vi
-                ? 'Theo dõi lịch sử đồng bộ, nhật ký webhook và hoạt động của ứng dụng.'
-                : 'Inspect sync logs, webhook deliveries, and app execution activity.',
+            subtitle: t('integrations.hub.tabLogsSubtitle'),
             icon: FileText,
         },
     };
@@ -341,7 +318,8 @@ export default function AdminIntegrations({
                             <span>{t('integrations.hub.tabMarketplace')}</span>
                         </TabsTrigger>
                         <TabsTrigger value="sync" className="gap-1.5 text-xs" data-testid="hub-tab-sync">
-                            Sync
+                            <RefreshCw className="h-3.5 w-3.5" />
+                            <span>{t('integrations.hub.tabSync')}</span>
                         </TabsTrigger>
                         <TabsTrigger value="directory" className="gap-1.5 text-xs" data-testid="hub-tab-directory">
                             <Server className="h-3.5 w-3.5" />

@@ -13,6 +13,9 @@ mod wizard;
 #[path = "project_sync/redmine.rs"]
 mod redmine;
 
+#[path = "project_sync/staged_import.rs"]
+mod staged_import;
+
 #[path = "project_sync/graph.rs"]
 mod graph;
 #[path = "project_sync/graph_content.rs"]

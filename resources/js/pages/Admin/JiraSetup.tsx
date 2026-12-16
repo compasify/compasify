@@ -149,7 +149,7 @@ export function ReportPanel({ report }: { report: Report }) {
 }
 
 export default function JiraSetup({ busy, setBusy }: { busy: boolean; setBusy: (busy: boolean) => void }) {
-    const { t, locale } = useTranslation();
+    const { t } = useTranslation();
     const [version, setVersion] = useState(0);
     const [profiles, setProfiles] = useState<Profile[]>();
     const [variant, setVariant] = useState<Variant>('cloud');
@@ -326,11 +326,7 @@ export default function JiraSetup({ busy, setBusy }: { busy: boolean; setBusy: (
                                             })
                                         }
                                     >
-                                        {profile.relink
-                                            ? locale === 'vi'
-                                                ? 'Xác thực, liên kết lại và xem trước'
-                                                : 'Verify, relink and preview'
-                                            : t('jiraLive.preview')}
+                                        {profile.relink ? t('jiraLive.verifyRelinkPreview') : t('jiraLive.preview')}
                                     </Button>
                                 </div>
                                 {!profile.incremental && <p className={muted}>{t('jiraLive.first')}</p>}

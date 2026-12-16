@@ -79,8 +79,7 @@ function runStateVariant(state: Run['state']): 'success' | 'primary' | 'warning'
 }
 
 export default function SyncWizard() {
-    const { t, locale } = useTranslation();
-    const vi = locale === 'vi';
+    const { t } = useTranslation();
     const [open, setOpen] = useState(true);
     const [choiceId, setProvider] = useState('sample');
     const [grants, setGrants] = useState<SourceGrant[]>([]);
@@ -271,11 +270,7 @@ export default function SyncWizard() {
                             <RefreshCw className="size-4 text-[var(--accent-fg)]" />
                             <span>{t('syncWizard.title')}</span>
                         </CardTitle>
-                        <CardDescription>
-                            {vi
-                                ? 'Kết nối và đồng bộ dự án, issue từ hệ thống nguồn vào Compasify.'
-                                : 'Connect and synchronize projects and issues from an external source into Compasify.'}
-                        </CardDescription>
+                        <CardDescription>{t('syncWizard.subtitle')}</CardDescription>
                     </div>
                     <Button
                         variant="outline"
@@ -307,11 +302,9 @@ export default function SyncWizard() {
                                 1
                             </span>
                             <div>
-                                <p className="font-medium text-[var(--text-primary)]">
-                                    {vi ? 'Cài & bật Sync app' : 'Install & enable connector'}
-                                </p>
+                                <p className="font-medium text-[var(--text-primary)]">{t('syncWizard.step1Title')}</p>
                                 <p className="mt-0.5 text-[var(--text-muted)]">
-                                    {vi ? 'Cài đặt và bật nguồn trong ' : 'Install and enable in '}
+                                    {t('syncWizard.step1Prefix')}
                                     <a
                                         href="/admin/integrations?tab=marketplace"
                                         className="font-medium text-[var(--accent-fg)] hover:underline"
@@ -326,14 +319,8 @@ export default function SyncWizard() {
                                 2
                             </span>
                             <div>
-                                <p className="font-medium text-[var(--text-primary)]">
-                                    {vi ? 'Chọn nguồn & kết nối' : 'Select source & connect'}
-                                </p>
-                                <p className="mt-0.5 text-[var(--text-muted)]">
-                                    {vi
-                                        ? 'Nhập URL và API key để đọc danh sách dự án nguồn.'
-                                        : 'Enter URL and API key to discover remote projects.'}
-                                </p>
+                                <p className="font-medium text-[var(--text-primary)]">{t('syncWizard.step2Title')}</p>
+                                <p className="mt-0.5 text-[var(--text-muted)]">{t('syncWizard.step2Desc')}</p>
                             </div>
                         </div>
                         <div className="flex items-start gap-2.5">
@@ -341,14 +328,8 @@ export default function SyncWizard() {
                                 3
                             </span>
                             <div>
-                                <p className="font-medium text-[var(--text-primary)]">
-                                    {vi ? 'Duyệt phạm vi & Quét' : 'Approve scope & scan'}
-                                </p>
-                                <p className="mt-0.5 text-[var(--text-muted)]">
-                                    {vi
-                                        ? 'Chọn dự án cần import, bấm Duyệt rồi chạy Quét.'
-                                        : 'Pick projects to import, approve scope, and run scan.'}
-                                </p>
+                                <p className="font-medium text-[var(--text-primary)]">{t('syncWizard.step3Title')}</p>
+                                <p className="mt-0.5 text-[var(--text-muted)]">{t('syncWizard.step3Desc')}</p>
                             </div>
                         </div>
                     </div>
@@ -368,11 +349,7 @@ export default function SyncWizard() {
                                 <Info className="mt-0.5 size-4 shrink-0" />
                             )}
                             <p>
-                                {failed
-                                    ? t('syncWizard.failure')
-                                    : vi
-                                      ? 'Chưa có nguồn đồng bộ thật nào được bật (Redmine, Jira, …). Hãy cài, cấp quyền sync:read, chọn Có cho source_verified và bật trong '
-                                      : 'No live sync connectors are enabled yet (Redmine, Jira, etc.). Install, approve sync:read, set source_verified to Yes, and enable in '}
+                                {failed ? t('syncWizard.failure') : t('syncWizard.noLiveConnectorsPrefix')}
                                 <a
                                     className="inline-flex items-center gap-1 font-medium underline"
                                     href="/admin/integrations?tab=marketplace"
@@ -412,9 +389,7 @@ export default function SyncWizard() {
                                             {sourceLabel(grants, key)}
                                         </SelectItem>
                                     ))}
-                                    <SelectItem value="sample">
-                                        {vi ? 'Dữ liệu mẫu (Chỉ dùng thử nghiệm)' : 'Sample data (Demo / Testing only)'}
-                                    </SelectItem>
+                                    <SelectItem value="sample">{t('syncWizard.sampleSourceOption')}</SelectItem>
                                 </SelectContent>
                             </Select>
                         </div>
@@ -431,11 +406,7 @@ export default function SyncWizard() {
                     </div>
 
                     {provider === 'sample' && !source && (
-                        <p className="text-xs text-[var(--text-muted)]">
-                            {vi
-                                ? 'Đang chọn nguồn dữ liệu mẫu (Sample) để chạy thử quy trình ánh xạ và đồng bộ mà không cần kết nối server thật. Để import dự án thật (như Redmine), hãy chọn nguồn tương ứng ở ô trên sau khi đã bật app trong Marketplace & Apps.'
-                                : 'Using built-in sample data to dry-run the sync workflow without an external server. To import a real tracker (e.g. Redmine), enable it in Marketplace & Apps and select it above.'}
-                        </p>
+                        <p className="text-xs text-[var(--text-muted)]">{t('syncWizard.sampleModeHint')}</p>
                     )}
 
                     {provider === 'redmine' ? (

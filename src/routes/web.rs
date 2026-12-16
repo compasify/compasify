@@ -668,7 +668,18 @@ pub fn routes(route: &mut Router) {
             route.post("/admin/sync/redmine/{id}/scan", redmine_sync::scan);
             route.post("/admin/sync/redmine/{id}/pause", redmine_sync::pause);
             route.get("/admin/sync/redmine/{id}/import/options", redmine_sync::import_options);
-            route.post("/admin/sync/redmine/{id}/import/project", redmine_sync::create_import_project);
+            route.post(
+                "/admin/sync/redmine/{id}/import/project",
+                redmine_sync::create_import_project,
+            );
+            route.post(
+                "/admin/sync/redmine/{id}/import/issue-type",
+                redmine_sync::create_import_issue_type,
+            );
+            route.post(
+                "/admin/sync/redmine/{id}/import/status",
+                redmine_sync::create_import_status,
+            );
             route.post("/admin/sync/redmine/{id}/import/preview", redmine_sync::import_preview);
             route.post("/admin/sync/redmine/{id}/import/apply", redmine_sync::import_apply);
 

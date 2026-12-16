@@ -20,6 +20,7 @@ struct Operation {
     field: String,
     state: String,
     created_at: Timestamp,
+    db_now: Timestamp,
     original: Option<String>,
     audience: Option<String>,
     seal: Option<String>,
@@ -28,6 +29,12 @@ struct Operation {
     approver: Option<i64>,
     sent_hash: Option<String>,
     remote_revision: Option<i64>,
+}
+
+fn translate_db_timestamp(ts: Timestamp, db_now: Timestamp, app_now: Timestamp) -> Option<Timestamp> {
+    let offset = app_now.as_nanosecond().checked_sub(db_now.as_nanosecond())?;
+    let adjusted = ts.as_nanosecond().checked_add(offset)?;
+    Timestamp::from_nanosecond(adjusted).ok()
 }
 
 impl Operation {
@@ -40,7 +47,7 @@ impl Operation {
         let generation = s.generation;
         let revision = s.revision;
         db::query!(
-            "SELECT id,issue_id,comment_id,origin,field,state,created_at,original,audience,seal,
+            "SELECT id,issue_id,comment_id,origin,field,state,created_at,clock_timestamp() AS db_now,original,audience,seal,
             force_review,choice,approver,sent_hash,remote_revision FROM sync_exchange_intents WHERE id={id} AND
             connection_id={connection} AND generation={generation} AND revision_id={revision}
             AND state NOT IN ('cancelled','done') FOR UPDATE"
@@ -88,7 +95,10 @@ impl Operation {
 
     async fn propose(&self, s: &Session, b: &Baseline, live: &Live) -> laravel::Result<Proposal> {
         let r = &live.remote;
-        let local_at = (self.origin == "local").then_some(self.created_at);
+        let app_now = Timestamp::now();
+        let local_at = (self.origin == "local")
+            .then(|| translate_db_timestamp(self.created_at, self.db_now, app_now))
+            .flatten();
         let (base, source, local, raw, source_at, change) = match self.field.as_str() {
             "subject" => (
                 b.subject.as_str(),
@@ -142,7 +152,7 @@ impl Operation {
         }
         let src = hash(&source);
         let dst = hash(&local);
-        let trusted = r.clock_trusted && clocks_trusted(r.observed_at, Timestamp::now(), source_at, local_at);
+        let trusted = r.clock_trusted && clocks_trusted(r.observed_at, app_now, source_at, local_at);
         let resolution = if self.field == "note" {
             Resolution::Compasify
         } else {

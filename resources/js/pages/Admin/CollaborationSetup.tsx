@@ -110,7 +110,7 @@ export function ReportPanel({ report }: { report: Report }) {
 
 type Props = { provider: Provider; busy: boolean; setBusy: (busy: boolean) => void };
 export default function CollaborationSetup({ provider, busy, setBusy }: Props) {
-    const { t, locale } = useTranslation();
+    const { t } = useTranslation();
     const [refresh, setRefresh] = useState(0);
     const [profiles, setProfiles] = useState<Profile[]>();
     const [alias, setAlias] = useState('');
@@ -212,9 +212,7 @@ export default function CollaborationSetup({ provider, busy, setBusy }: Props) {
                                 }
                             >
                                 {profile.relink
-                                    ? locale === 'vi'
-                                        ? 'Xác thực, liên kết lại và xem trước'
-                                        : 'Verify, relink and preview'
+                                    ? t('collaboration.verifyRelinkPreview')
                                     : t(profile.mirror ? 'collaboration.mirror' : 'collaboration.preview')}
                             </Button>
                         )}
