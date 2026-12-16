@@ -409,9 +409,11 @@ impl AutomationRunWorkflow {
         if let Some(mut run_rec) = AutomationRuleRun::find(self.run_record_id).await? {
             let now = laravel::now();
             let elapsed = (now.timestamp().as_millisecond() - run_rec.started_at.as_millisecond()).max(0) as i32;
+            let attempts = run_rec.attempts.max(1);
             update!(run_rec {
                 status: AutomationRunStatus::Failed,
                 duration_ms: Some(elapsed),
+                attempts,
                 error_message: Some(error.to_string()),
                 finished_at: Some(now),
             })
@@ -503,15 +505,20 @@ impl AutomationRunWorkflow {
             });
         }
 
-        let actor = User::find_or_fail(rule.actor_user_id).await?;
-        laravel::abort_unless(rule.is_enabled && actor.suspended_at.is_none(), 403)?;
-        actor.authorize(AutomationRulePolicy::manage, &rule).await?;
-
         update!(run_rec {
             workflow_run_id: Some(workflow_run_id),
             status: AutomationRunStatus::Running,
         })
         .await?;
+
+        let actor = User::find_or_fail(rule.actor_user_id)
+            .await
+            .map_err(fatal_if_non_retryable)?;
+        laravel::abort_unless(rule.is_enabled && actor.suspended_at.is_none(), 403).map_err(workflow::fatal)?;
+        actor
+            .authorize(AutomationRulePolicy::manage, &rule)
+            .await
+            .map_err(fatal_if_non_retryable)?;
 
         let now = laravel::now();
         update!(rule {
@@ -519,7 +526,10 @@ impl AutomationRunWorkflow {
         })
         .await?;
 
-        let trigger_issue = self.authorize_trigger(&actor, &rule).await?;
+        let trigger_issue = self
+            .authorize_trigger(&actor, &rule)
+            .await
+            .map_err(fatal_if_non_retryable)?;
 
         let plan = build_plan(
             &actor,
@@ -529,7 +539,8 @@ impl AutomationRunWorkflow {
             &self.trigger_payload,
             &rule.rule_tree,
         )
-        .await?;
+        .await
+        .map_err(fatal_if_non_retryable)?;
         if !plan.should_execute {
             let finish = laravel::now();
             let elapsed = (finish.timestamp().as_millisecond() - run_rec.started_at.as_millisecond()).max(0) as i32;
@@ -792,8 +803,12 @@ impl AutomationRunWorkflow {
             .unwrap_or("unknown")
             .to_owned();
 
-        let rule = AutomationRule::find_or_fail(self.rule_id).await?;
-        let actor = User::find_or_fail(rule.actor_user_id).await?;
+        let rule = AutomationRule::find_or_fail(self.rule_id)
+            .await
+            .map_err(fatal_if_non_retryable)?;
+        let actor = User::find_or_fail(rule.actor_user_id)
+            .await
+            .map_err(fatal_if_non_retryable)?;
         laravel::abort_unless(rule.is_enabled && actor.suspended_at.is_none(), 403).map_err(workflow::fatal)?;
         actor
             .authorize(AutomationRulePolicy::manage, &rule)
@@ -907,7 +922,8 @@ impl AutomationRunWorkflow {
                 _ => Err(workflow::fatal(laravel::Error::msg("Unsupported automation action"))),
             }
         })
-        .await?;
+        .await
+        .map_err(fatal_if_non_retryable)?;
 
         let elapsed = timer.elapsed().as_millis() as i64;
         Ok(StepResultLog {
@@ -970,6 +986,19 @@ impl AutomationRunWorkflow {
             Ok(())
         })
         .await
+    }
+}
+
+fn is_non_retryable_client_error(error: &laravel::Error) -> bool {
+    let status = error.status().as_u16();
+    (400..500).contains(&status) && !matches!(status, 408 | 409 | 429)
+}
+
+fn fatal_if_non_retryable(error: laravel::Error) -> laravel::Error {
+    if is_non_retryable_client_error(&error) {
+        workflow::fatal(error)
+    } else {
+        error
     }
 }
 
@@ -1450,7 +1479,16 @@ async fn execute_transition_issue(
             next_depth,
         )
         .await
-        .map_err(|err| laravel::Error::msg(format!("Transition failed on {key}: {err:?}")))
+        .map_err(|err| match err {
+            crate::services::workflow_engine::TransitionError::Internal(inner) => inner,
+            other => {
+                let status = other.clone().into_laravel_error().status();
+                workflow::fatal(laravel::abort_with(
+                    status,
+                    format!("Transition failed on {key}: {other:?}"),
+                ))
+            }
+        })
     })
     .await?;
 
