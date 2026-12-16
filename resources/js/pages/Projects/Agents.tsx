@@ -344,7 +344,11 @@ export default function ProjectAgents({ project, agents, roles, scopes }: Props)
                                         ) : (
                                             <Copy className="size-3" />
                                         )}
-                                        <span>{copiedSnippet ? t('projects.agents.copied') : 'Copy'}</span>
+                                        <span>
+                                            {copiedSnippet
+                                                ? t('projects.agents.copied')
+                                                : t('projects.agents.copySnippet')}
+                                        </span>
                                     </Button>
                                 </div>
                                 <pre className="overflow-x-auto font-mono text-[11px] text-[var(--text-primary)]">

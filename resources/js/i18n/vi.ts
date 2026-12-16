@@ -673,7 +673,14 @@ export const vi: TranslationDict = {
         notRedrivable: 'Không thể khởi động lại lần giao việc này.',
         title: 'Bảng điều khiển Agent Run',
         noExecution:
-            'Trình chạy thử nghiệm chỉ lưu đề xuất, chưa gửi vào hàng duyệt này. Duyệt yêu cầu tại đây sẽ xếp bước tiếp theo vào hàng đợi. Chức năng cập nhật issue đang tắt.',
+            'Chế độ thực thi có kiểm soát đang hoạt động theo chính sách của dự án và Agent. Đề xuất ở chế độ Phê duyệt sẽ vào hàng đợi này để duyệt độc lập; bản nháp ở chế độ Chỉ xem trước hiển thị bên dưới ở dạng chỉ đọc.',
+        staleBadge: 'Đã lỗi thời',
+        suggestionsTitle: 'Đề xuất xem trước từ trình chạy',
+        suggestionsSubtitle:
+            'Bản nháp chỉ đọc được tạo ở chế độ Chỉ xem trước. Chưa có thay đổi nào được áp dụng lên issue.',
+        previewOnlyBadge: 'Chỉ xem trước',
+        dismissSuggestion: 'Bỏ qua',
+        olderSuggestions: 'Đề xuất cũ hơn',
         error: 'Lượt chạy hoặc chính sách đã thay đổi. Hãy tải lại và thử lại.',
         policies: 'Chính sách hành động',
         policyScope: 'Phạm vi',
@@ -828,7 +835,7 @@ export const vi: TranslationDict = {
         agents: {
             title: 'Agent dự án',
             description:
-                'Bạn là người bảo trợ cho Agent mình tạo. Quyền bị giới hạn bởi vai trò dự án và phạm vi token. Quyền ghi chỉ cho phép nhận việc theo lease và đề xuất bộ nhớ.',
+                'Bạn là người bảo trợ cho Agent mình tạo. Quyền bị giới hạn bởi vai trò dự án và phạm vi token. Quyền ghi cho phép nhận việc theo lease, đề xuất bộ nhớ và thực thi issue theo chính sách đã duyệt.',
             role: 'Vai trò dự án',
             skills: 'Kỹ năng (phân cách bằng dấu phẩy)',
             days: 'Số ngày hiệu lực của token (1–90)',
@@ -857,6 +864,7 @@ export const vi: TranslationDict = {
             guideStep3: '3. Thiết lập chế độ thực thi (Xem trước / Phê duyệt / Tự động) tại Bảng điều khiển Agent Run.',
             quickConnectTitle: 'Kết nối nhanh (REST API / MCP)',
             copyToken: 'Sao chép token',
+            copySnippet: 'Sao chép',
             copied: 'Đã sao chép',
             tokenWarning:
                 'Hãy lưu token này vào trình quản lý bí mật ngay bây giờ. Vì lý do bảo mật, token sẽ không thể xem lại sau khi đóng.',

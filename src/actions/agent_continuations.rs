@@ -15,14 +15,14 @@ use super::{
 use crate::models::{AgentAccount, AgentRun, ApprovalRow, Issue, PersonalApiToken, Project, User};
 
 #[derive(db::FromRow)]
-struct Continuation {
-    run_id: i64,
-    approval_id: Option<i64>,
-    state: String,
-    available_at: i64,
-    claims: i32,
-    lease_expires_at: Option<i64>,
-    claim_lease_id: Option<i64>,
+pub(crate) struct Continuation {
+    pub run_id: i64,
+    pub approval_id: Option<i64>,
+    pub state: String,
+    pub available_at: i64,
+    pub claims: i32,
+    pub lease_expires_at: Option<i64>,
+    pub claim_lease_id: Option<i64>,
 }
 
 #[derive(db::FromRow)]
@@ -41,7 +41,7 @@ fn time() -> i64 {
     laravel::now().timestamp().as_second()
 }
 
-fn can_claim(row: &Continuation, now: i64) -> bool {
+pub(crate) fn can_claim(row: &Continuation, now: i64) -> bool {
     row.available_at <= now
         && match row.state.as_str() {
             "ready" | "blocked" => true,
@@ -50,7 +50,7 @@ fn can_claim(row: &Continuation, now: i64) -> bool {
         }
 }
 
-async fn review_is_current(
+pub(crate) async fn review_is_current(
     approval_id: i64,
     run: &AgentRun,
     project: &Project,
@@ -225,16 +225,41 @@ pub(crate) async fn claim(
         let now = time();
         let expires = now + 120;
         let attempts = row.claims + 1;
-        db::query!(
-            "UPDATE agent_run_continuations SET state = 'claimed',claims = {attempts}, lease_expires_at = {expires},
-             receipt_digest = {receipt}, claim_lease_id = {lease} WHERE run_id = {id}"
-        )
-        .update()
-        .await?;
+        if row.approval_id.is_some() {
+            db::query!(
+                "UPDATE agent_run_continuations SET state = 'claimed',claims = {attempts}, lease_expires_at = {expires},
+                 receipt_digest = {receipt}, claim_lease_id = {lease} WHERE run_id = {id}"
+            )
+            .update()
+            .await?;
+        } else {
+            db::query!(
+                "UPDATE agent_run_continuations SET state = 'consumed',claims = {attempts}, lease_expires_at = NULL,
+                 receipt_digest = NULL, claim_lease_id = {lease} WHERE run_id = {id}"
+            )
+            .update()
+            .await?;
+            db::query!("DELETE FROM agent_run_controls WHERE run_id = {id}")
+                .delete()
+                .await?;
+            db::query!("UPDATE agent_runs SET lease_id = {lease}, version = version + 1 WHERE id = {id}")
+                .update()
+                .await?;
+            if let Some(delivery_id) = run.delivery_id {
+                let unpark_until = laravel::now().timestamp() + 120.seconds();
+                let updated = db::query!(
+                    "UPDATE agent_deliveries SET parked_run_id = NULL, receipt_hash = {receipt}, available_at = {unpark_until}
+                     WHERE id = {delivery_id} AND parked_run_id = {id} AND terminal_at IS NULL AND acked_at IS NULL"
+                )
+                .update()
+                .await?;
+                laravel::abort_unless(updated == 1, 409)?;
+            }
+        }
         append_event(id, "state", "continuation_claimed", now).await?;
         Ok(Some(
             json!({"run_id":id,"receipt":raw,"observed_claims":attempts,"expires_at":expires,
-            "execution_enabled":false}),
+            "execution_enabled":true}),
         ))
     })
     .await?;

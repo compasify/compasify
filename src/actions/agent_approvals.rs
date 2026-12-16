@@ -255,7 +255,7 @@ pub(crate) async fn prior_proposal(run_id: i64, operation_key: &str) -> laravel:
         .await
 }
 
-pub(super) struct Proposal<'a> {
+pub(crate) struct Proposal<'a> {
     pub operation_key: &'a str,
     pub revision: &'a str,
     pub digest: &'a str,
@@ -263,7 +263,7 @@ pub(super) struct Proposal<'a> {
     pub preview: &'a Value,
 }
 
-pub(super) async fn propose(
+pub(crate) async fn propose(
     run: &AgentRun,
     actor: &User,
     proposal: Proposal<'_>,
@@ -625,7 +625,16 @@ pub(crate) async fn decide(
             let run_id = run.id;
             db::query!(
                 "INSERT INTO agent_run_continuations (run_id, approval_id, available_at, state)
-                 VALUES ({run_id}, {id}, {time}, 'ready')"
+                 VALUES ({run_id}, {id}, {time}, 'ready')
+                 ON CONFLICT (run_id) DO UPDATE SET
+                    approval_id = EXCLUDED.approval_id,
+                    available_at = EXCLUDED.available_at,
+                    state = 'ready',
+                    claims = 0,
+                    lease_expires_at = NULL,
+                    claim_lease_id = NULL,
+                    receipt_digest = NULL
+                 WHERE agent_run_continuations.state = 'consumed'"
             )
             .insert()
             .await?;
@@ -840,7 +849,11 @@ pub(crate) async fn update_control(
             }
             "resume" if current.as_deref() == Some("paused") => {
                 db::query!(
-                    "INSERT INTO agent_run_continuations (run_id, available_at, state) VALUES ({id}, {time}, 'ready')"
+                    "INSERT INTO agent_run_continuations (run_id, approval_id, available_at, state)
+                     VALUES ({id}, NULL, {time}, 'ready')
+                     ON CONFLICT (run_id) DO UPDATE SET
+                        approval_id = NULL, available_at = EXCLUDED.available_at, state = 'ready',
+                        claims = 0, lease_expires_at = NULL, claim_lease_id = NULL, receipt_digest = NULL"
                 )
                 .insert()
                 .await?;
@@ -951,4 +964,143 @@ pub(crate) async fn rollback_summary(user: &User, project: &Project, run_id: i64
     }).await?;
     let _ = laravel::broadcast::event(event).to_others().await;
     Ok(())
+}
+
+#[derive(db::FromRow)]
+struct SuggestionRow {
+    delivery_id: i64,
+    issue_id: i64,
+    payload: Value,
+    created_at: i64,
+}
+
+#[derive(db::FromRow)]
+struct DismissSuggestionRow {
+    issue_id: i64,
+    dismissed_at: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct SuggestionView {
+    pub delivery_id: i64,
+    pub issue_key: String,
+    pub action_kind: String,
+    pub current_summary: Option<String>,
+    pub payload: Value,
+    pub created_at: i64,
+}
+
+pub(crate) async fn suggestions(
+    user: &User,
+    project: &Project,
+    before: Option<i64>,
+) -> laravel::Result<(Vec<SuggestionView>, Option<i64>)> {
+    require_admin(user, project, false).await?;
+    let project_id = project.id as i64;
+    let mut cursor = before.unwrap_or(i64::MAX);
+    let mut visible = Vec::new();
+    loop {
+        let rows = db::query!(
+            "SELECT s.delivery_id, COALESCE(s.issue_id, d.issue_id) AS issue_id, s.payload,
+                    COALESCE(st.finished_at, st.started_at) AS created_at
+             FROM agent_runner_suggestions s
+             JOIN agent_runner_steps st ON st.delivery_id = s.delivery_id
+             LEFT JOIN agent_deliveries d ON d.id = s.delivery_id
+             JOIN issues i ON i.id = COALESCE(s.issue_id, d.issue_id)
+             WHERE st.project_id = {project_id}
+               AND s.admission_mode = 0
+               AND s.dismissed_at IS NULL
+               AND s.delivery_id < {cursor}
+               AND i.project_id = {project_id}
+               AND i.deleted_at IS NULL
+               AND i.archived_at IS NULL
+             ORDER BY s.delivery_id DESC LIMIT 50"
+        )
+        .select_as::<SuggestionRow>()
+        .await?;
+        if rows.is_empty() {
+            break;
+        }
+        for row in rows {
+            cursor = row.delivery_id;
+            let Some(issue) = Issue::find(row.issue_id as u64).await?.filter(|i| {
+                !i.is_deleted()
+                    && i.archived_at.is_none()
+                    && i.project_id == project.id
+                    && i.organization_id == project.organization_id
+            }) else {
+                continue;
+            };
+            if !user.can(IssuePolicy::view, &issue).await? {
+                continue;
+            }
+            let Ok(command) = serde_json::from_value::<Command>(row.payload) else {
+                continue;
+            };
+            if visible.len() == 20 {
+                let next = visible.last().map(|previous: &SuggestionView| previous.delivery_id);
+                return Ok((visible, next));
+            }
+            let action_kind = command.kind().to_owned();
+            visible.push(SuggestionView {
+                delivery_id: row.delivery_id,
+                issue_key: issue.key,
+                current_summary: (action_kind == "summary").then_some(issue.summary),
+                action_kind,
+                payload: serde_json::to_value(command).map_err(|_| laravel::abort(500))?,
+                created_at: row.created_at,
+            });
+        }
+    }
+    Ok((visible, None))
+}
+
+pub(crate) async fn dismiss_suggestion(user: &User, project: &Project, delivery_id: i64) -> laravel::Result<()> {
+    require_admin(user, project, false).await?;
+    let project_id = project.id as i64;
+    db::transaction(async |_| {
+        let row = db::query!(
+            "SELECT COALESCE(s.issue_id, d.issue_id) AS issue_id, s.dismissed_at
+             FROM agent_runner_suggestions s
+             JOIN agent_runner_steps st ON st.delivery_id = s.delivery_id
+             LEFT JOIN agent_deliveries d ON d.id = s.delivery_id
+             WHERE s.delivery_id = {delivery_id} AND st.project_id = {project_id} AND s.admission_mode = 0
+             FOR UPDATE OF s"
+        )
+        .select_one_as::<DismissSuggestionRow>()
+        .await?
+        .or_abort(404)?;
+        let issue = lock_issue(row.issue_id as u64).await?;
+        laravel::abort_unless(
+            issue.project_id == project.id && issue.organization_id == project.organization_id,
+            404,
+        )?;
+        require_admin(user, project, false).await?;
+        laravel::abort_unless(user.can(IssuePolicy::view, &issue).await?, 404)?;
+        if row.dismissed_at.is_some() {
+            return Ok(());
+        }
+        let actor = user.id as i64;
+        let at = now();
+        db::query!(
+            "UPDATE agent_runner_suggestions SET dismissed_by = {actor}, dismissed_at = {at}
+             WHERE delivery_id = {delivery_id}"
+        )
+        .update()
+        .await?;
+        AuditLogger::record(
+            project.organization_id,
+            Some(user.id),
+            "agents",
+            "agent.suggestion_dismissed",
+            Some("agent_runner_suggestion"),
+            Some(delivery_id as u64),
+            "Dismissed a preview runner suggestion",
+            json!({"delivery_id": delivery_id, "issue_id": issue.id}),
+            None,
+        )
+        .await?;
+        Ok(())
+    })
+    .await
 }

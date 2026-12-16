@@ -61,6 +61,14 @@ type Approval = {
     stale_revision: boolean;
     payload: { summary?: string; body?: string; transition_id?: number };
 };
+type PreviewSuggestion = {
+    delivery_id: number;
+    issue_key: string;
+    action_kind: Action;
+    current_summary: string | null;
+    payload: { summary?: string; body?: string; transition_id?: number };
+    created_at: number;
+};
 type PolicyEntry = { agent_account_id: number; action_kind: Action; mode: number; version: number };
 type RunEvent = {
     sequence: number;
@@ -117,7 +125,7 @@ function ApprovalCard({ item, endpoint }: { item: Approval; endpoint: string }) 
                             {item.issue_key}
                         </Link>
                         <Badge variant="primary">{t(`agentConsole.action.${item.action_kind}`)}</Badge>
-                        {item.stale_revision && <Badge variant="warning">Stale</Badge>}
+                        {item.stale_revision && <Badge variant="warning">{t('agentConsole.staleBadge')}</Badge>}
                     </div>
                     <span className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)]">
                         <Clock className="size-3.5" />
@@ -315,6 +323,8 @@ export default function AgentRuns({
     project,
     approvals,
     approvalNext,
+    suggestions = [],
+    suggestionNext = null,
     runs,
     runNext,
     policies,
@@ -329,6 +339,8 @@ export default function AgentRuns({
     project: Project;
     approvals: Approval[];
     approvalNext: number | null;
+    suggestions?: PreviewSuggestion[];
+    suggestionNext?: number | null;
     runs: Run[];
     runNext: number | null;
     policies: PolicyEntry[];
@@ -405,6 +417,21 @@ export default function AgentRuns({
             {
                 preserveScroll: true,
                 onSuccess: () => setRollbackTarget(null),
+                onError: () => setFailed(true),
+                onFinish: () => setBusy(false),
+            },
+        );
+    }
+
+    function dismissSuggestion(deliveryId: number) {
+        if (busy) return;
+        setBusy(true);
+        setFailed(false);
+        router.post(
+            `${base}/suggestions/${deliveryId}/dismiss`,
+            {},
+            {
+                preserveScroll: true,
                 onError: () => setFailed(true),
                 onFinish: () => setBusy(false),
             },
@@ -684,6 +711,96 @@ export default function AgentRuns({
                                     {t('agentConsole.olderApprovals')}
                                 </Link>
                             </Button>
+                        )}
+                        {suggestions.length > 0 && (
+                            <div className="space-y-3 pt-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                        <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                                            {t('agentConsole.suggestionsTitle')}
+                                        </h2>
+                                        <p className="text-xs text-[var(--text-muted)]">
+                                            {t('agentConsole.suggestionsSubtitle')}
+                                        </p>
+                                    </div>
+                                    <Badge variant="outline">{suggestions.length}</Badge>
+                                </div>
+                                {suggestions.map((suggestion) => (
+                                    <Card key={suggestion.delivery_id}>
+                                        <CardHeader className="border-b border-[var(--border-subtle)] pb-3">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <Link
+                                                        href={`/issues/${suggestion.issue_key}`}
+                                                        className="font-mono text-sm font-semibold text-[var(--accent-fg)] hover:underline"
+                                                    >
+                                                        {suggestion.issue_key}
+                                                    </Link>
+                                                    <Badge variant="primary">
+                                                        {t(`agentConsole.action.${suggestion.action_kind}`)}
+                                                    </Badge>
+                                                    <Badge variant="default">
+                                                        {t('agentConsole.previewOnlyBadge')}
+                                                    </Badge>
+                                                </div>
+                                                <div className="flex items-center gap-2">
+                                                    <span className="text-xs text-[var(--text-muted)]">
+                                                        {formatUnix(suggestion.created_at)}
+                                                    </span>
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        disabled={busy}
+                                                        onClick={() => dismissSuggestion(suggestion.delivery_id)}
+                                                    >
+                                                        {t('agentConsole.dismissSuggestion')}
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                        </CardHeader>
+                                        <CardContent className="pt-4">
+                                            {suggestion.action_kind === 'summary' ? (
+                                                <div className="grid gap-3 sm:grid-cols-2">
+                                                    <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] p-3">
+                                                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                                            {t('agentConsole.currentSummary')}
+                                                        </p>
+                                                        <p className="mt-1 break-words text-sm text-[var(--text-secondary)]">
+                                                            {suggestion.current_summary ?? '—'}
+                                                        </p>
+                                                    </div>
+                                                    <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] p-3">
+                                                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                                            {t('agentConsole.proposedSummary')}
+                                                        </p>
+                                                        <p className="mt-1 break-words text-sm font-medium text-[var(--text-primary)]">
+                                                            {suggestion.payload.summary ?? '—'}
+                                                        </p>
+                                                    </div>
+                                                </div>
+                                            ) : (
+                                                <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] p-3.5">
+                                                    <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                                        <MessageSquare className="size-3.5" />
+                                                        <span>{t('agentConsole.action.comment')}</span>
+                                                    </div>
+                                                    <p className="whitespace-pre-wrap break-words text-sm text-[var(--text-primary)]">
+                                                        {suggestion.payload.body}
+                                                    </p>
+                                                </div>
+                                            )}
+                                        </CardContent>
+                                    </Card>
+                                ))}
+                                {suggestionNext !== null && (
+                                    <Button variant="outline" size="sm" asChild>
+                                        <Link href={`${base}?suggestion_before=${suggestionNext}`}>
+                                            {t('agentConsole.olderSuggestions')}
+                                        </Link>
+                                    </Button>
+                                )}
+                            </div>
                         )}
                     </section>
                 )}

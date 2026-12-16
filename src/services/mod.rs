@@ -1,6 +1,6 @@
 pub mod agent_limits;
 #[cfg(feature = "agent-runtime")]
-pub(crate) mod agent_runner;
+pub mod agent_runner;
 pub(crate) mod agent_runtime_settings;
 pub mod agile_reports;
 pub mod audit_logger;

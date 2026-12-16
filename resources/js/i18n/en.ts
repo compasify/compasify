@@ -669,7 +669,13 @@ export const en = {
         notRedrivable: 'This delivery cannot be restarted.',
         title: 'Agent Run Console',
         noExecution:
-            'The experimental runner saves suggestions without sending them to this review queue. Approving a request here queues the next step. Issue updates are disabled.',
+            'Guarded issue execution is active under project and agent action policies. Runner proposals under Approval mode enter this review queue; Preview mode drafts appear below as read-only suggestions.',
+        staleBadge: 'Stale',
+        suggestionsTitle: 'Preview runner suggestions',
+        suggestionsSubtitle: 'Read-only drafts generated under Preview mode. No issue changes were applied.',
+        previewOnlyBadge: 'Preview only',
+        dismissSuggestion: 'Dismiss',
+        olderSuggestions: 'Older suggestions',
         error: 'The run or policy changed. Refresh and try again.',
         policies: 'Action policies',
         policyScope: 'Scope',
@@ -821,7 +827,7 @@ export const en = {
         agents: {
             title: 'Project agents',
             description:
-                'You sponsor each agent you create. Its project role and token scopes both apply. Write scopes only permit advisory leases and memory proposals.',
+                'You sponsor each agent you create. Its project role and token scopes both apply. Write scopes permit advisory leases, memory proposals, and policy-governed issue execution.',
             role: 'Project role',
             skills: 'Skills (comma-separated)',
             days: 'Token lifetime in days (1–90)',
@@ -852,6 +858,7 @@ export const en = {
             guideStep3: '3. Set execution policies (Preview / Approval / Automatic) in the Agent Run Console.',
             quickConnectTitle: 'Quick connect (REST API / MCP)',
             copyToken: 'Copy token',
+            copySnippet: 'Copy',
             copied: 'Copied',
             tokenWarning:
                 'Store this token in your secret manager now. For security, it cannot be viewed again after closing.',

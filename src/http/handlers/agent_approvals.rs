@@ -10,6 +10,7 @@ use crate::models::{AgentAccount, Project, User};
 #[laravel::query]
 pub struct QueueQuery {
     pub approval_before: Option<i64>,
+    pub suggestion_before: Option<i64>,
     pub run_before: Option<i64>,
     pub focus_run: Option<i64>,
     pub event_before: Option<i64>,
@@ -50,6 +51,7 @@ pub async fn index(
     agent_approvals::require_admin(&user, &project, false).await?;
     let can_edit_policy = agent_approvals::require_admin(&user, &project, true).await.is_ok();
     let (approvals, approval_next) = agent_approvals::queue(&user, &project, query.approval_before).await?;
+    let (suggestions, suggestion_next) = agent_approvals::suggestions(&user, &project, query.suggestion_before).await?;
     let (runs, run_next) = agent_approvals::console(&user, &project, query.run_before).await?;
     let (dead_letters, dead_next) = agent_dead_letters::list(&user, &project, query.dead_before).await?;
     let (events, event_next) = if let Some(id) = query.focus_run {
@@ -77,7 +79,7 @@ pub async fn index(
     };
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(
-            Json(json!({"approvals":approvals,"approvalNext":approval_next,"runs":runs,
+            Json(json!({"approvals":approvals,"approvalNext":approval_next,"suggestions":suggestions,"suggestionNext":suggestion_next,"runs":runs,
             "runNext":run_next,"policies":policies,"accounts":accounts,"events":events,"eventNext":event_next,"deadLetters":dead_letters,"deadNext":dead_next}))
             .into_response()
             .with_header("cache-control", "private, no-store"),
@@ -86,7 +88,9 @@ pub async fn index(
     Ok(inertia::render(
         "Projects/AgentRuns",
         props! {
-            "project" => project, "approvals" => approvals, "approvalNext" => approval_next, "runs" => runs,
+            "project" => project, "approvals" => approvals, "approvalNext" => approval_next,
+            "suggestions" => suggestions, "suggestionNext" => suggestion_next,
+            "runs" => runs,
             "runNext" => run_next, "policies" => policies, "accounts" => accounts, "canEditPolicy" => can_edit_policy,
             "events" => events, "eventNext" => event_next, "focusRun" => query.focus_run, "deadLetters" => dead_letters, "deadNext" => dead_next,
         },
@@ -188,4 +192,23 @@ pub async fn redrive(
         .or_abort(404)?;
     agent_dead_letters::redrive(&user, &project, id, input.attempts, input.reason.trim()).await?;
     Ok(Redirect::back())
+}
+
+pub async fn dismiss_suggestion(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    request: Request,
+) -> laravel::Result<Response> {
+    let id = request
+        .route("delivery_id")
+        .and_then(|id| id.parse::<i64>().ok())
+        .filter(|id| *id > 0)
+        .or_abort(404)?;
+    agent_approvals::dismiss_suggestion(&user, &project, id).await?;
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(json!({"dismissed":true}))
+            .into_response()
+            .with_header("cache-control", "private, no-store"));
+    }
+    Ok(Redirect::back().into_response())
 }

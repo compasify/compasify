@@ -34,7 +34,7 @@ fn agent_run_paths() -> Value {
     json!({
         "/agent-runs": {"post": {
             "summary":"Start or retrieve the run for a current issue lease",
-            "description":"Agent bearer only, with explicit work:runs and read:issues scopes. Requires an explicit current human assignment recorded after migration or a current claimed delivery with trusted lineage. A new lease on the same assignment preserves the original run root. Does not enable issue writes.",
+            "description":"Agent bearer only, with explicit work:runs and read:issues scopes. Requires an explicit current human assignment recorded after migration or a current claimed delivery with trusted lineage. A new lease on the same assignment preserves the original run root. Issue writes require write:issues (and write:comments for comments) plus project/agent action policy admission.",
             "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,
                 "required":["issue_id","lease_id"],"properties":{"issue_id":{"type":"integer","minimum":1},"lease_id":{"type":"integer","minimum":1},
                 "delivery":{"type":"object","additionalProperties":false,"required":["id","receipt"],"properties":{
@@ -49,13 +49,13 @@ fn agent_run_paths() -> Value {
             "responses":{"200":{"description":"Visible run_id, issue_id and observed_claims"}}
         }},
         "/agent-runs/{run_id}/continuation": {"post": {
-            "summary":"Claim a continuation with a fresh issue lease without executing it",
+            "summary":"Claim a continuation with a fresh issue lease so the run or approved command can execute",
             "parameters":[run_id.clone()],
             "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,
                 "required":["lease_id","observed_claims"],"properties":{"lease_id":{"type":"integer","minimum":1},
                     "observed_claims":{"type":"integer","minimum":0,"maximum":5}}
             }}}},
-            "responses":{"200":{"description":"Short-lived receipt; execution_enabled is false"},
+            "responses":{"200":{"description":"Short-lived receipt; execution_enabled is true"},
               "409":{"description":"Stale, competing, exhausted, or ineligible claim"},"429":{"description":"Budget or circuit blocks admission"}}
         }},
         "/agent-runs/{run_id}": {"get": {
@@ -73,8 +73,8 @@ fn agent_run_paths() -> Value {
             "responses":{"200":{"description":"Authorized memory content"},"404":{"description":"Memory or run is not visible"},"409":{"description":"Run or lease is stale"}}
         }},
         "/agent-runs/{run_id}/commands": {"post": {
-            "summary":"Preview a fenced command or request independent approval",
-            "description":"Requires explicit write:issues and, for comments, write:comments, in addition to the run scopes. Preview has no domain effect. The stricter project/agent policy may require approval; approval creates a blocked continuation. Automatic issue execution remains disabled.",
+            "summary":"Preview, request approval for, or execute a fenced command",
+            "description":"Requires explicit write:issues and, for comments, write:comments, in addition to the run scopes. Preview has no domain effect. Under Approval mode, submits a pending proposal or executes an approved claimed continuation under a fresh lease. Under Automatic mode, applies atomically within lease and budget limits.",
             "parameters":[run_id],
             "requestBody":{"required":true,"content":{"application/json":{"schema":{
                 "type":"object","additionalProperties":false,"required":["operation_key","expected_revision","action"],
@@ -87,7 +87,7 @@ fn agent_run_paths() -> Value {
                     ]}
                 }
             }}}},
-            "responses":{"200":{"description":"Server preview"},"202":{"description":"Review required; proposal is pending or already decided"},"423":{"description":"Execution or delivery-backed approval is disabled; no issue was changed"},"409":{"description":"Stale authority or revision, or operation key already used with different content"},"422":{"description":"Invalid command"},"429":{"description":"Run command limit reached"}}
+            "responses":{"200":{"description":"Server preview or applied command"},"202":{"description":"Review required; proposal is pending or awaiting continuation claim"},"423":{"description":"Execution is disabled; no issue was changed"},"409":{"description":"Stale authority or revision, or operation key already used with different content"},"422":{"description":"Invalid command"},"429":{"description":"Run command limit or budget/circuit reached"}}
         }}
     })
 }

@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use compasify_agent_runtime::{
-    Command, SettingsFence,
+    ActionMode, Command, SettingsFence,
     provider::{self, Provider, Suggestion},
 };
 use laravel::db;
@@ -13,11 +13,12 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use reqwest::Url;
 use serde::Deserialize;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::actions::{
-    agent_approvals,
-    agent_runs::{self, lock_issue, revision},
+    agent_approvals, agent_continuations,
+    agent_runs::{self, PendingNotification, lock_issue, revision},
 };
 use crate::models::{AgentAccount, AgentDelivery, Issue, IssuePolicy, PersonalApiToken, Project, User, WorkLease};
 use crate::services::{
@@ -444,39 +445,99 @@ async fn finish(step: &Step, response: Result<Suggestion, &'static str>) -> lara
         let state=match response {
             Ok(suggestion) => {
                 if let Some(command)=suggestion.command {
-                    // Validate against actual domain policy, then retain a suggestion only.
+                    // Validate against actual domain policy, then handle by configured mode.
                     if suggestion_scoped(&credential.scopes.0, &command)
                         && crate::actions::agent_runs::authorize_command(&command,&user,&issue).await.is_ok()
-                        && crate::actions::agent_runs::command_preview(&user,&issue,&command).await.is_ok()
+                        && let Ok(preview) = crate::actions::agent_runs::command_preview(&user,&issue,&command).await
                     {
                         let payload=serde_json::to_value(&command).map_err(|_|laravel::abort(500))?;
                         let policy = agent_approvals::policy_snapshot(current.project_id,current.account_id,command.kind()).await?;
                         let mode = policy.mode.storage();
-                        db::query!("INSERT INTO agent_runner_suggestions(delivery_id,payload,admission_mode) VALUES ({id},{payload},{mode})")
-                            .insert().await?;
-                        "suggested"
-                    } else { "no_action" }
-                } else { "no_action" }
+                        let issue_id_i64 = issue.id as i64;
+                        match policy.mode {
+                            ActionMode::Preview => {
+                                db::query!(
+                                    "INSERT INTO agent_runner_suggestions(delivery_id,issue_id,payload,admission_mode)
+                                     VALUES ({id},{issue_id_i64},{payload},{mode})"
+                                ).insert().await?;
+                                ("suggested", None)
+                            }
+                            ActionMode::Approval => {
+                                let run = agent_runs::create_runner_run_in_tx(
+                                    &issue, &user, current.account_id, step.credential as i64, step.lease as i64, settings,
+                                ).await?;
+                                let op = operation(id);
+                                let digest = command.digest(&step.revision).map_err(|_| laravel::abort(500))?;
+                                let approval_id = agent_approvals::propose(
+                                    &run,
+                                    &user,
+                                    agent_approvals::Proposal {
+                                        operation_key: &op,
+                                        revision: &step.revision,
+                                        digest: &digest,
+                                        command: &command,
+                                        preview: &preview,
+                                    },
+                                    policy,
+                                ).await?;
+                                let run_id = run.id;
+                                db::query!(
+                                    "INSERT INTO agent_runner_suggestions(delivery_id,issue_id,payload,admission_mode,run_id,approval_id)
+                                     VALUES ({id},{issue_id_i64},{payload},{mode},{run_id},{approval_id})"
+                                ).insert().await?;
+                                ("suggested", None)
+                            }
+                            ActionMode::Automatic => {
+                                agent_limits::admit_consumer(current.project_id as u64, current.account_id as u64).await?;
+                                let run = agent_runs::create_runner_run_in_tx(
+                                    &issue, &user, current.account_id, step.credential as i64, step.lease as i64, settings,
+                                ).await?;
+                                let run_id = run.id;
+                                db::query!(
+                                    "INSERT INTO agent_runner_suggestions(delivery_id,issue_id,payload,admission_mode,run_id)
+                                     VALUES ({id},{issue_id_i64},{payload},{mode},{run_id})"
+                                ).insert().await?;
+                                let op = operation(id);
+                                let digest = command.digest(&step.revision).map_err(|_| laravel::abort(500))?;
+                                let note = agent_runs::apply_fenced_command_in_tx(
+                                    &run, issue, &user, &op, &digest, &command,
+                                ).await?;
+                                let end = time();
+                                db::query!(
+                                    "UPDATE agent_runs SET state = 'stopped', ended_at = {end}, version = version + 1 WHERE id = {run_id}"
+                                ).update().await?;
+                                agent_runs::append_event(run_id, "state", "run_completed", end).await?;
+                                ("suggested", note)
+                            }
+                        }
+                    } else { ("no_action", None) }
+                } else { ("no_action", None) }
             }
-            Err(_) => "unknown",
+            Err(_) => ("unknown", None),
         };
+        let (state, pending_note) = state;
         if state=="unknown" {
             delivery.dead_letter("runner_unknown",now).await?;
         } else {
             db::query!("UPDATE agent_deliveries SET acked_at = {now} WHERE id = {id}").update().await?;
         }
         let lease=step.lease as i64;
-        db::query!("UPDATE work_leases SET expires_at = {now} WHERE id = {lease}").update().await?;
+        db::query!("UPDATE work_leases SET expires_at = {now} WHERE id = {lease} AND expires_at > {now}").update().await?;
         let end=time();
         db::query!(
             "UPDATE agent_runner_steps SET phase = {state},finished_at = {end},reported_tokens = {used}
              WHERE delivery_id = {id} AND phase = 'reserved'"
         ).update().await?;
-        Ok(())
+        Ok(pending_note)
     }).await;
     match result {
-        Ok(()) => Ok(()),
-        Err(err) if matches!(err.status().as_u16(), 403 | 404 | 409) => stop_step(step).await,
+        Ok(pending_note) => {
+            if let Some(pending) = pending_note {
+                pending.emit().await;
+            }
+            Ok(())
+        }
+        Err(err) if matches!(err.status().as_u16(), 403 | 404 | 409 | 429) => stop_step(step).await,
         Err(err) => Err(err),
     }
 }
@@ -504,7 +565,7 @@ async fn stop_step(step: &Step) -> laravel::Result<()> {
     }).await
 }
 
-async fn recover_unknown() -> laravel::Result<()> {
+pub async fn recover_unknown() -> laravel::Result<()> {
     let before = time() - 180;
     let rows = db::query!(
         "SELECT delivery_id AS id FROM agent_runner_steps WHERE phase='reserved'
@@ -567,11 +628,238 @@ async fn defer_candidate(row: &Candidate) -> laravel::Result<()> {
     Ok(())
 }
 
-pub(crate) async fn tick() -> laravel::Result<()> {
+#[derive(db::FromRow)]
+struct RunnerContinuation {
+    run_id: i64,
+    approval_id: i64,
+    delivery_id: i64,
+    issue_id: i64,
+    account_id: i64,
+    subscription_id: i64,
+}
+
+#[derive(db::FromRow)]
+struct RunnerApproval {
+    operation_key: String,
+    payload_digest: String,
+    expires_at: i64,
+}
+
+#[derive(db::FromRow)]
+struct PayloadRow {
+    payload: Value,
+}
+
+async fn execute_runner_continuation(cand: &RunnerContinuation) -> laravel::Result<Option<PendingNotification>> {
+    db::transaction(async |_| {
+        let issue = lock_issue(cand.issue_id as u64).await?;
+        let (actor, credential, settings) = current_agent(&issue, cand.account_id).await?;
+        let subscription = cand.subscription_id;
+        let binding =
+            db::query!("SELECT * FROM agent_runner_bindings WHERE subscription_id = {subscription} FOR UPDATE")
+                .select_one_as::<Binding>()
+                .await?
+                .or_abort(404)?;
+        laravel::abort_unless(
+            binding.enabled
+                && binding.project_id == issue.project_id as i64
+                && binding.organization_id == issue.organization_id as i64
+                && binding.account_id == cand.account_id,
+            403,
+        )?;
+        let run = agent_runs::lock_run(cand.run_id).await?;
+        laravel::abort_unless(
+            run.state == "running"
+                && run.agent_account_id == cand.account_id
+                && run.credential_id == credential.id as i64
+                && agent_approvals::control(run.id).await?.as_deref() == Some("resume_queued"),
+            404,
+        )?;
+        agent_runs::require_run_settings(&run, settings)?;
+        laravel::abort_unless(
+            run.assignment_activity_id == agent_runs::current_epoch(&issue, actor.id).await?,
+            409,
+        )?;
+        let run_id = run.id;
+        let cont = db::query!("SELECT * FROM agent_run_continuations WHERE run_id = {run_id} FOR UPDATE")
+            .select_one_as::<agent_continuations::Continuation>()
+            .await?
+            .or_abort(404)?;
+        let now_sec = time();
+        laravel::abort_unless(agent_continuations::can_claim(&cont, now_sec), 409)?;
+        if cont.claims >= 5 {
+            db::query!(
+                "UPDATE agent_run_approvals SET state = 'cancelled', version = version + 1
+                 WHERE run_id = {run_id} AND state = 'approved'"
+            )
+            .update()
+            .await?;
+            agent_approvals::stop_run(&run, actor.id, "resume_exhausted").await?;
+            return Ok(None);
+        }
+        laravel::abort_unless(cont.approval_id == Some(cand.approval_id), 409)?;
+        let now: Timestamp = laravel::now().into();
+        let latest = WorkLease::query()
+            .filter(WorkLease::issue_id.eq(issue.id))
+            .order_by(WorkLease::id.desc())
+            .first()
+            .await?;
+        laravel::abort_unless(latest.is_none_or(|lease| lease.expires_at <= now), 409)?;
+        let digest = runner_lease_digest(
+            binding.project_id,
+            binding.account_id,
+            cand.delivery_id,
+            binding.version,
+        );
+        let lease = create!(WorkLease {
+            issue_id: issue.id,
+            user_id: actor.id,
+            credential_digest: &digest,
+            expires_at: now + 120.seconds(),
+        })
+        .await?;
+        let approval_id = cand.approval_id;
+        let approval = db::query!(
+            "SELECT operation_key, payload_digest, expires_at FROM agent_run_approvals
+             WHERE id = {approval_id} FOR UPDATE"
+        )
+        .select_one_as::<RunnerApproval>()
+        .await?
+        .or_abort(404)?;
+        let project = Project::find(issue.project_id).await?.or_abort(404)?;
+        if !agent_continuations::review_is_current(approval_id, &run, &project, &issue, &actor).await? {
+            let stale_state = if approval.expires_at <= time() {
+                "expired"
+            } else {
+                "stale"
+            };
+            let t = time();
+            db::query!(
+                "UPDATE agent_run_approvals SET state = {stale_state}, decided_at = COALESCE(decided_at, {t}),
+                 version = version + 1 WHERE id = {approval_id}"
+            )
+            .update()
+            .await?;
+            db::query!("DELETE FROM agent_run_approval_payloads WHERE approval_id = {approval_id}")
+                .delete()
+                .await?;
+            let reason = if stale_state == "expired" {
+                "approval_expired"
+            } else {
+                "approval_stale"
+            };
+            agent_approvals::stop_run(&run, actor.id, reason).await?;
+            let lid = lease.id as i64;
+            db::query!("UPDATE work_leases SET expires_at = {now} WHERE id = {lid} AND expires_at > {now}")
+                .update()
+                .await?;
+            return Ok(None);
+        }
+        agent_limits::admit_consumer(run.project_id as u64, run.agent_account_id as u64).await?;
+        let lease_id = lease.id as i64;
+        agent_runs::require_lease(&issue, &actor, lease_id, &digest).await?;
+        let raw = db::query!("SELECT payload FROM agent_run_approval_payloads WHERE approval_id = {approval_id}")
+            .select_one_as::<PayloadRow>()
+            .await?
+            .or_abort(404)?;
+        let command: Command = serde_json::from_value(raw.payload).map_err(|_| laravel::abort(422))?;
+        laravel::abort_unless(suggestion_scoped(&credential.scopes.0, &command), 403)?;
+
+        let attempts = cont.claims + 1;
+        db::query!(
+            "UPDATE agent_run_continuations SET state = 'consumed', claims = {attempts},
+             claim_lease_id = {lease_id}, lease_expires_at = NULL, receipt_digest = NULL
+             WHERE run_id = {run_id}"
+        )
+        .update()
+        .await?;
+        db::query!("DELETE FROM agent_run_controls WHERE run_id = {run_id}")
+            .delete()
+            .await?;
+        db::query!("DELETE FROM agent_run_approval_payloads WHERE approval_id = {approval_id}")
+            .delete()
+            .await?;
+        db::query!("UPDATE agent_runs SET lease_id = {lease_id}, version = version + 1 WHERE id = {run_id}")
+            .update()
+            .await?;
+        let t = time();
+        agent_runs::append_event(run_id, "state", "continuation_claimed", t).await?;
+        let note = agent_runs::apply_fenced_command_in_tx(
+            &run,
+            issue,
+            &actor,
+            &approval.operation_key,
+            &approval.payload_digest,
+            &command,
+        )
+        .await?;
+        let end = time();
+        let release_at: Timestamp = laravel::now().into();
+        db::query!(
+            "UPDATE work_leases SET expires_at = {release_at} WHERE id = {lease_id} AND expires_at > {release_at}"
+        )
+        .update()
+        .await?;
+        db::query!(
+            "UPDATE agent_runs SET state = 'stopped', ended_at = {end}, version = version + 1 WHERE id = {run_id}"
+        )
+        .update()
+        .await?;
+        agent_runs::append_event(run_id, "state", "run_completed", end).await?;
+        Ok(note)
+    })
+    .await
+}
+
+async fn process_approved_continuations() -> laravel::Result<()> {
+    let now = time();
+    let candidates = db::query!(
+        "SELECT c.run_id, c.approval_id, s.delivery_id, r.issue_id, r.agent_account_id AS account_id,
+                st.subscription_id
+         FROM agent_run_continuations c
+         JOIN agent_runs r ON r.id = c.run_id
+         JOIN agent_run_controls ctl ON ctl.run_id = r.id AND ctl.state = 'resume_queued'
+         JOIN agent_run_approvals a ON a.id = c.approval_id AND a.state = 'approved'
+         JOIN agent_runner_suggestions s ON s.run_id = r.id AND s.approval_id = a.id
+         JOIN agent_runner_steps st ON st.delivery_id = s.delivery_id
+         JOIN agent_runner_bindings b ON b.subscription_id = st.subscription_id AND b.enabled
+         WHERE r.state = 'running'
+           AND c.available_at <= {now}
+           AND c.claims < 5
+           AND (c.state IN ('ready', 'blocked') OR (c.state = 'claimed' AND c.lease_expires_at <= {now}))
+         ORDER BY c.available_at, c.run_id LIMIT 4"
+    )
+    .select_as::<RunnerContinuation>()
+    .await?;
+    for cand in candidates {
+        match execute_runner_continuation(&cand).await {
+            Ok(Some(pending)) => pending.emit().await,
+            Ok(None) => {}
+            Err(err) if matches!(err.status().as_u16(), 403 | 404) => {
+                agent_approvals::sweep_stale().await?;
+            }
+            Err(err) if matches!(err.status().as_u16(), 409 | 429) => {
+                let run_id = cand.run_id;
+                let retry_at = time() + 60;
+                db::query!(
+                    "UPDATE agent_run_continuations SET available_at = {retry_at}
+                     WHERE run_id = {run_id} AND state IN ('ready', 'blocked')"
+                )
+                .update()
+                .await?;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
+}
+
+pub async fn tick() -> laravel::Result<()> {
     recover_unknown().await?;
     if !global_enabled() {
         return Ok(());
     }
+    process_approved_continuations().await?;
     let now = laravel::now().timestamp();
     let candidates = db::query!(
         "SELECT d.id,d.issue_id,s.id AS subscription_id,b.account_id,d.attempts,b.version AS binding_version

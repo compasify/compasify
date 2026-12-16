@@ -259,7 +259,7 @@ pub fn tools(scopes: Option<&[String]>, local_preview: bool) -> Vec<Value> {
                 }}
             })),
             Kind::Continuations => ("List available continuations without claiming them",json!([]),json!({})),
-            Kind::ClaimContinuation => ("Claim a continuation using a fresh work lease; does not execute it",json!(["run_id","input"]),json!({
+            Kind::ClaimContinuation => ("Claim a continuation using a fresh work lease before executing an approved command",json!(["run_id","input"]),json!({
                 "run_id":id,"input":{"type":"object","additionalProperties":false,"required":["lease_id","observed_claims"],
                     "properties":{"lease_id":id,"observed_claims":{"type":"integer","minimum":0,"maximum":5}}}
             })),

@@ -1055,6 +1055,10 @@ pub fn routes(route: &mut Router) {
                     "/projects/{project}/agent-runs/{run_id}/rollback-summary",
                     agent_approvals::rollback,
                 );
+                route.post(
+                    "/projects/{project}/agent-runs/suggestions/{delivery_id}/dismiss",
+                    agent_approvals::dismiss_suggestion,
+                );
             }
             route.get("/projects/{project}/agents", agent_accounts::index);
             route.post("/projects/{project}/agents", agent_accounts::store);
