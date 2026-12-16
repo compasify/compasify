@@ -304,6 +304,47 @@ fn node_to_block(node: &Value) -> Option<DocBlock> {
             let text = format!("[Tasks Report: {scope} / {status}]");
             (text.clone(), format!("itr:{scope}:{status}"))
         }
+        "jqlIssuesBlock" => {
+            let label = attrs
+                .and_then(|a| a.get("saved_filter_name").or_else(|| a.get("jql")))
+                .and_then(Value::as_str)
+                .unwrap_or("JQL Issues");
+            let text = format!("[JQL Issues: {label}]");
+            (text.clone(), format!("jql:{label}"))
+        }
+        "inlineDatabase" => {
+            let db_id = attrs
+                .and_then(|a| a.get("database_id"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let text = format!("[Database #{db_id}]");
+            (text.clone(), format!("db:{db_id}"))
+        }
+        "syncedBlock" => {
+            let gid = attrs
+                .and_then(|a| a.get("sync_group_id"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let body = tiptap::extract_text(node);
+            let text = if body.is_empty() {
+                format!("[Synced Block: {gid}]")
+            } else {
+                body.clone()
+            };
+            (text, format!("synced:{gid}:{body}"))
+        }
+        "openApiBlock" => {
+            let title = attrs
+                .and_then(|a| a.get("title"))
+                .and_then(Value::as_str)
+                .unwrap_or("OpenAPI Spec");
+            let source_type = attrs
+                .and_then(|a| a.get("source_type"))
+                .and_then(Value::as_str)
+                .unwrap_or("inline");
+            let text = format!("[OpenAPI: {title}]");
+            (text, format!("openapi:{source_type}:{title}"))
+        }
         "footnoteDefinition" => {
             let id = attrs.and_then(|a| a.get("id")).and_then(Value::as_str).unwrap_or("");
             let body = tiptap::extract_text(node);

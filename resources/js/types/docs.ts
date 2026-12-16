@@ -34,6 +34,7 @@ export interface PageSpaceSettings {
     default_verify_days?: number;
     allow_public_links?: boolean;
     allow_guest_access?: boolean;
+    require_change_requests?: boolean;
 }
 
 export interface DocsProjectSummary {
@@ -464,6 +465,8 @@ export interface DocsPermissions {
     canAdminSpace?: boolean;
     canApprove?: boolean;
     canVerify?: boolean;
+    canSuggest?: boolean;
+    canApproveChangeRequests?: boolean;
 }
 
 export interface DocsGroupSummary {
@@ -516,6 +519,8 @@ export interface DocsShowPayload {
     approval?: PageApprovalDto | null;
     publicLinks?: PagePublicLinkDto[];
     restrictedAncestor?: RestrictedAncestorInfo | null;
+    requireChangeRequests?: boolean;
+    changeRequestCount?: number;
 }
 
 export interface PublicSubpageTreeItem {
@@ -586,6 +591,11 @@ export interface SaveContentConflict {
     current_content_json: TipTapDoc | null;
     updated_by: string | null;
     updated_at: string;
+}
+
+export interface SaveContentChangeRequestRequired {
+    change_request_required: true;
+    message?: string;
 }
 
 export interface PageContentSyncedPayload {

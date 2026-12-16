@@ -8,8 +8,17 @@ use crate::actions::issues::create::{CreateIssueParams, create_user_issue};
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{Issue, IssueType, Page, PageLog, PageLogEntityType, PagePolicy, Project, ProjectPolicy, User};
 use crate::services::docs;
+use crate::services::docs_jql::{self, JqlQueryError};
 use crate::services::issue_security::IssueSecurityService;
 use crate::services::permissions::PermissionService;
+
+#[laravel::query]
+pub struct JqlIssuesQuery {
+    pub jql: Option<String>,
+    pub saved_filter_id: Option<u64>,
+    pub columns: Option<String>,
+    pub limit: Option<u64>,
+}
 
 #[laravel::query]
 pub struct IssueSearchQuery {
@@ -154,4 +163,37 @@ pub async fn convert_to_issue(
         .await?
         .unwrap_or_else(|| json!({ "id": issue_id, "key": key, "restricted": true }));
     Ok(Created(json!({ "issue": preview, "issue_id": issue_id, "issue_key": key })).into_response())
+}
+
+pub async fn jql_issues(
+    Authenticated(mut user): Authenticated<User>,
+    Query(query): Query<JqlIssuesQuery>,
+) -> laravel::Result<Response> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    match docs_jql::execute_jql_issues(
+        &user,
+        org.id,
+        query.jql.as_deref(),
+        query.saved_filter_id,
+        query.columns.as_deref(),
+        query.limit,
+    )
+    .await?
+    {
+        Ok(result) => Ok(Json(result).into_response()),
+        Err(JqlQueryError::Invalid(message)) => {
+            Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "jql_error": message }))).into_response())
+        }
+    }
+}
+
+pub async fn saved_filters(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Json<Value>> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    let filters = docs_jql::list_visible_saved_filters(&user, org.id).await?;
+    Ok(Json(json!({ "filters": filters })))
+}
+
+pub async fn page_preview(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Json<Value>> {
+    let preview = docs_jql::build_page_preview(&user, &page).await?;
+    Ok(Json(preview))
 }

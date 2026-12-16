@@ -1,12 +1,31 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { useEcho } from '@laravel/echo-react';
 import type { Editor } from '@tiptap/react';
-import { AlertTriangle, Archive, BadgeCheck, Lock, Newspaper, RefreshCw, ShieldAlert } from 'lucide-react';
+import {
+    AlertTriangle,
+    Archive,
+    BadgeCheck,
+    GitPullRequest,
+    Lock,
+    Newspaper,
+    RefreshCw,
+    ShieldAlert,
+} from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AssetsTab } from '@/components/docs/AssetsTab';
 import { ConvertSelectionToIssueModal, type ConvertedIssue } from '@/components/docs/ConvertSelectionToIssueModal';
 import { DocsLayout } from '@/components/docs/DocsLayout';
+import type { Plugin } from '@tiptap/pm/state';
+import type { CollabConnectionStatus, YjsBridgeInstance } from '@/components/editor/collab/yjsBridge';
+import {
+    applySuggestionDecisionToDoc,
+    type EditorCollabMode,
+    extractSuggestionsFromDoc,
+    type SuggestionSummary,
+} from '@/components/editor/extensions/SuggestionMarks';
+import { ChangeRequestPanel } from '@/components/docs/ChangeRequestPanel';
+import { SuggestionReviewBar } from '@/components/docs/SuggestionReviewBar';
 import { DocumentInfoTab } from '@/components/docs/DocumentInfoTab';
 import { ExportPageModal } from '@/components/docs/ExportPageModal';
 import { MovePageModal } from '@/components/docs/MovePageModal';
@@ -60,6 +79,7 @@ import {
     type PageProperties,
     type PageTemplateDto,
     type PageWatcherItem,
+    type SaveContentChangeRequestRequired,
     type SaveContentConflict,
     type SaveContentOk,
     type TipTapDoc,
@@ -150,6 +170,14 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const [activeAnchorId, setActiveAnchorId] = useState<string | null>(null);
     const [shareOpen, setShareOpen] = useState(false);
     const [approvalsOpen, setApprovalsOpen] = useState(false);
+    const [changeRequestsOpen, setChangeRequestsOpen] = useState(false);
+    const [changeRequestCount, setChangeRequestCount] = useState<number>(docs.changeRequestCount ?? 0);
+    const [collabStatus, setCollabStatus] = useState<CollabConnectionStatus>('disconnected');
+    const [collabPlugins, setCollabPlugins] = useState<Plugin[] | null>(null);
+    const [suggestions, setSuggestions] = useState<SuggestionSummary[]>(() =>
+        extractSuggestionsFromDoc(docs.page.content_json),
+    );
+    const collabBridgeRef = useRef<YjsBridgeInstance | null>(null);
     const [spaceModalState, setSpaceModalState] = useState<{ open: boolean; mode: 'create' | 'manage' }>({
         open: false,
         mode: 'manage',
@@ -179,10 +207,23 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const viewModeRef = useRef<DocEditorViewMode>('rich');
     viewModeRef.current = viewMode;
 
+    const requireChangeRequests = Boolean(docs.requireChangeRequests || space.settings?.require_change_requests);
     const canEdit = permissions.canEdit && !page.is_locked && !page.archived_at && blocked?.kind !== 'denied';
-    const canEditRef = useRef(canEdit);
-    canEditRef.current = canEdit;
+    const effectiveCanEdit = canEdit && !requireChangeRequests;
+    const canSuggest =
+        Boolean(permissions.canSuggest) && !page.is_locked && !page.archived_at && !requireChangeRequests;
+    const [editorMode, setEditorMode] = useState<EditorCollabMode>(() =>
+        effectiveCanEdit ? 'editing' : canSuggest ? 'suggesting' : 'viewing',
+    );
+    const editorModeRef = useRef<EditorCollabMode>(editorMode);
+    editorModeRef.current = editorMode;
+    const canEditRef = useRef(effectiveCanEdit);
+    canEditRef.current = effectiveCanEdit;
     const fullWidth = Boolean(page.view_props?.full_width);
+    const effectiveEditable =
+        viewMode === 'rich'
+            ? (effectiveCanEdit && editorMode !== 'viewing') || (canSuggest && editorMode === 'suggesting')
+            : effectiveCanEdit;
 
     useEffect(() => {
         setPage((prev) => ({
@@ -195,7 +236,17 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         setWatchers(docs.watchers ?? []);
         setMuted(Boolean(docs.muted));
         setOrgLabels(docs.orgLabels);
-    }, [docs.page, docs.properties, docs.tree, docs.shares, docs.watchers, docs.muted, docs.orgLabels]);
+        setChangeRequestCount(docs.changeRequestCount ?? 0);
+    }, [
+        docs.page,
+        docs.properties,
+        docs.tree,
+        docs.shares,
+        docs.watchers,
+        docs.muted,
+        docs.orgLabels,
+        docs.changeRequestCount,
+    ]);
 
     useEffect(() => {
         if (docs.page.content_version === versionRef.current) {
@@ -286,11 +337,15 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         const doc = ed.getJSON() as TipTapDoc;
         const snapshot = JSON.stringify(doc);
         const sentTitle = titleRef.current;
-        const res = await docsRequest<SaveContentOk | SaveContentConflict>('PATCH', `/docs/${page.id}/content`, {
-            title: sentTitle,
-            content_json: doc,
-            expected_version: expectedOverride ?? versionRef.current,
-        });
+        const res = await docsRequest<SaveContentOk | SaveContentConflict | SaveContentChangeRequestRequired>(
+            'PATCH',
+            `/docs/${page.id}/content`,
+            {
+                title: sentTitle,
+                content_json: doc,
+                expected_version: expectedOverride ?? versionRef.current,
+            },
+        );
         savingRef.current = false;
 
         if (res.networkError) {
@@ -298,7 +353,19 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             retryRef.current = setTimeout(() => void flushRef.current(), OFFLINE_RETRY_DELAY);
             return;
         }
-        if (res.status === 409 && res.data && (res.data as SaveContentConflict).conflict) {
+        if (
+            res.status === 409 &&
+            res.data &&
+            'change_request_required' in res.data &&
+            res.data.change_request_required
+        ) {
+            dirtyRef.current = false;
+            setBlocked({ kind: 'denied', message: res.data.message });
+            setSyncStatus('blocked');
+            setChangeRequestsOpen(true);
+            return;
+        }
+        if (res.status === 409 && res.data && 'conflict' in res.data && res.data.conflict) {
             setConflict(res.data as SaveContentConflict);
             setSyncStatus('conflict');
             return;
@@ -427,25 +494,69 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         }
     }, [flushPendingSourceSync, page.content_json, t]);
 
+    const suggestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const titleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
     const handleEditorChange = useCallback(
         (doc: TipTapDoc) => {
             setHeadings(extractHeadings(doc));
+            setSuggestions(extractSuggestionsFromDoc(doc));
             if (viewModeRef.current === 'split') {
                 const md = tipTapToMarkdown(doc);
                 latestSourceRef.current = md;
                 setSourceMarkdown(md);
             }
+            if (collabBridgeRef.current && viewModeRef.current === 'rich') {
+                if (!canEditRef.current && editorModeRef.current === 'suggesting') {
+                    if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current);
+                    suggestTimerRef.current = setTimeout(() => {
+                        void docsRequest<{ content_version?: number }>('POST', `/docs/${page.id}/suggestions/propose`, {
+                            expected_version: versionRef.current,
+                            proposed_content_json: doc,
+                        }).then((res) => {
+                            if (res.ok && res.data?.content_version) {
+                                versionRef.current = res.data.content_version;
+                                setSyncStatus('saved');
+                            }
+                        });
+                    }, 900);
+                }
+                return;
+            }
             if (!canEditRef.current) return;
             dirtyRef.current = true;
             schedule();
         },
-        [schedule],
+        [page.id, schedule],
     );
 
     const handleTitleChange = (next: string) => {
         setTitle(next);
         titleRef.current = next;
         if (!canEditRef.current) return;
+        if (collabBridgeRef.current && viewModeRef.current === 'rich') {
+            if (titleTimerRef.current) clearTimeout(titleTimerRef.current);
+            setSyncStatus('saving');
+            titleTimerRef.current = setTimeout(() => {
+                titleTimerRef.current = null;
+                void docsRequest<PageDto>('PATCH', `/docs/${page.id}`, { title: titleRef.current }).then((res) => {
+                    if (res.ok && res.data) {
+                        const updated = res.data;
+                        setPage((prev) => ({ ...updated, content_json: prev.content_json, title: titleRef.current }));
+                        setTree((prev) =>
+                            prev.map((item) => (item.id === page.id ? { ...item, title: updated.title } : item)),
+                        );
+                        setSyncStatus('saved');
+                    } else if (res.networkError) {
+                        setSyncStatus('offline');
+                    } else {
+                        setSyncStatus('blocked');
+                        toast.error(res.message ?? t('docs.errors.generic'));
+                    }
+                });
+            }, AUTOSAVE_DELAY);
+            return;
+        }
         dirtyRef.current = true;
         schedule();
     };
@@ -512,6 +623,20 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     useEcho(`pages.${page.id}`, 'PageContentSynced', (raw: unknown) => {
         const payload = raw as PageContentSyncedPayload;
         if (payload.content_version <= versionRef.current) return;
+        if (collabBridgeRef.current && viewModeRef.current === 'rich') {
+            versionRef.current = payload.content_version;
+            setPage((prev) => ({
+                ...prev,
+                title: payload.title,
+                content_version: payload.content_version,
+                updated_at: payload.updated_at,
+            }));
+            if (!titleTimerRef.current) {
+                setTitle(payload.title);
+                titleRef.current = payload.title;
+            }
+            return;
+        }
         if (dirtyRef.current || savingRef.current) {
             setRemoteNewer(payload);
             return;
@@ -552,7 +677,123 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         });
     });
 
-    // ---------- Metadata actions ----------
+    useEcho(`pages.${page.id}`, 'PageChangeRequestUpdated', () => {
+        void docsRequest<{ change_requests?: Array<{ status: string }> }>(
+            'GET',
+            `/docs/${page.id}/change-requests`,
+        ).then((res) => {
+            if (res.ok && Array.isArray(res.data?.change_requests)) {
+                setChangeRequestCount(
+                    res.data.change_requests.filter((c) => c.status === 'open' || c.status === 'approved').length,
+                );
+            }
+        });
+    });
+
+    useEffect(() => {
+        if (viewMode !== 'rich' || requireChangeRequests || !props.auth?.user) {
+            collabBridgeRef.current?.destroy();
+            collabBridgeRef.current = null;
+            setCollabPlugins(null);
+            setCollabStatus('disconnected');
+            return;
+        }
+
+        let cancelled = false;
+        const authUser = props.auth.user;
+
+        void import('@/components/editor/collab/yjsBridge').then(async ({ createYjsCollabBridge }) => {
+            if (cancelled) return;
+            const bridge = await createYjsCollabBridge({
+                roomMode: 'page',
+                pageId: page.id,
+                user: {
+                    id: authUser.id,
+                    name: authUser.name,
+                    avatarUrl: authUser.avatar_url ?? null,
+                },
+                readOnly: !effectiveCanEdit,
+                initialMode: editorModeRef.current,
+                onStatusChange: (next) => {
+                    if (!cancelled) setCollabStatus(next);
+                },
+                onRemoteSynced: (meta) => {
+                    if (cancelled) return;
+                    if (meta.contentVersion && meta.contentVersion > versionRef.current) {
+                        versionRef.current = meta.contentVersion;
+                        setPage((prev) => ({
+                            ...prev,
+                            content_version: meta.contentVersion ?? prev.content_version,
+                            updated_at: meta.updatedAt ?? prev.updated_at,
+                        }));
+                    }
+                    setSyncStatus('saved');
+                },
+                onPluginsChange: (nextPlugins) => {
+                    if (!cancelled) setCollabPlugins([...nextPlugins]);
+                },
+                onReset: () => {
+                    if (cancelled) return;
+                    setSyncStatus('saved');
+                    void docsRequest<
+                        PageDto & { issuePreviews?: Record<string, DocIssuePreview>; links?: DocsShowPayload['links'] }
+                    >('GET', `/docs/${page.id}`).then((res) => {
+                        if (cancelled || !res.ok || !res.data) return;
+                        const latest = res.data;
+                        if (latest.content_version >= versionRef.current) {
+                            versionRef.current = latest.content_version;
+                            setPage((prev) => ({
+                                ...prev,
+                                title: latest.title,
+                                content_version: latest.content_version,
+                                updated_at: latest.updated_at,
+                            }));
+                            if (!titleTimerRef.current) {
+                                setTitle(latest.title);
+                                titleRef.current = latest.title;
+                            }
+                            updateLinks(latest.links ?? null);
+                            if (latest.issuePreviews) setIssuePreviews(latest.issuePreviews);
+                        }
+                    });
+                },
+                onChangeRequestRequired: () => {
+                    if (!cancelled) {
+                        setSyncStatus('blocked');
+                    }
+                },
+                onError: (msg) => {
+                    if (!cancelled) toast.error(msg);
+                },
+            });
+
+            if (cancelled) {
+                bridge.destroy();
+                return;
+            }
+            collabBridgeRef.current = bridge;
+            setCollabPlugins(bridge.plugins);
+        });
+
+        return () => {
+            cancelled = true;
+            if (suggestTimerRef.current) {
+                clearTimeout(suggestTimerRef.current);
+                suggestTimerRef.current = null;
+            }
+            if (titleTimerRef.current) {
+                clearTimeout(titleTimerRef.current);
+                titleTimerRef.current = null;
+            }
+            collabBridgeRef.current?.destroy();
+            collabBridgeRef.current = null;
+            setCollabPlugins(null);
+        };
+    }, [page.id, viewMode, requireChangeRequests, effectiveCanEdit, props.auth?.user]);
+
+    useEffect(() => {
+        collabBridgeRef.current?.setMode(editorMode);
+    }, [editorMode]);
     const patchMeta = async (body: Record<string, unknown>) => {
         const res = await docsRequest<PageDto>('PATCH', `/docs/${page.id}`, body);
         if (res.ok && res.data) {
@@ -806,6 +1047,33 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
 
     const handleRestored = (restored: RestoredVersion) => {
         if (restored.content_version < versionRef.current) return;
+        if (collabBridgeRef.current && viewModeRef.current === 'rich') {
+            if (titleTimerRef.current) {
+                clearTimeout(titleTimerRef.current);
+                titleTimerRef.current = null;
+            }
+            const normalizedDoc = normalizeDocContent(restored.content_json);
+            versionRef.current = restored.content_version;
+            setTitle(restored.title);
+            titleRef.current = restored.title;
+            setHeadings(extractHeadings(normalizedDoc));
+            setIssuePreviews({});
+            updateLinks(null);
+            void refreshLinks(restored.content_version);
+            dirtyRef.current = false;
+            sourcePendingSyncRef.current = false;
+            setRemoteNewer(null);
+            setConflict(null);
+            setSyncStatus('saved');
+            setPage((prev) => ({
+                ...prev,
+                title: restored.title,
+                updated_at: restored.updated_at,
+                content_version: restored.content_version,
+            }));
+            void collabBridgeRef.current.resync();
+            return;
+        }
         applyContent(restored.content_json, restored.title, restored.content_version);
         setPage((prev) => ({
             ...prev,
@@ -816,9 +1084,16 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     };
 
     const pageUrlFor = useCallback((id: number) => tree.find((item) => item.id === id)?.url ?? `/docs/${id}`, [tree]);
+    // ---------- Metadata actions ----------
     const editorContext = useMemo(
-        () => ({ pageId: page.id, issuePreviews, pageUrlFor }),
-        [issuePreviews, page.id, pageUrlFor],
+        () => ({
+            pageId: page.id,
+            spaceId: space.id ?? null,
+            spaceKey: space.key ?? null,
+            issuePreviews,
+            pageUrlFor,
+        }),
+        [issuePreviews, page.id, pageUrlFor, space.id, space.key],
     );
 
     const currentWatcher = watchers.find((w) => currentUserId !== null && w.user_id === currentUserId) ?? null;
@@ -1007,6 +1282,11 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                             onToggleLock={() => void toggleLock()}
                             onShare={() => setShareOpen(true)}
                             onOpenApprovals={() => setApprovalsOpen(true)}
+                            onOpenChangeRequests={() => setChangeRequestsOpen(true)}
+                            collabStatus={collabStatus}
+                            editorMode={editorMode}
+                            pendingSuggestionsCount={suggestions.length}
+                            changeRequestCount={changeRequestCount}
                             isGuest={isGuest}
                             onOpenComments={() => setCommentsOpen(true)}
                             onMove={() => setMoveOpen(true)}
@@ -1164,6 +1444,27 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                     )}
                                 </div>
                             )}
+                            {requireChangeRequests && !page.archived_at && (
+                                <div
+                                    className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--accent-primary)]/35 bg-[var(--accent-subtle)]/50 px-3 py-2 text-xs text-[var(--text-primary)]"
+                                    data-testid="page-require-cr-banner"
+                                >
+                                    <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
+                                    <span className="flex-1">{t('docs.changeRequests.requiredBanner')}</span>
+                                    {canEdit && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            className="h-7 text-xs"
+                                            onClick={() => setChangeRequestsOpen(true)}
+                                            data-testid="page-require-cr-open"
+                                        >
+                                            {t('docs.changeRequests.openDrawerButton')}
+                                        </Button>
+                                    )}
+                                </div>
+                            )}
                             {page.is_locked && !page.archived_at && (
                                 <div className="flex items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-secondary)]">
                                     <Lock className="h-3.5 w-3.5 shrink-0" />
@@ -1257,11 +1558,54 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                         </div>
 
                         <div className={`${contentWidth} pb-24`}>
+                            {viewMode === 'rich' &&
+                                !requireChangeRequests &&
+                                (effectiveCanEdit || canSuggest || suggestions.length > 0) && (
+                                    <div className="mb-3 flex justify-end" data-print-hidden>
+                                        <SuggestionReviewBar
+                                            pageId={page.id}
+                                            mode={editorMode}
+                                            onModeChange={setEditorMode}
+                                            canEdit={effectiveCanEdit}
+                                            canSuggest={canSuggest}
+                                            isLocked={Boolean(page.is_locked || page.archived_at)}
+                                            suggestions={suggestions}
+                                            onDecisionApplied={async (result) => {
+                                                if (
+                                                    result.contentVersion &&
+                                                    result.contentVersion > versionRef.current
+                                                ) {
+                                                    versionRef.current = result.contentVersion;
+                                                }
+                                                if (collabBridgeRef.current) {
+                                                    await collabBridgeRef.current.resync();
+                                                } else if (editorRef.current) {
+                                                    let nextDoc = editorRef.current.getJSON() as TipTapDoc;
+                                                    for (const sid of result.suggestionIds) {
+                                                        nextDoc = applySuggestionDecisionToDoc(
+                                                            nextDoc,
+                                                            sid,
+                                                            result.decision,
+                                                        );
+                                                    }
+                                                    editorRef.current.commands.setContent(
+                                                        normalizeDocContent(nextDoc),
+                                                        {
+                                                            emitUpdate: false,
+                                                        },
+                                                    );
+                                                    setSuggestions(extractSuggestionsFromDoc(nextDoc));
+                                                }
+                                            }}
+                                            onError={(msg) => toast.error(msg)}
+                                        />
+                                    </div>
+                                )}
                             <PageBannerTitle
                                 title={title}
                                 iconEmoji={page.icon_emoji}
                                 coverColor={page.cover_color}
-                                editable={canEdit}
+                                editable={effectiveCanEdit}
                                 onTitleChange={handleTitleChange}
                                 onIconChange={(emoji) => void patchMeta({ icon_emoji: emoji })}
                                 onCoverChange={(color) => void patchMeta({ cover_color: color })}
@@ -1293,11 +1637,18 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                     <DocumentEditor
                                         pageId={page.id}
                                         initialContent={docs.page.content_json}
-                                        editable={canEdit}
+                                        editable={effectiveEditable}
                                         pages={tree}
                                         canComment={permissions.canComment}
-                                        canCreateIssue={canEdit}
+                                        canCreateIssue={effectiveCanEdit}
                                         focusMode={focusMode}
+                                        editorMode={editorMode}
+                                        currentUser={
+                                            props.auth?.user
+                                                ? { id: props.auth.user.id, name: props.auth.user.name }
+                                                : null
+                                        }
+                                        collabPlugins={collabPlugins}
                                         onChange={handleEditorChange}
                                         onEditorReady={(ed) => {
                                             editorRef.current = ed;
@@ -1498,6 +1849,38 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                 selectionText={convertSelection?.text ?? ''}
                 defaultProjectId={page.project_id}
                 onCreated={handleIssueCreated}
+            />
+
+            <ChangeRequestPanel
+                open={changeRequestsOpen}
+                onOpenChange={setChangeRequestsOpen}
+                page={{
+                    id: page.id,
+                    title,
+                    content_version: page.content_version,
+                    is_locked: page.is_locked,
+                    is_archived: Boolean(page.archived_at),
+                    locked_at: null,
+                    archived_at: page.archived_at,
+                    content_json: (editorRef.current?.getJSON() as Record<string, unknown>) ?? page.content_json,
+                    can: {
+                        edit: canEdit,
+                        approve: Boolean(permissions.canApproveChangeRequests ?? permissions.canManage),
+                        merge_change_requests: Boolean(permissions.canApproveChangeRequests ?? permissions.canManage),
+                    },
+                }}
+                canEdit={canEdit}
+                canApproveOrMerge={Boolean(permissions.canApproveChangeRequests ?? permissions.canManage)}
+                isGuest={isGuest}
+                currentUserId={currentUserId ?? undefined}
+                onPageMerged={() => {
+                    if (collabBridgeRef.current && viewModeRef.current === 'rich') {
+                        void collabBridgeRef.current.resync();
+                    } else {
+                        void fetchLatest(true);
+                    }
+                    setChangeRequestCount((c) => Math.max(0, c - 1));
+                }}
             />
 
             <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>

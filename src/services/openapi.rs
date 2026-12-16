@@ -104,6 +104,13 @@ fn core_and_issue_paths() -> Value {
                 "responses": { "200": { "description": "Current user profile and workspace memberships" }, "429": { "description": "Rate limit exceeded" } }
             }
         },
+        "/users": {
+            "get": {
+                "summary": "List organization members for @mention and reviewer lookup",
+                "tags": ["Identity"],
+                "responses": { "200": { "description": "Organization members list" }, "403": { "description": "Forbidden for external guests" }, "429": { "description": "Rate limit exceeded" } }
+            }
+        },
         "/projects": {
             "get": {
                 "summary": "List browsable projects in active organization",

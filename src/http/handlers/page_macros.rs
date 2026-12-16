@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use laravel::auth::Access;
+use laravel::broadcast;
 use laravel::db;
+use laravel::http::Response;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::validation::Valid;
@@ -9,8 +12,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
-use crate::models::{Page, PagePolicy, User};
-use crate::services::{docs, docs_macros, tiptap};
+use crate::events::PageCrdtDeltaBroadcast;
+use crate::models::{Page, PagePolicy, User, space_requires_change_requests};
+use crate::services::{docs, docs_collab, docs_git_sync, docs_macros, tiptap};
 
 #[laravel::query]
 pub struct ExcerptMacroQuery {
@@ -183,7 +187,7 @@ pub async fn toggle_inline_task(
     page: Page,
     Params(params): Params<ToggleInlineTaskParams>,
     Valid(input): Valid<ToggleInlineTaskInput>,
-) -> laravel::Result<Json<Value>> {
+) -> laravel::Result<Response> {
     if page.is_deleted() {
         return Err(laravel::abort(404));
     }
@@ -200,13 +204,20 @@ pub async fn toggle_inline_task(
     let checked = input.checked;
     let now: Timestamp = laravel::now().into();
 
-    let refreshed = db::transaction(async |_| {
+    let outcome = db::transaction(async |_| {
         let current = db::query!("SELECT * FROM pages WHERE id = {pid} FOR UPDATE")
             .select_one_as::<Page>()
             .await?
             .or_abort(404)?;
         if current.is_deleted() {
             return Err(laravel::abort(404));
+        }
+        if current
+            .resolve_space()
+            .await?
+            .is_some_and(|space| space_requires_change_requests(&space))
+        {
+            return Ok(None);
         }
 
         let mut doc = current.content_json.clone();
@@ -241,20 +252,50 @@ pub async fn toggle_inline_task(
         .update()
         .await?;
 
+        let crdt_bytes = docs_collab::sync_crdt_from_doc(page_id, &clean_doc).await?;
+
         let updated = Page::find_or_fail(page_id).await?;
         docs::sync_page_logs(&updated, &clean_doc, user.id).await?;
-        Ok(updated)
+        Ok(Some((updated, crdt_bytes)))
     })
     .await?;
 
+    let Some((refreshed, crdt_bytes)) = outcome else {
+        return Ok((
+            StatusCode::CONFLICT,
+            Json(json!({
+                "change_request_required": true,
+                "message": "Direct edits are disabled; use a Change Request.",
+            })),
+        )
+            .into_response());
+    };
+
     docs::broadcast_content(&refreshed, &user).await;
+    let _ = broadcast::event(PageCrdtDeltaBroadcast {
+        page_id: refreshed.id,
+        actor_id: user.id,
+        actor_name: user.name.clone(),
+        update_b64: BASE64.encode(&crdt_bytes),
+        content_version: refreshed.content_version,
+        updated_at: refreshed.updated_at,
+        reset: true,
+    })
+    .to_others()
+    .await;
+    if let Some(space_id) = refreshed.space_id
+        && let Err(err) = docs_git_sync::dispatch_auto_push_if_enabled(space_id).await
+    {
+        tracing::warn!(space_id, error = %err, "Failed to dispatch git auto_push after task toggle");
+    }
 
     Ok(Json(json!({
         "task_key": task_key,
         "checked": checked,
         "content_version": refreshed.content_version,
         "content_json": refreshed.content_json,
-    })))
+    }))
+    .into_response())
 }
 
 fn toggle_task_item_in_doc(node: &mut Value, target_key: &str, checked: bool, counter: &mut i32) -> bool {

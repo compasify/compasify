@@ -225,6 +225,13 @@ fn collect_text(node: &Value, out: &mut String) {
 
     match node_type {
         "text" => {
+            let is_sug_delete = node.get("marks").and_then(Value::as_array).is_some_and(|ms| {
+                ms.iter()
+                    .any(|m| m.get("type").and_then(Value::as_str) == Some("suggestionDelete"))
+            });
+            if is_sug_delete {
+                return;
+            }
             if let Some(text) = node.get("text").and_then(Value::as_str) {
                 out.push_str(text);
             }
@@ -296,7 +303,33 @@ fn collect_text(node: &Value, out: &mut String) {
             }
             return;
         }
-        "excerptInclude" | "contentByLabel" | "pagePropertiesReport" | "inlineTasksReport" => return,
+        "excerptInclude" | "contentByLabel" | "pagePropertiesReport" | "inlineTasksReport" | "inlineDatabase" => {
+            return;
+        }
+        "jqlIssuesBlock" => {
+            if let Some(name) = attr_str(node, "saved_filter_name") {
+                push_inline_token(out, &name);
+            } else if let Some(jql) = attr_str(node, "jql") {
+                push_inline_token(out, &jql);
+            }
+            return;
+        }
+        "openApiBlock" => {
+            if let Some(title) = attr_str(node, "title") {
+                push_inline_token(out, &title);
+            }
+            return;
+        }
+        "syncedBlock" => {
+            if node
+                .get("attrs")
+                .and_then(|a| a.get("restricted"))
+                .and_then(Value::as_bool)
+                == Some(true)
+            {
+                return;
+            }
+        }
         "mathInline" => {
             if let Some(latex) = attr_str(node, "latex") {
                 push_inline_token(out, &latex);
@@ -376,6 +409,7 @@ fn collect_text(node: &Value, out: &mut String) {
             | "layoutColumn"
             | "tabPanel"
             | "excerpt"
+            | "syncedBlock"
     ) && !out.ends_with('\n')
     {
         out.push('\n');
@@ -744,6 +778,13 @@ pub fn agent_document(doc: &Value) -> Value {
         };
         match kind {
             "text" => {
+                let is_sug_delete = node.get("marks").and_then(Value::as_array).is_some_and(|ms| {
+                    ms.iter()
+                        .any(|m| m.get("type").and_then(Value::as_str) == Some("suggestionDelete"))
+                });
+                if is_sug_delete {
+                    return;
+                }
                 if node.get("marks").is_some_and(|m| {
                     !m.as_array().is_some_and(|marks| {
                         marks.iter().all(|mark| {
@@ -760,6 +801,7 @@ pub fn agent_document(doc: &Value) -> Value {
                                         | "textStyle"
                                         | "highlight"
                                         | "commentHighlight"
+                                        | "suggestionInsert"
                                 )
                             )
                         })
@@ -819,6 +861,21 @@ pub fn agent_document(doc: &Value) -> Value {
                 }
             }
             "anchor" | "excerptInclude" | "contentByLabel" | "pagePropertiesReport" | "inlineTasksReport" => {}
+            "jqlIssuesBlock" | "inlineDatabase" | "syncedBlock" => {
+                out.push(json!({
+                    "type": "paragraph",
+                    "content": [{ "type": "text", "text": "[Restricted]" }]
+                }));
+            }
+            "openApiBlock" => {
+                let label = attr_str(node, "title")
+                    .map(|t| format!("[OpenAPI: {}]", t.trim()))
+                    .unwrap_or_else(|| "[OpenAPI Spec]".to_owned());
+                out.push(json!({
+                    "type": "paragraph",
+                    "content": [{ "type": "text", "text": label }]
+                }));
+            }
             "doc" | "paragraph" | "heading" | "bulletList" | "orderedList" | "listItem" | "blockquote"
             | "codeBlock" | "table" | "tableRow" | "tableHeader" | "tableCell" | "taskList" | "taskItem" => {
                 let mut content = Vec::new();
@@ -997,6 +1054,44 @@ fn sanitize_public_node(node: &Value, token: &str, allowed_public_page_ids: &Has
                 "content": content,
             }))
         }
+        "jqlIssuesBlock" | "inlineDatabase" => Some(json!({
+            "type": "paragraph",
+            "content": [{ "type": "text", "text": "[Restricted]" }]
+        })),
+        "syncedBlock" => Some(json!({
+            "type": "paragraph",
+            "content": [{ "type": "text", "text": "[Restricted Block]" }]
+        })),
+        "openApiBlock" => {
+            let source_type = obj
+                .get("attrs")
+                .and_then(|a| a.get("source_type"))
+                .and_then(Value::as_str)
+                .unwrap_or("inline");
+            let mut safe_attrs = Map::new();
+            safe_attrs.insert("source_type".to_owned(), Value::String("inline".to_owned()));
+            if let Some(title) = obj
+                .get("attrs")
+                .and_then(|a| a.get("title"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                safe_attrs.insert("title".to_owned(), Value::String(truncate_chars(title, 160)));
+            }
+            if source_type == "inline"
+                && let Some(spec_text) = obj
+                    .get("attrs")
+                    .and_then(|a| a.get("spec_text"))
+                    .and_then(Value::as_str)
+            {
+                safe_attrs.insert("spec_text".to_owned(), Value::String(spec_text.to_owned()));
+            }
+            Some(json!({
+                "type": "openApiBlock",
+                "attrs": safe_attrs,
+            }))
+        }
         "text" => {
             let text = obj.get("text").and_then(Value::as_str)?;
             let mut redacted_page_link = false;
@@ -1005,7 +1100,10 @@ fn sanitize_public_node(node: &Value, token: &str, allowed_public_page_ids: &Has
                 for mark in marks_arr {
                     let Some(m_obj) = mark.as_object() else { continue };
                     let m_type = m_obj.get("type").and_then(Value::as_str).unwrap_or_default();
-                    if m_type == "commentHighlight" {
+                    if m_type == "suggestionDelete" {
+                        return None;
+                    }
+                    if m_type == "commentHighlight" || m_type == "suggestionInsert" {
                         continue;
                     }
                     if m_type == "link" {
@@ -1875,6 +1973,162 @@ fn sanitize_node(node: &Value, allow_placeholders: bool) -> Option<Value> {
                 "attrs": safe_attrs,
             }))
         }
+        "jqlIssuesBlock" => {
+            let mut safe_attrs = Map::new();
+            let jql = attrs
+                .and_then(|a| a.get("jql"))
+                .and_then(Value::as_str)
+                .map(|s| truncate_chars(s.trim(), 1000))
+                .unwrap_or_default();
+            safe_attrs.insert("jql".to_owned(), Value::String(jql));
+            if let Some(fid) = attrs.and_then(|a| a.get("saved_filter_id")).and_then(value_as_u64)
+                && fid > 0
+            {
+                safe_attrs.insert("saved_filter_id".to_owned(), json!(fid));
+            }
+            if let Some(fname) = attrs
+                .and_then(|a| a.get("saved_filter_name"))
+                .and_then(Value::as_str)
+                .map(|s| truncate_chars(s.trim(), 120))
+                .filter(|s| !s.is_empty())
+            {
+                safe_attrs.insert("saved_filter_name".to_owned(), Value::String(fname));
+            }
+            let view_mode = match attrs.and_then(|a| a.get("view_mode")).and_then(Value::as_str) {
+                Some("board") => "board",
+                _ => "table",
+            };
+            safe_attrs.insert("view_mode".to_owned(), Value::String(view_mode.to_owned()));
+            let allowed_cols = [
+                "key",
+                "summary",
+                "status",
+                "priority",
+                "assignee",
+                "story_points",
+                "due_date",
+            ];
+            let mut cols: Vec<String> = attrs
+                .and_then(|a| a.get("columns"))
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    let mut out = Vec::new();
+                    for item in arr {
+                        if let Some(c) = item.as_str()
+                            && allowed_cols.contains(&c)
+                            && !out.iter().any(|existing| existing == c)
+                        {
+                            out.push(c.to_owned());
+                        }
+                    }
+                    out
+                })
+                .unwrap_or_default();
+            if cols.is_empty() {
+                cols = ["key", "summary", "status", "priority", "assignee"]
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .collect();
+            }
+            safe_attrs.insert("columns".to_owned(), json!(cols));
+            let limit = attrs
+                .and_then(|a| a.get("limit"))
+                .and_then(value_as_u64)
+                .unwrap_or(20)
+                .clamp(1, 100);
+            safe_attrs.insert("limit".to_owned(), json!(limit));
+            Some(json!({
+                "type": "jqlIssuesBlock",
+                "attrs": safe_attrs,
+            }))
+        }
+        "inlineDatabase" => {
+            let mut safe_attrs = Map::new();
+            if let Some(db_id) = attrs.and_then(|a| a.get("database_id")).and_then(value_as_u64)
+                && db_id > 0
+            {
+                safe_attrs.insert("database_id".to_owned(), json!(db_id));
+            }
+            if let Some(vid) = attrs.and_then(|a| a.get("view_id")).and_then(value_as_u64)
+                && vid > 0
+            {
+                safe_attrs.insert("view_id".to_owned(), json!(vid));
+            }
+            Some(json!({
+                "type": "inlineDatabase",
+                "attrs": safe_attrs,
+            }))
+        }
+        "syncedBlock" => {
+            let sync_group_id = attrs
+                .and_then(|a| a.get("sync_group_id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| is_safe_anchor_id(id))?;
+            let mut safe_attrs = Map::new();
+            safe_attrs.insert("sync_group_id".to_owned(), Value::String(sync_group_id.to_owned()));
+            if let Some(spid) = attrs.and_then(|a| a.get("source_page_id")).and_then(value_as_u64)
+                && spid > 0
+            {
+                safe_attrs.insert("source_page_id".to_owned(), json!(spid));
+            }
+            if attrs.and_then(|a| a.get("restricted")).and_then(Value::as_bool) == Some(true) {
+                safe_attrs.insert("restricted".to_owned(), Value::Bool(true));
+            }
+            if attrs.and_then(|a| a.get("can_edit")).and_then(Value::as_bool) == Some(false) {
+                safe_attrs.insert("can_edit".to_owned(), Value::Bool(false));
+            }
+            let sanitized_children = sanitize_children(obj.get("content"), allow_placeholders);
+            let no_nested = strip_nested_synced_blocks_value(&sanitized_children);
+            Some(json!({
+                "type": "syncedBlock",
+                "attrs": safe_attrs,
+                "content": ensure_block_content(no_nested),
+            }))
+        }
+        "openApiBlock" => {
+            let source_type = match attrs.and_then(|a| a.get("source_type")).and_then(Value::as_str) {
+                Some(s @ ("inline" | "asset" | "url")) => s,
+                _ => "inline",
+            };
+            let mut safe_attrs = Map::new();
+            safe_attrs.insert("source_type".to_owned(), Value::String(source_type.to_owned()));
+            if let Some(spec_text) = attrs.and_then(|a| a.get("spec_text")).and_then(Value::as_str) {
+                let mut end = spec_text.len().min(262_144);
+                while !spec_text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                safe_attrs.insert("spec_text".to_owned(), Value::String(spec_text[..end].to_owned()));
+            }
+            if let Some(aid) = attrs.and_then(|a| a.get("asset_id")).and_then(value_as_u64)
+                && aid > 0
+            {
+                safe_attrs.insert("asset_id".to_owned(), json!(aid));
+            }
+            if let Some(url) = attrs
+                .and_then(|a| a.get("spec_url"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|u| !u.is_empty() && is_safe_url_with_mode(u, allow_placeholders))
+            {
+                safe_attrs.insert(
+                    "spec_url".to_owned(),
+                    Value::String(truncate_chars(url, MAX_ATTR_TEXT_LEN)),
+                );
+            }
+            if let Some(title) = attrs
+                .and_then(|a| a.get("title"))
+                .and_then(Value::as_str)
+                .map(|s| truncate_chars(s.trim(), 160))
+                .filter(|s| !s.is_empty())
+            {
+                safe_attrs.insert("title".to_owned(), Value::String(title));
+            }
+            Some(json!({
+                "type": "openApiBlock",
+                "attrs": safe_attrs,
+            }))
+        }
         "text" => {
             let text = obj.get("text").and_then(Value::as_str)?;
             if text.is_empty() {
@@ -2103,8 +2357,55 @@ fn sanitize_mark(mark: &Value, allow_placeholders: bool) -> Option<Value> {
             }
             Some(json!({ "type": "link", "attrs": safe_attrs }))
         }
+        "suggestionInsert" | "suggestionDelete" => {
+            let suggestion_id = attrs
+                .and_then(|a| a.get("suggestion_id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| is_safe_anchor_id(id))?
+                .to_owned();
+            let author_id = attrs
+                .and_then(|a| a.get("author_id"))
+                .and_then(value_as_u64)
+                .filter(|id| *id > 0)?;
+            let author_name = attrs
+                .and_then(|a| a.get("author_name"))
+                .and_then(Value::as_str)
+                .map(|s| truncate_chars(s.trim(), 120))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "Member".to_owned());
+            let created_at = attrs
+                .and_then(|a| a.get("created_at"))
+                .and_then(Value::as_str)
+                .map(|s| truncate_chars(s.trim(), 64))
+                .unwrap_or_default();
+            Some(json!({
+                "type": mark_type,
+                "attrs": {
+                    "suggestion_id": suggestion_id,
+                    "author_id": author_id,
+                    "author_name": author_name,
+                    "created_at": created_at,
+                }
+            }))
+        }
         _ => None,
     }
+}
+
+fn strip_nested_synced_blocks_value(blocks: &[Value]) -> Vec<Value> {
+    let mut out = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        if block.get("type").and_then(Value::as_str) == Some("syncedBlock") {
+            continue;
+        }
+        let mut cloned = block.clone();
+        if let Some(children) = cloned.get("content").and_then(Value::as_array).cloned() {
+            cloned["content"] = Value::Array(strip_nested_synced_blocks_value(&children));
+        }
+        out.push(cloned);
+    }
+    out
 }
 
 pub fn is_safe_mark(mark: &Value) -> bool {
@@ -3089,6 +3390,55 @@ fn html_node(node: &Value, ctx: &RenderContext<'_>, cursor: &mut usize, out: &mu
             }
             out.push_str("</div>");
         }
+        "jqlIssuesBlock" => {
+            let jql = attr_str(node, "jql").unwrap_or_default();
+            let view_mode = attr_str(node, "view_mode").unwrap_or_else(|| "table".to_owned());
+            out.push_str(&format!(
+                "<div class=\"macro-jql-issues-block\" data-jql-issues-block=\"true\" data-jql=\"{}\" data-view-mode=\"{}\"></div>",
+                html_escape(&jql),
+                html_escape(&view_mode)
+            ));
+        }
+        "inlineDatabase" => {
+            let db_id = node
+                .get("attrs")
+                .and_then(|a| a.get("database_id"))
+                .and_then(value_as_u64)
+                .map(|id| id.to_string())
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "<div class=\"inline-database\" data-inline-database=\"true\" data-database-id=\"{}\"></div>",
+                html_escape(&db_id)
+            ));
+        }
+        "syncedBlock" => {
+            let sync_id = attr_str(node, "sync_group_id").unwrap_or_default();
+            let restricted = node
+                .get("attrs")
+                .and_then(|a| a.get("restricted"))
+                .and_then(Value::as_bool)
+                == Some(true);
+            if restricted {
+                out.push_str(&format!(
+                    "<div class=\"synced-block\" data-synced-block=\"true\" data-sync-group-id=\"{}\" data-restricted=\"true\">[Restricted Block]</div>",
+                    html_escape(&sync_id)
+                ));
+            } else {
+                out.push_str(&format!(
+                    "<div class=\"synced-block\" data-synced-block=\"true\" data-sync-group-id=\"{}\">",
+                    html_escape(&sync_id)
+                ));
+                inner(out, cursor);
+                out.push_str("</div>");
+            }
+        }
+        "openApiBlock" => {
+            let title = attr_str(node, "title").unwrap_or_else(|| "OpenAPI Spec".to_owned());
+            out.push_str(&format!(
+                "<div class=\"openapi-block\" data-openapi-block=\"true\" data-title=\"{0}\"><strong>{0}</strong></div>",
+                html_escape(&title)
+            ));
+        }
         _ => inner(out, cursor),
     }
 }
@@ -3138,6 +3488,8 @@ fn html_text(node: &Value) -> String {
                     .unwrap_or_default();
                 format!("<mark class=\"comment-highlight\" data-anchor-id=\"{anchor}\">{html}</mark>")
             }
+            "suggestionInsert" => format!("<ins class=\"suggestion-insert\">{html}</ins>"),
+            "suggestionDelete" => format!("<del class=\"suggestion-delete\">{html}</del>"),
             "link" => match attrs
                 .and_then(|a| a.get("href"))
                 .and_then(Value::as_str)
@@ -3319,6 +3671,12 @@ fn md_text(node: &Value) -> String {
         .and_then(Value::as_array)
         .map(|m| m.iter().collect())
         .unwrap_or_default();
+    let is_sug_delete = marks
+        .iter()
+        .any(|m| m.get("type").and_then(Value::as_str) == Some("suggestionDelete"));
+    if is_sug_delete {
+        return String::new();
+    }
     let is_code = marks
         .iter()
         .any(|m| m.get("type").and_then(Value::as_str) == Some("code"));
@@ -3690,6 +4048,73 @@ fn md_block(node: &Value, ctx: &RenderContext<'_>) -> Option<String> {
                 "    ",
             )
         }
+        "jqlIssuesBlock" => {
+            if ctx.roundtrip {
+                let attrs = node.get("attrs").cloned().unwrap_or_else(|| json!({}));
+                let payload = serde_json::to_string_pretty(&attrs).unwrap_or_default();
+                let fence = if payload.contains("```") { "~~~~" } else { "```" };
+                format!("{fence}compasify:jql\n{payload}\n{fence}")
+            } else {
+                let label = attr_str(node, "saved_filter_name")
+                    .or_else(|| attr_str(node, "jql"))
+                    .unwrap_or_else(|| "JQL Issues".to_owned());
+                format!("> [JQL Issues: {}]", md_escape_inline(&label))
+            }
+        }
+        "inlineDatabase" => {
+            if ctx.roundtrip {
+                let db_id = node
+                    .get("attrs")
+                    .and_then(|a| a.get("database_id"))
+                    .and_then(value_as_u64)
+                    .unwrap_or(0);
+                let view_id = node
+                    .get("attrs")
+                    .and_then(|a| a.get("view_id"))
+                    .and_then(value_as_u64)
+                    .unwrap_or(0);
+                format!(":::database{{id={db_id} view={view_id}}}\n:::")
+            } else {
+                let db_id = node
+                    .get("attrs")
+                    .and_then(|a| a.get("database_id"))
+                    .and_then(value_as_u64)
+                    .unwrap_or(0);
+                if db_id > 0 {
+                    format!("[Database #{db_id}]")
+                } else {
+                    String::new()
+                }
+            }
+        }
+        "syncedBlock" => {
+            let sync_id = attr_str(node, "sync_group_id").unwrap_or_default();
+            let restricted = node
+                .get("attrs")
+                .and_then(|a| a.get("restricted"))
+                .and_then(Value::as_bool)
+                == Some(true);
+            if restricted {
+                "[Restricted Block]".to_owned()
+            } else if ctx.roundtrip {
+                let body = md_blocks(children(node), ctx).join("\n\n");
+                format!(":::synced{{id=\"{}\"}}\n{body}\n:::", sync_id.replace('"', ""))
+            } else {
+                md_blocks(children(node), ctx).join("\n\n")
+            }
+        }
+        "openApiBlock" => {
+            if ctx.roundtrip {
+                let attrs = node.get("attrs").cloned().unwrap_or_else(|| json!({}));
+                let payload = serde_json::to_string_pretty(&attrs).unwrap_or_default();
+                let fence = if payload.contains("```") { "~~~~" } else { "```" };
+                format!("{fence}compasify:openapi\n{payload}\n{fence}")
+            } else if let Some(title) = attr_str(node, "title") {
+                format!("**{}**", md_escape_inline(&title))
+            } else {
+                "[OpenAPI Spec]".to_owned()
+            }
+        }
         "issueEmbed" | "pageEmbed" | "text" | "mention" | "statusBadge" | "dateInline" | "anchor" | "mathInline"
         | "footnoteReference" => md_inline(std::slice::from_ref(node), ctx),
         _ => md_blocks(children(node), ctx).join("\n\n"),
@@ -3900,6 +4325,14 @@ enum MarkdownSegment {
         hidden: bool,
         body: String,
     },
+    Database {
+        database_id: Option<u64>,
+        view_id: Option<u64>,
+    },
+    Synced {
+        sync_group_id: String,
+        body: String,
+    },
 }
 
 fn split_toggle_segments(input: &str) -> Vec<MarkdownSegment> {
@@ -3970,6 +4403,24 @@ fn split_toggle_segments(input: &str) -> Vec<MarkdownSegment> {
         {
             flush_md_buf(&mut md_buf, &mut segments);
             segments.push(MarkdownSegment::Excerpt { name, hidden, body });
+            i = next_idx;
+            continue;
+        }
+
+        if trimmed.starts_with(":::database")
+            && let Some((database_id, view_id, next_idx)) = extract_database_block(&lines, i)
+        {
+            flush_md_buf(&mut md_buf, &mut segments);
+            segments.push(MarkdownSegment::Database { database_id, view_id });
+            i = next_idx;
+            continue;
+        }
+
+        if trimmed.starts_with(":::synced")
+            && let Some((sync_group_id, body, next_idx)) = extract_synced_block(&lines, i)
+        {
+            flush_md_buf(&mut md_buf, &mut segments);
+            segments.push(MarkdownSegment::Synced { sync_group_id, body });
             i = next_idx;
             continue;
         }
@@ -4386,6 +4837,31 @@ fn extract_excerpt_block(lines: &[&str], start: usize) -> Option<(Option<String>
     Some((name, hidden, inner_lines.join("\n"), next_idx))
 }
 
+fn extract_uint_attr(header: &str, key: &str) -> Option<u64> {
+    let pattern = format!("{key}=");
+    let pos = header.find(&pattern)?;
+    let rest = &header[pos + pattern.len()..];
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<u64>().ok().filter(|v| *v > 0)
+}
+
+fn extract_database_block(lines: &[&str], start: usize) -> Option<(Option<u64>, Option<u64>, usize)> {
+    let header = lines[start].trim();
+    let database_id = extract_uint_attr(header, "id");
+    let view_id = extract_uint_attr(header, "view");
+    let (_inner, next_idx) = extract_colon_container(lines, start)?;
+    Some((database_id, view_id, next_idx))
+}
+
+fn extract_synced_block(lines: &[&str], start: usize) -> Option<(String, String, usize)> {
+    let header = lines[start].trim();
+    let sync_group_id = extract_quoted_attr(header, "id")
+        .map(|s| s.trim().to_owned())
+        .filter(|id| is_safe_anchor_id(id))?;
+    let (inner_lines, next_idx) = extract_colon_container(lines, start)?;
+    Some((sync_group_id, inner_lines.join("\n"), next_idx))
+}
+
 fn parse_markdown_blocks(input: &str, depth: usize, state: &mut ParseState<'_>) -> Vec<Value> {
     if depth > MAX_HTML_DEPTH {
         return Vec::new();
@@ -4458,6 +4934,31 @@ fn parse_markdown_blocks(input: &str, depth: usize, state: &mut ParseState<'_>) 
                 out.push(json!({
                     "type": "excerpt",
                     "attrs": attrs,
+                    "content": inner,
+                }));
+            }
+            MarkdownSegment::Database { database_id, view_id } => {
+                let mut attrs = Map::new();
+                if let Some(id) = database_id {
+                    attrs.insert("database_id".to_owned(), json!(id));
+                }
+                if let Some(vid) = view_id {
+                    attrs.insert("view_id".to_owned(), json!(vid));
+                }
+                out.push(json!({
+                    "type": "inlineDatabase",
+                    "attrs": attrs,
+                }));
+            }
+            MarkdownSegment::Synced { sync_group_id, body } => {
+                let inner = ensure_block_content(strip_nested_synced_blocks_value(&parse_markdown_blocks(
+                    &body,
+                    depth + 1,
+                    state,
+                )));
+                out.push(json!({
+                    "type": "syncedBlock",
+                    "attrs": { "sync_group_id": sync_group_id },
                     "content": inner,
                 }));
             }
@@ -4655,6 +5156,32 @@ fn parse_pulldown_markdown(md: &str, state: &mut ParseState<'_>) -> Vec<Value> {
                                         "code": truncate_chars(trimmed, MAX_MERMAID_CODE_LEN),
                                         "view_mode": "preview",
                                     }
+                                }),
+                            );
+                        } else if language
+                            .as_deref()
+                            .is_some_and(|l| l.eq_ignore_ascii_case("compasify:jql"))
+                            && let Ok(parsed_attrs) = serde_json::from_str::<Value>(trimmed)
+                        {
+                            push_block(
+                                &mut stack,
+                                &mut top_blocks,
+                                json!({
+                                    "type": "jqlIssuesBlock",
+                                    "attrs": parsed_attrs,
+                                }),
+                            );
+                        } else if language
+                            .as_deref()
+                            .is_some_and(|l| l.eq_ignore_ascii_case("compasify:openapi"))
+                            && let Ok(parsed_attrs) = serde_json::from_str::<Value>(trimmed)
+                        {
+                            push_block(
+                                &mut stack,
+                                &mut top_blocks,
+                                json!({
+                                    "type": "openApiBlock",
+                                    "attrs": parsed_attrs,
                                 }),
                             );
                         } else {

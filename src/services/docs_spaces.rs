@@ -1027,7 +1027,7 @@ fn sanitize_space_settings(current: &Value, incoming: &Value) -> laravel::Result
         merged.insert("default_verify_days".to_owned(), json!(days));
     }
 
-    for bool_key in ["allow_public_links", "allow_guest_access"] {
+    for bool_key in ["allow_public_links", "allow_guest_access", "require_change_requests"] {
         if let Some(val) = incoming_obj.get(bool_key) {
             let Some(flag) = val.as_bool() else {
                 invalid!(settings => "Boolean space settings must be true or false.");

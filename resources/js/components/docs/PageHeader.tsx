@@ -14,6 +14,7 @@ import {
     FileCode2,
     Focus,
     FolderInput,
+    GitPullRequest,
     LayoutTemplate,
     Lock,
     LockOpen,
@@ -49,6 +50,8 @@ import type {
     PageTreeItem,
     PageWatcherItem,
 } from '@/types/docs';
+import type { CollabConnectionStatus } from '@/components/editor/collab/yjsBridge';
+import type { EditorCollabMode } from '@/components/editor/extensions/SuggestionMarks';
 import { ApprovalStatusBadge, VerificationStatusBadge } from './PageApprovalPanel';
 import { ancestorsOf } from './PageTreeSidebar';
 import { PresenceSyncBar, type SyncStatus } from './PresenceSyncBar';
@@ -124,6 +127,11 @@ export function PageHeader({
     onCopyLink,
     onCopyMarkdown,
     onOpenApprovals,
+    onOpenChangeRequests,
+    collabStatus,
+    editorMode,
+    pendingSuggestionsCount = 0,
+    changeRequestCount = 0,
     isGuest = false,
 }: {
     space: DocsSpace;
@@ -162,6 +170,11 @@ export function PageHeader({
     onCopyLink: () => void;
     onCopyMarkdown?: () => void;
     onOpenApprovals?: () => void;
+    onOpenChangeRequests?: () => void;
+    collabStatus?: CollabConnectionStatus;
+    editorMode?: EditorCollabMode;
+    pendingSuggestionsCount?: number;
+    changeRequestCount?: number;
     isGuest?: boolean;
 }) {
     const { t } = useTranslation();
@@ -243,7 +256,33 @@ export function PageHeader({
                 </Button>
             )}
 
-            <PresenceSyncBar pageId={page.id} status={syncStatus} currentUserId={currentUserId} />
+            {onOpenChangeRequests && (
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={onOpenChangeRequests}
+                    className="hidden h-7 gap-1 px-2 text-xs sm:inline-flex"
+                    data-testid="page-change-requests-trigger"
+                >
+                    <GitPullRequest className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
+                    <span>{t('docs.changeRequests.headerButton')}</span>
+                    {changeRequestCount > 0 && (
+                        <span className="rounded-full bg-[var(--accent-subtle)] px-1.5 py-0.2 text-[10px] font-semibold text-[var(--accent-fg)] tabular-nums">
+                            {changeRequestCount}
+                        </span>
+                    )}
+                </Button>
+            )}
+
+            <PresenceSyncBar
+                pageId={page.id}
+                status={syncStatus}
+                currentUserId={currentUserId}
+                collabStatus={collabStatus}
+                editorMode={editorMode}
+                pendingSuggestionsCount={pendingSuggestionsCount}
+            />
 
             {onViewModeChange && (
                 <div

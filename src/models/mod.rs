@@ -27,9 +27,12 @@ mod notification_preference;
 mod oauth_app;
 mod organization;
 mod page;
+mod page_change_request;
+mod page_database;
 mod page_governance;
 mod page_import;
 mod page_space;
+mod page_synced_block;
 mod permission_scheme;
 mod personal_api_token;
 mod planning;
@@ -41,6 +44,7 @@ mod project_parity;
 mod project_template;
 mod security_scheme;
 mod social_auth;
+mod space_git_sync;
 mod sprint;
 mod system_setting;
 mod table_view;
@@ -116,6 +120,8 @@ pub use page::{
     PageNotificationCooldown, PagePolicy, PageScope, PageShare, PageShareRole, PageShareSubjectType, PageTemplate,
     PageTemplatePolicy, PageVersion, PageVersionReason, PageWatcher, ProjectPage,
 };
+pub use page_change_request::*;
+pub use page_database::*;
 pub use page_governance::{
     AssetExtractionStatus, PageAnalyticsDaily, PageApproval, PageApprovalFactory, PageApprovalReviewer,
     PageApprovalStatus, PageAssetSearchText, PageVerificationStatus, PageViewEvent, PageViewSource, ReviewerDecision,
@@ -127,6 +133,7 @@ pub use page_space::{
     PageSpacePolicy, PublicLinkRateLimit, SpaceGuestMembership, SpaceGuestMembershipFactory, SpaceGuestRole,
     SpacePermission, SpacePermissionFactory, SpacePermissionSubjectType,
 };
+pub use page_synced_block::*;
 pub use permission_scheme::{
     GranteeType, PermissionScheme, PermissionSchemeFactory, PermissionSchemeGrant, PermissionSchemeGrantFactory,
     ProjectPermission, ProjectRole, ProjectRoleFactory,
@@ -157,6 +164,7 @@ pub use security_scheme::{
     IssueSecuritySchemeFactory, SecurityMemberType,
 };
 pub use social_auth::{SocialAuthProvider, UserSocialAccount};
+pub use space_git_sync::*;
 pub use sprint::{Sprint, SprintEvent, SprintEventType, SprintFactory, SprintPolicy, SprintState};
 pub use system_setting::SystemSetting;
 pub use table_view::{TableView, TableViewFactory, TableViewPolicy};

@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use laravel::auth::Access;
 use laravel::broadcast;
 use laravel::db;
@@ -12,7 +13,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::actions::issues::create::resolve_mentioned_targets;
-use crate::events::{PageContentSynced, PageMetadataUpdated};
+use crate::events::{PageContentSynced, PageCrdtDeltaBroadcast, PageMetadataUpdated};
 use crate::models::{
     ConfluenceImportBatch, DocsPermission, ImportedDocDraft, Issue, IssueKeyRedirect, IssuePolicy, Organization,
     OrganizationMember, Page, PageAccess, PageApprovalStatus, PageAsset, PageAssetKind, PageContentType, PageFavorite,
@@ -65,14 +66,19 @@ pub struct ContentConflict {
     pub updated_at: Timestamp,
 }
 
-#[derive(db::FromRow)]
-struct IdRow {
-    id: i64,
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum ContentSaveError {
+    Conflict(ContentConflict),
+    ChangeRequestRequired {
+        change_request_required: bool,
+        message: String,
+    },
 }
 
 #[derive(db::FromRow)]
-struct VersionRow {
-    content_version: i32,
+struct IdRow {
+    id: i64,
 }
 
 pub fn slugify(title: &str) -> String {
@@ -404,16 +410,27 @@ pub async fn snapshot(page: &Page, actor_id: u64, reason: PageVersionReason) -> 
     .await
 }
 
+enum SaveTxOutcome {
+    Conflict,
+    ChangeRequestRequired,
+    Saved {
+        refreshed: Page,
+        prev_title: String,
+        prev_stripped: Option<String>,
+        prev_doc: Value,
+        propagations: Vec<crate::http::handlers::page_synced_blocks::SyncedBlockPropagation>,
+        crdt_bytes: Vec<u8>,
+    },
+}
+
 pub async fn save_content(
     page: &Page,
     actor: &User,
     title: Option<String>,
     content_json: &Value,
     expected_version: i32,
-) -> laravel::Result<Result<Page, ContentConflict>> {
-    let doc = tiptap::sanitize_doc_for_page(content_json);
-    let content_html = tiptap::to_clean_html("", &doc, true, &HashMap::new());
-    let content_stripped = tiptap::extract_text(&doc);
+) -> laravel::Result<Result<Page, ContentSaveError>> {
+    let sanitized_input = tiptap::sanitize_doc_for_page(content_json);
     let page_id = page.id;
     let pid = page.id as i64;
     let actor_id = actor.id;
@@ -424,13 +441,27 @@ pub async fn save_content(
             .select_as::<IdRow>()
             .await?;
         let current = Page::find_or_fail(page_id).await?;
+        if current
+            .resolve_space()
+            .await?
+            .is_some_and(|space| crate::models::space_requires_change_requests(&space))
+        {
+            return Ok(SaveTxOutcome::ChangeRequestRequired);
+        }
         if current.content_version != expected_version {
-            return Ok(None);
+            return Ok(SaveTxOutcome::Conflict);
         }
 
         let prev_title = current.title.clone();
         let prev_stripped = current.content_stripped.clone();
         let prev_doc = current.content_json.clone();
+
+        let mut doc = sanitized_input.clone();
+        let propagations =
+            crate::http::handlers::page_synced_blocks::sanitize_and_propagate_on_page_save(actor, &current, &mut doc)
+                .await?;
+        let content_html = tiptap::to_clean_html("", &doc, true, &HashMap::new());
+        let content_stripped = tiptap::extract_text(&doc);
 
         let next_title = title
             .as_deref()
@@ -454,47 +485,85 @@ pub async fn save_content(
                  updated_by_id = {actor_id_i64},
                  updated_at = {now}
              WHERE id = {pid} AND content_version = {expected_version}
-             RETURNING content_version"
+             RETURNING id"
         )
-        .update_returning_as::<VersionRow>()
+        .update_returning_as::<IdRow>()
         .await?;
-        let Some(row) = updated else {
-            return Ok(None);
+        let Some(_row) = updated else {
+            return Ok(SaveTxOutcome::Conflict);
         };
+
+        let crdt_bytes = crate::services::docs_collab::sync_crdt_from_doc(page_id, &doc).await?;
 
         let refreshed = Page::find_or_fail(page_id).await?;
         sync_page_logs(&refreshed, &doc, actor_id).await?;
-        Ok(Some((
+        Ok(SaveTxOutcome::Saved {
             refreshed,
-            row.content_version,
             prev_title,
             prev_stripped,
             prev_doc,
-        )))
+            propagations,
+            crdt_bytes,
+        })
     })
     .await?;
 
-    let Some((mut refreshed, _, prev_title, prev_stripped, prev_doc)) = outcome else {
-        let latest = Page::find_or_fail(page_id).await?;
-        let updated_by = match latest.updated_by_id {
-            Some(uid) => User::find(uid).await?.map(|u| u.name),
-            None => None,
-        };
-        return Ok(Err(ContentConflict {
-            conflict: true,
-            current_version: latest.content_version,
-            current_title: latest.title,
-            current_content_json: latest.content_json,
-            updated_by,
-            updated_at: latest.updated_at,
-        }));
+    let (mut refreshed, prev_title, prev_stripped, prev_doc, propagations, crdt_bytes) = match outcome {
+        SaveTxOutcome::ChangeRequestRequired => {
+            return Ok(Err(ContentSaveError::ChangeRequestRequired {
+                change_request_required: true,
+                message: "Direct edits are disabled; use a Change Request.".to_owned(),
+            }));
+        }
+        SaveTxOutcome::Conflict => {
+            let latest = Page::find_or_fail(page_id).await?;
+            let updated_by = match latest.updated_by_id {
+                Some(uid) => User::find(uid).await?.map(|u| u.name),
+                None => None,
+            };
+            return Ok(Err(ContentSaveError::Conflict(ContentConflict {
+                conflict: true,
+                current_version: latest.content_version,
+                current_title: latest.title,
+                current_content_json: latest.content_json,
+                updated_by,
+                updated_at: latest.updated_at,
+            })));
+        }
+        SaveTxOutcome::Saved {
+            refreshed,
+            prev_title,
+            prev_stripped,
+            prev_doc,
+            propagations,
+            crdt_bytes,
+        } => (refreshed, prev_title, prev_stripped, prev_doc, propagations, crdt_bytes),
     };
+
+    crate::http::handlers::page_synced_blocks::emit_synced_block_propagations(&propagations).await;
 
     if refreshed.title != prev_title || refreshed.content_json != prev_doc {
         on_page_content_or_title_changed(&mut refreshed, actor.id).await?;
     }
 
     broadcast_content(&refreshed, actor).await;
+    let _ = broadcast::event(PageCrdtDeltaBroadcast {
+        page_id: refreshed.id,
+        actor_id: actor.id,
+        actor_name: actor.name.clone(),
+        update_b64: BASE64.encode(&crdt_bytes),
+        content_version: refreshed.content_version,
+        updated_at: refreshed.updated_at,
+        reset: true,
+    })
+    .to_others()
+    .await;
+
+    if let Some(space_id) = refreshed.space_id
+        && let Err(err) = crate::services::docs_git_sync::dispatch_auto_push_if_enabled(space_id).await
+    {
+        tracing::warn!(space_id, error = %err, "Failed to dispatch git auto_push after save_content");
+    }
 
     let prev_mentions = tiptap::extract_mentions(&prev_doc);
     let new_mentions = tiptap::extract_mentions(&refreshed.content_json);
@@ -565,19 +634,39 @@ pub async fn broadcast_content(page: &Page, actor: &User) {
 }
 
 /// Restores a snapshot after first preserving the current content as a `pre_restore` version.
-pub async fn restore_version(page: &Page, version: &PageVersion, actor: &User) -> laravel::Result<Page> {
+pub async fn restore_version(
+    page: &Page,
+    version: &PageVersion,
+    actor: &User,
+) -> laravel::Result<Result<Page, ContentSaveError>> {
     let page_id = page.id;
     let pid = page.id as i64;
     let actor_id = actor.id as i64;
     let now: Timestamp = laravel::now().into();
-    let doc = tiptap::sanitize_doc_for_page(&version.content_json);
-    let content_html = tiptap::to_clean_html("", &doc, true, &HashMap::new());
-    let stripped = Some(tiptap::extract_text(&doc));
+    let sanitized_doc = tiptap::sanitize_doc_for_page(&version.content_json);
     let title = version.title.clone();
     let slug = slugify(&title);
 
-    let mut restored = db::transaction(async |_| {
+    let outcome = db::transaction(async |_| {
+        db::query!("SELECT id FROM pages WHERE id = {pid} FOR UPDATE")
+            .select_as::<IdRow>()
+            .await?;
         let current = Page::find_or_fail(page_id).await?;
+        if current
+            .resolve_space()
+            .await?
+            .is_some_and(|space| crate::models::space_requires_change_requests(&space))
+        {
+            return Ok(None);
+        }
+
+        let mut doc = sanitized_doc.clone();
+        let propagations =
+            crate::http::handlers::page_synced_blocks::sanitize_and_propagate_on_page_save(actor, &current, &mut doc)
+                .await?;
+        let content_html = tiptap::to_clean_html("", &doc, true, &HashMap::new());
+        let stripped = Some(tiptap::extract_text(&doc));
+
         snapshot(&current, actor.id, PageVersionReason::PreRestore).await?;
         db::query!(
             "UPDATE pages
@@ -588,15 +677,40 @@ pub async fn restore_version(page: &Page, version: &PageVersion, actor: &User) -
         )
         .update()
         .await?;
+        let crdt_bytes = crate::services::docs_collab::sync_crdt_from_doc(page_id, &doc).await?;
         let refreshed = Page::find_or_fail(page_id).await?;
         sync_page_logs(&refreshed, &doc, actor.id).await?;
-        Ok(refreshed)
+        Ok(Some((refreshed, propagations, crdt_bytes)))
     })
     .await?;
 
+    let Some((mut restored, propagations, crdt_bytes)) = outcome else {
+        return Ok(Err(ContentSaveError::ChangeRequestRequired {
+            change_request_required: true,
+            message: "Direct edits are disabled; use a Change Request.".to_owned(),
+        }));
+    };
+
+    crate::http::handlers::page_synced_blocks::emit_synced_block_propagations(&propagations).await;
     on_page_content_or_title_changed(&mut restored, actor.id).await?;
     broadcast_content(&restored, actor).await;
-    Ok(restored)
+    let _ = broadcast::event(PageCrdtDeltaBroadcast {
+        page_id: restored.id,
+        actor_id: actor.id,
+        actor_name: actor.name.clone(),
+        update_b64: BASE64.encode(&crdt_bytes),
+        content_version: restored.content_version,
+        updated_at: restored.updated_at,
+        reset: true,
+    })
+    .to_others()
+    .await;
+    if let Some(space_id) = restored.space_id
+        && let Err(err) = crate::services::docs_git_sync::dispatch_auto_push_if_enabled(space_id).await
+    {
+        tracing::warn!(space_id, error = %err, "Failed to dispatch git auto_push after restore_version");
+    }
+    Ok(Ok(restored))
 }
 
 pub async fn on_page_content_or_title_changed(page: &mut Page, _actor_id: u64) -> laravel::Result<()> {
@@ -750,6 +864,7 @@ pub async fn sync_page_logs(page: &Page, doc: &Value, actor_id: u64) -> laravel:
     }
 
     sync_inline_tasks(page, doc).await?;
+    crate::http::handlers::page_synced_blocks::sync_synced_block_refs(page, doc).await?;
     Ok(())
 }
 
@@ -1037,6 +1152,8 @@ pub async fn page_dto(page: &Page, user: &User, project: Option<&Project>) -> la
     } else {
         page.url_for(project_id)
     };
+    let content_json =
+        crate::http::handlers::page_synced_blocks::hydrate_synced_blocks_for_viewer(user, &page.content_json).await?;
 
     Ok(json!({
         "id": page.id,
@@ -1063,7 +1180,7 @@ pub async fn page_dto(page: &Page, user: &User, project: Option<&Project>) -> la
         "scope": page.scope,
         "view_props": page.view_props,
         "properties": page.properties,
-        "content_json": page.content_json,
+        "content_json": content_json,
         "content_version": page.content_version,
         "owned_by_id": page.owned_by_id,
         "owner": owner,

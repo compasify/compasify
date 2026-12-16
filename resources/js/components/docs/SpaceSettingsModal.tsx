@@ -26,6 +26,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
 import { docsRequest, docsSpaceUrl, normalizeSpaceKeyInput } from '@/lib/docsApi';
+import { GitSyncSettingsTab } from './GitSyncSettingsTab';
 import type {
     DocsGroupSummary,
     DocsPermissionKey,
@@ -84,11 +85,11 @@ export function SpaceSettingsModal({
     mode: 'create' | 'manage';
     space?: DocsSpace;
     tree?: PageTreeItem[];
-    initialTab?: 'general' | 'permissions' | 'guests' | 'retention';
+    initialTab?: 'general' | 'permissions' | 'guests' | 'retention' | 'git-sync';
     onSpaceSaved?: (space: PageSpaceDto) => void;
 }) {
     const { t, locale } = useTranslation();
-    const [tab, setTab] = useState<'general' | 'permissions' | 'guests' | 'retention'>(initialTab);
+    const [tab, setTab] = useState<'general' | 'permissions' | 'guests' | 'retention' | 'git-sync'>(initialTab);
 
     // Create / General state
     const [name, setName] = useState('');
@@ -104,6 +105,7 @@ export function SpaceSettingsModal({
     const [defaultVerifyDays, setDefaultVerifyDays] = useState<string>('90');
     const [allowPublicLinks, setAllowPublicLinks] = useState(true);
     const [allowGuestAccess, setAllowGuestAccess] = useState(true);
+    const [requireChangeRequests, setRequireChangeRequests] = useState(false);
     const [savingGeneral, setSavingGeneral] = useState(false);
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
     const [deleting, setDeleting] = useState(false);
@@ -159,6 +161,7 @@ export function SpaceSettingsModal({
             setDefaultVerifyDays(String(space.settings?.default_verify_days ?? 90));
             setAllowPublicLinks(space.settings?.allow_public_links !== false);
             setAllowGuestAccess(space.settings?.allow_guest_access !== false);
+            setRequireChangeRequests(space.settings?.require_change_requests === true);
         }
     }, [open, mode, space, initialTab]);
 
@@ -321,6 +324,7 @@ export function SpaceSettingsModal({
                 default_verify_days: Number(defaultVerifyDays) || 90,
                 allow_public_links: allowPublicLinks,
                 allow_guest_access: allowGuestAccess,
+                require_change_requests: requireChangeRequests,
             },
         });
         setSavingGeneral(false);
@@ -630,6 +634,9 @@ export function SpaceSettingsModal({
                                 <TabsTrigger value="retention" data-testid="space-tab-retention">
                                     {t('docs.spaces.tabRetention')}
                                 </TabsTrigger>
+                                <TabsTrigger value="git-sync" data-testid="space-tab-git-sync">
+                                    {t('docs.spaces.tabGitSync')}
+                                </TabsTrigger>
                             </TabsList>
 
                             <TabsContent value="general">
@@ -756,6 +763,16 @@ export function SpaceSettingsModal({
                                                 {t('docs.spaces.allowGuestAccess')}
                                             </span>
                                             <Switch checked={allowGuestAccess} onCheckedChange={setAllowGuestAccess} />
+                                        </div>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-xs font-medium text-[var(--text-primary)]">
+                                                {t('docs.spaces.requireChangeRequests')}
+                                            </span>
+                                            <Switch
+                                                checked={requireChangeRequests}
+                                                onCheckedChange={setRequireChangeRequests}
+                                                data-testid="space-require-change-requests"
+                                            />
                                         </div>
                                     </div>
 
@@ -1237,6 +1254,23 @@ export function SpaceSettingsModal({
                                             </Button>
                                         </div>
                                     </form>
+                                )}
+                            </TabsContent>
+
+                            <TabsContent value="git-sync" className="space-y-4">
+                                {space?.id && space?.key ? (
+                                    <GitSyncSettingsTab
+                                        space={{
+                                            id: space.id,
+                                            key: space.key,
+                                            name: space.name ?? space.key,
+                                        }}
+                                        canManage={true}
+                                    />
+                                ) : (
+                                    <p className="text-xs text-[var(--text-muted)]">
+                                        {t('docs.retention.selectSpaceHint')}
+                                    </p>
                                 )}
                             </TabsContent>
                         </Tabs>

@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{dev_webhooks, enterprise_webhooks};
+use crate::http::handlers::{dev_webhooks, enterprise_webhooks, space_git_sync};
 
 pub fn routes(route: &mut Router) {
     route.post("/webhooks/github/{dev_integration}", dev_webhooks::github);
@@ -29,4 +29,9 @@ pub fn routes(route: &mut Router) {
         enterprise_webhooks::chat_events,
     );
     route.post("/webhooks/mail/{token}", enterprise_webhooks::mail_webhook);
+    route.post("/webhooks/docs-git/{space_git_sync_config}", space_git_sync::webhook);
+    route.post(
+        "/webhooks/docs-git-sync/{space_git_sync_config}",
+        space_git_sync::webhook,
+    );
 }

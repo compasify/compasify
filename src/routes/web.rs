@@ -13,14 +13,15 @@ use crate::http::handlers::{
     issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, jira_sync, jql_autocomplete, managed_apps,
     mentions, my_tasks, notification_preferences, notification_schemes, notifications, oauth_server,
     onboarding_checklists, organization_logos, organization_switches, organizations, page_analytics, page_approvals,
-    page_assets, page_comments, page_exports, page_imports, page_issue_links, page_labels, page_macros,
-    page_public_links, page_spaces, page_tree, page_versions, page_watchers, pages, permission_schemes, planning,
-    profile, profile_locales, project_apps, project_archived_issues, project_archives, project_calendar,
-    project_favorites, project_feedback, project_forms, project_memories, project_roles, project_settings,
-    project_shares, project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects,
-    public_forms, quick_search, redmine_sync, releases, reports, saved_filters, setup, space_guests,
-    sprint_completions, sprint_starts, sprints, sync_wizard, system_settings, table_views, teams, trash, webhooks,
-    welcome, workflow_schemes, workflows, workspace_trash, your_work,
+    page_assets, page_change_requests, page_collab, page_comments, page_databases, page_exports, page_imports,
+    page_issue_links, page_labels, page_macros, page_openapi, page_public_links, page_spaces, page_synced_blocks,
+    page_tree, page_versions, page_watchers, pages, permission_schemes, planning, profile, profile_locales,
+    project_apps, project_archived_issues, project_archives, project_calendar, project_favorites, project_feedback,
+    project_forms, project_memories, project_roles, project_settings, project_shares, project_shortcuts, project_teams,
+    project_templates, project_view_configs, project_views, projects, public_forms, quick_search, redmine_sync,
+    releases, reports, saved_filters, setup, space_git_sync, space_guests, sprint_completions, sprint_starts, sprints,
+    sync_wizard, system_settings, table_views, teams, trash, webhooks, welcome, workflow_schemes, workflows,
+    workspace_trash, your_work,
 };
 use crate::http::middleware::block_guest_workspace_routes;
 
@@ -945,6 +946,30 @@ pub fn routes(route: &mut Router) {
         route.get("/docs/macros/excerpt", page_macros::excerpt);
         route.get("/docs/macros/content-by-label", page_macros::content_by_label);
         route.get("/docs/macros/properties-report", page_macros::properties_report);
+        route.get("/docs/macros/jql-issues", page_issue_links::jql_issues);
+        route.get("/docs/macros/saved-filters", page_issue_links::saved_filters);
+        route.get("/docs/spaces/{space}/databases", page_databases::index);
+        route.post("/docs/spaces/{space}/databases", page_databases::store);
+        route.get("/docs/databases/{page_database}", page_databases::show);
+        route.patch("/docs/databases/{page_database}", page_databases::update);
+        route.delete("/docs/databases/{page_database}", page_databases::destroy);
+        route.post("/docs/databases/{page_database}/views", page_databases::store_view);
+        route.post("/docs/databases/{page_database}/rows", page_databases::store_row);
+        route.patch("/docs/database-views/{page_database_view}", page_databases::update_view);
+        route.patch("/docs/database-rows/{page_database_row}", page_databases::update_row);
+        route.delete("/docs/database-rows/{page_database_row}", page_databases::destroy_row);
+        route.post(
+            "/docs/database-rows/{page_database_row}/expand",
+            page_databases::expand_row,
+        );
+        route.get("/docs/synced-blocks/{sync_group_id}", page_synced_blocks::show);
+        route.patch("/docs/synced-blocks/{sync_group_id}", page_synced_blocks::update);
+        route.get("/docs/spaces/{space}/git-sync", space_git_sync::show);
+        route.put("/docs/spaces/{space}/git-sync", space_git_sync::upsert);
+        route.delete("/docs/spaces/{space}/git-sync", space_git_sync::destroy);
+        route.post("/docs/spaces/{space}/git-sync/pull", space_git_sync::pull);
+        route.post("/docs/spaces/{space}/git-sync/push", space_git_sync::push);
+        route.get("/docs/spaces/{space}/git-sync/runs", space_git_sync::runs);
         route.middleware(block_guest_workspace_routes).group(|route| {
             route.get("/docs/templates", pages::templates_index);
             route.delete("/docs/templates/{page_template}", pages::destroy_template);
@@ -1026,6 +1051,50 @@ pub fn routes(route: &mut Router) {
         route.post("/docs/{page}/approvals/decide", page_approvals::decide);
         route.post("/docs/{page}/verify", page_approvals::verify);
         route.delete("/docs/{page}/verify", page_approvals::unverify);
+        route.get("/docs/{page}/preview", page_issue_links::page_preview);
+        route.post("/docs/{page}/synced-blocks", page_synced_blocks::store);
+        route
+            .post("/docs/{page}/openapi/inspect", page_openapi::inspect)
+            .middleware(Throttle::per_minute(20).bucket("docs-openapi-inspect"));
+        route.get("/docs/{page}/collab/state", page_collab::state);
+        route.post("/docs/{page}/collab/delta", page_collab::apply_delta);
+        route.post("/docs/{page}/collab/awareness", page_collab::awareness);
+        route.post("/docs/{page}/suggestions/propose", page_collab::propose_suggestion);
+        route.post("/docs/{page}/suggestions/decide", page_collab::decide_suggestion);
+        route.get("/docs/{page}/change-requests", page_change_requests::index);
+        route.post("/docs/{page}/change-requests", page_change_requests::store);
+        route.get(
+            "/docs/{page}/change-requests/{page_change_request}",
+            page_change_requests::show,
+        );
+        route.patch(
+            "/docs/{page}/change-requests/{page_change_request}",
+            page_change_requests::update,
+        );
+        route.get(
+            "/docs/{page}/change-requests/{page_change_request}/collab/state",
+            page_change_requests::collab_state,
+        );
+        route.post(
+            "/docs/{page}/change-requests/{page_change_request}/collab/delta",
+            page_change_requests::collab_delta,
+        );
+        route.post(
+            "/docs/{page}/change-requests/{page_change_request}/comments",
+            page_change_requests::store_comment,
+        );
+        route.post(
+            "/docs/{page}/change-requests/{page_change_request}/approve",
+            page_change_requests::approve,
+        );
+        route.post(
+            "/docs/{page}/change-requests/{page_change_request}/merge",
+            page_change_requests::merge,
+        );
+        route.post(
+            "/docs/{page}/change-requests/{page_change_request}/close",
+            page_change_requests::close,
+        );
 
         route.middleware(block_guest_workspace_routes).group(|route| {
             route.get("/projects/{project}/docs", pages::project_index);

@@ -129,7 +129,10 @@ pub async fn restore(
         return Err(laravel::abort(404));
     }
     user.authorize(PagePolicy::update, &page).await?;
-    let restored = docs::restore_version(&page, &page_version, &user).await?;
+    let restored = match docs::restore_version(&page, &page_version, &user).await? {
+        Ok(page) => page,
+        Err(err) => return Ok((StatusCode::CONFLICT, Json(err)).into_response()),
+    };
 
     if wants_json(&request) {
         return Ok(Json(json!({

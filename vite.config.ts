@@ -152,6 +152,11 @@ export default defineConfig({
                                 priority: 35,
                             },
                             {
+                                name: 'vendor-collab',
+                                test: /[\\/]node_modules[\\/](yjs|y-prosemirror|y-protocols|lib0)[\\/]/,
+                                priority: 30,
+                            },
+                            {
                                 name: 'vendor-tiptap',
                                 test: /[\\/]node_modules[\\/](@tiptap|linkifyjs)[\\/]/,
                                 priority: 30,

@@ -1490,6 +1490,64 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
                 </FootnoteDefinitionCard>
             );
         }
+        case 'jqlIssuesBlock': {
+            const label =
+                typeof node.attrs?.saved_filter_name === 'string' && node.attrs.saved_filter_name
+                    ? node.attrs.saved_filter_name
+                    : typeof node.attrs?.jql === 'string' && node.attrs.jql
+                      ? node.attrs.jql
+                      : 'JQL Issues';
+            return (
+                <div
+                    key={idx}
+                    data-testid="doc-jql-issues-block"
+                    className="macro-jql-issues-block my-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]"
+                >
+                    {label}
+                </div>
+            );
+        }
+        case 'inlineDatabase': {
+            const dbId = typeof node.attrs?.database_id === 'number' ? node.attrs.database_id : null;
+            return (
+                <div
+                    key={idx}
+                    data-testid="doc-inline-database"
+                    className="inline-database my-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]"
+                >
+                    {dbId ? `Database #${dbId}` : 'Database'}
+                </div>
+            );
+        }
+        case 'syncedBlock': {
+            const restricted = Boolean(node.attrs?.restricted);
+            return (
+                <div
+                    key={idx}
+                    data-testid="doc-synced-block"
+                    data-restricted={restricted ? 'true' : 'false'}
+                    className="synced-block my-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)]/50 px-3.5 py-2.5"
+                >
+                    {restricted ? (
+                        <span className="text-xs text-[var(--text-muted)]">[Restricted Block]</span>
+                    ) : (
+                        children
+                    )}
+                </div>
+            );
+        }
+        case 'openApiBlock': {
+            const title = typeof node.attrs?.title === 'string' && node.attrs.title ? node.attrs.title : 'OpenAPI Spec';
+            return (
+                <div
+                    key={idx}
+                    data-testid="doc-openapi-block"
+                    className="openapi-block my-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs font-medium text-[var(--text-secondary)]"
+                >
+                    {title}
+                </div>
+            );
+        }
         case 'text': {
             let content: React.ReactNode = renderTextWithIssueKeys(node.text ?? '');
             for (const mark of node.marks ?? []) {
@@ -1546,6 +1604,18 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
                         <span className="doc-comment-highlight" data-anchor-id={anchorId}>
                             {content}
                         </span>
+                    );
+                } else if (mark.type === 'suggestionInsert') {
+                    content = (
+                        <ins className="doc-suggestion-insert suggestion-insert" data-suggestion-insert="true">
+                            {content}
+                        </ins>
+                    );
+                } else if (mark.type === 'suggestionDelete') {
+                    content = (
+                        <del className="doc-suggestion-delete suggestion-delete" data-suggestion-delete="true">
+                            {content}
+                        </del>
                     );
                 }
             }

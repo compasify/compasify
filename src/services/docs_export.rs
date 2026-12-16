@@ -1103,6 +1103,58 @@ impl<'a> DocCollector<'a> {
                     }
                 }
             }
+            "jqlIssuesBlock" => {
+                let label = attr(node, "saved_filter_name")
+                    .or_else(|| attr(node, "jql"))
+                    .unwrap_or_else(|| "JQL Issues".to_owned());
+                let spans = [TextSpan::plain(
+                    format!("[JQL Issues: {label}]"),
+                    Font::Regular,
+                    10.0,
+                    COLOR_MUTED,
+                )];
+                self.emit_paragraph_lines(&spans, x, width, 10.0, 5.0, quote_bar, "paragraph");
+            }
+            "inlineDatabase" => {
+                let db_label = node
+                    .get("attrs")
+                    .and_then(|a| a.get("database_id"))
+                    .and_then(value_as_u64)
+                    .map(|id| format!("[Database #{id}]"))
+                    .unwrap_or_else(|| "[Database]".to_owned());
+                let spans = [TextSpan::plain(db_label, Font::Regular, 10.0, COLOR_MUTED)];
+                self.emit_paragraph_lines(&spans, x, width, 10.0, 5.0, quote_bar, "paragraph");
+            }
+            "syncedBlock" => {
+                if node
+                    .get("attrs")
+                    .and_then(|a| a.get("restricted"))
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    let spans = [TextSpan::plain(
+                        "[Restricted Block]".to_owned(),
+                        Font::Regular,
+                        10.0,
+                        COLOR_MUTED,
+                    )];
+                    self.emit_paragraph_lines(&spans, x, width, 10.0, 5.0, quote_bar, "paragraph");
+                } else {
+                    for child in children(node) {
+                        self.block(child, x, width, &[], quote_bar);
+                    }
+                }
+            }
+            "openApiBlock" => {
+                let title = attr(node, "title").unwrap_or_else(|| "OpenAPI Spec".to_owned());
+                let spans = [TextSpan::plain(
+                    format!("[OpenAPI: {title}]"),
+                    Font::Bold,
+                    10.0,
+                    COLOR_MUTED,
+                )];
+                self.emit_paragraph_lines(&spans, x, width, 10.0, 5.0, quote_bar, "paragraph");
+            }
             "footnoteDefinition" => {
                 let id = attr(node, "id").unwrap_or_else(|| "1".to_owned());
                 let marker = [TextSpan::plain(format!("[^{id}]: "), Font::Bold, 9.5, COLOR_MUTED)];

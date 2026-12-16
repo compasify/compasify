@@ -15,10 +15,10 @@ use crate::events::PageMetadataUpdated;
 use crate::http::handlers::{page_approvals, page_public_links};
 use crate::models::{
     ConfluenceImportBatch, DocsPermission, Group, ImportedDocDraft, Issue, IssueKeyRedirect, OrganizationMember, Page,
-    PageAccess, PageAsset, PageComment, PageCommentReaction, PageContentType, PageFavorite, PageLabel,
-    PageLabelAssignment, PageMute, PagePolicy, PageScope, PageShare, PageShareRole, PageShareSubjectType, PageSpace,
-    PageSpacePolicy, PageTemplate, PageTemplatePolicy, PageVersion, PageViewSource, PageWatcher, Project,
-    ProjectPolicy, ProjectRole, User,
+    PageAccess, PageAsset, PageChangeRequest, PageChangeRequestStatus, PageComment, PageCommentReaction,
+    PageContentType, PageFavorite, PageLabel, PageLabelAssignment, PageMute, PagePolicy, PageScope, PageShare,
+    PageShareRole, PageShareSubjectType, PageSpace, PageSpacePolicy, PageTemplate, PageTemplatePolicy, PageVersion,
+    PageViewSource, PageWatcher, Project, ProjectPolicy, ProjectRole, User, space_requires_change_requests,
 };
 use crate::services::audit_logger::AuditLogger;
 use crate::services::docs::{self, MoveSpaceTarget, NewSpacePage};
@@ -795,6 +795,18 @@ async fn render_show(
     };
     let can_approve = !is_guest && (can_edit || access.restrictable || access.can_admin_space);
     let can_verify = !is_guest && access.restrictable;
+    let require_change_requests = space_requires_change_requests(&space);
+    let can_suggest =
+        !page.is_locked && !page.is_archived() && !require_change_requests && (access.editable || access.commentable);
+    let can_approve_change_requests =
+        !is_guest && (access.restrictable || access.can_admin_space || page.owned_by_id == user.id);
+    let change_request_count = PageChangeRequest::query()
+        .filter(
+            PageChangeRequest::page_id.eq(page.id)
+                & PageChangeRequest::status.is_in(&[PageChangeRequestStatus::Open, PageChangeRequestStatus::Approved]),
+        )
+        .count()
+        .await?;
 
     let spaces_dto: Vec<Value> = docs_spaces::list_visible_spaces(user, page.organization_id, false)
         .await?
@@ -811,8 +823,8 @@ async fn render_show(
         "issuePreviews": issue_previews,
         "links": docs::page_links(user, &page).await?,
         "contributors": contributors,
-        "stats": tiptap::doc_stats(&page.content_json),
-        "headings": tiptap::extract_headings(&page.content_json),
+        "stats": tiptap::doc_stats(&page_dto["content_json"]),
+        "headings": tiptap::extract_headings(&page_dto["content_json"]),
         "assets": assets_for(&page).await?,
         "versions": versions_for(&page).await?,
         "comments": comments_for(&page, user).await?,
@@ -827,6 +839,8 @@ async fn render_show(
         "approval": approval,
         "publicLinks": public_links,
         "restrictedAncestor": access.restricted_ancestor,
+        "requireChangeRequests": require_change_requests,
+        "changeRequestCount": change_request_count,
         "permissions": {
             "canEdit": can_edit,
             "canManage": can_manage,
@@ -839,6 +853,8 @@ async fn render_show(
             "canAdminSpace": access.can_admin_space,
             "canApprove": can_approve,
             "canVerify": can_verify,
+            "canSuggest": can_suggest,
+            "canApproveChangeRequests": can_approve_change_requests,
         },
     });
 
@@ -1129,6 +1145,9 @@ pub async fn save_content(
 
     match docs::save_content(&page, &user, input.title, &input.content_json, input.expected_version).await? {
         Ok(saved) => {
+            let hydrated =
+                crate::http::handlers::page_synced_blocks::hydrate_synced_blocks_for_viewer(&user, &saved.content_json)
+                    .await?;
             let links = docs::page_links(&user, &saved).await.unwrap_or_else(|err| {
                 tracing::warn!(page_id = saved.id, error = %err, "Could not load links for saved page");
                 Value::Null
@@ -1138,12 +1157,12 @@ pub async fn save_content(
                 "id": saved.id,
                 "title": saved.title,
                 "content_version": saved.content_version,
-                "content_json": saved.content_json,
+                "content_json": hydrated,
                 "updated_at": saved.updated_at,
                 "edited_after_approval": saved.edited_after_approval,
                 "approval_status": saved.approval_status,
-                "stats": tiptap::doc_stats(&saved.content_json),
-                "headings": tiptap::extract_headings(&saved.content_json),
+                "stats": tiptap::doc_stats(&hydrated),
+                "headings": tiptap::extract_headings(&hydrated),
                 "links": links,
             }))
             .into_response())

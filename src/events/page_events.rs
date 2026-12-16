@@ -50,3 +50,63 @@ pub struct DocImportProgress {
     pub warnings: Value,
     pub summary: Option<Value>,
 }
+
+#[derive(Clone, Debug, Event)]
+#[event(broadcast(private = "pages.{page_id}"))]
+pub struct PageCrdtDeltaBroadcast {
+    pub page_id: u64,
+    pub actor_id: u64,
+    pub actor_name: String,
+    pub update_b64: String,
+    pub content_version: i32,
+    pub updated_at: Timestamp,
+    pub reset: bool,
+}
+
+#[derive(Clone, Debug, Event)]
+#[event(broadcast(private = "pages.{page_id}"))]
+pub struct PageAwarenessBroadcast {
+    pub page_id: u64,
+    pub actor_id: u64,
+    pub awareness_b64: String,
+}
+
+#[derive(Clone, Debug, Event)]
+#[event(broadcast(private = "pages.{page_id}"))]
+pub struct PageSyncedBlockUpdated {
+    pub page_id: u64,
+    pub sync_group_id: String,
+    pub source_page_id: u64,
+    pub content_version: i32,
+    pub content_json: Value,
+    pub actor_id: u64,
+}
+
+#[derive(Clone, Debug, Event)]
+#[event(broadcast(private = "spaces.{space_id}"))]
+pub struct PageDatabaseUpdated {
+    pub space_id: u64,
+    pub database_id: u64,
+    pub actor_id: u64,
+    pub action: String,
+}
+
+#[derive(Clone, Debug, Event)]
+#[event(broadcast(private = "pages.{page_id}"))]
+pub struct PageChangeRequestUpdated {
+    pub page_id: u64,
+    pub change_request_id: u64,
+    pub status: String,
+    pub actor_id: u64,
+}
+
+#[derive(Clone, Debug, Event)]
+#[event(broadcast(private = "change-requests.{change_request_id}"))]
+pub struct ChangeRequestCrdtDeltaBroadcast {
+    pub change_request_id: u64,
+    pub page_id: u64,
+    pub actor_id: u64,
+    pub update_b64: String,
+    pub draft_version: i32,
+    pub reset: bool,
+}

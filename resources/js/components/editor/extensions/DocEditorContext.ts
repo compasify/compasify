@@ -3,12 +3,16 @@ import type { DocIssuePreview } from '@/types/docs';
 
 export type DocEditorContextValue = {
     pageId: number | null;
+    spaceId?: number | null;
+    spaceKey?: string | null;
     issuePreviews: Record<string, DocIssuePreview>;
     pageUrlFor: (pageId: number) => string;
 };
 
 export const DocEditorContext = createContext<DocEditorContextValue>({
     pageId: null,
+    spaceId: null,
+    spaceKey: null,
     issuePreviews: {},
     pageUrlFor: (pageId) => `/docs/${pageId}`,
 });

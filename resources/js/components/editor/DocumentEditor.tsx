@@ -10,6 +10,7 @@ import { TableHeader } from '@tiptap/extension-table-header';
 import { TableRow } from '@tiptap/extension-table-row';
 import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
+import type { Plugin } from '@tiptap/pm/state';
 import { closeHistory } from '@tiptap/pm/history';
 import { NodeSelection, PluginKey } from '@tiptap/pm/state';
 import { type Editor, EditorContent, Extension, useEditor, useEditorState } from '@tiptap/react';
@@ -88,15 +89,26 @@ import { DateInlineNode, todayIsoDate } from './extensions/DateInlineNode';
 import { ContentByLabelNode, InlineTasksReportNode, PagePropertiesReportNode } from './extensions/DynamicReportNodes';
 import { ExcerptIncludeNode, ExcerptNode } from './extensions/ExcerptNodes';
 import { FootnoteDefinitionNode, FootnoteReferenceNode } from './extensions/FootnoteNodes';
+import { ContainerPageLinkPreview } from '@/components/docs/PageLinkPreviewPopover';
+import { InlineDatabaseNode } from './extensions/InlineDatabaseNode';
 import { IssueEmbedNode } from './extensions/IssueEmbedNode';
+import { JqlIssuesBlockNode } from './extensions/JqlIssuesBlockNode';
 import { LayoutColumnNode, LayoutColumnsNode } from './extensions/LayoutColumnsNode';
 import { MarkdownClipboardPlugin } from './extensions/MarkdownClipboardPlugin';
 import { MarkdownInputRules } from './extensions/MarkdownInputRules';
 import { MathBlockNode, MathInlineNode } from './extensions/MathNodes';
 import { MediaEmbedNode } from './extensions/MediaEmbedNode';
 import { MermaidBlockNode } from './extensions/MermaidBlockNode';
+import { OpenApiBlockNode } from './extensions/OpenApiBlockNode';
 import { PageEmbedNode } from './extensions/PageEmbedNode';
 import { StatusBadgeNode } from './extensions/StatusBadgeNode';
+import {
+    type EditorCollabMode,
+    SuggestingModeExtension,
+    SuggestionDeleteMark,
+    SuggestionInsertMark,
+} from './extensions/SuggestionMarks';
+import { SyncedBlockNode } from './extensions/SyncedBlockNode';
 import { TabPanelNode, TabsBlockNode } from './extensions/TabsBlockNode';
 import { HeadingIdsExtension, TocBlockNode } from './extensions/TocBlockNode';
 import { ToggleBlockNode } from './extensions/ToggleBlockNode';
@@ -404,6 +416,9 @@ export function DocumentEditor({
     canComment,
     canCreateIssue,
     focusMode = false,
+    editorMode = 'editing',
+    currentUser = null,
+    collabPlugins = null,
     onChange,
     onEditorReady,
     onAddComment,
@@ -418,6 +433,9 @@ export function DocumentEditor({
     canComment: boolean;
     canCreateIssue: boolean;
     focusMode?: boolean;
+    editorMode?: EditorCollabMode;
+    currentUser?: { id: number; name: string } | null;
+    collabPlugins?: Plugin[] | null;
     onChange: (doc: TipTapDoc) => void;
     onEditorReady?: (editor: Editor | null) => void;
     onAddComment?: (selection: DocumentEditorSelection) => void;
@@ -428,7 +446,15 @@ export function DocumentEditor({
     const { t } = useTranslation();
     const tRef = useRef(t);
     tRef.current = t;
+    const editorContainerRef = useRef<HTMLDivElement>(null);
     const editorRef = useRef<Editor | null>(null);
+    const editorModeRef = useRef<EditorCollabMode>(editorMode);
+    editorModeRef.current = editorMode;
+    const actorRef = useRef<{ id: number; name: string }>(currentUser ?? { id: 0, name: 'Member' });
+    actorRef.current = currentUser ?? { id: 0, name: 'Member' };
+    const collabEnabled = Boolean(collabPlugins && collabPlugins.length > 0);
+    const collabEnabledRef = useRef(collabEnabled);
+    collabEnabledRef.current = collabEnabled;
     const imageInputRef = useRef<HTMLInputElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [pagePickerOpen, setPagePickerOpen] = useState(false);
@@ -789,264 +815,362 @@ export function DocumentEditor({
                 descriptionKey: 'docs.editor.footnotePlaceholder',
                 command: (editor, range) => insertFootnotePair(editor, range),
             },
+            {
+                id: 'jqlIssues',
+                titleKey: 'docs.editor.cmdJqlIssues',
+                descriptionKey: 'docs.editor.cmdJqlIssuesDesc',
+                command: (editor, range) =>
+                    editor
+                        .chain()
+                        .focus()
+                        .deleteRange(range)
+                        .insertContent({
+                            type: 'jqlIssuesBlock',
+                            attrs: { jql: '', view_mode: 'table', limit: 20 },
+                        })
+                        .run(),
+            },
+            {
+                id: 'inlineDatabase',
+                titleKey: 'docs.editor.cmdInlineDatabase',
+                descriptionKey: 'docs.editor.cmdInlineDatabaseDesc',
+                command: (editor, range) =>
+                    editor
+                        .chain()
+                        .focus()
+                        .deleteRange(range)
+                        .insertContent({
+                            type: 'inlineDatabase',
+                            attrs: { database_id: null, view_id: null },
+                        })
+                        .run(),
+            },
+            {
+                id: 'syncedBlock',
+                titleKey: 'docs.editor.cmdSyncedBlock',
+                descriptionKey: 'docs.editor.cmdSyncedBlockDesc',
+                command: (editor, range) => {
+                    const syncGroupId =
+                        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                            ? `sb-${crypto.randomUUID().slice(0, 12)}`
+                            : `sb-${Date.now().toString(36)}`;
+                    editor
+                        .chain()
+                        .focus()
+                        .deleteRange(range)
+                        .insertContent({
+                            type: 'syncedBlock',
+                            attrs: { sync_group_id: syncGroupId },
+                            content: [{ type: 'paragraph' }],
+                        })
+                        .run();
+                },
+            },
+            {
+                id: 'openApi',
+                titleKey: 'docs.editor.cmdOpenApi',
+                descriptionKey: 'docs.editor.cmdOpenApiDesc',
+                command: (editor, range) =>
+                    editor
+                        .chain()
+                        .focus()
+                        .deleteRange(range)
+                        .insertContent({
+                            type: 'openApiBlock',
+                            attrs: { source_type: 'inline', spec_text: '' },
+                        })
+                        .run(),
+            },
         ];
     }, []);
     const slashItemsRef = useRef(slashItems);
     slashItemsRef.current = slashItems;
 
-    const editor = useEditor({
-        editable,
-        extensions: [
-            StarterKit.configure({ codeBlock: false, link: { openOnClick: !editable, autolink: true } }),
-            Placeholder.configure({
-                placeholder: ({ node }) =>
-                    node.type.name === 'heading'
-                        ? tRef.current('docs.editor.headingPlaceholder')
-                        : tRef.current('docs.editor.placeholder'),
-            }),
-            TaskList,
-            TaskItem.configure({ nested: true }),
-            Table.configure({ resizable: true }),
-            TableRow,
-            TableHeader,
-            TableCell,
-            Image.configure({ inline: false, allowBase64: false }),
-            CodeBlockEnhancedNode.configure({ lowlight }),
-            MermaidBlockNode,
-            LayoutColumnsNode,
-            LayoutColumnNode,
-            TabsBlockNode,
-            TabPanelNode,
-            SmartLinkNode,
-            CalloutNode,
-            ToggleBlockNode,
-            TocBlockNode,
-            IssueEmbedNode,
-            PageEmbedNode,
-            MediaEmbedNode,
-            StatusBadgeNode,
-            DateInlineNode,
-            AnchorNode,
-            ExcerptNode,
-            ExcerptIncludeNode,
-            ContentByLabelNode,
-            PagePropertiesReportNode,
-            InlineTasksReportNode,
-            MathInlineNode,
-            MathBlockNode,
-            FootnoteReferenceNode,
-            FootnoteDefinitionNode,
-            TextStyle,
-            Color,
-            Highlight.configure({ multicolor: true }),
-            Subscript,
-            Superscript,
-            CommentHighlightMark,
-            HeadingIdsExtension,
-            MarkdownInputRules,
-            MarkdownClipboardPlugin,
-            BlockDragHandleExtension.configure({
-                getTranslate: () => tRef.current,
-                canComment: () => callbacks.current.canComment,
-                onAddComment: (sel) => callbacks.current.onAddComment?.(sel),
-            }),
-            CustomMention.configure({
-                HTMLAttributes: { class: 'tiptap-mention' },
-                suggestion: mentionSuggestion,
-            }),
-            SlashCommandExtension.configure({
-                getTranslate: () => tRef.current,
-                getItems: () => slashItemsRef.current,
-            }),
-            IssueSuggestionExtension,
-            WikiLinkSuggestion.configure({
-                getCurrentPageId: () => callbacks.current.pageId,
-                getLocalPages: () => pagesRef.current,
-            }),
-        ],
-        content: normalizeDocContent(initialContent),
-        onUpdate: ({ editor: ed }) => {
-            callbacks.current.onChange(ed.getJSON() as TipTapDoc);
-        },
-        editorProps: {
-            attributes: {
-                class: 'tiptap-prose doc-prose focus:outline-none min-h-[50vh] pb-32',
-                'data-testid': 'doc-editor-content',
+    const collabExtension = useMemo(() => {
+        if (!collabPlugins || collabPlugins.length === 0) return null;
+        return Extension.create({
+            name: 'docYjsCollab',
+            addProseMirrorPlugins() {
+                return collabPlugins;
             },
-            handleKeyDown: (_view, event) => {
-                if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'v') {
-                    plainPasteRef.current = true;
-                    if (plainPasteTimerRef.current !== null) window.clearTimeout(plainPasteTimerRef.current);
-                    plainPasteTimerRef.current = window.setTimeout(() => {
-                        plainPasteRef.current = false;
-                    }, 1500);
-                }
-                return false;
-            },
-            handleClick: (_view, _pos, event) => {
-                const target = event.target as HTMLElement | null;
-                const anchor = target?.closest?.('[data-anchor-id]');
-                const anchorId = anchor?.getAttribute('data-anchor-id');
-                if (anchorId) {
-                    callbacks.current.onCommentAnchorClick?.(anchorId);
-                }
-                return false;
-            },
-            handlePaste: (view, event) => {
-                const ed = editorRef.current;
-                if (!ed?.isEditable) return false;
+        });
+    }, [collabPlugins]);
 
-                if (plainPasteRef.current) {
-                    plainPasteRef.current = false;
-                    if (plainPasteTimerRef.current !== null) {
-                        window.clearTimeout(plainPasteTimerRef.current);
-                        plainPasteTimerRef.current = null;
-                    }
-                    const raw = event.clipboardData?.getData('text/plain') ?? '';
-                    if (raw) {
-                        event.preventDefault();
-                        const { from, to } = view.state.selection;
-                        view.dispatch(view.state.tr.insertText(raw, from, to));
-                        return true;
+    const editor = useEditor(
+        {
+            editable,
+            extensions: [
+                StarterKit.configure({
+                    codeBlock: false,
+                    undoRedo: collabEnabled ? false : undefined,
+                    link: { openOnClick: !editable, autolink: true },
+                }),
+                Placeholder.configure({
+                    placeholder: ({ node }) =>
+                        node.type.name === 'heading'
+                            ? tRef.current('docs.editor.headingPlaceholder')
+                            : tRef.current('docs.editor.placeholder'),
+                }),
+                TaskList,
+                TaskItem.configure({ nested: true }),
+                Table.configure({ resizable: true }),
+                TableRow,
+                TableHeader,
+                TableCell,
+                Image.configure({ inline: false, allowBase64: false }),
+                CodeBlockEnhancedNode.configure({ lowlight }),
+                MermaidBlockNode,
+                LayoutColumnsNode,
+                LayoutColumnNode,
+                TabsBlockNode,
+                TabPanelNode,
+                SmartLinkNode,
+                CalloutNode,
+                ToggleBlockNode,
+                TocBlockNode,
+                IssueEmbedNode,
+                PageEmbedNode,
+                MediaEmbedNode,
+                StatusBadgeNode,
+                DateInlineNode,
+                AnchorNode,
+                ExcerptNode,
+                ExcerptIncludeNode,
+                ContentByLabelNode,
+                PagePropertiesReportNode,
+                InlineTasksReportNode,
+                MathInlineNode,
+                MathBlockNode,
+                FootnoteReferenceNode,
+                FootnoteDefinitionNode,
+                TextStyle,
+                Color,
+                Highlight.configure({ multicolor: true }),
+                Subscript,
+                Superscript,
+                CommentHighlightMark,
+                SuggestionInsertMark,
+                SuggestionDeleteMark,
+                SuggestingModeExtension.configure({
+                    isSuggesting: () => editorModeRef.current === 'suggesting',
+                    getActor: () => actorRef.current,
+                }),
+                JqlIssuesBlockNode,
+                InlineDatabaseNode,
+                SyncedBlockNode,
+                OpenApiBlockNode,
+                HeadingIdsExtension,
+                MarkdownInputRules,
+                MarkdownClipboardPlugin,
+                BlockDragHandleExtension.configure({
+                    getTranslate: () => tRef.current,
+                    canComment: () => callbacks.current.canComment,
+                    onAddComment: (sel) => callbacks.current.onAddComment?.(sel),
+                }),
+                CustomMention.configure({
+                    HTMLAttributes: { class: 'tiptap-mention' },
+                    suggestion: mentionSuggestion,
+                }),
+                SlashCommandExtension.configure({
+                    getTranslate: () => tRef.current,
+                    getItems: () => slashItemsRef.current,
+                }),
+                IssueSuggestionExtension,
+                WikiLinkSuggestion.configure({
+                    getCurrentPageId: () => callbacks.current.pageId,
+                    getLocalPages: () => pagesRef.current,
+                }),
+                ...(collabExtension ? [collabExtension] : []),
+            ],
+            content: collabEnabled ? undefined : normalizeDocContent(initialContent),
+            onUpdate: ({ editor: ed }) => {
+                callbacks.current.onChange(ed.getJSON() as TipTapDoc);
+            },
+            editorProps: {
+                attributes: {
+                    class: 'tiptap-prose doc-prose focus:outline-none min-h-[50vh] pb-32',
+                    'data-testid': 'doc-editor-content',
+                },
+                handleKeyDown: (_view, event) => {
+                    if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'v') {
+                        plainPasteRef.current = true;
+                        if (plainPasteTimerRef.current !== null) window.clearTimeout(plainPasteTimerRef.current);
+                        plainPasteTimerRef.current = window.setTimeout(() => {
+                            plainPasteRef.current = false;
+                        }, 1500);
                     }
                     return false;
-                }
+                },
+                handleClick: (_view, _pos, event) => {
+                    const target = event.target as HTMLElement | null;
+                    const anchor = target?.closest?.('[data-anchor-id]');
+                    const anchorId = anchor?.getAttribute('data-anchor-id');
+                    if (anchorId) {
+                        callbacks.current.onCommentAnchorClick?.(anchorId);
+                    }
+                    return false;
+                },
+                handlePaste: (view, event) => {
+                    const ed = editorRef.current;
+                    if (!ed?.isEditable) return false;
 
-                const files = Array.from(event.clipboardData?.files ?? []);
-                if (files.length > 0) {
+                    if (plainPasteRef.current) {
+                        plainPasteRef.current = false;
+                        if (plainPasteTimerRef.current !== null) {
+                            window.clearTimeout(plainPasteTimerRef.current);
+                            plainPasteTimerRef.current = null;
+                        }
+                        const raw = event.clipboardData?.getData('text/plain') ?? '';
+                        if (raw) {
+                            event.preventDefault();
+                            const { from, to } = view.state.selection;
+                            view.dispatch(view.state.tr.insertText(raw, from, to));
+                            return true;
+                        }
+                        return false;
+                    }
+
+                    const files = Array.from(event.clipboardData?.files ?? []);
+                    if (files.length > 0) {
+                        event.preventDefault();
+                        void uploadRef.current(files);
+                        return true;
+                    }
+
+                    const insideCodeBlock = view.state.selection.$from.parent.type.name === 'codeBlock';
+                    if (insideCodeBlock) return false;
+
+                    const rawPlain = event.clipboardData?.getData('text/plain') ?? '';
+                    const trimmedText = rawPlain.trim();
+                    if (trimmedText && isSmartLinkCandidate(trimmedText)) {
+                        event.preventDefault();
+                        void resolveSmartLink(trimmedText).then((meta) => {
+                            const current = editorRef.current;
+                            if (!current) return;
+                            if (meta) {
+                                current
+                                    .chain()
+                                    .focus()
+                                    .insertContent({
+                                        type: 'smartLink',
+                                        attrs: {
+                                            url: meta.url,
+                                            kind: meta.kind,
+                                            title: meta.title,
+                                            description: meta.description,
+                                            site_name: meta.site_name,
+                                            icon_url: meta.icon_url,
+                                            image_url: meta.image_url,
+                                            provider_label: meta.provider_label,
+                                        },
+                                    })
+                                    .run();
+                            } else {
+                                current.chain().focus().insertContent(trimmedText).run();
+                            }
+                        });
+                        return true;
+                    }
+
+                    const htmlText = event.clipboardData?.getData('text/html') ?? '';
+                    if (rawPlain && isSimpleHtmlWrapper(htmlText) && looksLikeMarkdown(rawPlain)) {
+                        event.preventDefault();
+                        const { state } = view;
+                        const { from, to } = state.selection;
+                        const $from = state.doc.resolve(from);
+                        const emptyPara =
+                            from === to &&
+                            $from.parent.type.name === 'paragraph' &&
+                            $from.parent.textContent.length === 0;
+                        const lines = rawPlain.split(/\r?\n/);
+                        const paraType = state.schema.nodes.paragraph;
+
+                        // Step 1: Insert raw plain text (separate undo step)
+                        let replaceStart = from;
+                        let replaceEnd = to;
+                        const tr1 = state.tr;
+                        if (lines.length > 1 && paraType) {
+                            const plainNodes = lines.map((line) =>
+                                paraType.create(null, line ? state.schema.text(line) : null),
+                            );
+                            if (emptyPara) {
+                                replaceStart = $from.before($from.depth);
+                                replaceEnd = $from.after($from.depth);
+                            }
+                            tr1.replaceWith(replaceStart, replaceEnd, plainNodes);
+                        } else {
+                            tr1.insertText(rawPlain, from, to);
+                        }
+                        const insertedFrom = tr1.mapping.maps[0].map(replaceStart, -1);
+                        const insertedTo = tr1.mapping.maps[0].map(replaceEnd, 1);
+                        view.dispatch(tr1);
+                        if (!collabEnabledRef.current) {
+                            view.dispatch(closeHistory(view.state.tr));
+                        }
+
+                        // Step 2: Convert inserted plain text into rich TipTap Markdown nodes
+                        const parsedDoc = markdownToTipTap(rawPlain);
+                        const rawNodes = Array.isArray(parsedDoc.content) ? parsedDoc.content : [];
+                        const pmNodes = rawNodes
+                            .map((n) => {
+                                try {
+                                    return view.state.schema.nodeFromJSON(n);
+                                } catch {
+                                    return null;
+                                }
+                            })
+                            .filter((n): n is NonNullable<typeof n> => n !== null);
+
+                        if (pmNodes.length > 0) {
+                            let tr2 = view.state.tr;
+                            if (
+                                lines.length === 1 &&
+                                !emptyPara &&
+                                pmNodes.length === 1 &&
+                                pmNodes[0].type.name === 'paragraph'
+                            ) {
+                                tr2 = tr2.replaceWith(insertedFrom, insertedTo, pmNodes[0].content);
+                            } else if (lines.length === 1 && emptyPara) {
+                                const $cur = view.state.doc.resolve(insertedFrom);
+                                tr2 = tr2.replaceWith($cur.before($cur.depth), $cur.after($cur.depth), pmNodes);
+                            } else {
+                                tr2 = tr2.replaceWith(
+                                    insertedFrom,
+                                    Math.min(insertedTo, view.state.doc.content.size),
+                                    pmNodes,
+                                );
+                            }
+                            tr2.scrollIntoView();
+                            view.dispatch(tr2);
+
+                            toast(tRef.current('docs.editor.smartPasteApplied'), {
+                                action: {
+                                    label: tRef.current('docs.editor.smartPasteUndo'),
+                                    onClick: () => {
+                                        editorRef.current?.chain().focus().undo().run();
+                                    },
+                                },
+                            });
+                        }
+                        return true;
+                    }
+
+                    return false;
+                },
+                handleDrop: (_view, event, _slice, moved) => {
+                    if (moved) return false;
+                    const ed = editorRef.current;
+                    if (!ed?.isEditable) return false;
+                    const files = Array.from(event.dataTransfer?.files ?? []);
+                    if (files.length === 0) return false;
                     event.preventDefault();
                     void uploadRef.current(files);
                     return true;
-                }
-
-                const insideCodeBlock = view.state.selection.$from.parent.type.name === 'codeBlock';
-                if (insideCodeBlock) return false;
-
-                const rawPlain = event.clipboardData?.getData('text/plain') ?? '';
-                const trimmedText = rawPlain.trim();
-                if (trimmedText && isSmartLinkCandidate(trimmedText)) {
-                    event.preventDefault();
-                    void resolveSmartLink(trimmedText).then((meta) => {
-                        const current = editorRef.current;
-                        if (!current) return;
-                        if (meta) {
-                            current
-                                .chain()
-                                .focus()
-                                .insertContent({
-                                    type: 'smartLink',
-                                    attrs: {
-                                        url: meta.url,
-                                        kind: meta.kind,
-                                        title: meta.title,
-                                        description: meta.description,
-                                        site_name: meta.site_name,
-                                        icon_url: meta.icon_url,
-                                        image_url: meta.image_url,
-                                        provider_label: meta.provider_label,
-                                    },
-                                })
-                                .run();
-                        } else {
-                            current.chain().focus().insertContent(trimmedText).run();
-                        }
-                    });
-                    return true;
-                }
-
-                const htmlText = event.clipboardData?.getData('text/html') ?? '';
-                if (rawPlain && isSimpleHtmlWrapper(htmlText) && looksLikeMarkdown(rawPlain)) {
-                    event.preventDefault();
-                    const { state } = view;
-                    const { from, to } = state.selection;
-                    const $from = state.doc.resolve(from);
-                    const emptyPara =
-                        from === to && $from.parent.type.name === 'paragraph' && $from.parent.textContent.length === 0;
-                    const lines = rawPlain.split(/\r?\n/);
-                    const paraType = state.schema.nodes.paragraph;
-
-                    // Step 1: Insert raw plain text (separate undo step)
-                    let replaceStart = from;
-                    let replaceEnd = to;
-                    const tr1 = state.tr;
-                    if (lines.length > 1 && paraType) {
-                        const plainNodes = lines.map((line) =>
-                            paraType.create(null, line ? state.schema.text(line) : null),
-                        );
-                        if (emptyPara) {
-                            replaceStart = $from.before($from.depth);
-                            replaceEnd = $from.after($from.depth);
-                        }
-                        tr1.replaceWith(replaceStart, replaceEnd, plainNodes);
-                    } else {
-                        tr1.insertText(rawPlain, from, to);
-                    }
-                    const insertedFrom = tr1.mapping.maps[0].map(replaceStart, -1);
-                    const insertedTo = tr1.mapping.maps[0].map(replaceEnd, 1);
-                    view.dispatch(tr1);
-                    view.dispatch(closeHistory(view.state.tr));
-
-                    // Step 2: Convert inserted plain text into rich TipTap Markdown nodes
-                    const parsedDoc = markdownToTipTap(rawPlain);
-                    const rawNodes = Array.isArray(parsedDoc.content) ? parsedDoc.content : [];
-                    const pmNodes = rawNodes
-                        .map((n) => {
-                            try {
-                                return view.state.schema.nodeFromJSON(n);
-                            } catch {
-                                return null;
-                            }
-                        })
-                        .filter((n): n is NonNullable<typeof n> => n !== null);
-
-                    if (pmNodes.length > 0) {
-                        let tr2 = view.state.tr;
-                        if (
-                            lines.length === 1 &&
-                            !emptyPara &&
-                            pmNodes.length === 1 &&
-                            pmNodes[0].type.name === 'paragraph'
-                        ) {
-                            tr2 = tr2.replaceWith(insertedFrom, insertedTo, pmNodes[0].content);
-                        } else if (lines.length === 1 && emptyPara) {
-                            const $cur = view.state.doc.resolve(insertedFrom);
-                            tr2 = tr2.replaceWith($cur.before($cur.depth), $cur.after($cur.depth), pmNodes);
-                        } else {
-                            tr2 = tr2.replaceWith(
-                                insertedFrom,
-                                Math.min(insertedTo, view.state.doc.content.size),
-                                pmNodes,
-                            );
-                        }
-                        tr2.scrollIntoView();
-                        view.dispatch(tr2);
-
-                        toast(tRef.current('docs.editor.smartPasteApplied'), {
-                            action: {
-                                label: tRef.current('docs.editor.smartPasteUndo'),
-                                onClick: () => {
-                                    editorRef.current?.chain().focus().undo().run();
-                                },
-                            },
-                        });
-                    }
-                    return true;
-                }
-
-                return false;
-            },
-            handleDrop: (_view, event, _slice, moved) => {
-                if (moved) return false;
-                const ed = editorRef.current;
-                if (!ed?.isEditable) return false;
-                const files = Array.from(event.dataTransfer?.files ?? []);
-                if (files.length === 0) return false;
-                event.preventDefault();
-                void uploadRef.current(files);
-                return true;
+                },
             },
         },
-    });
+        [collabExtension],
+    );
 
     editorRef.current = editor;
 
@@ -1116,6 +1240,7 @@ export function DocumentEditor({
 
     return (
         <div
+            ref={editorContainerRef}
             className={`doc-editor ${focusMode ? 'doc-focus-mode' : ''}`}
             data-testid="document-editor"
             data-focus-mode={focusMode ? 'true' : 'false'}
@@ -1740,6 +1865,7 @@ export function DocumentEditor({
             </BubbleMenu>
 
             <EditorContent editor={editor} />
+            <ContainerPageLinkPreview containerRef={editorContainerRef} />
 
             <Dialog open={pagePickerOpen} onOpenChange={setPagePickerOpen}>
                 <DialogContent className="max-w-md overflow-hidden p-0">

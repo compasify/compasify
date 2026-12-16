@@ -5,6 +5,7 @@ use laravel::http::Response;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
+use crate::http::handlers::page_synced_blocks;
 use crate::models::{Page, PageAsset, PageAssetKind, PagePolicy, User};
 use crate::services::audit_logger::AuditLogger;
 use crate::services::docs_archive_export::ArchiveFormat;
@@ -47,11 +48,12 @@ pub async fn export(
 
     let (body, content_type, extension) = match format_name.as_str() {
         "md" | "markdown" => {
+            let doc = page_synced_blocks::hydrate_synced_blocks_for_viewer(&user, &page.content_json).await?;
             let summaries = docs::issue_summaries_for_export(&user, &page).await?;
-            let macros = docs_macros::resolve_for_document(&user, &page, &page.content_json).await?;
+            let macros = docs_macros::resolve_for_document(&user, &page, &doc).await?;
             let text = tiptap::to_markdown_with_frontmatter(
                 &page.title,
-                &page.content_json,
+                &doc,
                 include_assets,
                 &summaries,
                 &page.properties,
@@ -60,10 +62,10 @@ pub async fn export(
             (text.into_bytes(), "text/markdown; charset=utf-8", "md")
         }
         "html" => {
+            let doc = page_synced_blocks::hydrate_synced_blocks_for_viewer(&user, &page.content_json).await?;
             let summaries = docs::issue_summaries_for_export(&user, &page).await?;
-            let macros = docs_macros::resolve_for_document(&user, &page, &page.content_json).await?;
-            let body_html =
-                tiptap::to_clean_html_with_macros(&page.title, &page.content_json, include_assets, &summaries, &macros);
+            let macros = docs_macros::resolve_for_document(&user, &page, &doc).await?;
+            let body_html = tiptap::to_clean_html_with_macros(&page.title, &doc, include_assets, &summaries, &macros);
             (
                 docs_export::html_document(&page.title, &body_html).into_bytes(),
                 "text/html; charset=utf-8",
@@ -74,7 +76,9 @@ pub async fn export(
             if scope == "subtree" {
                 let pages = docs_archive_export::collect_authorized_subtree(&user, &page).await?;
                 let mut resolved_sections = Vec::with_capacity(pages.len());
-                for sub_page in pages {
+                for mut sub_page in pages {
+                    sub_page.content_json =
+                        page_synced_blocks::hydrate_synced_blocks_for_viewer(&user, &sub_page.content_json).await?;
                     let summaries = docs::issue_summaries_for_export(&user, &sub_page).await?;
                     let macros = docs_macros::resolve_for_document(&user, &sub_page, &sub_page.content_json).await?;
                     let images = if include_assets {
@@ -105,22 +109,17 @@ pub async fn export(
                 })??;
                 (body, "application/pdf", "pdf")
             } else {
+                let doc = page_synced_blocks::hydrate_synced_blocks_for_viewer(&user, &page.content_json).await?;
                 let summaries = docs::issue_summaries_for_export(&user, &page).await?;
-                let macros = docs_macros::resolve_for_document(&user, &page, &page.content_json).await?;
+                let macros = docs_macros::resolve_for_document(&user, &page, &doc).await?;
                 let images = if include_assets {
                     pdf_images(&page).await?
                 } else {
                     HashMap::new()
                 };
+                let title = page.title.clone();
                 let body = tokio::task::spawn_blocking(move || {
-                    docs_export::to_pdf_with_macros(
-                        &page.title,
-                        &page.content_json,
-                        include_assets,
-                        &summaries,
-                        &images,
-                        &macros,
-                    )
+                    docs_export::to_pdf_with_macros(&title, &doc, include_assets, &summaries, &images, &macros)
                 })
                 .await
                 .map_err(|err| {
@@ -131,22 +130,17 @@ pub async fn export(
             }
         }
         "docx" => {
+            let doc = page_synced_blocks::hydrate_synced_blocks_for_viewer(&user, &page.content_json).await?;
             let summaries = docs::issue_summaries_for_export(&user, &page).await?;
-            let macros = docs_macros::resolve_for_document(&user, &page, &page.content_json).await?;
+            let macros = docs_macros::resolve_for_document(&user, &page, &doc).await?;
             let images = if include_assets {
                 raw_images(&page).await?
             } else {
                 HashMap::new()
             };
+            let title = page.title.clone();
             let body = tokio::task::spawn_blocking(move || {
-                docx_export::to_docx(
-                    &page.title,
-                    &page.content_json,
-                    include_assets,
-                    &summaries,
-                    &images,
-                    &macros,
-                )
+                docx_export::to_docx(&title, &doc, include_assets, &summaries, &images, &macros)
             })
             .await
             .map_err(|err| {
@@ -262,9 +256,10 @@ pub async fn print_view(
     request: Request,
 ) -> laravel::Result<Response> {
     user.authorize(PagePolicy::export, &page).await?;
+    let doc = page_synced_blocks::hydrate_synced_blocks_for_viewer(&user, &page.content_json).await?;
     let summaries = docs::issue_summaries_for_export(&user, &page).await?;
-    let macros = docs_macros::resolve_for_document(&user, &page, &page.content_json).await?;
-    let body_html = tiptap::to_clean_html_with_macros(&page.title, &page.content_json, true, &summaries, &macros);
+    let macros = docs_macros::resolve_for_document(&user, &page, &doc).await?;
+    let body_html = tiptap::to_clean_html_with_macros(&page.title, &doc, true, &summaries, &macros);
     AuditLogger::record_from_request(
         &request,
         page.organization_id,

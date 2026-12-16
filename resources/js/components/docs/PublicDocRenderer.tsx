@@ -37,8 +37,12 @@ function isSafeUrl(raw: unknown): string | null {
 
 function renderMarks(text: string, marks: DocNode['marks']): React.ReactNode {
     if (!marks || marks.length === 0) return text;
+    if (marks.some((m) => m.type === 'suggestionDelete')) {
+        return null;
+    }
     let node: React.ReactNode = text;
     for (const mark of marks) {
+        if (mark.type === 'suggestionInsert' || mark.type === 'commentHighlight') continue;
         if (mark.type === 'bold') node = <strong>{node}</strong>;
         else if (mark.type === 'italic') node = <em>{node}</em>;
         else if (mark.type === 'strike') node = <s>{node}</s>;
@@ -411,6 +415,9 @@ export function PublicDocRenderer({
             case 'contentByLabel':
             case 'pagePropertiesReport':
             case 'inlineTasksReport':
+            case 'jqlIssuesBlock':
+            case 'inlineDatabase':
+            case 'syncedBlock':
                 return (
                     <div
                         key={key}
@@ -420,6 +427,17 @@ export function PublicDocRenderer({
                         <span>{t('docs.publicReader.restrictedPage')}</span>
                     </div>
                 );
+            case 'openApiBlock': {
+                const title = attrStr(node.attrs?.title);
+                return (
+                    <div
+                        key={key}
+                        className="my-2 inline-flex items-center gap-1.5 rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                        <span>{title || t('docs.openapi.badge')}</span>
+                    </div>
+                );
+            }
             case 'smartLink': {
                 const href = isSafeUrl(node.attrs?.url ?? node.attrs?.href);
                 const label = attrStr(node.attrs?.title ?? node.attrs?.url);

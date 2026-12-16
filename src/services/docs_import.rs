@@ -1166,6 +1166,19 @@ async fn preflight_authorize_plan(actor: &User, plan: &[PlannedPage]) -> laravel
                 return Err(laravel::abort(404));
             }
             actor.authorize(PagePolicy::update, existing_page).await?;
+            if existing_page
+                .resolve_space()
+                .await?
+                .is_some_and(|s| crate::models::space_requires_change_requests(&s))
+            {
+                return Err(laravel::abort_with(
+                    409,
+                    format!(
+                        "Cannot overwrite page '{}' directly because its space requires Change Requests.",
+                        existing_page.title
+                    ),
+                ));
+            }
         }
     }
     Ok(())
@@ -1458,11 +1471,17 @@ async fn execute_import_plan(
                                 update!(updated_page { properties: props }).await?;
                             }
                         }
-                        Err(conflict) => {
+                        Err(crate::services::docs::ContentSaveError::Conflict(conflict)) => {
                             return Err(laravel::Error::msg(format!(
                                 "Concurrent modification conflict on page {} (version {})",
                                 page.id, conflict.current_version
                             )));
+                        }
+                        Err(crate::services::docs::ContentSaveError::ChangeRequestRequired { message, .. }) => {
+                            return Err(laravel::abort_with(
+                                409,
+                                format!("Cannot overwrite page {} directly: {message}", page.id),
+                            ));
                         }
                     }
                 } else {

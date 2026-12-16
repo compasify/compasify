@@ -153,12 +153,15 @@ pub async fn export_subtree_zip(
 
     let mut rendered_files: Vec<(String, Vec<u8>)> = Vec::with_capacity(nodes.len());
     for node in &nodes {
+        let hydrated_doc =
+            crate::http::handlers::page_synced_blocks::hydrate_synced_blocks_for_viewer(user, &node.page.content_json)
+                .await?;
         let summaries = docs::issue_summaries_for_export(user, &node.page).await?;
-        let macros = docs_macros::resolve_for_document(user, &node.page, &node.page.content_json).await?;
+        let macros = docs_macros::resolve_for_document(user, &node.page, &hydrated_doc).await?;
         let raw_text = match format {
             ArchiveFormat::Markdown => tiptap::to_markdown_with_frontmatter(
                 &node.page.title,
-                &node.page.content_json,
+                &hydrated_doc,
                 include_assets,
                 &summaries,
                 &node.page.properties,
@@ -167,7 +170,7 @@ pub async fn export_subtree_zip(
             ArchiveFormat::Html => {
                 let body = tiptap::to_clean_html_with_macros(
                     &node.page.title,
-                    &node.page.content_json,
+                    &hydrated_doc,
                     include_assets,
                     &summaries,
                     &macros,

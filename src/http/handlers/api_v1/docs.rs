@@ -633,26 +633,6 @@ pub async fn update_page(
         _ => None,
     };
 
-    if let Sometimes::Present(access_raw) = form.access {
-        user.authorize(PagePolicy::manage_access, &page).await?;
-        let access = parse_access(&access_raw)?;
-        update!(page { access }).await?;
-    }
-
-    if let Sometimes::Present(icon) = form.icon_emoji {
-        update!(page {
-            icon_emoji: icon.filter(|i| !i.trim().is_empty())
-        })
-        .await?;
-    }
-
-    if let Sometimes::Present(cover) = form.cover_color {
-        update!(page {
-            cover_color: cover.filter(|c| !c.trim().is_empty())
-        })
-        .await?;
-    }
-
     let explicit_properties = match form.properties {
         Sometimes::Present(raw) => match tiptap::sanitize_page_properties(&raw) {
             Ok(val) => Some(val),
@@ -660,6 +640,53 @@ pub async fn update_page(
         },
         Sometimes::Missing => None,
     };
+
+    let next_access = match form.access {
+        Sometimes::Present(access_raw) => {
+            user.authorize(PagePolicy::manage_access, &page).await?;
+            Some(parse_access(&access_raw)?)
+        }
+        Sometimes::Missing => None,
+    };
+
+    if content_doc.is_some() {
+        let space = page.resolve_space().await?;
+        if space
+            .as_ref()
+            .is_some_and(crate::models::space_requires_change_requests)
+        {
+            return Ok((
+                StatusCode::CONFLICT,
+                Json(crate::services::docs::ContentSaveError::ChangeRequestRequired {
+                    change_request_required: true,
+                    message: "Direct edits are disabled; use a Change Request.".to_owned(),
+                }),
+            )
+                .into_response());
+        }
+        if let Some(expected_version) = form.expected_version
+            && expected_version != page.content_version
+        {
+            let updated_by = match page.updated_by_id {
+                Some(uid) => User::find(uid).await?.map(|u| u.name),
+                None => None,
+            };
+            return Ok((
+                StatusCode::CONFLICT,
+                Json(crate::services::docs::ContentSaveError::Conflict(
+                    crate::services::docs::ContentConflict {
+                        conflict: true,
+                        current_version: page.content_version,
+                        current_title: page.title.clone(),
+                        current_content_json: page.content_json.clone(),
+                        updated_by,
+                        updated_at: page.updated_at,
+                    },
+                )),
+            )
+                .into_response());
+        }
+    }
 
     if let Some(doc) = content_doc {
         let expected_version = form.expected_version.unwrap_or(page.content_version);
@@ -688,6 +715,24 @@ pub async fn update_page(
         if prev_title != page.title {
             docs::on_page_content_or_title_changed(&mut page, user.id).await?;
         }
+    }
+
+    if let Some(access) = next_access {
+        update!(page { access }).await?;
+    }
+
+    if let Sometimes::Present(icon) = form.icon_emoji {
+        update!(page {
+            icon_emoji: icon.filter(|i| !i.trim().is_empty())
+        })
+        .await?;
+    }
+
+    if let Sometimes::Present(cover) = form.cover_color {
+        update!(page {
+            cover_color: cover.filter(|c| !c.trim().is_empty())
+        })
+        .await?;
     }
 
     if let Some(properties) = explicit_properties.or(frontmatter_properties) {
@@ -822,12 +867,15 @@ pub async fn versions_restore(
     Authenticated(user): Authenticated<User>,
     page: Page,
     page_version: PageVersion,
-) -> laravel::Result<Json<Value>> {
+) -> laravel::Result<Response> {
     if page.is_deleted() || page_version.page_id != page.id {
         return Err(laravel::abort(404));
     }
     user.authorize(PagePolicy::update, &page).await?;
-    let restored = docs::restore_version(&page, &page_version, &user).await?;
+    let restored = match docs::restore_version(&page, &page_version, &user).await? {
+        Ok(page) => page,
+        Err(err) => return Ok((StatusCode::CONFLICT, Json(err)).into_response()),
+    };
     Ok(Json(json!({
         "id": restored.id,
         "title": restored.title,
@@ -835,7 +883,8 @@ pub async fn versions_restore(
         "content_json": restored.content_json,
         "updated_at": restored.updated_at,
         "restored_from": page_version.version_number,
-    })))
+    }))
+    .into_response())
 }
 
 pub async fn comments_index(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Json<Value>> {

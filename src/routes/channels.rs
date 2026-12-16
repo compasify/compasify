@@ -3,8 +3,8 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::models::{
-    ImportJob, ImportJobPolicy, Issue, IssuePolicy, Page, PageImportBatch, PageImportBatchPolicy, PagePolicy, Project,
-    ProjectPolicy, User,
+    ImportJob, ImportJobPolicy, Issue, IssuePolicy, Page, PageChangeRequest, PageChangeRequestPolicy, PageImportBatch,
+    PageImportBatchPolicy, PagePolicy, PageSpace, PageSpacePolicy, Project, ProjectPolicy, User,
 };
 
 pub fn routes(channel: &mut Channels) {
@@ -12,6 +12,8 @@ pub fn routes(channel: &mut Channels) {
     channel.private("issues.{issue}", issue_private);
     channel.presence("pages.{page}", page_presence);
     channel.private("pages.{page}", page_private);
+    channel.private("spaces.{space}", space_private);
+    channel.private("change-requests.{page_change_request}", change_request_private);
     channel.private("doc-imports.{page_import_batch}", doc_import_private);
     channel.private("users.{user}", user_private);
     channel.presence("projects.{project}.board", board_presence);
@@ -86,4 +88,15 @@ async fn import_private(import: ImportJob, user: Authenticated<User>) -> laravel
 
 async fn doc_import_private(page_import_batch: PageImportBatch, user: Authenticated<User>) -> laravel::Result<bool> {
     user.can(PageImportBatchPolicy::view, &page_import_batch).await
+}
+
+async fn space_private(space: PageSpace, user: Authenticated<User>) -> laravel::Result<bool> {
+    user.can(PageSpacePolicy::view, &space).await
+}
+
+async fn change_request_private(
+    page_change_request: PageChangeRequest,
+    user: Authenticated<User>,
+) -> laravel::Result<bool> {
+    user.can(PageChangeRequestPolicy::view, &page_change_request).await
 }
