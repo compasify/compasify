@@ -552,7 +552,7 @@ async fn microsoft_oauth_and_security_checks_work(app: Application) -> laravel::
         .assert_forbidden();
 
     // 2. Unverified Microsoft org email (no xms_edov, non-consumer tenant) rejected -> /login + guest
-    let exp = laravel::now().timestamp() + 3600;
+    let exp = laravel::now().timestamp().as_second() + 3600;
     let unverified_id_token = make_jwt(json!({
         "iss": "https://login.microsoftonline.com/11111111-1111-1111-1111-111111111111/v2.0",
         "aud": "ms-test-client",
@@ -565,14 +565,14 @@ async fn microsoft_oauth_and_security_checks_work(app: Application) -> laravel::
     }));
     {
         let _http = client::fake()
-            .on_host(
-                "login.microsoftonline.com",
-                client::Response::json(json!({
+            .with(
+                "login.microsoftonline.com/*",
+                json!({
                     "access_token": "ms-access-1",
                     "id_token": unverified_id_token,
-                })),
+                }),
             )
-            .on_host("graph.microsoft.com", client::Response::status(403));
+            .with("graph.microsoft.com/*", 403);
 
         app.get(format!("/auth/microsoft/callback?code=ms-code-1&state={state}"))
             .with_cookies_from(&redirect)
@@ -599,14 +599,14 @@ async fn microsoft_oauth_and_security_checks_work(app: Application) -> laravel::
     }));
     {
         let _http = client::fake()
-            .on_host(
-                "login.microsoftonline.com",
-                client::Response::json(json!({
+            .with(
+                "login.microsoftonline.com/*",
+                json!({
                     "access_token": "ms-access-2",
                     "id_token": verified_id_token,
-                })),
+                }),
             )
-            .on_host("graph.microsoft.com", client::Response::status(403));
+            .with("graph.microsoft.com/*", 403);
 
         app.get(format!("/auth/microsoft/callback?code=ms-code-2&state={state2}"))
             .with_cookies_from(&redirect2)

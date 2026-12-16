@@ -1,4 +1,3 @@
-#![recursion_limit = "256"]
 //! Run this test binary on its own disposable PostgreSQL test database.
 //! The worker transactions must commit to make the results observable
 //! across sessions. Immutable receipts and audit are never bypassed.

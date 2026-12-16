@@ -12,7 +12,7 @@ use serde_json::json;
 use sha2::Sha256;
 
 #[allow(dead_code)]
-#[path = "../database/migrations/2026_12_13_000013_create_dev_commit_associations.rs"]
+#[path = "../../database/migrations/2026_12_13_000013_create_dev_commit_associations.rs"]
 mod dev_commit_migration;
 
 type HmacSha256 = Hmac<Sha256>;

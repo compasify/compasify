@@ -1,0 +1,58 @@
+#[path = "core/api.rs"]
+mod api;
+#[path = "core/capacity_portfolio.rs"]
+mod capacity_portfolio;
+#[path = "core/issue_sprint_membership.rs"]
+mod issue_sprint_membership;
+#[path = "core/m0_auth_and_orgs.rs"]
+mod m0_auth_and_orgs;
+#[path = "core/m0_edge_cases.rs"]
+mod m0_edge_cases;
+#[path = "core/m0_permission_schemes.rs"]
+mod m0_permission_schemes;
+#[path = "core/m10_5_api_parity_and_safety.rs"]
+mod m10_5_api_parity_and_safety;
+#[path = "core/m10_5_auth_mfa_and_scoped_tokens.rs"]
+mod m10_5_auth_mfa_and_scoped_tokens;
+#[path = "core/m10_5_daily_core_polish.rs"]
+mod m10_5_daily_core_polish;
+#[path = "core/m1_collaboration_and_realtime.rs"]
+mod m1_collaboration_and_realtime;
+#[path = "core/m1_projects_and_issues.rs"]
+mod m1_projects_and_issues;
+#[path = "core/m2_board_columns_and_flags.rs"]
+mod m2_board_columns_and_flags;
+#[path = "core/m2_boards_releases_reports.rs"]
+mod m2_boards_releases_reports;
+#[path = "core/m2_workflows_and_sprints.rs"]
+mod m2_workflows_and_sprints;
+#[path = "core/m3_filters_custom_fields_bulk_dashboards.rs"]
+mod m3_filters_custom_fields_bulk_dashboards;
+#[path = "core/m3_jql_and_performance.rs"]
+mod m3_jql_and_performance;
+#[path = "core/m5_1_board_parity_and_sprint_counts.rs"]
+mod m5_1_board_parity_and_sprint_counts;
+#[path = "core/m5_1_project_header_and_views.rs"]
+mod m5_1_project_header_and_views;
+#[path = "core/m5_setup_and_templates.rs"]
+mod m5_setup_and_templates;
+#[path = "core/m9_calendar_mytasks_test.rs"]
+mod m9_calendar_mytasks_test;
+#[path = "core/m9_forms_test.rs"]
+mod m9_forms_test;
+#[path = "core/m9_goals_test.rs"]
+mod m9_goals_test;
+#[path = "core/m9_table_lens_test.rs"]
+mod m9_table_lens_test;
+#[path = "core/planning_issue_guards.rs"]
+mod planning_issue_guards;
+#[path = "core/project_template_catalog.rs"]
+mod project_template_catalog;
+#[path = "core/schedule_exchange.rs"]
+mod schedule_exchange;
+#[path = "core/social_login.rs"]
+mod social_login;
+#[path = "core/sso_discovery.rs"]
+mod sso_discovery;
+#[path = "core/welcome.rs"]
+mod welcome;

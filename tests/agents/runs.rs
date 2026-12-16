@@ -1,5 +1,3 @@
-#![cfg(feature = "agent-runtime")]
-
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{IssueType, PersonalApiToken, Project, ProjectMemory, ProjectRole, User, WorkflowTransition};
 use laravel::db::Json as DbJson;
@@ -716,40 +714,14 @@ async fn lease_takeover_and_concurrent_revocation_fail_closed(app: Application) 
     Ok(())
 }
 
-struct EnvRestore(Vec<(&'static str, Option<String>)>);
-
-impl EnvRestore {
-    fn set(vars: &[(&'static str, &str)]) -> Self {
-        let prev = vars.iter().map(|(k, _)| (*k, std::env::var(k).ok())).collect();
-        for (k, v) in vars {
-            // SAFETY: test binary runs with --test-threads=1.
-            unsafe { std::env::set_var(k, v) };
-        }
-        Self(prev)
-    }
-}
-
-impl Drop for EnvRestore {
-    fn drop(&mut self) {
-        for (k, prev) in &self.0 {
-            // SAFETY: test binary runs with --test-threads=1.
-            unsafe {
-                match prev {
-                    Some(v) => std::env::set_var(k, v),
-                    None => std::env::remove_var(k),
-                }
-            }
-        }
-    }
-}
-
 #[laravel::test(app = app::testing::create)]
 async fn mcp_http_enforces_headers_origins_and_cross_tenant_denials(app: Application) -> laravel::Result<()> {
-    let _env = EnvRestore::set(&[
-        ("COMPASIFY_MCP_HTTP_ENABLED", "1"),
-        ("COMPASIFY_MCP_LOOPBACK_HTTP", "1"),
-        ("COMPASIFY_MCP_ALLOWED_ORIGINS", "https://allowed.example"),
-    ]);
+    let _env = crate::EnvRestore::set(&[
+        ("COMPASIFY_MCP_HTTP_ENABLED", "1".to_owned()),
+        ("COMPASIFY_MCP_LOOPBACK_HTTP", "1".to_owned()),
+        ("COMPASIFY_MCP_ALLOWED_ORIGINS", "https://allowed.example".to_owned()),
+    ])
+    .await;
 
     let owner = User::factory().create().await?;
     let org = create_organization_with_defaults(&owner, "MCP Org", None).await?;

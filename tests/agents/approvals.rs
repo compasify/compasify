@@ -1,5 +1,3 @@
-#![cfg(feature = "agent-runtime")]
-
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{
     IssueType, OrgRole, OrganizationMember, PersonalApiToken, Project, ProjectRole, ProjectRoleAssignment, SubjectType,
@@ -668,33 +666,6 @@ async fn approved_continuation_executes_under_fresh_lease_and_rejects_stale_drif
     Ok(())
 }
 
-struct EnvRestore(Vec<(&'static str, Option<String>)>);
-
-impl EnvRestore {
-    fn set(vars: &[(&'static str, String)]) -> Self {
-        let prev = vars.iter().map(|(k, _)| (*k, std::env::var(k).ok())).collect();
-        for (k, v) in vars {
-            // SAFETY: test binary runs with --test-threads=1.
-            unsafe { std::env::set_var(k, v) };
-        }
-        Self(prev)
-    }
-}
-
-impl Drop for EnvRestore {
-    fn drop(&mut self) {
-        for (k, prev) in &self.0 {
-            // SAFETY: test binary runs with --test-threads=1.
-            unsafe {
-                match prev {
-                    Some(v) => std::env::set_var(k, v),
-                    None => std::env::remove_var(k),
-                }
-            }
-        }
-    }
-}
-
 async fn spawn_ollama_suggestion_server(body: Value) -> (u16, tokio::task::JoinHandle<()>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -733,10 +704,11 @@ async fn runner_suggestion_handoff_routes_through_approval_automatic_and_preview
         "eval_count": 10
     });
     let (port, server) = spawn_ollama_suggestion_server(ollama_response).await;
-    let _env = EnvRestore::set(&[
+    let _env = crate::EnvRestore::set(&[
         ("COMPASIFY_AGENT_RUNNER_ENABLED", "1".to_owned()),
         ("COMPASIFY_OLLAMA_PORT", port.to_string()),
-    ]);
+    ])
+    .await;
 
     let owner = User::factory().create().await?;
     let reviewer = User::factory().create().await?;

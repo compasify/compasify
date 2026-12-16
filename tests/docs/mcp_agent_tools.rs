@@ -1,5 +1,3 @@
-#![recursion_limit = "256"]
-
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{
     IssueType, OrgRole, Organization, OrganizationMember, PersonalApiToken, Project, ProjectRole,
@@ -129,9 +127,6 @@ async fn setup_fixture(app: &Application) -> laravel::Result<McpFixture> {
 }
 
 #[cfg(feature = "agent-runtime")]
-static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-#[cfg(feature = "agent-runtime")]
 struct EnvRestore {
     prev: Vec<(&'static str, Option<String>)>,
     _guard: tokio::sync::MutexGuard<'static, ()>,
@@ -140,7 +135,7 @@ struct EnvRestore {
 #[cfg(feature = "agent-runtime")]
 impl EnvRestore {
     async fn set(vars: &[(&'static str, &str)]) -> Self {
-        let guard = ENV_LOCK.lock().await;
+        let guard = crate::MCP_ENV_LOCK.lock().await;
         let prev = vars.iter().map(|(k, _)| (*k, std::env::var(k).ok())).collect();
         for (k, v) in vars {
             // SAFETY: serialized via ENV_LOCK across tests in this binary.

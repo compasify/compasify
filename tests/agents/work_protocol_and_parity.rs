@@ -976,11 +976,12 @@ async fn enhanced_handoff_schema_and_parity_api_and_http_mcp(app: Application) -
     assert!(!tools_res.to_string().contains("ciphertext-secret"));
 
     // Verify Streamable HTTP /mcp dispatches the new parity tools for this agent's scoped project.
-    unsafe {
-        std::env::set_var("COMPASIFY_MCP_HTTP_ENABLED", "true");
-        std::env::set_var("COMPASIFY_MCP_LOOPBACK_HTTP", "true");
-        std::env::set_var("COMPASIFY_MCP_ALLOWED_ORIGINS", "https://allowed.example");
-    }
+    let _env = crate::EnvRestore::set(&[
+        ("COMPASIFY_MCP_HTTP_ENABLED", "true".to_owned()),
+        ("COMPASIFY_MCP_LOOPBACK_HTTP", "true".to_owned()),
+        ("COMPASIFY_MCP_ALLOWED_ORIGINS", "https://allowed.example".to_owned()),
+    ])
+    .await;
 
     let list_res: Value = app
         .post("/mcp")

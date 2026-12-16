@@ -1,5 +1,3 @@
-#![recursion_limit = "256"]
-
 use std::collections::HashSet;
 
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
@@ -577,9 +575,6 @@ async fn start_agent_run_for(
 }
 
 #[cfg(feature = "agent-runtime")]
-static MCP_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-#[cfg(feature = "agent-runtime")]
 struct McpEnvGuard {
     prev: Vec<(&'static str, Option<String>)>,
     _lock: tokio::sync::MutexGuard<'static, ()>,
@@ -588,7 +583,7 @@ struct McpEnvGuard {
 #[cfg(feature = "agent-runtime")]
 impl McpEnvGuard {
     async fn enable() -> Self {
-        let lock = MCP_ENV_LOCK.lock().await;
+        let lock = crate::MCP_ENV_LOCK.lock().await;
         let vars = [
             ("COMPASIFY_MCP_HTTP_ENABLED", "1"),
             ("COMPASIFY_MCP_LOOPBACK_HTTP", "1"),

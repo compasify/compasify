@@ -1,5 +1,3 @@
-#![recursion_limit = "256"]
-
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::console::docs_stale::evaluate_stale_page_rules;
 use app::jobs::deliver_webhook::sign_webhook_payload;

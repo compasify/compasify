@@ -1,5 +1,3 @@
-#![recursion_limit = "256"]
-
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{OrgRole, Organization, OrganizationMember, Page, PersonalApiToken, User};
 use app::services::docs_collab::{self, PROSEMIRROR_FRAGMENT, yrs_bytes_to_tiptap_json};

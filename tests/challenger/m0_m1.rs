@@ -1124,24 +1124,24 @@ async fn probe_session_idor_path_traversal_and_oauth_stub_csrf(app: Application)
     let state_s = extract_state(redir_s.header("location").unwrap());
     {
         let _http = laravel::http::client::fake()
-            .on_host(
-                "github.com",
-                laravel::http::client::Response::json(json!({ "access_token": "gh-susp-token" })),
+            .with(
+                "github.com/login/oauth/access_token",
+                json!({ "access_token": "gh-susp-token" }),
             )
-            .on_path(
-                "/user",
-                laravel::http::client::Response::json(json!({
+            .with(
+                "api.github.com/user/emails",
+                json!([
+                    { "email": "suspended.oauth@example.com", "primary": true, "verified": true }
+                ]),
+            )
+            .with(
+                "api.github.com/user",
+                json!({
                     "id": 99001,
                     "login": "suspended",
                     "name": "Suspended",
                     "email": "suspended.oauth@example.com",
-                })),
-            )
-            .on_path(
-                "/user/emails",
-                laravel::http::client::Response::json(json!([
-                    { "email": "suspended.oauth@example.com", "primary": true, "verified": true }
-                ])),
+                }),
             );
 
         app.get(format!("/auth/github/callback?code=gh-susp-code&state={state_s}"))

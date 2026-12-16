@@ -21,7 +21,7 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - `src/events/` & `src/listeners/` — Application events and listeners.
 - `database/migrations/` — SQL migrations.
 - `resources/js/pages/` — Inertia React page components.
-- `tests/` — Feature and direct component tests (`#[laravel::test]`).
+- `tests/` — Integration tests consolidated into 7 domain binaries (`core`, `docs`, `integrations`, `challenger`, `agents`, `app_platform`, `project_sync`) with test modules under `tests/<domain>/`.
 
 ## Commands
 
@@ -33,13 +33,13 @@ Skip Cargo entirely for frontend-only, docs-only and JS tooling changes. Batch R
 
 1. Before each invocation, inspect active Cargo commands. On Windows: `Get-CimInstance Win32_Process -Filter "Name='cargo.exe'" | Select-Object ProcessId,CommandLine | Format-List`. Check `--target-dir` arguments; the mere presence of `.cargo-lock` does not mean it is held.
 2. Share **one** `target-tests/` cache across all agents. Never create per-agent, per-session or per-crate targets. Run from the workspace root; use `-p <package>` for a workspace member. If busy, continue independent work and recheck once before finishing. Report any deferred checks explicitly.
-3. Run sequentially: `cargo check --target-dir target-tests --lib` (or `--bin compasify` for the entry point) or `cargo test --target-dir target-tests --test <file> [filter]`. Select the test binary explicitly: a bare name filter can still link every integration binary. Put `--target-dir` before any `--` separator.
+3. Run sequentially: `cargo check --target-dir target-tests --lib` (or `--bin compasify` for the entry point) or `cargo test --target-dir target-tests --test <domain> <module>::[filter]`. Select the test binary explicitly: a bare name filter can still link every integration binary. Put `--target-dir` before any `--` separator.
 4. If two agents race and Cargo reports `Blocking waiting for file lock on build directory`, cancel only your own waiting command and follow step 2. Never stop the dev server, delete lock files, or run `cargo clean` to resolve contention.
 
 ### Command reference
 
-- Check compilation/warnings: `cargo check --target-dir target-tests --lib` (do NOT run `cargo build --all-targets` just to check for errors/warnings — `tests/` has 30+ integration test binaries and linking all of them at once is very slow and memory-heavy, especially on Windows)
-- Run tests: `cargo test --target-dir target-tests --test <file> [filter]` or `cargo test --target-dir target-tests --lib [filter]` (run the full suite only when explicitly requested)
+- Check compilation/warnings: `cargo check --target-dir target-tests --lib` (or `--tests` when checking test compilation; do NOT run `cargo build --all-targets` just to check for errors/warnings — linking all integration test binaries at once is slow and memory-heavy on Windows)
+- Run tests: `cargo test --target-dir target-tests --test <domain> <module>::[filter]` (e.g. `cargo test --target-dir target-tests --test docs spaces_and_permissions::`) or `cargo test --target-dir target-tests --lib [filter]` (run the full suite only when explicitly requested)
 - Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `cargo run --target-dir target-tests -- <command>` if the `laravel` CLI is not installed
 - Lint Rust: `cargo clippy --target-dir target-tests --lib`
 - Format Rust: `cargo fmt --check`
@@ -54,7 +54,8 @@ Skip Cargo entirely for frontend-only, docs-only and JS tooling changes. Batch R
 - Keep handlers lean and resource-oriented, using standard CRUD actions (`index`, `show`, `create`, `store`, `edit`, `update`, `destroy`). When an operation doesn't fit those verbs, create a focused sub-resource handler module rather than adding custom verb functions to an existing resource.
 - Write expressive, direct, idiomatic Rust. Favor clear domain names, short cohesive functions, and shallow structure over layers of indirection (no speculative repositories or abstract wrappers). Use comments sparingly—only for a non-obvious *why*, never to narrate what the code does.
 - Never use roadmap milestone tags (e.g., `M0`, `M1`, `M2`, ..., `M9`, `m5_1`) in production code file names, directory names, module names, variable/function/type identifiers, or i18n keys. Roadmap milestones are for project planning only; name code after its domain so developers can understand it without consulting the roadmap. Test file names and test names may reference milestones when helpful.
-- Keep tests straightforward and focused on app behavior. Write HTTP feature tests (`app.get`, `app.post`, etc.) with subsystem fakes (`queue::fake`, `mail::fake`, etc.), and test jobs, listeners, and scheduled logic directly in their own test files. Verify changes with real tests rather than throwaway scripts, and do not test framework behavior itself.
+- Keep tests straightforward and focused on app behavior. Write HTTP feature tests (`app.get`, `app.post`, etc.) with subsystem fakes (`queue::fake`, `mail::fake`, etc.), and test jobs, listeners, and scheduled logic directly in their own test modules. Verify changes with real tests rather than throwaway scripts, and do not test framework behavior itself.
+- Never add new top-level `tests/*.rs` integration test binaries (this overrides the generic `tests/<resource>.rs` examples in `testing-laravel-rust-apps`). Add new test files inside the matching domain folder (`tests/core/`, `tests/docs/`, `tests/integrations/`, `tests/challenger/`, `tests/agents/`, `tests/app_platform/`, or `tests/project_sync/`) and declare `#[path = "<domain>/<file>.rs"] mod <file>;` in `tests/<domain>.rs`. Keep crate-level attributes (`#![...]`) only in `tests/<domain>.rs`, and serialize any `std::env::set_var` mutations via the binary's shared env lock (such as `crate::MCP_ENV_LOCK` or `crate::EnvRestore`).
 
 ## Skills
 

@@ -1,5 +1,3 @@
-#![recursion_limit = "256"]
-
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};

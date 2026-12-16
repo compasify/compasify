@@ -1,5 +1,3 @@
-#![recursion_limit = "256"]
-
 use std::io::Write;
 
 use app::actions::issues::create::{CreateIssueParams, create_issue};

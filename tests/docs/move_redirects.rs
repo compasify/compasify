@@ -1,5 +1,3 @@
-#![recursion_limit = "256"]
-
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{
     OrgRole, Organization, OrganizationMember, Page, PageLog, PageLogEntityType, Project, ProjectRole,

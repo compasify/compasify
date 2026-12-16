@@ -10,6 +10,8 @@ mod lifecycle;
 mod package;
 #[path = "app_platform/package_cli.rs"]
 mod package_cli;
+#[path = "app_platform/races.rs"]
+mod races;
 #[path = "app_platform/wasm.rs"]
 mod wasm;
 use app::actions::apps::{

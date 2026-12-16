@@ -1,0 +1,57 @@
+#![recursion_limit = "256"]
+
+#[cfg(feature = "agent-runtime")]
+pub(crate) static MCP_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[path = "docs/adversarial_boundary_probes.rs"]
+mod adversarial_boundary_probes;
+#[path = "docs/adversarial_probes.rs"]
+mod adversarial_probes;
+#[path = "docs/agent_security_probes.rs"]
+mod agent_security_probes;
+#[path = "docs/ai_and_automation_probes.rs"]
+mod ai_and_automation_probes;
+#[path = "docs/api_markdown_confluence.rs"]
+mod api_markdown_confluence;
+#[path = "docs/api_v1_parity.rs"]
+mod api_v1_parity;
+#[path = "docs/approvals_verified_analytics.rs"]
+mod approvals_verified_analytics;
+#[path = "docs/automation_and_webhooks.rs"]
+mod automation_and_webhooks;
+#[path = "docs/change_requests_and_git_sync.rs"]
+mod change_requests_and_git_sync;
+#[path = "docs/crdt_and_suggestions.rs"]
+mod crdt_and_suggestions;
+#[path = "docs/databases_synced_openapi.rs"]
+mod databases_synced_openapi;
+#[path = "docs/export_bundles.rs"]
+mod export_bundles;
+#[path = "docs/import_and_security.rs"]
+mod import_and_security;
+#[path = "docs/jql_and_previews.rs"]
+mod jql_and_previews;
+#[path = "docs/m8_docs_lifecycle_and_backlinks.rs"]
+mod m8_docs_lifecycle_and_backlinks;
+#[path = "docs/m8_docs_versions_comments_export.rs"]
+mod m8_docs_versions_comments_export;
+#[path = "docs/m8_pages_policy_and_search.rs"]
+mod m8_pages_policy_and_search;
+#[path = "docs/macros_security.rs"]
+mod macros_security;
+#[path = "docs/mcp_agent_tools.rs"]
+mod mcp_agent_tools;
+#[path = "docs/move_redirects.rs"]
+mod move_redirects;
+#[path = "docs/public_links_and_guests.rs"]
+mod public_links_and_guests;
+#[path = "docs/semantic_ai_rag.rs"]
+mod semantic_ai_rag;
+#[path = "docs/spaces_and_permissions.rs"]
+mod spaces_and_permissions;
+#[path = "docs/version_diff_and_trash.rs"]
+mod version_diff_and_trash;
+#[path = "docs/vietnamese_cql_search.rs"]
+mod vietnamese_cql_search;
+#[path = "docs/watchers_mentions_tasks.rs"]
+mod watchers_mentions_tasks;
