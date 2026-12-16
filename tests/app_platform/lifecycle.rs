@@ -238,8 +238,9 @@ async fn managed_endpoints_never_use_the_legacy_plugin_path(app: Application) ->
     app.delete(&old).acting_as(&f.owner).await.assert_forbidden();
     assert!(catalog::tenant_catalog(&f.admin, org).await.is_err());
     assert!(legacy_names().await?.is_empty());
+    let org_id = f.org as i64;
     assert_eq!(
-        db::query!("SELECT count(*) FROM app_events WHERE kind='install'")
+        db::query!("SELECT count(*) FROM app_events WHERE org={org_id} AND kind='install'")
             .scalar::<i64>()
             .await?,
         Some(1)
@@ -440,7 +441,12 @@ async fn global_policy_bootstrap_blocks_and_permissions_are_explicit(_app: Appli
     f.remove(s).await?;
     f.policy(true).await?;
     assert!(f.view(s).await?["binding"].is_null());
-    assert_eq!(f.control().await?["progress"][0]["outcome"], "blocked");
+    let control = f.control().await?;
+    let progress = control["progress"]
+        .as_array()
+        .and_then(|entries| entries.iter().find(|entry| entry["org"] == f.org))
+        .expect("missing progress entry for fixture org");
+    assert_eq!(progress["outcome"], "blocked");
     let org_revision = f.view(s).await?["revision"].clone();
     f.system(json!({"action":"resolve","org":f.org,"org_revision":org_revision}))
         .await?;
@@ -567,8 +573,9 @@ async fn required_overlay_invalidates_project_jobs_even_after_detach(_app: Appli
             .await
             .is_err()
     );
+    let org_id = f.org as i64;
     assert_eq!(
-        db::query!("SELECT count(*) FROM app_events WHERE kind='required_scope_changed'")
+        db::query!("SELECT count(*) FROM app_events WHERE org={org_id} AND kind='required_scope_changed'")
             .scalar::<i64>()
             .await?,
         Some(2)

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vite-plus/test';
 import { RegistrationCard } from '@/components/integrations/ManagedApps';
+import { TestCasesRetention } from '@/components/integrations/TestCasesRetention';
 import { SystemCard, type SystemProduct } from '@/pages/Admin/SystemApps';
 import type { AppVersion, ManagedApp, Registration } from '@/types/integrations';
 import { tenantHttpAvailable } from '../appHttp';
@@ -164,7 +165,18 @@ it('offers Test Cases execution only on pending, identified retention requests',
 });
 
 it('offers retention operations only when the host can finish them', () => {
-    const regions = [{ id: 8, records: 4, revision: 2, schema_version: 1, kv_version: 1, state: 'retained', status: null, operation: null }];
+    const regions = [
+        {
+            id: 8,
+            records: 4,
+            revision: 2,
+            schema_version: 1,
+            kv_version: 1,
+            state: 'retained',
+            status: null,
+            operation: null,
+        },
+    ];
     const sync = card({ regions });
     expect(sync).not.toContain('Request export');
     expect(sync).not.toContain('Request purge');
@@ -402,4 +414,21 @@ it('offers exact self-build approval without attesting the publisher or offering
     expect(render()).not.toContain('Approve this build');
     expect(render()).toMatch(/<button[^>]*disabled=""[^>]*>Offer for new installs/);
     expect(render(true)).toContain('Dữ liệu vẫn được giữ');
+});
+
+it('renders TestCasesRetention actions for valid requests in EN and VI and hides invalid requests', () => {
+    expect(renderToStaticMarkup(<TestCasesRetention request={0} operation="export" label="Org" vi={false} />)).toBe('');
+    expect(renderToStaticMarkup(<TestCasesRetention request={-1} operation="purge" label="Org" vi={false} />)).toBe('');
+    expect(
+        renderToStaticMarkup(<TestCasesRetention request={7} operation="export" label="Org" vi={false} />),
+    ).toContain('Download region JSON');
+    expect(renderToStaticMarkup(<TestCasesRetention request={7} operation="export" label="Org" vi={true} />)).toContain(
+        'Tải JSON vùng dữ liệu',
+    );
+    expect(renderToStaticMarkup(<TestCasesRetention request={7} operation="purge" label="Org" vi={false} />)).toContain(
+        'Erase this region',
+    );
+    expect(
+        renderToStaticMarkup(<TestCasesRetention request={7} operation="drop_schema" label="Org" vi={true} />),
+    ).toContain('Xóa toàn bộ lược đồ dùng chung');
 });

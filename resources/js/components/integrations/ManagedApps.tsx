@@ -10,7 +10,7 @@ import {
     ShieldAlert,
     Trash2,
 } from 'lucide-react';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -152,6 +152,11 @@ function Settings({
 }) {
     const t = local(vi);
     const [invalid, setInvalid] = useState('');
+    const [pendingConfirm, setPendingConfirm] = useState<{
+        payload: Record<string, unknown>;
+        description: string;
+    } | null>(null);
+    const formRef = useRef<HTMLFormElement>(null);
     const http = requestsHttp(v.grants, v.outbound);
     function forgetInputs(form: HTMLFormElement | null) {
         for (const field of form?.querySelectorAll<HTMLInputElement>('input[type=password]') ?? []) field.value = '';
@@ -173,38 +178,34 @@ function Settings({
             return;
         }
         setInvalid('');
+        const payload = {
+            action: 'configure',
+            settings: { config, secrets, grants: values.getAll('grant'), activate_required: values.has('activate') },
+        };
         if (http) {
             if (!tenantHttpAvailable(v)) return;
             const origins = v.config.filter((f) => f.kind === 'https_origin');
             const changed = origins.some((f) => b.config[f.key] !== config[f.key]);
             const summary = origins.map((f) => f.key + ': ' + String(config[f.key] ?? '—'));
-            if (
-                !window.confirm(
-                    [
-                        t(
-                            'Save permissions and destination settings for this installation?',
-                            'Lưu quyền và cấu hình đích cho bản cài này?',
-                        ),
-                        scope,
-                        ...summary,
-                        ...(changed
-                            ? [
-                                  t(
-                                      'Changing the origin clears existing credentials. Re-enter them for the new origin.',
-                                      'Đổi địa chỉ sẽ xóa thông tin xác thực cũ. Hãy nhập lại cho địa chỉ mới.',
-                                  ),
-                              ]
-                            : []),
-                    ].join('\n'),
-                )
-            )
-                return;
+            setPendingConfirm({
+                payload,
+                description: [
+                    scope,
+                    ...summary,
+                    ...(changed
+                        ? [
+                              t(
+                                  'Changing the origin clears existing credentials. Re-enter them for the new origin.',
+                                  'Đổi địa chỉ sẽ xóa thông tin xác thực cũ. Hãy nhập lại cho địa chỉ mới.',
+                              ),
+                          ]
+                        : []),
+                ].join('\n'),
+            });
+            return;
         }
         forgetInputs(e.currentTarget);
-        send({
-            action: 'configure',
-            settings: { config, secrets, grants: values.getAll('grant'), activate_required: values.has('activate') },
-        });
+        send(payload);
     }
     return (
         <details className="group rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)]">
@@ -216,6 +217,7 @@ function Settings({
                 <ChevronDown className="size-4 text-[var(--text-muted)] transition-transform group-open:rotate-180" />
             </summary>
             <form
+                ref={formRef}
                 method="post"
                 autoComplete="off"
                 onSubmit={submit}
@@ -341,6 +343,36 @@ function Settings({
                     {t('Save', 'Lưu')}
                 </Button>
             </form>
+            <AlertDialog open={pendingConfirm !== null} onOpenChange={(open) => !open && setPendingConfirm(null)}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>
+                            {t(
+                                'Save permissions and destination settings for this installation?',
+                                'Lưu quyền và cấu hình đích cho bản cài này?',
+                            )}
+                        </AlertDialogTitle>
+                        <AlertDialogDescription className="whitespace-pre-line">
+                            {pendingConfirm?.description}
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>{t('Cancel', 'Hủy')}</AlertDialogCancel>
+                        <AlertDialogAction
+                            variant="default"
+                            onClick={() => {
+                                if (!pendingConfirm) return;
+                                const { payload } = pendingConfirm;
+                                setPendingConfirm(null);
+                                forgetInputs(formRef.current);
+                                send(payload);
+                            }}
+                        >
+                            {t('Save', 'Lưu')}
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </details>
     );
 }
@@ -392,7 +424,9 @@ export function RegistrationCard({
             offered
                 ? t('Reinstall and select this region to restore.', 'Cài lại và chọn vùng này để khôi phục.')
                 : t('Distribution closed. Reinstallation unavailable.', 'Đã đóng phân phối. Không thể cài lại.'),
-            ...(supportsRetention ? [t('You can request a host export separately.', 'Có thể yêu cầu host xuất dữ liệu riêng.')] : []),
+            ...(supportsRetention
+                ? [t('You can request a host export separately.', 'Có thể yêu cầu host xuất dữ liệu riêng.')]
+                : []),
         ].join('\n');
         openConfirm({
             title: t('Uninstall application?', 'Gỡ ứng dụng?'),
@@ -596,10 +630,12 @@ export function RegistrationCard({
                             <p className="flex items-start gap-1.5 text-[11px] text-[var(--text-muted)]">
                                 <Database className="mt-0.5 size-3.5 shrink-0" />
                                 <span>
-                                    {supportsRetention ? t(
-                                        'Data is kept until explicitly purged. Backup retention is separate. The host must verify export and purge requests.',
-                                        'Dữ liệu được giữ đến khi xác nhận xóa. Bản sao lưu có thời hạn riêng. Host phải kiểm tra yêu cầu xuất và xóa.',
-                                    ) : t('Data is retained after uninstall.', 'Dữ liệu được giữ lại sau khi gỡ.')}
+                                    {supportsRetention
+                                        ? t(
+                                              'Data is kept until explicitly purged. Backup retention is separate. The host must verify export and purge requests.',
+                                              'Dữ liệu được giữ đến khi xác nhận xóa. Bản sao lưu có thời hạn riêng. Host phải kiểm tra yêu cầu xuất và xóa.',
+                                          )
+                                        : t('Data is retained after uninstall.', 'Dữ liệu được giữ lại sau khi gỡ.')}
                                 </span>
                             </p>
                             <div className="space-y-2">
@@ -661,16 +697,17 @@ export function RegistrationCard({
                                                     </>
                                                 ) : (
                                                     <>
-                                                        {supportsRetention && ['retained', 'attached'].includes(r.state) && (
-                                                            <Button
-                                                                type="button"
-                                                                variant="outline"
-                                                                size="sm"
-                                                                onClick={() => send({ action: 'export', region })}
-                                                            >
-                                                                {t('Request export', 'Yêu cầu xuất')}
-                                                            </Button>
-                                                        )}
+                                                        {supportsRetention &&
+                                                            ['retained', 'attached'].includes(r.state) && (
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="outline"
+                                                                    size="sm"
+                                                                    onClick={() => send({ action: 'export', region })}
+                                                                >
+                                                                    {t('Request export', 'Yêu cầu xuất')}
+                                                                </Button>
+                                                            )}
                                                         {r.state === 'retained' && (
                                                             <>
                                                                 {(!b || a.inherited) && !a.required && (
@@ -693,42 +730,44 @@ export function RegistrationCard({
                                                                         )}
                                                                     </Button>
                                                                 )}
-                                                                {supportsRetention && <Button
-                                                                    type="button"
-                                                                    size="sm"
-                                                                    variant="outline"
-                                                                    className="text-[var(--danger-fg)] hover:border-[var(--danger-fg)]/40 hover:bg-[var(--danger-bg)]"
-                                                                    onClick={() => {
-                                                                        const confirm =
-                                                                            label +
-                                                                            ' #' +
-                                                                            r.id +
-                                                                            ' (' +
-                                                                            r.records +
-                                                                            ')';
-                                                                        openConfirm({
-                                                                            title: t(
-                                                                                'Request data purge?',
-                                                                                'Yêu cầu xóa dữ liệu?',
-                                                                            ),
-                                                                            description:
-                                                                                t(
-                                                                                    'Export first if needed. To request a purge, type: ',
-                                                                                    'Hãy xuất trước nếu cần. Để yêu cầu xóa, nhập: ',
-                                                                                ) + confirm,
-                                                                            confirmLabel: t(
-                                                                                'Request purge',
-                                                                                'Yêu cầu xóa dữ liệu',
-                                                                            ),
-                                                                            destructive: true,
-                                                                            requireText: confirm,
-                                                                            onConfirm: () =>
-                                                                                send({ action: 'purge', region }),
-                                                                        });
-                                                                    }}
-                                                                >
-                                                                    {t('Request purge', 'Yêu cầu xóa dữ liệu')}
-                                                                </Button>}
+                                                                {supportsRetention && (
+                                                                    <Button
+                                                                        type="button"
+                                                                        size="sm"
+                                                                        variant="outline"
+                                                                        className="text-[var(--danger-fg)] hover:border-[var(--danger-fg)]/40 hover:bg-[var(--danger-bg)]"
+                                                                        onClick={() => {
+                                                                            const confirm =
+                                                                                label +
+                                                                                ' #' +
+                                                                                r.id +
+                                                                                ' (' +
+                                                                                r.records +
+                                                                                ')';
+                                                                            openConfirm({
+                                                                                title: t(
+                                                                                    'Request data purge?',
+                                                                                    'Yêu cầu xóa dữ liệu?',
+                                                                                ),
+                                                                                description:
+                                                                                    t(
+                                                                                        'Export first if needed. To request a purge, type: ',
+                                                                                        'Hãy xuất trước nếu cần. Để yêu cầu xóa, nhập: ',
+                                                                                    ) + confirm,
+                                                                                confirmLabel: t(
+                                                                                    'Request purge',
+                                                                                    'Yêu cầu xóa dữ liệu',
+                                                                                ),
+                                                                                destructive: true,
+                                                                                requireText: confirm,
+                                                                                onConfirm: () =>
+                                                                                    send({ action: 'purge', region }),
+                                                                            });
+                                                                        }}
+                                                                    >
+                                                                        {t('Request purge', 'Yêu cầu xóa dữ liệu')}
+                                                                    </Button>
+                                                                )}
                                                             </>
                                                         )}
                                                     </>

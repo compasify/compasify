@@ -183,11 +183,7 @@ export function CatalogAndAppsTab({
             if (categoryFilter !== 'all' && categoryFilter !== appCat) return false;
             if (!q) return true;
             const name = formatManagedAppName(app).toLowerCase();
-            return (
-                name.includes(q) ||
-                app.app.toLowerCase().includes(q) ||
-                app.publisher.toLowerCase().includes(q)
-            );
+            return name.includes(q) || app.app.toLowerCase().includes(q) || app.publisher.toLowerCase().includes(q);
         });
     }, [managedApps, search, categoryFilter]);
 
@@ -620,11 +616,7 @@ export function CatalogAndAppsTab({
                                                     </Badge>
                                                     <Badge
                                                         variant={
-                                                            app.blocked
-                                                                ? 'danger'
-                                                                : isEnabled
-                                                                  ? 'success'
-                                                                  : 'warning'
+                                                            app.blocked ? 'danger' : isEnabled ? 'success' : 'warning'
                                                         }
                                                         className="text-[10px]"
                                                     >
