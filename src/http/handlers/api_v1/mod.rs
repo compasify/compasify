@@ -1,8 +1,11 @@
+#[cfg(feature = "agent-runtime")]
+pub mod agent_docs;
 pub mod agent_events;
 #[cfg(feature = "agent-runtime")]
 pub mod agent_runs;
 pub mod agile;
 pub mod docs;
+pub mod docs_parity;
 pub mod forms;
 pub mod goals;
 pub mod issues;

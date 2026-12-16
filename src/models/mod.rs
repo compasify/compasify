@@ -29,6 +29,7 @@ mod organization;
 mod page;
 mod page_change_request;
 mod page_database;
+mod page_embedding;
 mod page_governance;
 mod page_import;
 mod page_space;
@@ -122,6 +123,7 @@ pub use page::{
 };
 pub use page_change_request::*;
 pub use page_database::*;
+pub use page_embedding::{AiConfigScope, AiProviderConfig, AiProviderConfigSummary, AiProviderKind, PageEmbedding};
 pub use page_governance::{
     AssetExtractionStatus, PageAnalyticsDaily, PageApproval, PageApprovalFactory, PageApprovalReviewer,
     PageApprovalStatus, PageAssetSearchText, PageVerificationStatus, PageViewEvent, PageViewSource, ReviewerDecision,

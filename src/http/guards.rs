@@ -12,8 +12,9 @@ use sha2::{Digest, Sha256};
 
 use crate::models::{
     AgentAccount, Board, Goal, Issue, IssueKeyRedirect, OauthAccessToken, OauthApp, OrganizationMember, Page,
-    PersonalApiToken, Project, ProjectPage, Sprint, User, Webhook,
+    PageSpace, PageTemplate, PersonalApiToken, Project, ProjectPage, Sprint, User, Webhook,
 };
+use crate::services::docs_spaces;
 
 #[singleton]
 pub struct ApiTokens;
@@ -139,6 +140,21 @@ pub fn required_scope_for_route(method: &Method, uri: &str) -> Option<&'static s
         return Some("write:issues");
     }
 
+    if normalized == "/projects/{project}/docs/tree" && is_read {
+        return Some("read:docs");
+    }
+
+    if matches!(
+        normalized,
+        "/docs/ai/ask" | "/docs/ai/deflect" | "/docs/{page}/ai/summarize" | "/docs/{page}/ai/summarize-diff"
+    ) {
+        return Some("read:docs");
+    }
+
+    if normalized == "/docs/{page}/ai/context-pack" {
+        return Some("write:docs");
+    }
+
     if normalized == "/projects/{project}/sprints" {
         return Some(if is_read { "read:sprints" } else { "write:sprints" });
     }
@@ -262,18 +278,46 @@ async fn check_project_scope_from_route(
         ));
     }
 
-    if let Some(raw_page) = request.route("page")
-        && let Ok(page_id) = raw_page.parse::<u64>()
-        && let Some(page) = Page::find(page_id).await?
+    if let Some(raw_page) = request.route("page") {
+        let page_id_str = raw_page.strip_suffix(".md").unwrap_or(raw_page);
+        if let Ok(page_id) = page_id_str.parse::<u64>()
+            && let Some(page) = Page::find(page_id).await?
+        {
+            let linked_project_ids: Vec<u64> = ProjectPage::query()
+                .filter(ProjectPage::page_id.eq(page.id))
+                .pluck(ProjectPage::project_id)
+                .await?;
+            if !linked_project_ids.iter().any(|pid| allowed.contains(pid)) {
+                return Err(laravel::abort_with(
+                    403,
+                    "API token is not authorized for this project.",
+                ));
+            }
+        }
+    }
+
+    if let Some(raw_space) = request.route("space")
+        && let Some(space) = resolve_space_for_scope_check(user, raw_space).await?
+        && space.project_id.is_none_or(|pid| !allowed.contains(&pid))
     {
-        let linked_project_ids: Vec<u64> = ProjectPage::query()
-            .filter(ProjectPage::page_id.eq(page.id))
-            .pluck(ProjectPage::project_id)
-            .await?;
-        if !linked_project_ids.iter().any(|pid| allowed.contains(pid)) {
+        return Err(laravel::abort_with(403, "API token is not authorized for this space."));
+    }
+
+    if let Some(raw_template) = request.route("page_template")
+        && let Ok(template_id) = raw_template.parse::<u64>()
+        && let Some(template) = PageTemplate::find(template_id).await?
+    {
+        if let Some(pid) = template.project_id {
+            if !allowed.contains(&pid) {
+                return Err(laravel::abort_with(
+                    403,
+                    "API token is not authorized for this template.",
+                ));
+            }
+        } else if *request.method() == Method::DELETE {
             return Err(laravel::abort_with(
                 403,
-                "API token is not authorized for this project.",
+                "Project-scoped API tokens cannot delete organization templates.",
             ));
         }
     }
@@ -370,6 +414,34 @@ async fn resolve_issue_for_scope_check(user: &User, raw_key: &str) -> laravel::R
     .await?
     {
         return Issue::find(redir.issue_id).await;
+    }
+
+    Ok(None)
+}
+
+async fn resolve_space_for_scope_check(user: &User, raw_space: &str) -> laravel::Result<Option<PageSpace>> {
+    let trimmed = raw_space.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+
+    if let Some(active_org_id) = user.active_organization_id
+        && let Some(space) = docs_spaces::resolve_space(active_org_id, trimmed).await?
+    {
+        return Ok(Some(space));
+    }
+
+    let org_ids: Vec<u64> = OrganizationMember::query()
+        .filter(OrganizationMember::user_id.eq(user.id))
+        .pluck(OrganizationMember::organization_id)
+        .await?;
+    for org_id in org_ids {
+        if user.active_organization_id == Some(org_id) {
+            continue;
+        }
+        if let Some(space) = docs_spaces::resolve_space(org_id, trimmed).await? {
+            return Ok(Some(space));
+        }
     }
 
     Ok(None)
@@ -501,26 +573,40 @@ fn agent_route_allowed(request: &Request) -> bool {
                 | "/projects/{project}/context"
                 | "/projects/{project}/memories"
                 | "/projects/{project}/docs"
+                | "/projects/{project}/docs/tree"
+                | "/docs/search"
                 | "/docs/{page}"
+                | "/docs/{page}/comments"
+                | "/docs/{page}/versions"
+                | "/docs/{page}/versions/diff"
                 | "/issues/search"
                 | "/issues/work-queue"
                 | "/issues/{key}"
                 | "/issues/{key}/subtasks"
                 | "/issues/{key}/transitions"
         ),
-        Method::POST => matches!(
-            path,
-            "/issues/{key}/lease"
-                | "/mcp"
-                | "/projects/{project}/memories"
-                | "/agent-events/subscriptions"
-                | "/agent-events/claim"
-                | "/agent-events/settle"
-                | "/agent-runs"
-                | "/agent-runs/{run_id}/commands"
-                | "/agent-runs/{run_id}/continuation"
-        ),
-        Method::PATCH => path == "/issues/{key}/lease",
+        Method::POST => {
+            matches!(
+                path,
+                "/issues/{key}/lease"
+                    | "/mcp"
+                    | "/projects/{project}/memories"
+                    | "/agent-events/subscriptions"
+                    | "/agent-events/claim"
+                    | "/agent-events/settle"
+                    | "/agent-runs"
+                    | "/agent-runs/{run_id}/commands"
+                    | "/agent-runs/{run_id}/continuation"
+            ) || (cfg!(feature = "agent-runtime")
+                && matches!(
+                    path,
+                    "/projects/{project}/docs"
+                        | "/docs/{page}/sections"
+                        | "/docs/{page}/comments"
+                        | "/docs/{page}/change-requests"
+                ))
+        }
+        Method::PATCH => path == "/issues/{key}/lease" || (cfg!(feature = "agent-runtime") && path == "/docs/{page}"),
         _ => false,
     }
 }

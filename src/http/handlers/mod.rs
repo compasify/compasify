@@ -72,6 +72,7 @@ pub mod openapi;
 pub mod organization_logos;
 pub mod organization_switches;
 pub mod organizations;
+pub mod page_ai;
 pub mod page_analytics;
 pub mod page_approvals;
 pub mod page_assets;

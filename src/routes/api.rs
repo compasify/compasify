@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::http::guards::{ApiTokens, require_oauth_scope};
-use crate::http::handlers::{api_v1, automation_webhooks, openapi, project_memories};
+use crate::http::handlers::{api_v1, automation_webhooks, openapi, page_ai, project_memories};
 use crate::http::middleware::{
     attach_api_provenance, attach_authenticated_provenance, attach_correlation, block_guest_workspace_routes,
     enforce_api_rate_limit, enforce_idempotency, limit_bearer_denials,
@@ -235,17 +235,27 @@ pub fn routes(route: &mut Router) {
                     route.get("/pages", api_v1::docs::workspace_index);
                     route.get("/docs/labels", api_v1::docs::labels_index);
                     route.get("/docs/templates", api_v1::docs::templates_index);
+                    route.get("/docs/templates/{page_template}", api_v1::docs_parity::templates_show);
                     route.get("/docs/import/{page_import_batch}", api_v1::docs::import_show);
+                    route.get("/projects/{project}/docs/tree", api_v1::docs_parity::project_tree);
                 });
                 route.get("/docs/pages", api_v1::docs::workspace_index);
                 route.get("/docs/search", api_v1::docs::search);
+                route.post("/docs/ai/ask", page_ai::ask);
+                route.post("/docs/ai/deflect", page_ai::kb_deflection);
                 route.get("/docs/spaces", api_v1::docs::spaces_index);
                 route.get("/docs/spaces/{space}", api_v1::docs::spaces_show);
+                route.get("/docs/spaces/{space}/tree", api_v1::docs_parity::space_tree);
             });
 
             route.middleware(require_oauth_scope("write:docs")).group(|route| {
                 route.middleware(block_guest_workspace_routes).group(|route| {
                     route.post("/pages", api_v1::docs::workspace_store);
+                    route.post("/docs/templates", api_v1::docs_parity::templates_store);
+                    route.delete(
+                        "/docs/templates/{page_template}",
+                        api_v1::docs_parity::templates_destroy,
+                    );
                     route
                         .post("/docs/import/preview", api_v1::docs::import_preview_workspace)
                         .middleware(LimitBody::bytes(105 * 1024 * 1024));
@@ -270,12 +280,60 @@ pub fn routes(route: &mut Router) {
                 route.get("/docs/{page}/comments", api_v1::docs::comments_index);
                 route.get("/docs/{page}/links", api_v1::docs::links_index);
                 route.get("/docs/{page}/watchers", api_v1::docs::watchers_index);
+                route.get("/docs/{page}/shares", api_v1::docs_parity::shares_index);
+                route.get("/docs/{page}/labels", api_v1::docs_parity::labels_index);
+                route.get("/docs/{page}/assets", api_v1::docs_parity::assets_index);
+                route.get("/docs/{page}/assets/{page_asset}", api_v1::docs_parity::assets_show);
+                route.get(
+                    "/docs/{page}/change-requests",
+                    api_v1::docs_parity::change_requests_index,
+                );
+                route.get(
+                    "/docs/{page}/change-requests/{page_change_request}",
+                    api_v1::docs_parity::change_requests_show,
+                );
+                route.post("/docs/{page}/ai/summarize", page_ai::summarize);
+                route.post("/docs/{page}/ai/summarize-diff", page_ai::summarize_diff);
             });
 
             route.middleware(require_oauth_scope("write:docs")).group(|route| {
                 route.patch("/docs/{page}", api_v1::docs::update_page);
+                #[cfg(feature = "agent-runtime")]
+                route.post("/docs/{page}/sections", api_v1::agent_docs::update_section);
+                route.post("/docs/{page}/ai/context-pack", page_ai::context_pack);
                 route.delete("/docs/{page}", api_v1::docs::destroy);
                 route.post("/docs/{page}/duplicate", api_v1::docs::duplicate);
+                route.post("/docs/{page}/move", api_v1::docs_parity::move_page);
+                route.post("/docs/{page}/lock", api_v1::docs_parity::lock);
+                route.post("/docs/{page}/unlock", api_v1::docs_parity::unlock);
+                route.delete("/docs/{page}/lock", api_v1::docs_parity::unlock);
+                route.post("/docs/{page}/archive", api_v1::docs_parity::archive);
+                route.post("/docs/{page}/restore", api_v1::docs_parity::restore);
+                route.delete("/docs/{page}/archive", api_v1::docs_parity::restore);
+                route.post("/docs/{page}/shares", api_v1::docs_parity::shares_store);
+                route.patch("/docs/{page}/access", api_v1::docs_parity::update_access);
+                route.delete("/docs/{page}/shares/{page_share}", api_v1::docs_parity::shares_destroy);
+                route.post("/docs/{page}/labels", api_v1::docs_parity::labels_store);
+                route.delete("/docs/{page}/labels/{page_label}", api_v1::docs_parity::labels_destroy);
+                route.post("/docs/{page}/assets", api_v1::docs_parity::assets_store);
+                route.delete("/docs/{page}/assets/{page_asset}", api_v1::docs_parity::assets_destroy);
+                route.post("/docs/{page}/save-as-template", api_v1::docs_parity::save_as_template);
+                route.post(
+                    "/docs/{page}/change-requests",
+                    api_v1::docs_parity::change_requests_store,
+                );
+                route.post(
+                    "/docs/{page}/change-requests/{page_change_request}/approve",
+                    api_v1::docs_parity::change_requests_approve,
+                );
+                route.post(
+                    "/docs/{page}/change-requests/{page_change_request}/merge",
+                    api_v1::docs_parity::change_requests_merge,
+                );
+                route.post(
+                    "/docs/{page}/change-requests/{page_change_request}/close",
+                    api_v1::docs_parity::change_requests_close,
+                );
                 route.post("/docs/{page}/watchers", api_v1::docs::watchers_store);
                 route.delete("/docs/{page}/watchers", api_v1::docs::watchers_destroy);
                 route.post("/docs/{page}/versions", api_v1::docs::versions_store);

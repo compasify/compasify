@@ -9,9 +9,9 @@ use serde_json::json;
 
 use crate::actions::apps::development;
 use crate::config::services::{OAuthConfig, SocialPolicyConfig};
-use crate::models::{SocialAuthProvider, SystemSetting, User};
+use crate::models::{AiConfigScope, SocialAuthProvider, SystemSetting, User};
 use crate::services::file_storage::{self, StorageDriver};
-use crate::services::oauth;
+use crate::services::{oauth, page_ai};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -107,6 +107,7 @@ pub async fn show(
         .collect();
 
     let dev = development::configured().await?;
+    let ai_config = page_ai::get_config_summary(AiConfigScope::System, None).await?;
     Ok(inertia::render(
         "Admin/SystemSettings",
         props! {
@@ -115,6 +116,7 @@ pub async fn show(
             "allowSelfServiceOrganizations" => settings.allow_self_service_organizations,
             "oidcLoginDisplayMode" => settings.oidc_login_display_mode,
             "socialProviders" => social_providers,
+            "aiConfig" => ai_config,
             "storageSettings" => json!({
                 "storage_driver": settings.storage_driver,
                 "s3_endpoint": settings.s3_endpoint,

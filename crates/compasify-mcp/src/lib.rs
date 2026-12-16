@@ -1,14 +1,39 @@
+mod docs_tools;
+
 use integration_sdk::{SelfHostedHttpClient, SelfHostedTlsConfig};
-use reqwest::{Client, Method, Url};
+use reqwest::{Client, Method, Response, Url};
 use serde_json::{Value, json};
 
 type Result<T> = std::result::Result<T, &'static str>;
+
+#[cfg(feature = "agent-runtime")]
+const PROTOCOL_VERSION: &str = compasify_agent_runtime::mcp::PROTOCOL_VERSION;
+#[cfg(not(feature = "agent-runtime"))]
+const PROTOCOL_VERSION: &str = "2025-06-18";
 
 pub struct Server {
     client: Client,
     base: Url,
     token: String,
     ready: bool,
+}
+
+fn is_read_only_legacy_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "identity"
+            | "projects"
+            | "search"
+            | "work_queue"
+            | "issue"
+            | "event_subscriptions"
+            | "ready_events"
+            | "subtasks"
+            | "transitions"
+            | "document"
+            | "context"
+            | "memories"
+    )
 }
 
 pub fn tools() -> Value {
@@ -81,6 +106,13 @@ pub fn tools() -> Value {
             "project category content source_ref confidence",
         ),
     ] {
+        #[cfg(not(feature = "agent-runtime"))]
+        if !is_read_only_legacy_tool(name) {
+            continue;
+        }
+        #[cfg(feature = "agent-runtime")]
+        let _ = is_read_only_legacy_tool(name);
+
         let mut props = json!({"dry_run":{"type":"boolean","description":"Preview the request locally without contacting the server"}});
         let fields: Vec<_> = required.split_whitespace().collect();
         for field in &fields {
@@ -116,8 +148,68 @@ pub fn tools() -> Value {
         }
         list.push(json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":props,"required":fields,"additionalProperties":false}}));
     }
-    list.extend(compasify_agent_runtime::mcp::tools(None, true));
+
+    #[cfg(feature = "agent-runtime")]
+    {
+        list.extend(
+            compasify_agent_runtime::mcp::tools(None, true)
+                .into_iter()
+                .filter(|tool| !tool["name"].as_str().is_some_and(docs_tools::is_docs_tool)),
+        );
+    }
+
+    #[cfg(not(feature = "agent-runtime"))]
+    {
+        let id = json!({"type":"integer","minimum":1});
+        list.push(json!({
+            "name": "agent_run_doc",
+            "description": "Read a visible project document and record its reference",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "run_id": id,
+                    "doc_id": id,
+                    "dry_run": {"type":"boolean","description":"Show a local request preview without sending it"}
+                },
+                "required": ["run_id", "doc_id"],
+                "additionalProperties": false
+            }
+        }));
+    }
+
+    list.extend(docs_tools::tool_definitions());
     Value::Array(list)
+}
+
+async fn parse_response(response: Response, name: &str) -> Result<Value> {
+    if !response.status().is_success() {
+        return Err(match response.status().as_u16() {
+            401 => "Unauthenticated",
+            403 => "Access denied",
+            404 => "Not found",
+            409 if name == "work_queue" => "Assignments changed; retry the same page or cursor",
+            409 if matches!(name, "claim_event" | "settle_event") => "Stale delivery or receipt; refresh ready_events",
+            409 => "Conflict",
+            422 => "Validation failed",
+            423 => "Execution unavailable",
+            429 => "Rate limited",
+            _ => "API error",
+        });
+    }
+    let is_markdown = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| {
+            ct.split(';')
+                .next()
+                .is_some_and(|media| media.trim().eq_ignore_ascii_case("text/markdown"))
+        });
+    if is_markdown {
+        let text = response.text().await.map_err(|_| "Invalid text response")?;
+        return Ok(json!({ "content_markdown": text }));
+    }
+    response.json().await.map_err(|_| "Invalid JSON response")
 }
 
 impl Server {
@@ -147,6 +239,54 @@ impl Server {
     }
 
     pub async fn call(&self, name: &str, mut args: Value) -> Result<Value> {
+        if docs_tools::is_docs_tool(name) {
+            validate(name, &args)?;
+            let args = args.as_object_mut().ok_or("Expected arguments object")?;
+            let dry_run = args.remove("dry_run") == Some(Value::Bool(true));
+            let req = docs_tools::build_request(name, &self.base, args)?;
+            if dry_run {
+                let mut headers = serde_json::Map::new();
+                headers.insert("Accept".to_owned(), json!(req.accept));
+                if let Some(ref run_id) = req.agent_run_id {
+                    headers.insert("X-Agent-Run-Id".to_owned(), json!(run_id));
+                }
+                if let Some(ref corr_id) = req.correlation_id {
+                    headers.insert("X-Correlation-Id".to_owned(), json!(corr_id));
+                }
+                if let Some(ref idem) = req.idempotency_key {
+                    headers.insert("Idempotency-Key".to_owned(), json!(idem));
+                }
+                return Ok(json!({
+                    "method": req.method.as_str(),
+                    "url": req.url.as_str(),
+                    "headers": Value::Object(headers),
+                    "body": req.body.unwrap_or_else(|| json!({})),
+                }));
+            }
+            let mut request = self
+                .client
+                .request(req.method.clone(), req.url)
+                .bearer_auth(&self.token)
+                .header("Accept", req.accept);
+            if let Some(run_id) = req.agent_run_id {
+                request = request.header("X-Agent-Run-Id", run_id);
+            }
+            if let Some(corr_id) = req.correlation_id {
+                request = request.header("X-Correlation-Id", corr_id);
+            }
+            if let Some(idem) = req.idempotency_key {
+                request = request.header("Idempotency-Key", idem);
+            }
+            if req.method != Method::GET
+                && let Some(body) = req.body
+            {
+                request = request.json(&body);
+            }
+            let response = request.send().await.map_err(|_| "API request failed")?;
+            return parse_response(response, name).await;
+        }
+
+        #[cfg(feature = "agent-runtime")]
         if let Some(kind) = compasify_agent_runtime::mcp::Kind::parse(name) {
             let dry_run = match args
                 .as_object_mut()
@@ -179,20 +319,9 @@ impl Server {
                 request = request.json(&body);
             }
             let response = request.send().await.map_err(|_| "API request failed")?;
-            if !response.status().is_success() {
-                return Err(match response.status().as_u16() {
-                    401 => "Unauthenticated",
-                    403 => "Access denied",
-                    404 => "Not found",
-                    409 => "Conflict",
-                    422 => "Validation failed",
-                    423 => "Execution unavailable",
-                    429 => "Rate limited",
-                    _ => "API error",
-                });
-            }
-            return response.json().await.map_err(|_| "Invalid JSON response");
+            return parse_response(response, name).await;
         }
+
         validate(name, &args)?;
         let args = args.as_object_mut().ok_or("Expected arguments object")?;
         let dry_run = args.remove("dry_run") == Some(Value::Bool(true));
@@ -212,9 +341,12 @@ impl Server {
             "search" => (Method::GET, "issues/search".to_owned()),
             "work_queue" => (Method::GET, "issues/work-queue".to_owned()),
             "event_subscriptions" => (Method::GET, "agent-events/subscriptions".to_owned()),
+            #[cfg(feature = "agent-runtime")]
             "set_event_subscription" => (Method::POST, "agent-events/subscriptions".to_owned()),
             "ready_events" => (Method::GET, "agent-events/ready".to_owned()),
+            #[cfg(feature = "agent-runtime")]
             "claim_event" => (Method::POST, "agent-events/claim".to_owned()),
+            #[cfg(feature = "agent-runtime")]
             "settle_event" => (Method::POST, "agent-events/settle".to_owned()),
             "issue" => (Method::GET, format!("issues/{key}")),
             "subtasks" | "transitions" => (Method::GET, format!("issues/{key}/{name}")),
@@ -222,9 +354,18 @@ impl Server {
                 Method::GET,
                 format!("docs/{}", args.remove("page").ok_or("Missing page")?),
             ),
+            #[cfg(not(feature = "agent-runtime"))]
+            "agent_run_doc" => {
+                let run_id = args.remove("run_id").ok_or("Missing run_id")?;
+                let doc_id = args.remove("doc_id").ok_or("Missing doc_id")?;
+                (Method::GET, format!("agent-runs/{run_id}/docs/{doc_id}"))
+            }
             "context" | "memories" => (Method::GET, format!("projects/{project}/{name}")),
+            #[cfg(feature = "agent-runtime")]
             "claim_work" => (Method::POST, format!("issues/{key}/lease")),
+            #[cfg(feature = "agent-runtime")]
             "heartbeat" => (Method::PATCH, format!("issues/{key}/lease")),
+            #[cfg(feature = "agent-runtime")]
             "propose_memory" => (Method::POST, format!("projects/{project}/memories")),
             _ => return Err("Unknown tool"),
         };
@@ -261,22 +402,7 @@ impl Server {
             req = req.header("Idempotency-Key", idem.as_str().ok_or("Invalid key")?);
         }
         let response = req.send().await.map_err(|_| "API request failed")?;
-        if !response.status().is_success() {
-            return Err(match response.status().as_u16() {
-                401 => "Unauthenticated",
-                403 => "Access denied",
-                404 => "Not found",
-                409 if name == "work_queue" => "Assignments changed; retry the same page or cursor",
-                409 if matches!(name, "claim_event" | "settle_event") => {
-                    "Stale delivery or receipt; refresh ready_events"
-                }
-                409 => "Conflict",
-                422 => "Validation failed",
-                429 => "Rate limited",
-                _ => "API error",
-            });
-        }
-        response.json().await.map_err(|_| "Invalid JSON response")
+        parse_response(response, name).await
     }
 
     pub async fn rpc(&mut self, message: Value) -> Option<Value> {
@@ -289,7 +415,7 @@ impl Server {
         let result = match message["method"].as_str()? {
             "initialize" => {
                 self.ready = true;
-                json!({"protocolVersion":compasify_agent_runtime::mcp::PROTOCOL_VERSION,"capabilities":{"tools":{}},"serverInfo":{"name":"compasify-mcp","version":env!("CARGO_PKG_VERSION")}})
+                json!({"protocolVersion":PROTOCOL_VERSION,"capabilities":{"tools":{}},"serverInfo":{"name":"compasify-mcp","version":env!("CARGO_PKG_VERSION")}})
             }
             "ping" => json!({}),
             _ if !self.ready => return Some(error(-32600, "Initialize first")),
@@ -335,19 +461,26 @@ fn validate(name: &str, args: &Value) -> Result<()> {
             Some("integer") => v.as_u64().is_some_and(|n| {
                 n >= rule["minimum"].as_u64().unwrap_or(0) && n <= rule["maximum"].as_u64().unwrap_or(i64::MAX as u64)
             }),
+            Some("number") => v.is_number(),
             Some("boolean") => v.is_boolean(),
             Some("string") => v.as_str().is_some_and(|s| {
                 let length = if key == "q" { s.chars().count() } else { s.len() };
-                !s.trim().is_empty()
+                let min_len = rule["minLength"].as_u64().unwrap_or(1) as usize;
+                (min_len == 0 || !s.trim().is_empty())
                     && length <= rule["maxLength"].as_u64().unwrap_or(65536) as usize
-                    && length >= rule["minLength"].as_u64().unwrap_or(1) as usize
+                    && length >= min_len
                     && rule["enum"].as_array().is_none_or(|choices| choices.contains(v))
             }),
+            Some("array") => v.is_array(),
+            Some("object") => v.is_object(),
             _ => false,
         };
         if !valid {
             return Err("Invalid or unexpected argument");
         }
+    }
+    if docs_tools::is_docs_tool(name) {
+        docs_tools::validate_docs_args(name, args)?;
     }
     Ok(())
 }
@@ -356,6 +489,7 @@ fn validate(name: &str, args: &Value) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "agent-runtime")]
     #[tokio::test]
     async fn forwards_only_the_scoped_lease_request() {
         use std::io::{BufRead, BufReader, Read, Write};
@@ -431,6 +565,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "agent-runtime")]
     #[tokio::test]
     async fn event_tools_restrict_targets_and_hide_receipts_in_previews() {
         let server = Server::new("https://example.org", "test-token".into()).unwrap();
@@ -472,15 +607,18 @@ mod tests {
 
     #[tokio::test]
     async fn tools_explain_advisory_leases_and_sponsored_identity() {
-        let catalog = tools();
-        for name in ["claim_work", "heartbeat"] {
-            let tool = catalog
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|tool| tool["name"] == name)
-                .unwrap();
-            assert!(tool["description"].as_str().unwrap().contains("advisory"));
+        #[cfg(feature = "agent-runtime")]
+        {
+            let catalog = tools();
+            for name in ["claim_work", "heartbeat"] {
+                let tool = catalog
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|tool| tool["name"] == name)
+                    .unwrap();
+                assert!(tool["description"].as_str().unwrap().contains("advisory"));
+            }
         }
         let server = Server::new("https://example.org", "test-token".into()).unwrap();
         let request = server.call("identity", json!({"dry_run":true})).await.unwrap();
@@ -540,9 +678,15 @@ mod tests {
             .await
             .unwrap();
         assert!(server.rpc(list).await.unwrap()["result"]["tools"].is_array());
-        let preview = server.rpc(json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"claim_work","arguments":{"key":"ABC-7","lease_ttl":60,"dry_run":true}}})).await.unwrap();
-        assert!(preview.to_string().contains("/api/v1/issues/ABC-7/lease"));
+        let preview = server.rpc(json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"document","arguments":{"page":7,"dry_run":true}}})).await.unwrap();
+        assert!(preview.to_string().contains("/api/v1/docs/7"));
         assert!(!preview.to_string().contains("secret-token"));
+        #[cfg(feature = "agent-runtime")]
+        {
+            let lease_preview = server.rpc(json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"claim_work","arguments":{"key":"ABC-7","lease_ttl":60,"dry_run":true}}})).await.unwrap();
+            assert!(lease_preview.to_string().contains("/api/v1/issues/ABC-7/lease"));
+            assert!(!lease_preview.to_string().contains("secret-token"));
+        }
         for bad in [
             json!({"key":"../me"}),
             json!({"key":"X-1","url":"https://example.net"}),
@@ -551,4 +695,152 @@ mod tests {
             assert!(server.call("issue", bad).await.is_err());
         }
     }
+
+    #[tokio::test]
+    async fn docs_read_tools_handle_markdown_queries_and_no_default_features_gating() {
+        use std::io::{BufRead, BufReader, Write};
+        let catalog = tools();
+        let names: Vec<&str> = catalog
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        for read_tool in [
+            "document",
+            "context",
+            "agent_run_doc",
+            "docs_search",
+            "docs_tree",
+            "docs_read",
+            "docs_comments",
+            "docs_versions",
+            "docs_diff",
+        ] {
+            assert!(names.contains(&read_tool), "missing read tool {read_tool}");
+        }
+        assert_eq!(names.iter().filter(|&&n| n == "docs_read").count(), 1);
+
+        #[cfg(not(feature = "agent-runtime"))]
+        for write_tool in [
+            "docs_create",
+            "docs_update_section",
+            "docs_comment",
+            "docs_propose_change_request",
+            "agent_run_start",
+            "agent_run_command",
+            "claim_work",
+            "propose_memory",
+        ] {
+            assert!(!names.contains(&write_tool), "unexpected write tool {write_tool}");
+        }
+
+        let server = Server::new("https://example.org", "test-token".into()).unwrap();
+        let search = server
+            .call(
+                "docs_search",
+                json!({"q":"auth flow","space":"ENG","verified":true,"limit":5,"dry_run":true}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            search["url"],
+            "https://example.org/api/v1/docs/search?q=auth+flow&space=ENG&limit=5&verified=true"
+        );
+        let tree_proj = server
+            .call("docs_tree", json!({"project_id":4,"dry_run":true}))
+            .await
+            .unwrap();
+        assert_eq!(tree_proj["url"], "https://example.org/api/v1/projects/4/docs/tree");
+        let tree_space = server
+            .call("docs_tree", json!({"space":"ENG","dry_run":true}))
+            .await
+            .unwrap();
+        assert_eq!(tree_space["url"], "https://example.org/api/v1/docs/spaces/ENG/tree");
+        let diff = server
+            .call(
+                "docs_diff",
+                json!({"page_id":9,"from_version":1,"to_version":2,"dry_run":true}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            diff["url"],
+            "https://example.org/api/v1/docs/9/versions/diff?from=1&to=2"
+        );
+        let run_doc = server
+            .call("agent_run_doc", json!({"run_id":3,"doc_id":11,"dry_run":true}))
+            .await
+            .unwrap();
+        assert_eq!(run_doc["url"], "https://example.org/api/v1/agent-runs/3/docs/11");
+
+        // Verify live text/markdown response decoding
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let md_server = Server::new(
+            &format!("http://{}", listener.local_addr().unwrap()),
+            "test-token".into(),
+        )
+        .unwrap();
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert_ne!(reader.read_line(&mut headers).unwrap(), 0);
+            }
+            assert!(headers.starts_with("GET /api/v1/docs/42 HTTP/1.1"));
+            assert!(headers.to_lowercase().contains("accept: text/markdown\r\n"));
+            let body = "---\nid: 42\n---\n\n# Hello\n";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/markdown; charset=utf-8\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        });
+        let md_res = md_server
+            .call("docs_read", json!({"page_id":42,"format":"markdown"}))
+            .await
+            .unwrap();
+        worker.join().unwrap();
+        assert_eq!(md_res, json!({"content_markdown":"---\nid: 42\n---\n\n# Hello\n"}));
+    }
+
+    #[cfg(feature = "agent-runtime")]
+    #[tokio::test]
+    async fn docs_write_tools_validate_headers_and_empty_markdown() {
+        let server = Server::new("https://example.org", "test-token".into()).unwrap();
+        let updated = server
+            .call(
+                "docs_update_section",
+                json!({
+                    "page_id": 15,
+                    "heading": "API",
+                    "content_markdown": "",
+                    "create_if_missing": true,
+                    "agent_run_id": 99,
+                    "correlation_id": "corr_abc_123",
+                    "idempotency_key": "idem-1",
+                    "dry_run": true
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated["method"], "POST");
+        assert_eq!(updated["url"], "https://example.org/api/v1/docs/15/sections");
+        assert_eq!(updated["headers"]["X-Agent-Run-Id"], "99");
+        assert_eq!(updated["headers"]["X-Correlation-Id"], "corr_abc_123");
+        assert_eq!(updated["headers"]["Idempotency-Key"], "idem-1");
+
+        assert!(
+            server
+                .call(
+                    "docs_update_section",
+                    json!({"page_id":15,"heading":"   ","content_markdown":"ok","dry_run":true})
+                )
+                .await
+                .is_err()
+        );
+    }
+
 }

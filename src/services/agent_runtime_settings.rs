@@ -54,6 +54,10 @@ pub(crate) async fn user_preference(user_id: u64) -> laravel::Result<RuntimePref
     })
 }
 
+pub(crate) async fn runtime_enabled(project_id: u64, sponsor_id: u64) -> laravel::Result<bool> {
+    Ok(project_preference(project_id).await?.enabled && user_preference(sponsor_id).await?.enabled)
+}
+
 pub(crate) async fn set_project(project_id: u64, enabled: bool) -> laravel::Result<()> {
     laravel::abort_unless(available(), 404)?;
     let id = project_id as i64;

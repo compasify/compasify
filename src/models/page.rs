@@ -14,6 +14,7 @@ use crate::models::{
 };
 use crate::services::docs_permissions;
 use crate::services::permissions::PermissionService;
+use crate::support::provenance::ActorType;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -159,6 +160,9 @@ pub struct Page {
     pub archived_at: Option<Timestamp>,
     pub created_by_id: u64,
     pub updated_by_id: Option<u64>,
+    #[default]
+    pub last_actor_type: ActorType,
+    pub last_correlation_id: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub deleted_at: Option<Timestamp>,
@@ -246,6 +250,9 @@ pub struct PageVersion {
     pub version_note: Option<String>,
     pub created_by_id: u64,
     #[default]
+    pub actor_type: ActorType,
+    pub correlation_id: Option<String>,
+    #[default]
     pub created_at: Timestamp,
 
     #[belongs_to(foreign_key = "created_by_id")]
@@ -326,6 +333,9 @@ pub struct PageComment {
     pub resolved_at: Option<Timestamp>,
     pub resolved_by_id: Option<u64>,
     pub edited_at: Option<Timestamp>,
+    #[default]
+    pub actor_type: ActorType,
+    pub correlation_id: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

@@ -487,6 +487,7 @@ export interface DocsIndexPayload {
     canCreate: boolean;
     canAdminSpace?: boolean;
     spacePermissions?: DocsPermissionKey[];
+    aiEnabled?: boolean;
 }
 
 export interface DocsShowPayload {
@@ -521,6 +522,7 @@ export interface DocsShowPayload {
     restrictedAncestor?: RestrictedAncestorInfo | null;
     requireChangeRequests?: boolean;
     changeRequestCount?: number;
+    aiEnabled?: boolean;
 }
 
 export interface PublicSubpageTreeItem {

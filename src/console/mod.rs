@@ -1,4 +1,5 @@
 pub mod apps;
+pub mod docs_stale;
 mod inspire;
 
 use laravel::schedule::{self, Schedule};
@@ -55,10 +56,19 @@ fn schedule(schedule: &mut Schedule) {
         .call(process_docs_retention_policies)
         .name("run-docs-retention-policies")
         .daily();
+    schedule
+        .call(process_docs_stale_pages)
+        .name("process-docs-stale-pages")
+        .hourly();
 }
 
 pub async fn process_docs_verification_expiry() -> laravel::Result<()> {
     let _ = crate::services::docs_governance::expire_due_verifications().await?;
+    Ok(())
+}
+
+pub async fn process_docs_stale_pages() -> laravel::Result<()> {
+    let _ = docs_stale::evaluate_stale_page_rules().await?;
     Ok(())
 }
 

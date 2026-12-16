@@ -573,6 +573,74 @@ fn docs_paths() -> Value {
                 "tags": ["Docs"],
                 "parameters": [{ "name": "space", "in": "query", "schema": { "type": "string" } }],
                 "responses": { "200": { "description": "Templates list" }, "403": { "description": "Forbidden for external guests" } }
+            },
+            "post": {
+                "summary": "Create a docs page template directly",
+                "tags": ["Docs"],
+                "parameters": [idem.clone()],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["name"],
+                                "properties": {
+                                    "name": { "type": "string", "maxLength": 200 },
+                                    "description": { "type": ["string", "null"], "maxLength": 500 },
+                                    "category": { "type": ["string", "null"], "maxLength": 64 },
+                                    "space_id": { "type": ["integer", "null"] },
+                                    "project_id": { "type": ["integer", "null"] },
+                                    "icon_emoji": { "type": ["string", "null"], "maxLength": 64 },
+                                    "cover_color": { "type": ["string", "null"], "maxLength": 32 },
+                                    "content_json": { "type": "object" },
+                                    "content_markdown": { "type": "string" }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": { "description": "Template created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PageTemplate" } } } },
+                    "403": { "description": "Forbidden" },
+                    "422": { "description": "Validation error" }
+                }
+            }
+        },
+        "/docs/templates/{page_template}": {
+            "get": {
+                "summary": "Get a page template by ID",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page_template", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Template details" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" } }
+            },
+            "delete": {
+                "summary": "Delete a custom page template",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page_template", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Template deleted" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" } }
+            }
+        },
+        "/docs/spaces/{space}/tree": {
+            "get": {
+                "summary": "List full visible page hierarchy tree for a docs space",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "space", "in": "path", "required": true, "schema": { "type": "string" } },
+                    { "name": "archived", "in": "query", "schema": { "type": "boolean", "default": false } }
+                ],
+                "responses": { "200": { "description": "Space hierarchy tree" }, "403": { "description": "Forbidden" }, "404": { "description": "Space not found" } }
+            }
+        },
+        "/projects/{project}/docs/tree": {
+            "get": {
+                "summary": "List full visible page hierarchy tree for a project's docs space",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "project", "in": "path", "required": true, "schema": { "type": "string" } },
+                    { "name": "archived", "in": "query", "schema": { "type": "boolean", "default": false } }
+                ],
+                "responses": { "200": { "description": "Project docs tree" }, "403": { "description": "Forbidden" }, "404": { "description": "Project not found" } }
             }
         },
         "/docs/import/preview": {
@@ -645,10 +713,22 @@ fn docs_paths() -> Value {
         },
         "/docs/{page}": {
             "get": {
-                "summary": "Get a docs page with issue previews and links",
+                "summary": "Get a docs page (JSON or Markdown via .md suffix, ?format=markdown|md, or Accept: text/markdown)",
                 "tags": ["Docs"],
-                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
-                "responses": { "200": { "description": "Page details" }, "404": { "description": "Not found" } }
+                "parameters": [
+                    { "name": "page", "in": "path", "required": true, "schema": { "type": "string" }, "description": "Numeric page ID, optionally suffixed with .md" },
+                    { "name": "format", "in": "query", "required": false, "schema": { "type": "string", "enum": ["json", "markdown", "md"] } }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Page details (JSON) or YAML-frontmattered Markdown",
+                        "content": {
+                            "application/json": { "schema": { "$ref": "#/components/schemas/Page" } },
+                            "text/markdown": { "schema": { "type": "string" } }
+                        }
+                    },
+                    "404": { "description": "Not found" }
+                }
             },
             "patch": {
                 "summary": "Update docs page metadata and/or content (with optimistic version locking)",
@@ -924,11 +1004,493 @@ fn docs_paths() -> Value {
                 ],
                 "responses": { "200": { "description": "Public link revoked" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" } }
             }
+        },
+        "/docs/{page}/move": {
+            "post": {
+                "summary": "Move a docs page across spaces, projects, parents, or sibling positions",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "space_id": { "type": ["integer", "null"] },
+                                    "space_key": { "type": ["string", "null"], "maxLength": 32 },
+                                    "scope": { "type": ["string", "null"], "enum": ["workspace", "project"] },
+                                    "project_id": { "type": ["integer", "null"] },
+                                    "parent_id": { "type": ["integer", "null"] },
+                                    "before_page_id": { "type": ["integer", "null"] },
+                                    "after_page_id": { "type": ["integer", "null"] }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "200": { "description": "Page moved" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" }, "422": { "description": "Validation error" } }
+            }
+        },
+        "/docs/{page}/lock": {
+            "post": {
+                "summary": "Lock a docs page against content edits",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "responses": { "200": { "description": "Page locked" }, "403": { "description": "Forbidden" } }
+            },
+            "delete": {
+                "summary": "Unlock a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Page unlocked" }, "403": { "description": "Forbidden" } }
+            }
+        },
+        "/docs/{page}/unlock": {
+            "post": {
+                "summary": "Unlock a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "responses": { "200": { "description": "Page unlocked" }, "403": { "description": "Forbidden" } }
+            }
+        },
+        "/docs/{page}/archive": {
+            "post": {
+                "summary": "Archive a docs page and its subtree",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "responses": { "200": { "description": "Page archived" }, "403": { "description": "Forbidden" } }
+            },
+            "delete": {
+                "summary": "Restore an archived docs page and its subtree",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Page restored" }, "403": { "description": "Forbidden" } }
+            }
+        },
+        "/docs/{page}/restore": {
+            "post": {
+                "summary": "Restore an archived docs page and its subtree",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "responses": { "200": { "description": "Page restored" }, "403": { "description": "Forbidden" } }
+            }
+        },
+        "/docs/{page}/shares": {
+            "get": {
+                "summary": "List access mode and explicit shares for a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Access level and shares list" }, "403": { "description": "Forbidden" } }
+            },
+            "post": {
+                "summary": "Grant or update a user, group, or project role share on a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["subject_type", "subject_id"],
+                                "properties": {
+                                    "subject_type": { "type": "string", "enum": ["user", "group", "project_role"] },
+                                    "subject_id": { "type": "integer" },
+                                    "role": { "type": "string", "enum": ["viewer", "editor"], "default": "viewer" }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "201": { "description": "Share saved" }, "403": { "description": "Forbidden" }, "422": { "description": "Validation error" } }
+            }
+        },
+        "/docs/{page}/shares/{page_share}": {
+            "delete": {
+                "summary": "Remove an explicit share from a docs page",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "page_share", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Share removed" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" } }
+            }
+        },
+        "/docs/{page}/access": {
+            "patch": {
+                "summary": "Update docs page access visibility (public or private)",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["access"],
+                                "properties": {
+                                    "access": { "type": "string", "enum": ["public", "private"] }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "200": { "description": "Access updated" }, "403": { "description": "Forbidden" }, "422": { "description": "Validation error" } }
+            }
+        },
+        "/docs/{page}/labels": {
+            "get": {
+                "summary": "List labels attached to a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Page labels list" } }
+            },
+            "post": {
+                "summary": "Attach an existing label or create and attach a new label on a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "page_label_id": { "type": ["integer", "null"] },
+                                    "name": { "type": ["string", "null"], "maxLength": 80 },
+                                    "color": { "type": ["string", "null"], "maxLength": 24 }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "201": { "description": "Label attached" }, "403": { "description": "Forbidden" }, "422": { "description": "Validation error" } }
+            }
+        },
+        "/docs/{page}/labels/{page_label}": {
+            "delete": {
+                "summary": "Detach a label from a docs page",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "page_label", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Label detached" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" } }
+            }
+        },
+        "/docs/{page}/assets": {
+            "get": {
+                "summary": "List media/file assets attached to a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Page assets list" } }
+            },
+            "post": {
+                "summary": "Upload a file asset to a docs page (multipart/form-data; Idempotency-Key returns 415)",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "multipart/form-data": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["file"],
+                                "properties": {
+                                    "file": { "type": "string", "format": "binary" }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "201": { "description": "Asset uploaded" }, "403": { "description": "Forbidden" }, "415": { "description": "Idempotency-Key is unsupported for multipart uploads" }, "422": { "description": "Validation error" } }
+            }
+        },
+        "/docs/{page}/assets/{page_asset}": {
+            "get": {
+                "summary": "Download or stream a docs page asset",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "page_asset", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "download", "in": "query", "required": false, "schema": { "type": "string", "enum": ["1", "true"] } }
+                ],
+                "responses": { "200": { "description": "Asset bytes" }, "404": { "description": "Not found" } }
+            },
+            "delete": {
+                "summary": "Delete a docs page asset",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "page_asset", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Asset deleted" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" } }
+            }
         }
     });
-    if let (Some(dst), Some(src)) = (base.as_object_mut(), extra.as_object()) {
-        for (k, v) in src {
-            dst.insert(k.clone(), v.clone());
+    let extra_more = json!({
+        "/docs/{page}/save-as-template": {
+            "post": {
+                "summary": "Save an existing docs page as a reusable template",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "name": { "type": ["string", "null"], "maxLength": 160 },
+                                    "description": { "type": ["string", "null"], "maxLength": 500 },
+                                    "category": { "type": ["string", "null"], "maxLength": 64 },
+                                    "space_id": { "type": ["integer", "null"] },
+                                    "project_id": { "type": ["integer", "null"] }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "201": { "description": "Template created from page" }, "403": { "description": "Forbidden" }, "422": { "description": "Validation error" } }
+            }
+        },
+        "/docs/{page}/change-requests": {
+            "get": {
+                "summary": "List change requests for a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Change requests list" } }
+            },
+            "post": {
+                "summary": "Create a change request proposal for a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["title"],
+                                "properties": {
+                                    "title": { "type": "string", "maxLength": 240 },
+                                    "description": { "type": ["string", "null"], "maxLength": 5000 },
+                                    "draft_title": { "type": ["string", "null"], "maxLength": 500 },
+                                    "draft_content_json": { "type": "object" },
+                                    "draft_content_markdown": { "type": "string" }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "201": { "description": "Change request created" }, "403": { "description": "Forbidden" }, "422": { "description": "Validation error" } }
+            }
+        },
+        "/docs/{page}/change-requests/{page_change_request}": {
+            "get": {
+                "summary": "Get change request detail and diff for a docs page",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "page_change_request", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Change request detail" }, "404": { "description": "Not found" } }
+            }
+        },
+        "/docs/{page}/change-requests/{page_change_request}/approve": {
+            "post": {
+                "summary": "Approve an open change request",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "page_change_request", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    idem.clone()
+                ],
+                "responses": { "200": { "description": "Change request approved" }, "403": { "description": "Forbidden" } }
+            }
+        },
+        "/docs/{page}/change-requests/{page_change_request}/merge": {
+            "post": {
+                "summary": "Merge an open or approved change request into the live page",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "page_change_request", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    idem.clone()
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "force_overwrite": { "type": "boolean" },
+                                    "rebase": { "type": "boolean" }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "200": { "description": "Change request merged" }, "403": { "description": "Forbidden" }, "409": { "description": "Stale base version conflict" } }
+            }
+        },
+        "/docs/{page}/change-requests/{page_change_request}/close": {
+            "post": {
+                "summary": "Close an open or approved change request without merging",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "page_change_request", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    idem
+                ],
+                "responses": { "200": { "description": "Change request closed" }, "403": { "description": "Forbidden" } }
+            }
+        },
+        "/docs/{page}/sections": {
+            "post": {
+                "summary": "Update or propose a markdown section patch on a docs page (routes to a change request when HITL governance applies)",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    idem.clone()
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["heading", "content_markdown"],
+                                "properties": {
+                                    "heading": { "type": "string" },
+                                    "content_markdown": { "type": "string" },
+                                    "create_if_missing": { "type": "boolean" },
+                                    "agent_run_id": { "type": ["integer", "null"] },
+                                    "correlation_id": { "type": ["string", "null"] }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": { "description": "Section updated directly" },
+                    "202": { "description": "Section update queued as a change request for approval" },
+                    "403": { "description": "Forbidden" },
+                    "404": { "description": "Page or target heading not found" },
+                    "409": { "description": "Ambiguous heading or page conflict" },
+                    "422": { "description": "Validation error" }
+                }
+            }
+        },
+        "/docs/ai/ask": {
+            "post": {
+                "summary": "Ask a grounded AI question across accessible docs pages",
+                "tags": ["Docs"],
+                "parameters": [idem.clone()],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["question"],
+                                "properties": {
+                                    "question": { "type": "string" },
+                                    "space_id": { "type": ["integer", "null"] }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "200": { "description": "Grounded answer and citations" }, "403": { "description": "Forbidden" }, "422": { "description": "AI not configured or validation error" } }
+            }
+        },
+        "/docs/ai/deflect": {
+            "post": {
+                "summary": "Suggest accessible docs pages to deflect an issue or support request",
+                "tags": ["Docs"],
+                "parameters": [idem.clone()],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["query"],
+                                "properties": {
+                                    "query": { "type": "string" },
+                                    "project_id": { "type": ["integer", "null"] },
+                                    "limit": { "type": ["integer", "null"] }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "200": { "description": "Suggested knowledge base pages" }, "403": { "description": "Forbidden" } }
+            }
+        },
+        "/docs/{page}/ai/summarize": {
+            "post": {
+                "summary": "Summarize a docs page using configured AI provider",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "responses": { "200": { "description": "Page summary" }, "403": { "description": "Forbidden" }, "422": { "description": "AI not configured" } }
+            }
+        },
+        "/docs/{page}/ai/summarize-diff": {
+            "post": {
+                "summary": "Summarize differences between two versions of a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["from_version_id", "to_version_id"],
+                                "properties": {
+                                    "from_version_id": { "type": "integer" },
+                                    "to_version_id": { "type": "integer" }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "200": { "description": "Version diff summary" }, "403": { "description": "Forbidden" }, "422": { "description": "AI not configured or validation error" } }
+            }
+        },
+        "/docs/{page}/ai/context-pack": {
+            "post": {
+                "summary": "Extract a Project Memory Context Pack from a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["project_id"],
+                                "properties": {
+                                    "project_id": { "type": "integer" },
+                                    "category": { "type": "string", "enum": ["domain_facts", "runbook", "architecture", "conventions"] }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": { "200": { "description": "Saved Project Memory Context Pack" }, "403": { "description": "Forbidden" }, "422": { "description": "AI not configured or validation error" } }
+            }
+        }
+    });
+    for chunk in [extra, extra_more] {
+        if let (Some(dst), Some(src)) = (base.as_object_mut(), chunk.as_object()) {
+            for (k, v) in src {
+                dst.insert(k.clone(), v.clone());
+            }
         }
     }
     base
@@ -1391,6 +1953,73 @@ pub fn build_openapi_spec(server_url: &str) -> Value {
                         "is_default": { "type": "boolean" },
                         "home_page_id": { "type": ["integer", "null"] },
                         "project_id": { "type": ["integer", "null"] }
+                    }
+                },
+                "PageShare": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "integer" },
+                        "subject_type": { "type": "string", "enum": ["user", "group", "project_role"] },
+                        "subject_id": { "type": "integer" },
+                        "role": { "type": "string", "enum": ["viewer", "editor"] },
+                        "label": { "type": ["string", "null"] }
+                    }
+                },
+                "PageLabel": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "integer" },
+                        "organization_id": { "type": "integer" },
+                        "name": { "type": "string" },
+                        "color": { "type": "string" }
+                    }
+                },
+                "PageAsset": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "integer" },
+                        "page_id": { "type": "integer" },
+                        "filename": { "type": "string" },
+                        "mime_type": { "type": "string" },
+                        "size_bytes": { "type": "integer" },
+                        "kind": { "type": "string", "enum": ["image", "video", "file"] },
+                        "url": { "type": "string" },
+                        "download_url": { "type": "string" }
+                    }
+                },
+                "PageTemplate": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "integer" },
+                        "organization_id": { "type": ["integer", "null"] },
+                        "space_id": { "type": ["integer", "null"] },
+                        "project_id": { "type": ["integer", "null"] },
+                        "slug": { "type": "string" },
+                        "name": { "type": "string" },
+                        "description": { "type": ["string", "null"] },
+                        "category": { "type": "string" },
+                        "icon_emoji": { "type": ["string", "null"] },
+                        "cover_color": { "type": ["string", "null"] },
+                        "content_json": { "type": "object" },
+                        "variables_schema": { "type": "array", "items": { "type": "object" } },
+                        "is_system": { "type": "boolean" },
+                        "can_delete": { "type": "boolean" }
+                    }
+                },
+                "PageChangeRequest": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "integer" },
+                        "page_id": { "type": "integer" },
+                        "space_id": { "type": "integer" },
+                        "title": { "type": "string" },
+                        "description": { "type": ["string", "null"] },
+                        "status": { "type": "string", "enum": ["open", "approved", "merged", "closed"] },
+                        "base_content_version": { "type": "integer" },
+                        "stale_base": { "type": "boolean" },
+                        "draft_title": { "type": "string" },
+                        "draft_version": { "type": "integer" },
+                        "draft_content_json": { "type": "object" }
                     }
                 },
                 "Goal": {

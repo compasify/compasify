@@ -8,10 +8,13 @@ use laravel::validation::{ValidRequest, invalid};
 use serde_json::{Value, json};
 
 use crate::actions::issues::create::resolve_mentioned_targets;
-use crate::events::PageCommentChanged;
+use crate::events::{PageCommentChanged, PageCommented};
 use crate::http::handlers::pages::{comment_dto, comments_for, wants_json};
-use crate::models::{Page, PageComment, PageCommentPolicy, PageCommentReaction, PagePolicy, User};
+use crate::models::{
+    Page, PageComment, PageCommentPolicy, PageCommentReaction, PagePolicy, PageSpace, ProjectPage, User,
+};
 use crate::services::{docs_notifications, tiptap};
+use crate::support::provenance::{self, ActorType};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -81,6 +84,40 @@ pub async fn store(
     let excerpt: String = body_text.chars().take(180).collect();
     docs_notifications::dispatch_page_mentions(&page, &user, &mentioned_user_ids, &excerpt).await?;
     docs_notifications::dispatch_page_commented(&page, &user, &excerpt, &mentioned_user_ids).await?;
+
+    let project_id = if let Ok(Some(pp)) = ProjectPage::first_where(ProjectPage::page_id.eq(page.id)).await {
+        Some(pp.project_id)
+    } else if let Some(space_id) = page.space_id {
+        PageSpace::find(space_id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|s| s.project_id)
+    } else {
+        None
+    };
+    let prov = provenance::current();
+    let depth = laravel::context::get::<u8>("automation.depth")
+        .unwrap_or(if prov.actor_type == ActorType::Automation { 1 } else { 0 });
+    if let Err(err) = (PageCommented {
+        page_id: page.id,
+        comment_id: comment.id,
+        organization_id: page.organization_id,
+        space_id: page.space_id.unwrap_or(0),
+        project_id,
+        title: page.title.clone(),
+        slug: page.slug.clone(),
+        actor_id: user.id,
+        actor_type: prov.actor_type,
+        correlation_id: Some(prov.correlation_id),
+        origin_rule_id: prov.origin_rule_id,
+        automation_depth: depth,
+    })
+    .dispatch()
+    .await
+    {
+        tracing::warn!(page_id = page.id, comment_id = comment.id, error = %err, "Failed to dispatch PageCommented event");
+    }
 
     broadcast_change(&page, &comment, &user, "created").await;
     respond_comment(comment, &user, &request, true).await
@@ -287,3 +324,4 @@ async fn broadcast_change(page: &Page, comment: &PageComment, actor: &User, acti
     .to_others()
     .await;
 }
+

@@ -7,7 +7,8 @@ use serde::Serialize;
 use crate::actions::organizations::bootstrap::{
     create_organization_with_defaults, ensure_user_has_organization, sync_active_organization,
 };
-use crate::models::{OrgRole, Organization, OrganizationMember, OrganizationPolicy, User};
+use crate::models::{AiConfigScope, OrgRole, Organization, OrganizationMember, OrganizationPolicy, User};
+use crate::services::page_ai;
 
 #[derive(Serialize)]
 pub struct OrgListEntry {
@@ -114,6 +115,20 @@ pub async fn settings(Authenticated(mut user): Authenticated<User>) -> laravel::
         .as_ref()
         .filter(|org| org.icon_path.is_some())
         .map(|org| format!("/organizations/{}/logo", org.id));
+    let can_manage_ai = if let Some(ref org) = org {
+        user.can(OrganizationPolicy::manage_schemes, org).await?
+    } else {
+        false
+    };
+    let ai_config = if can_manage_ai {
+        if let Some(ref org) = org {
+            Some(page_ai::get_config_summary(AiConfigScope::Organization, Some(org.id)).await?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
 
     Ok(inertia::render(
         "Organizations/Settings",
@@ -122,6 +137,7 @@ pub async fn settings(Authenticated(mut user): Authenticated<User>) -> laravel::
             "iconUrl" => icon_url,
             "canManage" => can_manage,
             "canCreateOrganization" => user.can(OrganizationPolicy::create, ()).await?,
+            "aiConfig" => ai_config,
         },
     ))
 }

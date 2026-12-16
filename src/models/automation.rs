@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::models::{Issue, Organization, OrganizationMember, Project, ProjectPermission, User};
+use crate::models::{Issue, Organization, OrganizationMember, Page, Project, ProjectPermission, User};
 use crate::services::permissions::PermissionService;
 use crate::support::provenance::ActorType;
 
@@ -124,6 +124,7 @@ pub struct AutomationRuleRun {
     pub id: u64,
     pub automation_rule_id: u64,
     pub trigger_issue_id: Option<u64>,
+    pub trigger_page_id: Option<u64>,
     pub workflow_run_id: Option<String>,
     #[default]
     pub status: AutomationRunStatus,
@@ -143,6 +144,8 @@ pub struct AutomationRuleRun {
     pub automation_rule: BelongsTo<AutomationRule>,
     #[belongs_to(foreign_key = "trigger_issue_id")]
     pub trigger_issue: BelongsTo<Option<Issue>>,
+    #[belongs_to(foreign_key = "trigger_page_id")]
+    pub trigger_page: BelongsTo<Option<Page>>,
 }
 
 pub struct AutomationRulePolicy;

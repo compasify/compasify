@@ -1,10 +1,11 @@
 //! Current source visibility shared by Project Memory, Context Packs and run references.
 use std::collections::{HashMap, HashSet};
 
+use laravel::auth::Access;
 use laravel::db;
 use laravel::prelude::*;
 
-use crate::models::{Issue, IssuePolicy, Page, PersonalApiToken, Project, ProjectMemory, User};
+use crate::models::{Issue, IssuePolicy, Page, PagePolicy, PageScope, PersonalApiToken, Project, ProjectMemory, User};
 use crate::services::page_search::{DocsVisibility, project_ids_for_pages};
 use crate::services::permissions::IssueSecurityService;
 
@@ -152,27 +153,51 @@ async fn resolve_sources(
         if docs_visibility.is_none() {
             *docs_visibility = Some(DocsVisibility::for_project(user, project).await?);
         }
-        let visibility = docs_visibility.as_ref().expect("visibility was loaded");
+        let project_visibility = docs_visibility.as_ref().expect("visibility was loaded");
         let ids: Vec<_> = doc_refs.iter().map(|(_, id)| *id).collect();
         let projects = project_ids_for_pages(&ids).await?;
         let pages = Page::query()
             .filter(
-                Page::id.is_in(&ids) & Page::archived_at.is_null() & Page::scope.eq(crate::models::PageScope::Project),
+                Page::id.is_in(&ids)
+                    & Page::organization_id.eq(project.organization_id)
+                    & Page::archived_at.is_null()
+                    & Page::deleted_at.is_null()
+                    & Page::moved_to_page_id.is_null()
+                    & Page::scope.is_in(&[PageScope::Project, PageScope::Workspace]),
             )
             .get()
             .await?;
-        let visible: HashMap<_, _> = pages
-            .into_iter()
-            .filter(|page| projects.get(&page.id) == Some(&project.id) && visibility.can_view(page, Some(project.id)))
-            .map(|page| (page.id, page))
-            .collect();
+
+        let mut org_visibility: Option<DocsVisibility> = None;
+        if pages.iter().any(|p| p.scope == PageScope::Workspace) {
+            org_visibility = Some(DocsVisibility::for_user(user, project.organization_id).await?);
+        }
+
+        let mut visible: HashMap<u64, (Page, Option<u64>)> = HashMap::new();
+        for page in pages {
+            let (is_visible, url_project_id) = match page.scope {
+                PageScope::Project => {
+                    let allowed = projects.get(&page.id) == Some(&project.id)
+                        && project_visibility.can_view(&page, Some(project.id));
+                    (allowed, Some(project.id))
+                }
+                PageScope::Workspace => {
+                    let allowed = org_visibility.as_ref().is_some_and(|vis| vis.can_view(&page, None));
+                    (allowed, None)
+                }
+            };
+            if is_visible && PagePolicy::view(user, &page).await? == Access::allow() {
+                visible.insert(page.id, (page, url_project_id));
+            }
+        }
+
         for (source, id) in doc_refs {
-            if let Some(page) = visible.get(&id) {
+            if let Some((page, url_project_id)) = visible.get(&id) {
                 links.insert(
                     source.clone(),
                     ResolvedSource {
                         canonical: format!("doc:{id}"),
-                        url: page.url_for(Some(project.id)),
+                        url: page.url_for(*url_project_id),
                     },
                 );
             }

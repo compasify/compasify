@@ -18,12 +18,12 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { useTranslation } from '@/i18n';
+import { type TranslationKey, useTranslation } from '@/i18n';
 import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import type { WebhookDto } from '@/types/automation';
 import type { Organization, Project } from '@/types/org';
 
-const SUPPORTED_EVENTS = [
+const DEFAULT_SUPPORTED_EVENTS = [
     'issue.created',
     'issue.updated',
     'issue.deleted',
@@ -31,17 +31,38 @@ const SUPPORTED_EVENTS = [
     'sprint.started',
     'sprint.completed',
     'version.released',
+    'release.published',
+];
+
+const DEFAULT_DOCS_EVENTS = [
+    'page.created',
+    'page.updated',
+    'page.published',
+    'page.commented',
+    'page.approval_requested',
+    'page.approved',
+    'page.verified_expired',
+    'page.stale',
 ];
 
 export default function AdminWebhooks({
     webhooks,
     projects,
+    supportedEvents,
+    docsWebhookEvents,
 }: {
     organization: Organization;
     webhooks: WebhookDto[];
     projects: Project[];
+    supportedEvents?: string[];
+    docsWebhookEvents?: string[];
 }) {
     const { t } = useTranslation();
+    const td = (key: string) => t(key as TranslationKey);
+    const docsEvents = docsWebhookEvents?.length ? docsWebhookEvents : DEFAULT_DOCS_EVENTS;
+    const coreEvents = (supportedEvents?.length ? supportedEvents : DEFAULT_SUPPORTED_EVENTS).filter(
+        (ev) => ev !== '*' && !docsEvents.includes(ev),
+    );
     const [showForm, setShowForm] = useState(webhooks.length === 0);
     const [expandedId, setExpandedId] = useState<number | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<WebhookDto | null>(null);
@@ -196,12 +217,17 @@ export default function AdminWebhooks({
                                     </div>
                                 </div>
 
-                                <div>
-                                    <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                                        {t('platform.webhooks.events')}
+                                <div className="space-y-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                            {t('platform.webhooks.events')}
+                                        </div>
+                                        <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                                            HMAC-SHA256: X-Compasify-Signature
+                                        </span>
                                     </div>
                                     <div className="flex flex-wrap gap-2">
-                                        {SUPPORTED_EVENTS.map((ev) => {
+                                        {coreEvents.map((ev) => {
                                             const active = form.data.events.includes(ev);
                                             return (
                                                 <button
@@ -218,6 +244,31 @@ export default function AdminWebhooks({
                                                 </button>
                                             );
                                         })}
+                                    </div>
+                                    <div className="space-y-1.5 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] p-3">
+                                        <div className="text-xs font-semibold text-[var(--text-primary)]">
+                                            {td('docsAutomation.webhookEventsHeading')}
+                                        </div>
+                                        <div className="flex flex-wrap gap-2">
+                                            {docsEvents.map((ev) => {
+                                                const active = form.data.events.includes(ev);
+                                                return (
+                                                    <button
+                                                        key={ev}
+                                                        type="button"
+                                                        onClick={() => toggleEvent(ev)}
+                                                        data-testid={`webhook-event-${ev}`}
+                                                        className={`rounded-md border px-2.5 py-1 font-mono text-xs transition cursor-pointer ${
+                                                            active
+                                                                ? 'border-[var(--accent-primary)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                                                : 'border-[var(--border-default)] text-[var(--text-muted)]'
+                                                        }`}
+                                                    >
+                                                        {ev}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
                                     </div>
                                 </div>
 

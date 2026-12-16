@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::actions::issues::create::{CreateIssueParams, create_user_issue, resolve_mentioned_targets};
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
-use crate::events::{PageCommentChanged, PageMetadataUpdated};
+use crate::events::{PageCommentChanged, PageCommented, PageMetadataUpdated};
 use crate::http::guards;
 use crate::http::handlers::page_approvals::{self, DecideApprovalInput, StoreApprovalInput, VerifyPageInput};
 use crate::http::handlers::page_exports::{self, ExportQuery};
@@ -24,18 +24,19 @@ use crate::http::handlers::pages::{
     self, build_import_link_context, comment_dto, comments_for, version_summary, versions_for, watchers_for,
 };
 use crate::models::{
-    IssueType, OrganizationMember, Page, PageAccess, PageComment, PageCommentPolicy, PageCommentReaction,
-    PageContentType, PageImportBatch, PageLog, PageLogEntityType, PageMute, PagePolicy, PagePublicLink, PageSpace,
-    PageSpacePolicy, PageTemplate, PageTemplatePolicy, PageVersion, PageVersionReason, PageViewSource, PageWatcher,
-    Project, ProjectPolicy, User,
+    IssueType, OrganizationMember, Page, PageAccess, PageApprovalStatus, PageComment, PageCommentPolicy,
+    PageCommentReaction, PageContentType, PageImportBatch, PageLog, PageLogEntityType, PageMute, PagePolicy,
+    PagePublicLink, PageSpace, PageSpacePolicy, PageTemplate, PageTemplatePolicy, PageVerificationStatus, PageVersion,
+    PageVersionReason, PageViewSource, PageWatcher, Project, ProjectPolicy, User, space_requires_change_requests,
 };
 use crate::services::docs::{self, DuplicatePageOptions, NewSpacePage};
 use crate::services::docs_spaces::{CreateSpaceParams, UpdateSpaceParams};
 use crate::services::page_search::PageSearchService;
 use crate::services::{
-    docs_analytics, docs_cql, docs_diff, docs_governance, docs_notifications, docs_permissions, docs_spaces,
-    docs_templates, tiptap,
+    docs_analytics, docs_cql, docs_diff, docs_governance, docs_markdown, docs_notifications, docs_permissions,
+    docs_spaces, docs_templates, tiptap,
 };
+use crate::support::provenance::{self, ActorType};
 
 #[laravel::query]
 pub struct ApiDocsIndexQuery {
@@ -93,6 +94,7 @@ pub struct ApiStorePageInput {
     pub content_html: Option<String>,
     pub content_text: Option<String>,
     pub properties: Option<Value>,
+    pub agent_run_id: Option<u64>,
 }
 
 #[laravel::input]
@@ -112,18 +114,21 @@ pub struct ApiUpdatePageInput {
     pub content_text: Sometimes<String>,
     pub properties: Sometimes<Value>,
     pub expected_version: Option<i32>,
+    pub agent_run_id: Option<u64>,
 }
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct ApiStorePageCommentInput {
     pub body_json: Option<Value>,
+    pub body_markdown: Option<String>,
     pub body_text: Option<String>,
     pub parent_comment_id: Option<u64>,
     #[validate(max_length(120))]
     pub anchor_id: Option<String>,
     #[validate(max_length(1000))]
     pub anchor_quote: Option<String>,
+    pub agent_run_id: Option<u64>,
 }
 
 #[laravel::input]
@@ -146,7 +151,7 @@ pub struct ApiConvertPageToIssueInput {
     pub assignee_id: Option<u64>,
 }
 
-fn parse_access(raw: &str) -> laravel::Result<PageAccess> {
+pub(crate) fn parse_access(raw: &str) -> laravel::Result<PageAccess> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "public" => Ok(PageAccess::Public),
         "private" => Ok(PageAccess::Private),
@@ -154,9 +159,63 @@ fn parse_access(raw: &str) -> laravel::Result<PageAccess> {
     }
 }
 
-fn normalize_comment_body(body_json: Option<Value>, body_text: Option<String>) -> laravel::Result<(Value, String)> {
-    match (body_json, body_text) {
-        (Some(doc), _) => {
+#[cfg(feature = "agent-runtime")]
+pub(crate) async fn enforce_agent_docs_write(
+    user: &User,
+    organization_id: u64,
+    project_id: Option<u64>,
+    body_run_id: Option<u64>,
+    request: &Request,
+) -> laravel::Result<()> {
+    if !user.is_agent() {
+        return Ok(());
+    }
+    let pid = project_id.ok_or_else(|| laravel::abort_with(403, "Agent accounts can only modify project docs."))?;
+    let run_id = crate::http::handlers::api_v1::agent_docs::parse_agent_run_id(body_run_id, request)?;
+    crate::http::handlers::api_v1::agent_docs::ensure_agent_docs_write_admission(
+        user,
+        organization_id,
+        pid,
+        run_id,
+        request,
+    )
+    .await?;
+    Ok(())
+}
+
+#[cfg(not(feature = "agent-runtime"))]
+pub(crate) async fn enforce_agent_docs_write(
+    user: &User,
+    _organization_id: u64,
+    _project_id: Option<u64>,
+    _body_run_id: Option<u64>,
+    _request: &Request,
+) -> laravel::Result<()> {
+    if user.is_agent() {
+        return Err(laravel::abort_with(403, "Agent runtime is disabled in this build."));
+    }
+    Ok(())
+}
+
+async fn normalize_comment_body(
+    organization_id: u64,
+    body_json: Option<Value>,
+    body_markdown: Option<String>,
+    body_text: Option<String>,
+) -> laravel::Result<(Value, String)> {
+    let provided = [
+        body_json.is_some(),
+        body_markdown.as_deref().is_some_and(|s| !s.trim().is_empty()),
+        body_text.as_deref().is_some_and(|s| !s.trim().is_empty()),
+    ]
+    .into_iter()
+    .filter(|b| *b)
+    .count();
+    if provided > 1 {
+        invalid!(body_json => "Provide only one of body_json, body_markdown, or body_text.");
+    }
+    match (body_json, body_markdown, body_text) {
+        (Some(doc), _, _) => {
             let doc = tiptap::sanitize_doc_for_page(&doc);
             let text = tiptap::extract_text(&doc);
             if text.trim().is_empty() {
@@ -164,7 +223,17 @@ fn normalize_comment_body(body_json: Option<Value>, body_text: Option<String>) -
             }
             Ok((doc, text))
         }
-        (None, Some(text)) if !text.trim().is_empty() => {
+        (None, Some(markdown), _) if !markdown.trim().is_empty() => {
+            let ctx = build_import_link_context(organization_id).await?;
+            let parsed = tiptap::markdown_to_doc(&markdown, &ctx);
+            let doc = tiptap::sanitize_doc_for_page(&parsed.doc);
+            let text = tiptap::extract_text(&doc);
+            if text.trim().is_empty() {
+                invalid!(body_markdown => "Comment cannot be empty.");
+            }
+            Ok((doc, text))
+        }
+        (None, _, Some(text)) if !text.trim().is_empty() => {
             let trimmed = text.trim().to_owned();
             Ok((tiptap::plain_text_to_doc(&trimmed), trimmed))
         }
@@ -187,7 +256,7 @@ fn sometimes_opt<T>(val: Sometimes<T>) -> Option<T> {
     }
 }
 
-async fn ensure_api_page_token_scope(page: &Page, request: &Request) -> laravel::Result<()> {
+pub(crate) async fn ensure_api_page_token_scope(page: &Page, request: &Request) -> laravel::Result<()> {
     if let Some(allowed) = guards::token_allowed_project_ids(request) {
         let project_id = page.project_id().await?;
         if project_id.is_none_or(|pid| !allowed.contains(&pid)) {
@@ -197,7 +266,7 @@ async fn ensure_api_page_token_scope(page: &Page, request: &Request) -> laravel:
     Ok(())
 }
 
-fn redact_guest_email_fields(dto: &mut Value) {
+pub(crate) fn redact_guest_email_fields(dto: &mut Value) {
     for key in ["owner", "verified_by"] {
         if let Some(obj) = dto.get_mut(key).and_then(Value::as_object_mut) {
             obj.remove("email");
@@ -205,7 +274,11 @@ fn redact_guest_email_fields(dto: &mut Value) {
     }
 }
 
-async fn build_redacted_page_dto(page: &Page, user: &User, project: Option<&Project>) -> laravel::Result<Value> {
+pub(crate) async fn build_redacted_page_dto(
+    page: &Page,
+    user: &User,
+    project: Option<&Project>,
+) -> laravel::Result<Value> {
     let mut dto = docs::page_dto(page, user, project).await?;
     let is_guest = PagePolicy::membership(user, page.organization_id)
         .await?
@@ -263,6 +336,9 @@ pub async fn workspace_store(
     Authenticated(mut user): Authenticated<User>,
     request: Request,
 ) -> laravel::Result<Created<Value>> {
+    if user.is_agent() {
+        return Err(laravel::abort_with(403, "Agent accounts can only modify project docs."));
+    }
     if guards::token_allowed_project_ids(&request).is_some() {
         return Err(laravel::abort_with(
             403,
@@ -321,8 +397,17 @@ pub async fn project_index(
 pub async fn project_store(
     Authenticated(user): Authenticated<User>,
     project: Project,
-    Valid(form): Valid<ApiStorePageInput>,
+    input: ValidRequest<ApiStorePageInput>,
 ) -> laravel::Result<Created<Value>> {
+    let (form, request) = input.into_parts();
+    enforce_agent_docs_write(
+        &user,
+        project.organization_id,
+        Some(project.id),
+        form.agent_run_id,
+        &request,
+    )
+    .await?;
     let space = docs_spaces::ensure_project_space(&project, user.id).await?;
     user.authorize(PageSpacePolicy::view, &space).await?;
     if !docs_permissions::can_create_in_space(&user, &space, form.parent_id).await? {
@@ -548,23 +633,38 @@ pub async fn import_show(
 
 pub async fn show(
     Authenticated(user): Authenticated<User>,
-    page: Page,
+    Params(raw_page): Params<String>,
     request: Request,
-) -> laravel::Result<Json<Value>> {
+) -> laravel::Result<Response> {
+    let (id_str, md_suffix) = match raw_page.strip_suffix(".md") {
+        Some(s) => (s, true),
+        None => (raw_page.as_str(), false),
+    };
+    let Ok(page_id) = id_str.parse::<u64>() else {
+        return Err(laravel::abort(404));
+    };
+    let page = Page::find(page_id).await?.or_abort(404)?;
     if page.is_deleted() {
         return Err(laravel::abort(404));
     }
     user.authorize(PagePolicy::view, &page).await?;
     ensure_api_page_token_scope(&page, &request).await?;
+    let wants_md = docs_markdown::wants_markdown(&request, md_suffix);
     let project = page.project().await?;
     if user.is_agent() {
         // A document scope must not expand linked issues or workspace backlinks.
         let project = project.or_abort(404)?;
         user.authorize(ProjectPolicy::browse, &project).await?;
+        if wants_md {
+            let space = page.resolve_space().await?;
+            let md = docs_markdown::render_api_page_markdown(&page, &user, space.as_ref(), false).await?;
+            return Ok(docs_markdown::markdown_response(md));
+        }
         return Ok(Json(json!({
             "id": page.id, "project_id": project.id, "title": page.title, "content_json": tiptap::agent_document(&page.content_json),
             "content_version": page.content_version, "updated_at": page.updated_at,
-        })));
+        }))
+        .into_response());
     }
 
     let viewer_key = docs_analytics::viewer_key_for_request(Some(&user), &request);
@@ -576,23 +676,40 @@ pub async fn show(
         .await?
         .is_some_and(|m| m.role.is_guest());
 
+    if wants_md {
+        let space = page.resolve_space().await?;
+        let md = docs_markdown::render_api_page_markdown(&page, &user, space.as_ref(), is_guest).await?;
+        return Ok(docs_markdown::markdown_response(md));
+    }
+
     let mut dto = docs::page_dto(&page, &user, project.as_ref()).await?;
     if is_guest {
         redact_guest_email_fields(&mut dto);
     }
     dto["issue_previews"] = json!(docs::issue_previews(&user, &page).await?);
     dto["links"] = docs::page_links(&user, &page).await?;
-    Ok(Json(dto))
+    Ok(Json(dto)
+        .into_response()
+        .with_header(laravel::http::header::VARY, "Accept"))
 }
 
 pub async fn update_page(
     Authenticated(user): Authenticated<User>,
     mut page: Page,
-    Valid(form): Valid<ApiUpdatePageInput>,
+    input: ValidRequest<ApiUpdatePageInput>,
 ) -> laravel::Result<Response> {
     if page.is_deleted() {
         return Err(laravel::abort(404));
     }
+    let (form, request) = input.into_parts();
+    enforce_agent_docs_write(
+        &user,
+        page.organization_id,
+        page.project_id().await?,
+        form.agent_run_id,
+        &request,
+    )
+    .await?;
     user.authorize(PagePolicy::update, &page).await?;
 
     let provided_formats = [
@@ -649,12 +766,11 @@ pub async fn update_page(
         Sometimes::Missing => None,
     };
 
-    if content_doc.is_some() {
+    if content_doc.is_some() || user.is_agent() {
         let space = page.resolve_space().await?;
-        if space
-            .as_ref()
-            .is_some_and(crate::models::space_requires_change_requests)
-        {
+        let protected_governance = page.approval_status == PageApprovalStatus::Approved
+            || page.verification_status == PageVerificationStatus::Verified;
+        if space.as_ref().is_some_and(space_requires_change_requests) || (user.is_agent() && protected_governance) {
             return Ok((
                 StatusCode::CONFLICT,
                 Json(crate::services::docs::ContentSaveError::ChangeRequestRequired {
@@ -664,6 +780,8 @@ pub async fn update_page(
             )
                 .into_response());
         }
+    }
+    if content_doc.is_some() {
         if let Some(expected_version) = form.expected_version
             && expected_version != page.content_version
         {
@@ -688,13 +806,25 @@ pub async fn update_page(
         }
     }
 
+    let prov = provenance::current();
+    let actor_type = if user.is_agent() {
+        ActorType::Agent
+    } else {
+        prov.actor_type
+    };
+    let corr = prov.correlation_id.clone();
+
     if let Some(doc) = content_doc {
         let expected_version = form.expected_version.unwrap_or(page.content_version);
         let next_title = match form.title {
             Sometimes::Present(t) => Some(t),
             Sometimes::Missing => None,
         };
-        match docs::save_content(&page, &user, next_title, &doc, expected_version).await? {
+        match provenance::with_provenance(actor_type, Some(corr.clone()), prov.origin_rule_id, async {
+            docs::save_content(&page, &user, next_title, &doc, expected_version).await
+        })
+        .await?
+        {
             Ok(updated) => {
                 page = updated;
             }
@@ -706,37 +836,65 @@ pub async fn update_page(
         let prev_title = page.title.clone();
         let title = docs::normalize_title(&title);
         let slug = docs::slugify(&title);
-        update!(page {
-            title: &title,
-            slug: &slug,
-            updated_by_id: Some(user.id),
+        provenance::with_provenance(actor_type, Some(corr.clone()), prov.origin_rule_id, async {
+            update!(page {
+                title: &title,
+                slug: &slug,
+                last_actor_type: actor_type,
+                last_correlation_id: Some(corr.as_str()),
+                updated_by_id: Some(user.id),
+            })
+            .await?;
+            if prev_title != page.title {
+                if user.is_agent() {
+                    docs::snapshot(&page, user.id, PageVersionReason::Auto).await?;
+                }
+                docs::on_page_content_or_title_changed(&mut page, user.id).await?;
+                docs::dispatch_page_updated_event(&page, user.id, vec!["title".to_owned()]).await;
+            }
+            Ok::<_, laravel::Error>(())
         })
         .await?;
-        if prev_title != page.title {
-            docs::on_page_content_or_title_changed(&mut page, user.id).await?;
-        }
     }
 
     if let Some(access) = next_access {
-        update!(page { access }).await?;
+        update!(page {
+            access,
+            last_actor_type: actor_type,
+            last_correlation_id: Some(corr.as_str()),
+            updated_by_id: Some(user.id),
+        })
+        .await?;
     }
 
     if let Sometimes::Present(icon) = form.icon_emoji {
         update!(page {
-            icon_emoji: icon.filter(|i| !i.trim().is_empty())
+            icon_emoji: icon.filter(|i| !i.trim().is_empty()),
+            last_actor_type: actor_type,
+            last_correlation_id: Some(corr.as_str()),
+            updated_by_id: Some(user.id),
         })
         .await?;
     }
 
     if let Sometimes::Present(cover) = form.cover_color {
         update!(page {
-            cover_color: cover.filter(|c| !c.trim().is_empty())
+            cover_color: cover.filter(|c| !c.trim().is_empty()),
+            last_actor_type: actor_type,
+            last_correlation_id: Some(corr.as_str()),
+            updated_by_id: Some(user.id),
         })
         .await?;
     }
 
     if let Some(properties) = explicit_properties.or(frontmatter_properties) {
-        update!(page { properties }).await?;
+        update!(page {
+            properties,
+            last_actor_type: actor_type,
+            last_correlation_id: Some(corr.as_str()),
+            updated_by_id: Some(user.id),
+        })
+        .await?;
     }
 
     let _ = broadcast::event(PageMetadataUpdated {
@@ -844,6 +1002,7 @@ pub async fn versions_store(
     })
     .await?;
     version.load(PageVersion::author).await?;
+    docs::dispatch_page_published_event(&page, user.id, version.version_number).await;
     Ok(Created(json!({ "version": version_summary(&version) })))
 }
 
@@ -898,13 +1057,23 @@ pub async fn comments_index(Authenticated(user): Authenticated<User>, page: Page
 pub async fn comments_store(
     Authenticated(user): Authenticated<User>,
     page: Page,
-    Valid(form): Valid<ApiStorePageCommentInput>,
+    input: ValidRequest<ApiStorePageCommentInput>,
 ) -> laravel::Result<Created<Value>> {
     if page.is_deleted() {
         return Err(laravel::abort(404));
     }
+    let (form, request) = input.into_parts();
+    enforce_agent_docs_write(
+        &user,
+        page.organization_id,
+        page.project_id().await?,
+        form.agent_run_id,
+        &request,
+    )
+    .await?;
     user.authorize(PageCommentPolicy::create, &page).await?;
-    let (body_json, body_text) = normalize_comment_body(form.body_json, form.body_text)?;
+    let (body_json, body_text) =
+        normalize_comment_body(page.organization_id, form.body_json, form.body_markdown, form.body_text).await?;
 
     let mut anchor_id = form.anchor_id.filter(|a| !a.trim().is_empty());
     let mut anchor_quote = form.anchor_quote.filter(|q| !q.trim().is_empty());
@@ -918,6 +1087,12 @@ pub async fn comments_store(
         anchor_quote = None;
     }
 
+    let prov = provenance::current();
+    let actor_type = if user.is_agent() {
+        ActorType::Agent
+    } else {
+        prov.actor_type
+    };
     let mut comment = create!(PageComment {
         organization_id: page.organization_id,
         page_id: page.id,
@@ -927,6 +1102,8 @@ pub async fn comments_store(
         anchor_quote: anchor_quote.as_deref(),
         body_json: body_json.clone(),
         body_text: &body_text,
+        actor_type,
+        correlation_id: Some(prov.correlation_id.as_str()),
     })
     .await?;
 
@@ -935,6 +1112,32 @@ pub async fn comments_store(
     let excerpt: String = body_text.chars().take(180).collect();
     docs_notifications::dispatch_page_mentions(&page, &user, &mentioned_user_ids, &excerpt).await?;
     docs_notifications::dispatch_page_commented(&page, &user, &excerpt, &mentioned_user_ids).await?;
+
+    let depth = laravel::context::get::<u8>("automation.depth").unwrap_or(if actor_type == ActorType::Automation {
+        1
+    } else {
+        0
+    });
+    let project_id = page.project_id().await?;
+    if let Err(err) = (PageCommented {
+        page_id: page.id,
+        comment_id: comment.id,
+        organization_id: page.organization_id,
+        space_id: page.space_id.unwrap_or(0),
+        project_id,
+        title: page.title.clone(),
+        slug: page.slug.clone(),
+        actor_id: user.id,
+        actor_type,
+        correlation_id: Some(prov.correlation_id),
+        origin_rule_id: prov.origin_rule_id,
+        automation_depth: depth,
+    })
+    .dispatch()
+    .await
+    {
+        tracing::warn!(page_id = page.id, comment_id = comment.id, error = %err, "Failed to dispatch PageCommented event");
+    }
 
     let _ = broadcast::event(PageCommentChanged {
         page_id: page.id,
@@ -965,7 +1168,8 @@ pub async fn comments_update(
     }
     user.authorize(PageCommentPolicy::update, &page_comment).await?;
     let prev_body_json = page_comment.body_json.clone();
-    let (body_json, body_text) = normalize_comment_body(form.body_json, form.body_text)?;
+    let (body_json, body_text) =
+        normalize_comment_body(page.organization_id, form.body_json, None, form.body_text).await?;
     update!(page_comment {
         body_json: body_json.clone(),
         body_text: &body_text,
@@ -1169,16 +1373,28 @@ pub async fn versions_diff(
     from_version.load(PageVersion::author).await?;
     to_version.load(PageVersion::author).await?;
 
-    let result = docs_diff::diff_documents(
-        &from_version.title,
-        &from_version.content_json,
-        &to_version.title,
-        &to_version.content_json,
-    );
+    let (from_doc, to_doc) = if user.is_agent() {
+        (
+            tiptap::agent_document(&from_version.content_json),
+            tiptap::agent_document(&to_version.content_json),
+        )
+    } else {
+        (from_version.content_json.clone(), to_version.content_json.clone())
+    };
+    let result = docs_diff::diff_documents(&from_version.title, &from_doc, &to_version.title, &to_doc);
+    let mut from_summary = version_summary(&from_version);
+    let mut to_summary = version_summary(&to_version);
+    if user.is_agent() {
+        for summary in [&mut from_summary, &mut to_summary] {
+            if let Some(author) = summary.get_mut("author").and_then(Value::as_object_mut) {
+                author.remove("email");
+            }
+        }
+    }
 
     Ok(Json(json!({
-        "from_version": version_summary(&from_version),
-        "to_version": version_summary(&to_version),
+        "from_version": from_summary,
+        "to_version": to_summary,
         "title_changed": result.title_changed,
         "old_title": result.old_title,
         "new_title": result.new_title,

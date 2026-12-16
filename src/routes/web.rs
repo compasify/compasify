@@ -12,16 +12,16 @@ use crate::http::handlers::{
     issue_links, issue_moves, issue_navigator, issue_previews, issue_security_schemes, issue_templates,
     issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, jira_sync, jql_autocomplete, managed_apps,
     mentions, my_tasks, notification_preferences, notification_schemes, notifications, oauth_server,
-    onboarding_checklists, organization_logos, organization_switches, organizations, page_analytics, page_approvals,
-    page_assets, page_change_requests, page_collab, page_comments, page_databases, page_exports, page_imports,
-    page_issue_links, page_labels, page_macros, page_openapi, page_public_links, page_spaces, page_synced_blocks,
-    page_tree, page_versions, page_watchers, pages, permission_schemes, planning, profile, profile_locales,
-    project_apps, project_archived_issues, project_archives, project_calendar, project_favorites, project_feedback,
-    project_forms, project_memories, project_roles, project_settings, project_shares, project_shortcuts, project_teams,
-    project_templates, project_view_configs, project_views, projects, public_forms, quick_search, redmine_sync,
-    releases, reports, saved_filters, setup, space_git_sync, space_guests, sprint_completions, sprint_starts, sprints,
-    sync_wizard, system_settings, table_views, teams, trash, webhooks, welcome, workflow_schemes, workflows,
-    workspace_trash, your_work,
+    onboarding_checklists, organization_logos, organization_switches, organizations, page_ai, page_analytics,
+    page_approvals, page_assets, page_change_requests, page_collab, page_comments, page_databases, page_exports,
+    page_imports, page_issue_links, page_labels, page_macros, page_openapi, page_public_links, page_spaces,
+    page_synced_blocks, page_tree, page_versions, page_watchers, pages, permission_schemes, planning, profile,
+    profile_locales, project_apps, project_archived_issues, project_archives, project_calendar, project_favorites,
+    project_feedback, project_forms, project_memories, project_roles, project_settings, project_shares,
+    project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects, public_forms,
+    quick_search, redmine_sync, releases, reports, saved_filters, setup, space_git_sync, space_guests,
+    sprint_completions, sprint_starts, sprints, sync_wizard, system_settings, table_views, teams, trash, webhooks,
+    welcome, workflow_schemes, workflows, workspace_trash, your_work,
 };
 use crate::http::middleware::block_guest_workspace_routes;
 
@@ -138,6 +138,9 @@ pub fn routes(route: &mut Router) {
                 "/admin/system-settings/social-providers/{provider}",
                 system_settings::update_social_provider,
             );
+            route.get("/admin/settings/ai", page_ai::system_show);
+            route.patch("/admin/settings/ai", page_ai::system_update);
+            route.post("/admin/settings/ai/test", page_ai::system_test);
 
             route.post("/setup/organization", setup::store_organization);
             route.post("/setup/project", setup::store_project);
@@ -177,6 +180,9 @@ pub fn routes(route: &mut Router) {
         route.middleware(block_guest_workspace_routes).group(|route| {
             route.get("/organizations/settings", organizations::settings);
             route.patch("/organizations/settings", organizations::update);
+            route.get("/organizations/settings/ai", page_ai::org_show);
+            route.patch("/organizations/settings/ai", page_ai::org_update);
+            route.post("/organizations/settings/ai/test", page_ai::org_test);
             route.post("/organizations/logo", organization_logos::store);
             route.get("/organizations/{organization}/logo", organization_logos::show);
             route.get("/organizations/project-templates", project_templates::index);
@@ -993,6 +999,11 @@ pub fn routes(route: &mut Router) {
             route.get("/docs/analytics", page_analytics::index);
             route.get("/docs/spaces/{space}/analytics", page_analytics::space_index);
         });
+        route.post("/docs/ai/ask", page_ai::ask);
+        route.post("/docs/ai/deflect", page_ai::kb_deflection);
+        route.post("/docs/{page}/ai/summarize", page_ai::summarize);
+        route.post("/docs/{page}/ai/summarize-diff", page_ai::summarize_diff);
+        route.post("/docs/{page}/ai/context-pack", page_ai::context_pack);
         route.get("/docs/{page}", pages::show);
         route.patch("/docs/{page}", pages::update_meta);
         route.delete("/docs/{page}", pages::destroy);

@@ -13,7 +13,9 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::actions::issues::create::resolve_mentioned_targets;
-use crate::events::{PageContentSynced, PageCrdtDeltaBroadcast, PageMetadataUpdated};
+use crate::events::{
+    PageContentSynced, PageCrdtDeltaBroadcast, PageCreated, PageMetadataUpdated, PagePublished, PageUpdated,
+};
 use crate::models::{
     ConfluenceImportBatch, DocsPermission, ImportedDocDraft, Issue, IssueKeyRedirect, IssuePolicy, Organization,
     OrganizationMember, Page, PageAccess, PageApprovalStatus, PageAsset, PageAssetKind, PageContentType, PageFavorite,
@@ -23,7 +25,7 @@ use crate::models::{
 use crate::services::file_storage::{self, UploadPolicy, UploadRejection};
 use crate::services::page_search::project_ids_for_pages;
 use crate::services::{docs_notifications, docs_permissions, docs_spaces, tiptap};
-use crate::support::lexorank;
+use crate::support::{lexorank, provenance};
 
 const AUTO_SNAPSHOT_INTERVAL_SECS: i64 = 300;
 const MAJOR_EDIT_CHAR_DELTA: usize = 200;
@@ -157,6 +159,9 @@ pub async fn create_page_in_space(actor: &User, params: NewSpacePage<'_>) -> lar
     };
     let organization_id = params.organization_id;
     let space_id = params.space.id;
+    let prov = provenance::current();
+    let last_actor_type = prov.actor_type;
+    let last_correlation_id = prov.correlation_id.clone();
 
     let page = db::transaction(async |_| {
         let page = create!(Page {
@@ -179,6 +184,8 @@ pub async fn create_page_in_space(actor: &User, params: NewSpacePage<'_>) -> lar
             content_stripped: Some(content_stripped.as_str()),
             external_source: external_source.as_deref(),
             external_id: external_id.as_deref(),
+            last_actor_type,
+            last_correlation_id: Some(last_correlation_id.as_str()),
             created_by_id: actor.id,
             updated_by_id: Some(actor.id),
         })
@@ -198,6 +205,35 @@ pub async fn create_page_in_space(actor: &User, params: NewSpacePage<'_>) -> lar
         Ok(page)
     })
     .await?;
+
+    let depth = current_automation_depth(&prov);
+    if let Err(err) = (PageCreated {
+        page_id: page.id,
+        organization_id: page.organization_id,
+        space_id: page.space_id.unwrap_or(space_id),
+        project_id,
+        title: page.title.clone(),
+        slug: page.slug.clone(),
+        actor_id: actor.id,
+        actor_type: prov.actor_type,
+        correlation_id: Some(prov.correlation_id.clone()),
+        origin_rule_id: prov.origin_rule_id,
+        automation_depth: depth,
+    })
+    .dispatch()
+    .await
+    {
+        tracing::warn!(page_id = page.id, error = %err, "Failed to dispatch PageCreated event");
+    }
+    if page.published_at.is_some() {
+        dispatch_page_published_event(&page, actor.id, 1).await;
+    }
+    if let Err(err) = (crate::jobs::IndexPageEmbeddingsJob { page_id: page.id })
+        .dispatch()
+        .await
+    {
+        tracing::warn!(page_id = page.id, error = %err, "Failed to dispatch IndexPageEmbeddingsJob after create_page_in_space");
+    }
 
     Ok(page)
 }
@@ -395,6 +431,7 @@ pub async fn snapshot(page: &Page, actor_id: u64, reason: PageVersionReason) -> 
             .await?
             .unwrap_or(1);
 
+    let prov = provenance::current();
     create!(PageVersion {
         organization_id: page.organization_id,
         page_id: page.id,
@@ -404,6 +441,8 @@ pub async fn snapshot(page: &Page, actor_id: u64, reason: PageVersionReason) -> 
         content_html: &page.content_html,
         content_stripped: page.content_stripped.as_deref(),
         snapshot_reason: reason,
+        actor_type: prov.actor_type,
+        correlation_id: Some(prov.correlation_id.as_str()),
         created_by_id: actor_id,
         created_at: laravel::now(),
     })
@@ -474,6 +513,9 @@ pub async fn save_content(
         let next_slug = slugify(&next_title);
         let stripped = Some(content_stripped.clone());
         let actor_id_i64 = actor_id as i64;
+        let prov = provenance::current();
+        let last_actor_type = prov.actor_type.as_str();
+        let last_correlation_id = prov.correlation_id;
         let updated = db::query!(
             "UPDATE pages
              SET title = {next_title},
@@ -482,6 +524,8 @@ pub async fn save_content(
                  content_html = {content_html},
                  content_stripped = {stripped},
                  content_version = content_version + 1,
+                 last_actor_type = {last_actor_type},
+                 last_correlation_id = {last_correlation_id},
                  updated_by_id = {actor_id_i64},
                  updated_at = {now}
              WHERE id = {pid} AND content_version = {expected_version}
@@ -589,6 +633,17 @@ pub async fn save_content(
         docs_notifications::dispatch_page_updated(&refreshed, actor, &delta_user_ids).await?;
     }
 
+    let mut updated_fields = Vec::new();
+    if refreshed.title != prev_title {
+        updated_fields.push("title".to_owned());
+    }
+    if refreshed.content_json != prev_doc {
+        updated_fields.push("content".to_owned());
+    }
+    if !updated_fields.is_empty() {
+        dispatch_page_updated_event(&refreshed, actor.id, updated_fields).await;
+    }
+
     Ok(Ok(refreshed))
 }
 
@@ -668,10 +723,14 @@ pub async fn restore_version(
         let stripped = Some(tiptap::extract_text(&doc));
 
         snapshot(&current, actor.id, PageVersionReason::PreRestore).await?;
+        let prov = provenance::current();
+        let last_actor_type = prov.actor_type.as_str();
+        let last_correlation_id = prov.correlation_id;
         db::query!(
             "UPDATE pages
              SET title = {title}, slug = {slug}, content_json = {doc}, content_html = {content_html},
                  content_stripped = {stripped}, content_version = content_version + 1,
+                 last_actor_type = {last_actor_type}, last_correlation_id = {last_correlation_id},
                  updated_by_id = {actor_id}, updated_at = {now}
              WHERE id = {pid}"
         )
@@ -693,6 +752,7 @@ pub async fn restore_version(
 
     crate::http::handlers::page_synced_blocks::emit_synced_block_propagations(&propagations).await;
     on_page_content_or_title_changed(&mut restored, actor.id).await?;
+    dispatch_page_updated_event(&restored, actor.id, vec!["title".to_owned(), "content".to_owned()]).await;
     broadcast_content(&restored, actor).await;
     let _ = broadcast::event(PageCrdtDeltaBroadcast {
         page_id: restored.id,
@@ -713,7 +773,75 @@ pub async fn restore_version(
     Ok(Ok(restored))
 }
 
+fn current_automation_depth(prov: &provenance::Provenance) -> u8 {
+    laravel::context::get::<u8>("automation.depth").unwrap_or(if prov.actor_type == provenance::ActorType::Automation {
+        1
+    } else {
+        0
+    })
+}
+
+pub async fn dispatch_page_updated_event(page: &Page, actor_id: u64, updated_fields: Vec<String>) {
+    let prov = provenance::current();
+    let project_id = match project_ids_for_pages(&[page.id]).await {
+        Ok(map) => map.get(&page.id).copied(),
+        Err(_) => None,
+    };
+    if let Err(err) = (PageUpdated {
+        page_id: page.id,
+        organization_id: page.organization_id,
+        space_id: page.space_id.unwrap_or(0),
+        project_id,
+        title: page.title.clone(),
+        slug: page.slug.clone(),
+        updated_fields,
+        actor_id,
+        actor_type: prov.actor_type,
+        correlation_id: Some(prov.correlation_id.clone()),
+        origin_rule_id: prov.origin_rule_id,
+        automation_depth: current_automation_depth(&prov),
+    })
+    .dispatch()
+    .await
+    {
+        tracing::warn!(page_id = page.id, error = %err, "Failed to dispatch PageUpdated event");
+    }
+}
+
+pub async fn dispatch_page_published_event(page: &Page, actor_id: u64, version_number: i32) {
+    let prov = provenance::current();
+    let project_id = match project_ids_for_pages(&[page.id]).await {
+        Ok(map) => map.get(&page.id).copied(),
+        Err(_) => None,
+    };
+    if let Err(err) = (PagePublished {
+        page_id: page.id,
+        organization_id: page.organization_id,
+        space_id: page.space_id.unwrap_or(0),
+        project_id,
+        title: page.title.clone(),
+        slug: page.slug.clone(),
+        version_number,
+        actor_id,
+        actor_type: prov.actor_type,
+        correlation_id: Some(prov.correlation_id.clone()),
+        origin_rule_id: prov.origin_rule_id,
+        automation_depth: current_automation_depth(&prov),
+    })
+    .dispatch()
+    .await
+    {
+        tracing::warn!(page_id = page.id, error = %err, "Failed to dispatch PagePublished event");
+    }
+}
+
 pub async fn on_page_content_or_title_changed(page: &mut Page, _actor_id: u64) -> laravel::Result<()> {
+    if let Err(err) = (crate::jobs::IndexPageEmbeddingsJob { page_id: page.id })
+        .dispatch()
+        .await
+    {
+        tracing::warn!(page_id = page.id, error = %err, "Failed to dispatch IndexPageEmbeddingsJob after page update");
+    }
     if page.approval_status != PageApprovalStatus::Approved {
         return Ok(());
     }
@@ -1316,7 +1444,9 @@ pub async fn soft_delete_by(page: &Page, deleted_by: Option<u64>) -> laravel::Re
             .await?;
         Ok(())
     })
-    .await
+    .await?;
+    crate::services::page_ai::purge_pages_embeddings(&ids).await?;
+    Ok(())
 }
 
 pub async fn restore_from_trash(page: &Page) -> laravel::Result<()> {

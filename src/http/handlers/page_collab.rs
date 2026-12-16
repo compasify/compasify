@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::events::PageAwarenessBroadcast;
 use crate::models::{Page, PagePolicy, User};
+use crate::services::docs;
 use crate::services::docs_collab::{self, CollabError, SuggestionDecision};
 
 const MAX_AWARENESS_BYTES: usize = 4096;
@@ -84,9 +85,18 @@ pub async fn apply_delta(
     }
     user.authorize(PagePolicy::view, &page).await?;
     let _ = &input.client_id;
+    let prev_doc = page.content_json.clone();
+    let prev_title = page.title.clone();
 
     match docs_collab::apply_page_delta(&page, &user, &input.update_b64).await? {
-        Ok(outcome) => Ok(Json(outcome).into_response()),
+        Ok(outcome) => {
+            if let Some(updated_page) = Page::find(page.id).await?
+                && (updated_page.content_json != prev_doc || updated_page.title != prev_title)
+            {
+                docs::dispatch_page_updated_event(&updated_page, user.id, vec!["content".to_owned()]).await;
+            }
+            Ok(Json(outcome).into_response())
+        }
         Err(err) => Ok(collab_error_response(err)),
     }
 }

@@ -391,6 +391,7 @@ pub async fn update(
         return Err(laravel::abort(404));
     }
     user.authorize(ProjectPolicy::administer, &project).await?;
+    let prev_status = version.status;
     let (form, request) = input.into_parts();
 
     db::transaction(async |_| {
@@ -442,6 +443,32 @@ pub async fn update(
         Ok(())
     })
     .await?;
+
+    if prev_status != VersionStatus::Released && version.status == VersionStatus::Released {
+        let prov = crate::support::provenance::current();
+        let depth = laravel::context::get::<u8>("automation.depth").unwrap_or(
+            if prov.actor_type == crate::support::provenance::ActorType::Automation {
+                1
+            } else {
+                0
+            },
+        );
+        if let Err(err) = (crate::events::board_events::ReleasePublished {
+            version_id: version.id,
+            organization_id: project.organization_id,
+            project_id: project.id,
+            version_name: version.name.clone(),
+            actor_id: user.id,
+            actor_type: prov.actor_type,
+            correlation_id: Some(prov.correlation_id),
+            automation_depth: depth,
+        })
+        .dispatch()
+        .await
+        {
+            tracing::warn!(version_id = version.id, error = %err, "Failed to dispatch ReleasePublished event");
+        }
+    }
 
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Json(version).into_response());

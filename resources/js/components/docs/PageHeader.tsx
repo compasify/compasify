@@ -25,6 +25,7 @@ import {
     PanelRight,
     Share2,
     ShieldCheck,
+    Sparkles,
     Star,
     Trash2,
 } from 'lucide-react';
@@ -128,6 +129,7 @@ export function PageHeader({
     onCopyMarkdown,
     onOpenApprovals,
     onOpenChangeRequests,
+    onOpenAiAssistant,
     collabStatus,
     editorMode,
     pendingSuggestionsCount = 0,
@@ -171,6 +173,7 @@ export function PageHeader({
     onCopyMarkdown?: () => void;
     onOpenApprovals?: () => void;
     onOpenChangeRequests?: () => void;
+    onOpenAiAssistant?: () => void;
     collabStatus?: CollabConnectionStatus;
     editorMode?: EditorCollabMode;
     pendingSuggestionsCount?: number;
@@ -531,6 +534,15 @@ export function PageHeader({
                 >
                     <PanelRight className="h-4 w-4" />
                 </IconAction>
+                {onOpenAiAssistant && !isGuest && (
+                    <IconAction
+                        label={t('docs.ai.openButton')}
+                        onClick={onOpenAiAssistant}
+                        testId="page-ai-assistant-trigger"
+                    >
+                        <Sparkles className="h-4 w-4" />
+                    </IconAction>
+                )}
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                         <Button

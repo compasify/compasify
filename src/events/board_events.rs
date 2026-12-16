@@ -1,6 +1,8 @@
 use laravel::event::Event;
 use laravel::queue::Queueable;
 
+use crate::support::provenance::ActorType;
+
 #[derive(Clone, Debug, Event, Queueable)]
 #[event(broadcast(private = "projects.{project_id}.board"))]
 pub struct BoardCardMoved {
@@ -28,4 +30,16 @@ pub struct SprintUpdated {
     pub state: String,
     pub action: String,
     pub actor_id: u64,
+}
+
+#[derive(Clone, Debug, Event, Queueable)]
+pub struct ReleasePublished {
+    pub version_id: u64,
+    pub organization_id: u64,
+    pub project_id: u64,
+    pub version_name: String,
+    pub actor_id: u64,
+    pub actor_type: ActorType,
+    pub correlation_id: Option<String>,
+    pub automation_depth: u8,
 }

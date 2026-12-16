@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::models::{Organization, Page, PagePolicy, PageSpace, User};
 use crate::services::{docs_permissions, tiptap};
+use crate::support::provenance::ActorType;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -64,6 +65,9 @@ pub struct PageChangeRequest {
     pub approved_at: Option<Timestamp>,
     pub merged_at: Option<Timestamp>,
     pub closed_at: Option<Timestamp>,
+    #[default]
+    pub actor_type: ActorType,
+    pub correlation_id: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

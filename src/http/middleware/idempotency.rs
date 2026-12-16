@@ -76,7 +76,26 @@ pub async fn enforce_idempotency(
             .into_response());
     };
 
+    if request
+        .header(header::CONTENT_TYPE)
+        .is_some_and(|ct| ct.trim().to_ascii_lowercase().starts_with("multipart/form-data"))
+    {
+        return Ok((
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Json(json!({ "message": "Use JSON or URL-encoded form data with an Idempotency-Key." })),
+        )
+            .into_response());
+    }
+
     request.load_input().await?;
+
+    let Some(raw_body) = request.content().map(|s| s.as_ref().to_vec()) else {
+        return Ok((
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Json(json!({ "message": "Use JSON or URL-encoded form data with an Idempotency-Key." })),
+        )
+            .into_response());
+    };
 
     let method = request.method().as_str().to_owned();
     let path = request.path().to_owned();
@@ -85,13 +104,6 @@ pub async fn enforce_idempotency(
         .split_once('?')
         .map(|(_, q)| q.to_owned())
         .unwrap_or_default();
-    let raw_body = request.content().map(|s| s.as_ref().to_vec()).unwrap_or_else(|| {
-        request
-            .header(header::CONTENT_LENGTH)
-            .unwrap_or_default()
-            .as_bytes()
-            .to_vec()
-    });
     let request_hash = compute_request_hash(&method, &path, &query, &raw_body);
 
     let actor_scope = if let Some(token) = request.bearer_token() {

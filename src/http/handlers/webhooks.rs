@@ -13,6 +13,57 @@ use crate::models::{OrganizationPolicy, Project, User, Webhook, WebhookDelivery,
 use crate::services::audit_logger::AuditLogger;
 use crate::services::url_safety::validate_outbound_url;
 
+pub const DOCS_WEBHOOK_EVENTS: &[&str] = &[
+    "page.created",
+    "page.updated",
+    "page.published",
+    "page.commented",
+    "page.approval_requested",
+    "page.approved",
+    "page.verified_expired",
+    "page.stale",
+];
+
+pub const SUPPORTED_WEBHOOK_EVENTS: &[&str] = &[
+    "*",
+    "issue.created",
+    "issue.updated",
+    "issue.deleted",
+    "issue.commented",
+    "comment.created",
+    "sprint.started",
+    "sprint.completed",
+    "sprint.created",
+    "sprint.updated",
+    "version.released",
+    "release.published",
+    "page.created",
+    "page.updated",
+    "page.published",
+    "page.commented",
+    "page.approval_requested",
+    "page.approved",
+    "page.verified_expired",
+    "page.stale",
+];
+
+fn normalize_and_validate_webhook_events(raw: Vec<String>) -> laravel::Result<Vec<String>> {
+    let mut normalized = Vec::with_capacity(raw.len());
+    for entry in raw {
+        let trimmed = entry.trim().to_ascii_lowercase();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !SUPPORTED_WEBHOOK_EVENTS.contains(&trimmed.as_str()) {
+            invalid!(events => format!("Unsupported webhook event '{trimmed}'."));
+        }
+        if !normalized.contains(&trimmed) {
+            normalized.push(trimmed);
+        }
+    }
+    Ok(normalized)
+}
+
 #[derive(Serialize)]
 pub struct WebhookDto {
     pub id: u64,
@@ -111,6 +162,8 @@ pub async fn index(Authenticated(mut user): Authenticated<User>, request: Reques
             "organization" => org,
             "webhooks" => dtos,
             "projects" => projects,
+            "supportedEvents" => SUPPORTED_WEBHOOK_EVENTS,
+            "docsWebhookEvents" => DOCS_WEBHOOK_EVENTS,
         },
     )
     .into_response())
@@ -140,7 +193,11 @@ pub async fn store(
     let events = if form.events.is_empty() {
         vec!["issue.created".to_owned(), "issue.updated".to_owned()]
     } else {
-        form.events
+        let cleaned = normalize_and_validate_webhook_events(form.events)?;
+        if cleaned.is_empty() {
+            invalid!(events => "Select at least one webhook event.");
+        }
+        cleaned
     };
 
     let hook = create!(Webhook {
@@ -199,7 +256,11 @@ pub async fn update(
         update!(webhook { secret: secret.trim() }).await?;
     }
     if let Sometimes::Present(events) = form.events {
-        update!(webhook { events: json!(events) }).await?;
+        let cleaned = normalize_and_validate_webhook_events(events)?;
+        if cleaned.is_empty() {
+            invalid!(events => "Select at least one webhook event.");
+        }
+        update!(webhook { events: json!(cleaned) }).await?;
     }
     if let Sometimes::Present(active) = form.is_active {
         update!(webhook { is_active: active }).await?;

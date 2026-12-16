@@ -86,6 +86,9 @@ import {
 } from '@/types/docs';
 
 const MarkdownSourceEditor = lazy(() => import('@/components/editor/MarkdownSourceEditor'));
+const DocsAiAssistantDrawer = lazy(() =>
+    import('@/components/docs/DocsAiAssistantDrawer').then((m) => ({ default: m.DocsAiAssistantDrawer })),
+);
 
 const AUTOSAVE_DELAY = 800;
 const OFFLINE_RETRY_DELAY = 5000;
@@ -171,6 +174,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const [shareOpen, setShareOpen] = useState(false);
     const [approvalsOpen, setApprovalsOpen] = useState(false);
     const [changeRequestsOpen, setChangeRequestsOpen] = useState(false);
+    const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
     const [changeRequestCount, setChangeRequestCount] = useState<number>(docs.changeRequestCount ?? 0);
     const [collabStatus, setCollabStatus] = useState<CollabConnectionStatus>('disconnected');
     const [collabPlugins, setCollabPlugins] = useState<Plugin[] | null>(null);
@@ -1283,6 +1287,9 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                             onShare={() => setShareOpen(true)}
                             onOpenApprovals={() => setApprovalsOpen(true)}
                             onOpenChangeRequests={() => setChangeRequestsOpen(true)}
+                            onOpenAiAssistant={
+                                !isGuest && docs.aiEnabled !== false ? () => setAiDrawerOpen(true) : undefined
+                            }
                             collabStatus={collabStatus}
                             editorMode={editorMode}
                             pendingSuggestionsCount={suggestions.length}
@@ -1882,6 +1889,28 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                     setChangeRequestCount((c) => Math.max(0, c - 1));
                 }}
             />
+
+            {!isGuest && aiDrawerOpen && (
+                <Suspense fallback={null}>
+                    <DocsAiAssistantDrawer
+                        open={aiDrawerOpen}
+                        onOpenChange={setAiDrawerOpen}
+                        aiEnabled={docs.aiEnabled !== false}
+                        spaceId={space.id ?? null}
+                        projectId={page.project_id ?? docs.project?.id ?? null}
+                        page={{
+                            id: page.id,
+                            title,
+                            project_id: page.project_id ?? docs.project?.id ?? null,
+                            url: page.url,
+                        }}
+                        versions={versions}
+                        canCreateMemory={Boolean(
+                            !isGuest && (page.project_id ?? docs.project?.id) && permissions.canEdit,
+                        )}
+                    />
+                </Suspense>
+            )}
 
             <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
                 <AlertDialogContent>

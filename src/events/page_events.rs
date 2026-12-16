@@ -1,6 +1,9 @@
 use laravel::event::Event;
+use laravel::queue::Queueable;
 use laravel::time::Timestamp;
 use serde_json::Value;
+
+use crate::support::provenance::ActorType;
 
 #[derive(Clone, Debug, Event)]
 #[event(broadcast(private = "pages.{page_id}"))]
@@ -109,4 +112,132 @@ pub struct ChangeRequestCrdtDeltaBroadcast {
     pub update_b64: String,
     pub draft_version: i32,
     pub reset: bool,
+}
+
+#[derive(Clone, Debug, Event, Queueable)]
+pub struct PageCreated {
+    pub page_id: u64,
+    pub organization_id: u64,
+    pub space_id: u64,
+    pub project_id: Option<u64>,
+    pub title: String,
+    pub slug: String,
+    pub actor_id: u64,
+    pub actor_type: ActorType,
+    pub correlation_id: Option<String>,
+    pub origin_rule_id: Option<u64>,
+    pub automation_depth: u8,
+}
+
+#[derive(Clone, Debug, Event, Queueable)]
+pub struct PageUpdated {
+    pub page_id: u64,
+    pub organization_id: u64,
+    pub space_id: u64,
+    pub project_id: Option<u64>,
+    pub title: String,
+    pub slug: String,
+    pub updated_fields: Vec<String>,
+    pub actor_id: u64,
+    pub actor_type: ActorType,
+    pub correlation_id: Option<String>,
+    pub origin_rule_id: Option<u64>,
+    pub automation_depth: u8,
+}
+
+#[derive(Clone, Debug, Event, Queueable)]
+pub struct PagePublished {
+    pub page_id: u64,
+    pub organization_id: u64,
+    pub space_id: u64,
+    pub project_id: Option<u64>,
+    pub title: String,
+    pub slug: String,
+    pub version_number: i32,
+    pub actor_id: u64,
+    pub actor_type: ActorType,
+    pub correlation_id: Option<String>,
+    pub origin_rule_id: Option<u64>,
+    pub automation_depth: u8,
+}
+
+#[derive(Clone, Debug, Event, Queueable)]
+pub struct PageCommented {
+    pub page_id: u64,
+    pub comment_id: u64,
+    pub organization_id: u64,
+    pub space_id: u64,
+    pub project_id: Option<u64>,
+    pub title: String,
+    pub slug: String,
+    pub actor_id: u64,
+    pub actor_type: ActorType,
+    pub correlation_id: Option<String>,
+    pub origin_rule_id: Option<u64>,
+    pub automation_depth: u8,
+}
+
+#[derive(Clone, Debug, Event, Queueable)]
+pub struct PageApprovalRequested {
+    pub page_id: u64,
+    pub approval_id: u64,
+    pub organization_id: u64,
+    pub space_id: u64,
+    pub project_id: Option<u64>,
+    pub title: String,
+    pub slug: String,
+    pub reviewer_ids: Vec<u64>,
+    pub actor_id: u64,
+    pub actor_type: ActorType,
+    pub correlation_id: Option<String>,
+    pub origin_rule_id: Option<u64>,
+    pub automation_depth: u8,
+}
+
+#[derive(Clone, Debug, Event, Queueable)]
+pub struct PageApproved {
+    pub page_id: u64,
+    pub approval_id: u64,
+    pub organization_id: u64,
+    pub space_id: u64,
+    pub project_id: Option<u64>,
+    pub title: String,
+    pub slug: String,
+    pub actor_id: u64,
+    pub actor_type: ActorType,
+    pub correlation_id: Option<String>,
+    pub origin_rule_id: Option<u64>,
+    pub automation_depth: u8,
+}
+
+#[derive(Clone, Debug, Event, Queueable)]
+pub struct PageVerifiedExpired {
+    pub page_id: u64,
+    pub organization_id: u64,
+    pub space_id: u64,
+    pub project_id: Option<u64>,
+    pub title: String,
+    pub slug: String,
+    pub actor_id: u64,
+    pub actor_type: ActorType,
+    pub correlation_id: Option<String>,
+    pub origin_rule_id: Option<u64>,
+    pub automation_depth: u8,
+}
+
+#[derive(Clone, Debug, Event, Queueable)]
+pub struct PageStaleDetected {
+    pub page_id: u64,
+    pub organization_id: u64,
+    pub space_id: u64,
+    pub project_id: Option<u64>,
+    pub title: String,
+    pub slug: String,
+    pub days_since_updated: i64,
+    pub rule_id: Option<u64>,
+    pub actor_id: u64,
+    pub actor_type: ActorType,
+    pub correlation_id: Option<String>,
+    pub origin_rule_id: Option<u64>,
+    pub automation_depth: u8,
 }

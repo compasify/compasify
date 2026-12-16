@@ -14,12 +14,13 @@ import {
     Plus,
     Search,
     Settings,
+    Sparkles,
     Star,
     Tag,
     Trash2,
     Upload,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { DocsLayout } from '@/components/docs/DocsLayout';
 import { DocsSearchFilterBar } from '@/components/docs/DocsSearchFilterBar';
 import { ApprovalStatusBadge, VerificationStatusBadge } from '@/components/docs/PageApprovalPanel';
@@ -32,6 +33,10 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+
+const DocsAiAssistantDrawer = lazy(() =>
+    import('@/components/docs/DocsAiAssistantDrawer').then((m) => ({ default: m.DocsAiAssistantDrawer })),
+);
 import { useTranslation } from '@/i18n';
 import { docsAnalyticsUrl, docsSpaceUrl, extractTemplateInputVariables, isGuestUser } from '@/lib/docsApi';
 import type { SharedPageProps } from '@/types/auth';
@@ -97,6 +102,7 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
     const [activeTab, setActiveTab] = useState<'overview' | 'blog' | 'search'>(initialTabFromUrl);
     const [galleryOpen, setGalleryOpen] = useState(false);
     const [importOpen, setImportOpen] = useState(false);
+    const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
     const [spaceModalState, setSpaceModalState] = useState<{ open: boolean; mode: 'create' | 'manage' }>({
         open: false,
         mode: 'create',
@@ -260,6 +266,17 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                                         <Trash2 className="h-4 w-4" />
                                         {t('docs.tree.workspaceTrash')}
                                     </Link>
+                                </Button>
+                            )}
+                            {!isGuest && docs.aiEnabled !== false && (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={() => setAiDrawerOpen(true)}
+                                    data-testid="docs-index-ai-trigger"
+                                >
+                                    <Sparkles className="h-4 w-4 text-[var(--accent-fg)]" />
+                                    {t('docs.ai.openButton')}
                                 </Button>
                             )}
                             {canCreate && (
@@ -617,6 +634,18 @@ export default function DocsIndex({ docs }: { docs: DocsIndexPayload }) {
                 space={space}
                 tree={tree}
             />
+
+            {!isGuest && aiDrawerOpen && (
+                <Suspense fallback={null}>
+                    <DocsAiAssistantDrawer
+                        open={aiDrawerOpen}
+                        onOpenChange={setAiDrawerOpen}
+                        aiEnabled={docs.aiEnabled !== false}
+                        spaceId={space.id ?? null}
+                        projectId={docs.project?.id ?? space.project?.id ?? null}
+                    />
+                </Suspense>
+            )}
         </DocsLayout>
     );
 }

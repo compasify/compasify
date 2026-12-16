@@ -14,8 +14,8 @@ use crate::console::is_valid_cron_expression;
 use crate::listeners::automation_triggers::valid_trigger_config;
 use crate::models::{
     AutomationRule, AutomationRulePolicy, AutomationRuleRun, ChatConnection, ConfluenceInstance, GitLabInstance, Group,
-    Issue, IssuePolicy, OrganizationMember, OrganizationPolicy, PluginInstallation, Priority, Project, ProjectPolicy,
-    ProjectRole, Status, User,
+    Issue, IssuePolicy, OrganizationMember, OrganizationPolicy, Page as DocPage, PageLabel, PagePolicy, PageSpace,
+    PageSpacePolicy, PageTemplate, PluginInstallation, Priority, Project, ProjectPolicy, ProjectRole, Status, User,
 };
 use crate::services::audit_logger::AuditLogger;
 use crate::services::plugin_registry::global_registry;
@@ -91,7 +91,7 @@ pub async fn project_create_builder(
     user.authorize(ProjectPolicy::administer, &project).await?;
     ensure_organization_metadata_defaults(project.organization_id).await?;
 
-    let meta = build_builder_metadata(project.organization_id).await?;
+    let meta = build_builder_metadata(project.organization_id, &user).await?;
     Ok(inertia::render(
         "Settings/Automation/Builder",
         props! {
@@ -115,7 +115,7 @@ pub async fn project_edit_builder(
     ensure_organization_metadata_defaults(project.organization_id).await?;
 
     let meta = if rule.actor_user_id == user.id {
-        Some(build_builder_metadata(project.organization_id).await?)
+        Some(build_builder_metadata(project.organization_id, &user).await?)
     } else {
         None
     };
@@ -267,7 +267,7 @@ pub async fn admin_create_builder(Authenticated(mut user): Authenticated<User>) 
     user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
     ensure_organization_metadata_defaults(org.id).await?;
 
-    let meta = build_builder_metadata(org.id).await?;
+    let meta = build_builder_metadata(org.id, &user).await?;
     Ok(inertia::render(
         "Settings/Automation/Builder",
         props! {
@@ -291,7 +291,7 @@ pub async fn admin_edit_builder(
     ensure_organization_metadata_defaults(org.id).await?;
 
     let meta = if rule.actor_user_id == user.id {
-        Some(build_builder_metadata(org.id).await?)
+        Some(build_builder_metadata(org.id, &user).await?)
     } else {
         None
     };
@@ -588,10 +588,12 @@ async fn visible_runs(
         .get()
         .await?;
     let mut visibility = HashMap::new();
+    let mut page_visibility = HashMap::new();
     let mut visible = Vec::new();
     'runs: for mut run in runs {
         let logs = run.steps_log.as_array().map(Vec::as_slice).unwrap_or_default();
         let mut issue_ids: Vec<u64> = run.trigger_issue_id.into_iter().collect();
+        let mut page_ids: Vec<u64> = run.trigger_page_id.into_iter().collect();
         let mut has_unscoped_relation = false;
         let mut has_related_scope = false;
         let mut legacy_subtask_log = false;
@@ -600,9 +602,14 @@ async fn visible_runs(
         for entry in logs {
             issue_ids.extend(entry.get("trigger_issue_id").and_then(Value::as_u64));
             issue_ids.extend(entry.get("target_issue_id").and_then(Value::as_u64));
+            page_ids.extend(entry.get("trigger_page_id").and_then(Value::as_u64));
+            page_ids.extend(entry.get("target_page_id").and_then(Value::as_u64));
             if let Some(created) = entry.get("created_issue_ids").and_then(Value::as_array) {
                 issue_ids.extend(created.iter().filter_map(Value::as_u64));
                 recorded_subtasks = true;
+            }
+            if let Some(created_pages) = entry.get("created_page_ids").and_then(Value::as_array) {
+                page_ids.extend(created_pages.iter().filter_map(Value::as_u64));
             }
             legacy_subtask_log |= entry.get("action_type").and_then(Value::as_str) == Some("create_subtasks");
             outbound_log |= is_outbound_log(entry);
@@ -630,6 +637,24 @@ async fn visible_runs(
                         _ => false,
                     };
                     visibility.insert(issue_id, allowed);
+                    allowed
+                }
+            };
+            if !allowed {
+                continue 'runs;
+            }
+        }
+        for page_id in page_ids {
+            let allowed = match page_visibility.get(&page_id) {
+                Some(allowed) => *allowed,
+                None => {
+                    let allowed = match DocPage::find(page_id).await? {
+                        Some(doc_page) if !doc_page.is_deleted() && doc_page.organization_id == organization_id => {
+                            PagePolicy::view(user, &doc_page).await? == Access::allow()
+                        }
+                        _ => false,
+                    };
+                    page_visibility.insert(page_id, allowed);
                     allowed
                 }
             };
@@ -676,7 +701,14 @@ async fn visible_runs(
 fn is_outbound_log(entry: &Value) -> bool {
     matches!(
         entry.get("action_type").and_then(Value::as_str),
-        Some("send_webhook" | "send_email" | "send_chat_message" | "create_confluence_page" | "plugin_action")
+        Some(
+            "send_webhook"
+                | "send_email"
+                | "send_chat_message"
+                | "send_notification"
+                | "create_confluence_page"
+                | "plugin_action"
+        )
     )
 }
 
@@ -828,8 +860,19 @@ fn rule_for_builder(rule: &AutomationRule, user: &User) -> Value {
     dto
 }
 
-async fn build_builder_metadata(org_id: u64) -> laravel::Result<Value> {
-    let (statuses, priorities, groups, roles, members, chat_connections_raw, confluence_instances_raw) = tokio::try_join!(
+async fn build_builder_metadata(org_id: u64, user: &User) -> laravel::Result<Value> {
+    let (
+        statuses,
+        priorities,
+        groups,
+        roles,
+        members,
+        chat_connections_raw,
+        confluence_instances_raw,
+        spaces_raw,
+        page_labels_raw,
+        page_templates_raw,
+    ) = tokio::try_join!(
         Status::query()
             .filter(Status::organization_id.eq(org_id))
             .order_by(Status::id)
@@ -858,6 +901,18 @@ async fn build_builder_metadata(org_id: u64) -> laravel::Result<Value> {
             .filter(ConfluenceInstance::organization_id.eq(org_id) & ConfluenceInstance::is_active.eq(true))
             .order_by(ConfluenceInstance::name.asc())
             .get(),
+        PageSpace::query()
+            .filter(PageSpace::organization_id.eq(org_id) & PageSpace::archived_at.is_null())
+            .order_by(PageSpace::name.asc())
+            .get(),
+        PageLabel::query()
+            .filter(PageLabel::organization_id.eq(org_id))
+            .order_by(PageLabel::name.asc())
+            .get(),
+        PageTemplate::query()
+            .filter(PageTemplate::organization_id.is_null() | PageTemplate::organization_id.eq(org_id))
+            .order_by(PageTemplate::name.asc())
+            .get(),
     )?;
 
     let users: Vec<_> = members.into_iter().map(|m| m.user.to_summary()).collect();
@@ -870,6 +925,35 @@ async fn build_builder_metadata(org_id: u64) -> laravel::Result<Value> {
         .iter()
         .map(|instance| json!({ "id": instance.id, "name": instance.name }))
         .collect();
+    let mut spaces = Vec::with_capacity(spaces_raw.len());
+    for space in &spaces_raw {
+        if PageSpacePolicy::view(user, space).await? == Access::allow() {
+            spaces.push(json!({
+                "id": space.id,
+                "key": space.key,
+                "name": space.name,
+                "kind": space.kind,
+                "project_id": space.project_id,
+            }));
+        }
+    }
+    let page_labels: Vec<Value> = page_labels_raw
+        .iter()
+        .map(|label| json!({ "id": label.id, "name": label.name, "color": label.color }))
+        .collect();
+    let page_templates: Vec<Value> = page_templates_raw
+        .iter()
+        .map(|tpl| {
+            json!({
+                "id": tpl.id,
+                "name": tpl.name,
+                "slug": tpl.slug,
+                "category": tpl.category,
+                "space_id": tpl.space_id,
+                "project_id": tpl.project_id,
+            })
+        })
+        .collect();
     Ok(json!({
         "statuses": statuses,
         "priorities": priorities,
@@ -879,5 +963,8 @@ async fn build_builder_metadata(org_id: u64) -> laravel::Result<Value> {
         "pluginActions": plugin_actions,
         "chatConnections": chat_connections,
         "confluenceInstances": confluence_instances,
+        "spaces": spaces,
+        "pageLabels": page_labels,
+        "pageTemplates": page_templates,
     }))
 }

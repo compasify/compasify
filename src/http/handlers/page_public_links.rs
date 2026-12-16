@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use crate::http::handlers::pages::wants_json;
 use crate::models::{Page, PageAccess, PageAsset, PageAssetKind, PagePolicy, PagePublicLink, PageViewSource, User};
 use crate::services::audit_logger::AuditLogger;
-use crate::services::{docs_analytics, file_storage, tiptap};
+use crate::services::{docs_analytics, docs_markdown, file_storage, tiptap};
 
 const MAX_UNLOCK_ATTEMPTS: i32 = 5;
 const UNLOCK_WINDOW_SECS: i64 = 15 * 60;
@@ -287,18 +287,26 @@ pub async fn show(Params(token): Params<String>, request: Request) -> laravel::R
     };
 
     if !is_unlocked(&request, &link) {
-        return Ok(render_password_prompt(&link, &request, StatusCode::UNAUTHORIZED));
+        return Ok(render_password_prompt(&link, &request, StatusCode::UNAUTHORIZED, false));
     }
 
     touch_last_accessed(&mut link).await;
     let subtree = collect_public_subtree(&link, &root_page).await?;
-    render_public_page(&link, &root_page, &subtree, &request).await
+    render_public_page(&link, &root_page, &subtree, &request, false).await
 }
 
 pub async fn show_subpage(
-    Params((token, target_page_id)): Params<(String, u64)>,
+    Params((token, raw_page)): Params<(String, String)>,
     request: Request,
 ) -> laravel::Result<Response> {
+    let (id_str, md_suffix) = match raw_page.strip_suffix(".md") {
+        Some(s) => (s, true),
+        None => (raw_page.as_str(), false),
+    };
+    let Ok(target_page_id) = id_str.parse::<u64>() else {
+        return Ok(public_not_found(&request));
+    };
+
     let Some((mut link, root_page)) = resolve_active_link(&token).await? else {
         return Ok(public_not_found(&request));
     };
@@ -308,7 +316,12 @@ pub async fn show_subpage(
     }
 
     if !is_unlocked(&request, &link) {
-        return Ok(render_password_prompt(&link, &request, StatusCode::UNAUTHORIZED));
+        return Ok(render_password_prompt(
+            &link,
+            &request,
+            StatusCode::UNAUTHORIZED,
+            md_suffix,
+        ));
     }
 
     let subtree = collect_public_subtree(&link, &root_page).await?;
@@ -317,7 +330,7 @@ pub async fn show_subpage(
     };
 
     touch_last_accessed(&mut link).await;
-    render_public_page(&link, &target_page, &subtree, &request).await
+    render_public_page(&link, &target_page, &subtree, &request, md_suffix).await
 }
 
 pub async fn unlock(Params(token): Params<String>, mut request: Request) -> laravel::Result<Response> {
@@ -390,7 +403,7 @@ pub async fn show_asset(
     };
 
     if !is_unlocked(&request, &link) {
-        return Ok(render_password_prompt(&link, &request, StatusCode::UNAUTHORIZED));
+        return Ok(render_password_prompt(&link, &request, StatusCode::UNAUTHORIZED, false));
     }
 
     let Some(asset) = PageAsset::find(asset_id).await? else {
@@ -541,8 +554,20 @@ async fn render_public_page(
     active_page: &Page,
     subtree: &[Page],
     request: &Request,
+    md_suffix: bool,
 ) -> laravel::Result<Response> {
     let allowed_page_ids: HashSet<u64> = subtree.iter().map(|p| p.id).collect();
+    if docs_markdown::wants_markdown(request, md_suffix) {
+        let viewer_key = docs_analytics::viewer_key_for_request(None, request);
+        if let Err(err) = docs_analytics::record_page_view(active_page, None, PageViewSource::Public, &viewer_key).await
+        {
+            tracing::warn!(page_id = active_page.id, error = %err, "Failed to record public page view");
+        }
+        let markdown = docs_markdown::render_public_page_markdown(link, active_page, &allowed_page_ids);
+        let res = docs_markdown::markdown_response(markdown);
+        return Ok(with_public_headers(res, link.allow_search_index));
+    }
+
     let sanitized_doc = tiptap::sanitize_doc_for_public(&active_page.content_json, &link.token, &allowed_page_ids);
     let public_html = tiptap::to_public_clean_html("", &sanitized_doc, &link.token, &allowed_page_ids);
 
@@ -642,7 +667,12 @@ async fn render_public_page(
     Ok(with_public_headers(res, link.allow_search_index))
 }
 
-fn render_password_prompt(link: &PagePublicLink, request: &Request, json_status: StatusCode) -> Response {
+fn render_password_prompt(
+    link: &PagePublicLink,
+    request: &Request,
+    json_status: StatusCode,
+    md_suffix: bool,
+) -> Response {
     let payload = json!({
         "requiresPassword": true,
         "token": link.token,
@@ -650,7 +680,7 @@ fn render_password_prompt(link: &PagePublicLink, request: &Request, json_status:
         "allowSearchIndex": false,
     });
 
-    let res = if wants_json(request) {
+    let res = if wants_json(request) || docs_markdown::wants_markdown(request, md_suffix) {
         (json_status, Json(payload)).into_response()
     } else {
         inertia::render("Docs/PublicShow", props! { "publicDoc" => payload })

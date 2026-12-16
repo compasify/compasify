@@ -10,13 +10,15 @@ use laravel::time::Timestamp;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::{Value, json};
 
+use crate::events::{PageApprovalRequested, PageApproved};
 use crate::http::handlers::pages::wants_json;
 use crate::models::{
-    OrganizationMember, Page, PageApproval, PageApprovalReviewer, PageApprovalStatus, PagePolicy, ReviewerDecision,
-    User,
+    OrganizationMember, Page, PageApproval, PageApprovalReviewer, PageApprovalStatus, PagePolicy, PageSpace,
+    ProjectPage, ReviewerDecision, User,
 };
 use crate::services::audit_logger::AuditLogger;
 use crate::services::{docs, docs_governance, docs_notifications};
+use crate::support::provenance::{self, ActorType};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -165,6 +167,35 @@ pub(crate) async fn store_inner(
     form: StoreApprovalInput,
     request: &Request,
 ) -> laravel::Result<Value> {
+    store_with_optional_request(user, page, form, Some(request)).await
+}
+
+pub(crate) async fn store_from_automation(
+    user: &User,
+    page: &Page,
+    reviewer_ids: Vec<u64>,
+    due_at: Option<Timestamp>,
+    note: Option<String>,
+) -> laravel::Result<Value> {
+    store_with_optional_request(
+        user,
+        page,
+        StoreApprovalInput {
+            reviewer_ids,
+            due_at,
+            note,
+        },
+        None,
+    )
+    .await
+}
+
+async fn store_with_optional_request(
+    user: &User,
+    page: &Page,
+    form: StoreApprovalInput,
+    request: Option<&Request>,
+) -> laravel::Result<Value> {
     if page.is_deleted() {
         return Err(laravel::abort(404));
     }
@@ -271,22 +302,76 @@ pub(crate) async fn store_inner(
     let updated_page = Page::find_or_fail(page_id).await?;
     docs_notifications::dispatch_page_approval_requested(&updated_page, user, &reviewer_ids, note.as_deref()).await?;
 
-    AuditLogger::record_from_request(
-        request,
-        org_id,
-        user.id,
-        "docs",
-        "page.approval_requested",
-        Some("page"),
-        Some(page_id),
-        format!("Requested approval for page '{}'", updated_page.title),
-        json!({
-            "approval_id": approval.id,
-            "reviewer_ids": reviewer_ids,
-            "due_at": due_at,
-        }),
-    )
-    .await?;
+    let project_id = if let Ok(Some(pp)) = ProjectPage::first_where(ProjectPage::page_id.eq(updated_page.id)).await {
+        Some(pp.project_id)
+    } else if let Some(space_id) = updated_page.space_id {
+        PageSpace::find(space_id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|s| s.project_id)
+    } else {
+        None
+    };
+    let prov = provenance::current();
+    let depth = laravel::context::get::<u8>("automation.depth")
+        .unwrap_or(if prov.actor_type == ActorType::Automation { 1 } else { 0 });
+    if let Err(err) = (PageApprovalRequested {
+        page_id: updated_page.id,
+        approval_id: approval.id,
+        organization_id: updated_page.organization_id,
+        space_id: updated_page.space_id.unwrap_or(0),
+        project_id,
+        title: updated_page.title.clone(),
+        slug: updated_page.slug.clone(),
+        reviewer_ids: reviewer_ids.clone(),
+        actor_id: user.id,
+        actor_type: prov.actor_type,
+        correlation_id: Some(prov.correlation_id),
+        origin_rule_id: prov.origin_rule_id,
+        automation_depth: depth,
+    })
+    .dispatch()
+    .await
+    {
+        tracing::warn!(page_id = updated_page.id, error = %err, "Failed to dispatch PageApprovalRequested event");
+    }
+
+    if let Some(req) = request {
+        AuditLogger::record_from_request(
+            req,
+            org_id,
+            user.id,
+            "docs",
+            "page.approval_requested",
+            Some("page"),
+            Some(page_id),
+            format!("Requested approval for page '{}'", updated_page.title),
+            json!({
+                "approval_id": approval.id,
+                "reviewer_ids": reviewer_ids,
+                "due_at": due_at,
+            }),
+        )
+        .await?;
+    } else {
+        AuditLogger::record(
+            org_id,
+            Some(user.id),
+            "docs",
+            "page.approval_requested",
+            Some("page"),
+            Some(page_id),
+            format!("Requested approval for page '{}'", updated_page.title),
+            json!({
+                "approval_id": approval.id,
+                "reviewer_ids": reviewer_ids,
+                "due_at": due_at,
+            }),
+            None,
+        )
+        .await?;
+    }
 
     let mut payload = approvals_payload(&updated_page).await?;
     if let Some(active) = payload.get("active").cloned() {
@@ -506,6 +591,43 @@ pub(crate) async fn decide_inner(
         comment.as_deref(),
     )
     .await?;
+
+    if final_status == PageApprovalStatus::Approved {
+        let project_id = if let Ok(Some(pp)) = ProjectPage::first_where(ProjectPage::page_id.eq(updated_page.id)).await
+        {
+            Some(pp.project_id)
+        } else if let Some(space_id) = updated_page.space_id {
+            PageSpace::find(space_id)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|s| s.project_id)
+        } else {
+            None
+        };
+        let prov = provenance::current();
+        let depth = laravel::context::get::<u8>("automation.depth")
+            .unwrap_or(if prov.actor_type == ActorType::Automation { 1 } else { 0 });
+        if let Err(err) = (PageApproved {
+            page_id: updated_page.id,
+            approval_id,
+            organization_id: updated_page.organization_id,
+            space_id: updated_page.space_id.unwrap_or(0),
+            project_id,
+            title: updated_page.title.clone(),
+            slug: updated_page.slug.clone(),
+            actor_id: user.id,
+            actor_type: prov.actor_type,
+            correlation_id: Some(prov.correlation_id),
+            origin_rule_id: prov.origin_rule_id,
+            automation_depth: depth,
+        })
+        .dispatch()
+        .await
+        {
+            tracing::warn!(page_id = updated_page.id, error = %err, "Failed to dispatch PageApproved event");
+        }
+    }
 
     AuditLogger::record_from_request(
         request,

@@ -5,6 +5,7 @@ import { DevelopmentSetting } from '@/components/admin/DevelopmentPackageSetting
 import { GeneralSystemSettings } from '@/components/admin/GeneralSystemSettings';
 import { SocialAuthSettings } from '@/components/admin/SocialAuthSettings';
 import { StorageSystemSettings, type SystemStorageSettingsDto } from '@/components/admin/StorageSystemSettings';
+import { type AiProviderConfigSummary, AiProviderSettingsCard } from '@/components/settings/AiProviderSettingsCard';
 import { useTranslation } from '@/i18n';
 import {
     type SystemSettingsInlineSection,
@@ -28,6 +29,19 @@ const DEFAULT_STORAGE: SystemStorageSettingsDto = {
     default_org_storage_quota_bytes: 0,
 };
 
+const DEFAULT_AI_CONFIG: AiProviderConfigSummary = {
+    scope: 'system',
+    organization_id: null,
+    enabled: false,
+    provider: 'openai',
+    base_url: null,
+    chat_model: null,
+    embedding_model: null,
+    has_api_key: false,
+    allow_local_endpoint: false,
+    ssrf_allowlist: [],
+};
+
 function getInitialSection(): SystemSettingsInlineSection {
     if (typeof window === 'undefined') return 'general';
     const param = new URLSearchParams(window.location.search).get('section') as SystemSettingsInlineSection | null;
@@ -41,6 +55,7 @@ export default function SystemSettings({
     developmentAvailable,
     socialProviders = [],
     storageSettings = DEFAULT_STORAGE,
+    aiConfig = DEFAULT_AI_CONFIG,
 }: {
     allowSelfServiceOrganizations: boolean;
     oidcLoginDisplayMode?: 'sso_button' | 'direct_buttons';
@@ -48,6 +63,7 @@ export default function SystemSettings({
     developmentAvailable?: boolean;
     socialProviders?: SystemSocialProviderDto[];
     storageSettings?: SystemStorageSettingsDto;
+    aiConfig?: AiProviderConfigSummary;
 }) {
     const { t, locale } = useTranslation();
     const [activeSection, setActiveSection] = useState<SystemSettingsInlineSection>(getInitialSection);
@@ -110,7 +126,12 @@ export default function SystemSettings({
             <Head title={`${currentMeta.title} — ${t('nav.systemSettings')}`} />
 
             {activeSection === 'general' && (
-                <GeneralSystemSettings allowSelfServiceOrganizations={allowSelfServiceOrganizations} />
+                <div className="space-y-6">
+                    <GeneralSystemSettings
+                        allowSelfServiceOrganizations={allowSelfServiceOrganizations}
+                    />
+                    <AiProviderSettingsCard scope="system" initialConfig={aiConfig} endpointBase="/admin/settings/ai" />
+                </div>
             )}
 
             {activeSection === 'authentication' && (

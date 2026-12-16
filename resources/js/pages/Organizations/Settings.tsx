@@ -1,6 +1,7 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
 import { Building2, Plus, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { type AiProviderConfigSummary, AiProviderSettingsCard } from '@/components/settings/AiProviderSettingsCard';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -16,13 +17,27 @@ interface OrganizationSettingsProps {
     iconUrl?: string | null;
     canManage: boolean;
     canCreateOrganization: boolean;
+    aiConfig?: AiProviderConfigSummary | null;
 }
+
+const DEFAULT_ORG_AI_CONFIG: AiProviderConfigSummary = {
+    scope: 'organization',
+    organization_id: null,
+    enabled: false,
+    provider: 'openai',
+    base_url: null,
+    chat_model: null,
+    embedding_model: null,
+    has_api_key: false,
+    allow_local_endpoint: false,
+    ssrf_allowlist: [],
+};
 
 export default function OrganizationSettings(props: OrganizationSettingsProps) {
     return <Settings key={props.organization?.id} {...props} />;
 }
 
-function Settings({ organization, iconUrl, canManage, canCreateOrganization }: OrganizationSettingsProps) {
+function Settings({ organization, iconUrl, canManage, canCreateOrganization, aiConfig }: OrganizationSettingsProps) {
     const { t } = useTranslation();
     const { props } = usePage<SharedPageProps>();
     const activeIconUrl = props.auth.activeOrganization?.icon_url || iconUrl || null;
@@ -268,6 +283,15 @@ function Settings({ organization, iconUrl, canManage, canCreateOrganization }: O
                         </Card>
                     )}
                 </div>
+
+                {organization && canManage && (
+                    <AiProviderSettingsCard
+                        scope="organization"
+                        initialConfig={aiConfig ?? { ...DEFAULT_ORG_AI_CONFIG, organization_id: organization.id }}
+                        canManage={canManage}
+                        endpointBase="/organizations/settings/ai"
+                    />
+                )}
             </div>
         </OrgAdminLayout>
     );

@@ -269,6 +269,7 @@ pub(crate) async fn build_space_index_payload(
         "canCreate": can_create,
         "canAdminSpace": can_admin_space,
         "spacePermissions": space_permissions,
+        "aiEnabled": crate::services::page_ai::is_ai_enabled_for_org(organization_id).await.unwrap_or(false),
     });
     if let Some(proj) = project {
         payload["project"] = json!(proj);
@@ -841,6 +842,7 @@ async fn render_show(
         "restrictedAncestor": access.restricted_ancestor,
         "requireChangeRequests": require_change_requests,
         "changeRequestCount": change_request_count,
+        "aiEnabled": crate::services::page_ai::is_ai_enabled_for_org(page.organization_id).await.unwrap_or(false),
         "permissions": {
             "canEdit": can_edit,
             "canManage": can_manage,
@@ -1025,6 +1027,7 @@ pub async fn update_meta(
         .await?;
         if page.title != prev_title {
             docs::on_page_content_or_title_changed(&mut page, user.id).await?;
+            docs::dispatch_page_updated_event(&page, user.id, vec!["title".to_owned()]).await;
         }
     }
     if let Sometimes::Present(icon) = form.icon_emoji {

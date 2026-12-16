@@ -8,9 +8,11 @@ use laravel::validation::invalid;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::models::{Page, PageAsset, PageSpace, PageVerificationStatus, SpaceRetentionPolicy, User};
+use crate::events::PageVerifiedExpired;
+use crate::models::{Page, PageAsset, PageSpace, PageVerificationStatus, ProjectPage, SpaceRetentionPolicy, User};
 use crate::services::audit_logger::AuditLogger;
 use crate::services::{docs_notifications, file_storage};
+use crate::support::provenance::{self, ActorType};
 
 #[derive(db::FromRow)]
 struct IdRow {
@@ -185,6 +187,36 @@ pub async fn expire_due_verifications() -> laravel::Result<usize> {
 
         if let Err(err) = docs_notifications::dispatch_page_verification_expired(&page).await {
             tracing::warn!(page_id = page.id, error = %err, "Failed to notify owner of verification expiry");
+        }
+
+        let project_id = if let Ok(Some(pp)) = ProjectPage::first_where(ProjectPage::page_id.eq(page.id)).await {
+            Some(pp.project_id)
+        } else if let Some(space_id) = page.space_id {
+            PageSpace::find(space_id)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|s| s.project_id)
+        } else {
+            None
+        };
+        if let Err(err) = (PageVerifiedExpired {
+            page_id: page.id,
+            organization_id: page.organization_id,
+            space_id: page.space_id.unwrap_or(0),
+            project_id,
+            title: page.title.clone(),
+            slug: page.slug.clone(),
+            actor_id: page.owned_by_id,
+            actor_type: ActorType::Human,
+            correlation_id: Some(provenance::generate_correlation_id()),
+            origin_rule_id: None,
+            automation_depth: 0,
+        })
+        .dispatch()
+        .await
+        {
+            tracing::warn!(page_id = page.id, error = %err, "Failed to dispatch PageVerifiedExpired event");
         }
     }
 

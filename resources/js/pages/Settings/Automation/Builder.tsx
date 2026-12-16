@@ -2,13 +2,29 @@ import { Head, Link, router, usePage } from '@inertiajs/react';
 import { ArrowDown, ArrowLeft, GitBranch, Play, Plus, ShieldCheck, Trash2, Zap } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { toast } from 'sonner';
+import {
+    DOCS_ACTION_TYPES,
+    DOCS_CONDITION_TYPES,
+    DOCS_TRIGGER_TYPES,
+    DocsActionFields,
+    DocsConditionFields,
+    type DocsLabelOption,
+    type DocsSpaceOption,
+    type DocsTemplateOption,
+    DocsTriggerFields,
+    defaultDocsAction,
+    defaultDocsCondition,
+    isDocsActionType,
+    isDocsConditionType,
+    isDocsTrigger,
+} from '@/components/automation/DocsAutomationFields';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { useTranslation } from '@/i18n';
+import { type TranslationKey, useTranslation } from '@/i18n';
 import { OrgAdminLayout } from '@/layouts/OrgAdminLayout';
 import { ProjectLayout } from '@/layouts/ProjectLayout';
 import type { SharedPageProps, UserSummary } from '@/types/auth';
@@ -28,6 +44,9 @@ interface BuilderMetadata {
     pluginActions?: AutomationActionDescriptor[];
     chatConnections?: Pick<ChatConnectionDto, 'id' | 'name' | 'platform'>[];
     confluenceInstances?: Pick<ConfluenceInstanceDto, 'id' | 'name'>[];
+    spaces?: DocsSpaceOption[];
+    pageLabels?: DocsLabelOption[];
+    pageTemplates?: DocsTemplateOption[];
 }
 
 function asStr(val: unknown, fallback = ''): string {
@@ -53,6 +72,7 @@ export default function AutomationBuilder({
     metadata: BuilderMetadata | null;
 }) {
     const { t, locale } = useTranslation();
+    const td = (key: string) => t(key as TranslationKey);
     const user = usePage<SharedPageProps>().props.auth.user;
     const canEdit = !rule || rule.actor_user_id === user?.id;
     const basePath = project ? `/projects/${project.id}/automation` : '/admin/automation';
@@ -66,6 +86,9 @@ export default function AutomationBuilder({
     const [watchedFields, setWatchedFields] = useState(
         Array.isArray(rule?.trigger_config?.fields) ? rule.trigger_config.fields.join(', ') : '',
     );
+    const [docsSpaceId, setDocsSpaceId] = useState(asStr(rule?.trigger_config?.space_id, 'any'));
+    const [staleDays, setStaleDays] = useState(asStr(rule?.trigger_config?.days, '90'));
+    const [staleCooldownDays, setStaleCooldownDays] = useState(asStr(rule?.trigger_config?.cooldown_days, '7'));
     const [conditions, setConditions] = useState<Record<string, unknown>[]>(
         (rule?.rule_tree?.conditions as Record<string, unknown>[]) ?? [],
     );
@@ -84,6 +107,9 @@ export default function AutomationBuilder({
     delete triggerConfig.jql;
     delete triggerConfig.to_status_id;
     delete triggerConfig.fields;
+    delete triggerConfig.space_id;
+    delete triggerConfig.days;
+    delete triggerConfig.cooldown_days;
     if (triggerType === 'scheduled') {
         triggerConfig.cron = cronExpr;
         if (scheduledJql.trim()) triggerConfig.jql = scheduledJql.trim();
@@ -96,6 +122,21 @@ export default function AutomationBuilder({
             .split(',')
             .map((field) => field.trim())
             .filter(Boolean);
+    }
+    if (isDocsTrigger(triggerType)) {
+        if (docsSpaceId && docsSpaceId !== 'any') {
+            triggerConfig.space_id = Number(docsSpaceId);
+        }
+        if (triggerType === 'page.stale') {
+            const parsedDays = Number(staleDays);
+            if (Number.isFinite(parsedDays) && parsedDays > 0) {
+                triggerConfig.days = parsedDays;
+            }
+            const parsedCooldown = Number(staleCooldownDays);
+            if (Number.isFinite(parsedCooldown) && parsedCooldown > 0) {
+                triggerConfig.cooldown_days = parsedCooldown;
+            }
+        }
     }
 
     const draft = {
@@ -237,10 +278,29 @@ export default function AutomationBuilder({
                                 <SelectItem value="comment_added">{t('ui.trigCommentAdded')}</SelectItem>
                                 <SelectItem value="sprint_started">{t('ui.trigSprintStarted')}</SelectItem>
                                 <SelectItem value="sprint_completed">{t('ui.trigSprintCompleted')}</SelectItem>
+                                <SelectItem value="release.published">
+                                    {td('docsAutomation.trigReleasePublished')}
+                                </SelectItem>
                                 <SelectItem value="scheduled">{t('ui.trigScheduledFull')}</SelectItem>
                                 <SelectItem value="incoming_webhook">{t('ui.trigWebhook')}</SelectItem>
+                                {DOCS_TRIGGER_TYPES.map((dt) => (
+                                    <SelectItem key={dt} value={dt}>
+                                        {td(`docsAutomation.trig_${dt.replace('.', '_')}`)}
+                                    </SelectItem>
+                                ))}
                             </SelectContent>
                         </Select>
+
+                        <DocsTriggerFields
+                            triggerType={triggerType}
+                            spaceId={docsSpaceId}
+                            onSpaceIdChange={setDocsSpaceId}
+                            staleDays={staleDays}
+                            onStaleDaysChange={setStaleDays}
+                            cooldownDays={staleCooldownDays}
+                            onCooldownDaysChange={setStaleCooldownDays}
+                            spaces={metadata.spaces ?? []}
+                        />
 
                         {triggerType === 'issue_transitioned' && (
                             <div className="space-y-1">
@@ -340,28 +400,29 @@ export default function AutomationBuilder({
                                             value={asStr(cond.type, 'jql')}
                                             onValueChange={(v) => {
                                                 const next = [...conditions];
-                                                next[idx] =
-                                                    v === 'jql'
-                                                        ? { type: 'jql', jql: '' }
-                                                        : v === 'issue_fields'
+                                                next[idx] = isDocsConditionType(v)
+                                                    ? defaultDocsCondition(v, metadata)
+                                                    : v === 'jql'
+                                                      ? { type: 'jql', jql: '' }
+                                                      : v === 'issue_fields'
+                                                        ? {
+                                                              type: 'issue_fields',
+                                                              field: 'priority',
+                                                              operator: 'eq',
+                                                              value: 'High',
+                                                          }
+                                                        : v === 'user_condition'
                                                           ? {
-                                                                type: 'issue_fields',
-                                                                field: 'priority',
-                                                                operator: 'eq',
-                                                                value: 'High',
+                                                                type: 'user_condition',
+                                                                user_field: 'actor',
+                                                                check: 'not_empty',
                                                             }
-                                                          : v === 'user_condition'
-                                                            ? {
-                                                                  type: 'user_condition',
-                                                                  user_field: 'actor',
-                                                                  check: 'not_empty',
-                                                              }
-                                                            : {
-                                                                  type: 'related_issues',
-                                                                  relation: 'sub_tasks',
-                                                                  match: 'all',
-                                                                  jql: 'statusCategory = Done',
-                                                              };
+                                                          : {
+                                                                type: 'related_issues',
+                                                                relation: 'sub_tasks',
+                                                                match: 'all',
+                                                                jql: 'statusCategory = Done',
+                                                            };
                                                 setConditions(next);
                                             }}
                                         >
@@ -377,6 +438,11 @@ export default function AutomationBuilder({
                                                 <SelectItem value="related_issues">
                                                     {t('ui.condRelatedIssues')}
                                                 </SelectItem>
+                                                {DOCS_CONDITION_TYPES.map((ct) => (
+                                                    <SelectItem key={ct} value={ct}>
+                                                        {td(`docsAutomation.cond_${ct}`)}
+                                                    </SelectItem>
+                                                ))}
                                             </SelectContent>
                                         </Select>
                                         <Button
@@ -607,6 +673,18 @@ export default function AutomationBuilder({
                                                 className="font-mono text-xs"
                                             />
                                         </div>
+                                    )}
+
+                                    {isDocsConditionType(asStr(cond.type)) && (
+                                        <DocsConditionFields
+                                            cond={cond}
+                                            metadata={metadata}
+                                            onChange={(updated) => {
+                                                const next = [...conditions];
+                                                next[idx] = updated;
+                                                setConditions(next);
+                                            }}
+                                        />
                                     )}
                                 </div>
                             ))
@@ -844,71 +922,72 @@ export default function AutomationBuilder({
                                         value={asStr(act.type, 'add_comment')}
                                         onValueChange={(v) => {
                                             const next = [...actions];
-                                            next[idx] =
-                                                v === 'assign'
-                                                    ? {
-                                                          type: 'assign',
-                                                          mode: 'round_robin',
-                                                          candidate_user_ids: metadata.users.map((u) => u.id),
-                                                      }
-                                                    : v === 'transition_issue'
-                                                      ? { type: 'transition_issue', status_name: 'In Progress' }
-                                                      : v === 'edit_issue'
-                                                        ? { type: 'edit_issue', fields: { priority: 'High' } }
-                                                        : v === 'create_subtasks'
+                                            next[idx] = isDocsActionType(v)
+                                                ? defaultDocsAction(v, metadata)
+                                                : v === 'assign'
+                                                  ? {
+                                                        type: 'assign',
+                                                        mode: 'round_robin',
+                                                        candidate_user_ids: metadata.users.map((u) => u.id),
+                                                    }
+                                                  : v === 'transition_issue'
+                                                    ? { type: 'transition_issue', status_name: 'In Progress' }
+                                                    : v === 'edit_issue'
+                                                      ? { type: 'edit_issue', fields: { priority: 'High' } }
+                                                      : v === 'create_subtasks'
+                                                        ? {
+                                                              type: 'create_subtasks',
+                                                              subtasks: [{ summary: 'Sub-task for {{issue.key}}' }],
+                                                          }
+                                                        : v === 'send_email'
                                                           ? {
-                                                                type: 'create_subtasks',
-                                                                subtasks: [{ summary: 'Sub-task for {{issue.key}}' }],
+                                                                type: 'send_email',
+                                                                to: 'assignee',
+                                                                subject: 'Update on {{issue.key}}',
+                                                                body: 'Automated alert.',
                                                             }
-                                                          : v === 'send_email'
+                                                          : v === 'send_webhook'
                                                             ? {
-                                                                  type: 'send_email',
-                                                                  to: 'assignee',
-                                                                  subject: 'Update on {{issue.key}}',
-                                                                  body: 'Automated alert.',
+                                                                  type: 'send_webhook',
+                                                                  channel_type: 'http',
+                                                                  url: 'https://example.com/hook',
+                                                                  message: '{{issue.key}} updated',
                                                               }
-                                                            : v === 'send_webhook'
+                                                            : v === 'send_chat_message'
                                                               ? {
-                                                                    type: 'send_webhook',
-                                                                    channel_type: 'http',
-                                                                    url: 'https://example.com/hook',
-                                                                    message: '{{issue.key}} updated',
+                                                                    type: 'send_chat_message',
+                                                                    chat_connection_id:
+                                                                        metadata.chatConnections?.[0]?.id ?? '',
+                                                                    channel: '#general',
+                                                                    message: '{{issue.key}}: {{issue.summary}}',
                                                                 }
-                                                              : v === 'send_chat_message'
+                                                              : v === 'create_confluence_page'
                                                                 ? {
-                                                                      type: 'send_chat_message',
-                                                                      chat_connection_id:
-                                                                          metadata.chatConnections?.[0]?.id ?? '',
-                                                                      channel: '#general',
-                                                                      message: '{{issue.key}}: {{issue.summary}}',
+                                                                      type: 'create_confluence_page',
+                                                                      confluence_instance_id:
+                                                                          metadata.confluenceInstances?.[0]?.id ?? '',
+                                                                      space_key: 'ENG',
+                                                                      title: '{{issue.key}}: {{issue.summary}}',
+                                                                      parent_id: '',
+                                                                      content_markdown:
+                                                                          '## {{issue.key}}\n\n{{issue.summary}}',
                                                                   }
-                                                                : v === 'create_confluence_page'
-                                                                  ? {
-                                                                        type: 'create_confluence_page',
-                                                                        confluence_instance_id:
-                                                                            metadata.confluenceInstances?.[0]?.id ?? '',
-                                                                        space_key: 'ENG',
-                                                                        title: '{{issue.key}}: {{issue.summary}}',
-                                                                        parent_id: '',
-                                                                        content_markdown:
-                                                                            '## {{issue.key}}\n\n{{issue.summary}}',
-                                                                    }
-                                                                  : v === 'plugin_action'
-                                                                    ? (() => {
-                                                                          const firstPa = (
-                                                                              metadata.pluginActions ?? []
-                                                                          )[0];
-                                                                          return {
-                                                                              type: 'plugin_action',
-                                                                              plugin_id: firstPa?.plugin_id ?? '',
-                                                                              action_id: firstPa?.action_id ?? '',
-                                                                              params: {},
-                                                                          };
-                                                                      })()
-                                                                    : {
-                                                                          type: 'add_comment',
-                                                                          body: 'Automated comment on {{issue.key}}.',
-                                                                      };
+                                                                : v === 'plugin_action'
+                                                                  ? (() => {
+                                                                        const firstPa = (
+                                                                            metadata.pluginActions ?? []
+                                                                        )[0];
+                                                                        return {
+                                                                            type: 'plugin_action',
+                                                                            plugin_id: firstPa?.plugin_id ?? '',
+                                                                            action_id: firstPa?.action_id ?? '',
+                                                                            params: {},
+                                                                        };
+                                                                    })()
+                                                                  : {
+                                                                        type: 'add_comment',
+                                                                        body: 'Automated comment on {{issue.key}}.',
+                                                                    };
                                             setActions(next);
                                         }}
                                     >
@@ -934,6 +1013,11 @@ export default function AutomationBuilder({
                                             <SelectItem value="plugin_action">
                                                 {t('integrations.automation.actPluginAction')}
                                             </SelectItem>
+                                            {DOCS_ACTION_TYPES.map((at) => (
+                                                <SelectItem key={at} value={at}>
+                                                    {td(`docsAutomation.act_${at}`)}
+                                                </SelectItem>
+                                            ))}
                                         </SelectContent>
                                     </Select>
                                     <Button
@@ -1511,6 +1595,18 @@ export default function AutomationBuilder({
                                             className="text-xs"
                                         />
                                     </div>
+                                )}
+
+                                {isDocsActionType(asStr(act.type)) && (
+                                    <DocsActionFields
+                                        act={act}
+                                        metadata={metadata}
+                                        onChange={(updated) => {
+                                            const next = [...actions];
+                                            next[idx] = updated;
+                                            setActions(next);
+                                        }}
+                                    />
                                 )}
                             </div>
                         ))}

@@ -23,10 +23,11 @@ use crate::mail::IssueNotificationMail;
 use crate::models::{
     ActivityAction, AutomationRule, AutomationRulePolicy, AutomationRuleRun, AutomationRunStatus, ChatConnection,
     Comment, ConfluenceInstance, Group, GroupMember, Issue, IssueActivity, IssueLink, IssuePolicy, IssueType,
-    IssueWatcher, OrganizationMember, Priority, Project, ProjectPermission, ProjectPolicy, ProjectRole,
-    ProjectRoleAssignment, Resolution, Status, StatusCategory, SubjectType, User,
+    IssueWatcher, OrganizationMember, Page, PagePolicy, Priority, Project, ProjectPermission, ProjectPolicy,
+    ProjectRole, ProjectRoleAssignment, Resolution, Sprint, Status, StatusCategory, SubjectType, User, Version,
 };
 use crate::services::dev_mailbox;
+use crate::services::docs_automation;
 use crate::services::enterprise_integrations::{ChatOpsService, ConfluenceService, record_delivery_log};
 use crate::services::jql_executor::JqlExecutor;
 use crate::services::permissions::PermissionService;
@@ -143,14 +144,29 @@ fn validate_rule_nodes(tree: &Value) -> laravel::Result<usize> {
                     | "send_chat_message"
                     | "create_confluence_page"
                     | "plugin_action"
+                    | "create_doc_from_template"
+                    | "attach_label"
+                    | "move_to_archive"
+                    | "request_approval"
+                    | "send_notification"
+                    | "sync_project_memory"
             )
         ) {
             invalid!(rule_tree => "Unsupported automation action.");
         }
+        let action_type_name = action.get("type").and_then(Value::as_str).unwrap_or_default();
+        if docs_automation::is_docs_action_type(action_type_name) {
+            if let Err(msg) = docs_automation::validate_docs_action(action_type_name, action) {
+                invalid!(rule_tree => msg);
+            }
+        }
         let valid_parameters = match action.get("type").and_then(Value::as_str) {
-            Some("assign") => action
-                .get("mode")
-                .is_none_or(|value| matches!(value.as_str(), Some("specific" | "round_robin" | "balanced_workload"))),
+            Some("assign") => action.get("mode").is_none_or(|value| {
+                matches!(
+                    value.as_str(),
+                    Some("specific" | "round_robin" | "balanced_workload" | "agent")
+                )
+            }),
             Some("edit_issue") => valid_edit_fields(action.get("fields").unwrap_or(action)),
             Some("send_webhook") => action.get("url").is_some_and(nonblank_text),
             Some("plugin_action") => {
@@ -261,6 +277,11 @@ fn validate_condition_node(condition: &Value) -> laravel::Result<()> {
                 validate_condition_node(nested)?;
             }
         }
+        Some(cond_type) if docs_automation::is_docs_condition_type(cond_type) => {
+            if let Err(msg) = docs_automation::validate_docs_condition(cond_type, condition) {
+                invalid!(rule_tree => msg);
+            }
+        }
         _ => invalid!(rule_tree => "Unsupported automation condition."),
     }
     Ok(())
@@ -300,7 +321,33 @@ struct PlannedAction {
     target_issue_id: Option<u64>,
     #[serde(default)]
     target_issue_key: Option<String>,
+    #[serde(default)]
+    target_page_id: Option<u64>,
     action: Value,
+}
+
+enum AutomationSubject {
+    Issue(Issue),
+    Page(Page),
+    Sprint(Sprint),
+    Release(Version),
+    None,
+}
+
+impl AutomationSubject {
+    fn as_issue(&self) -> Option<&Issue> {
+        match self {
+            Self::Issue(issue) => Some(issue),
+            _ => None,
+        }
+    }
+
+    fn as_page(&self) -> Option<&Page> {
+        match self {
+            Self::Page(page) => Some(page),
+            _ => None,
+        }
+    }
 }
 
 struct FailedAction<'a> {
@@ -323,6 +370,10 @@ struct StepResultLog {
     branch: String,
     action_type: String,
     target_issue_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target_page_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    created_page_ids: Option<Vec<u64>>,
     status: String,
     duration_ms: i64,
     attempts: i32,
@@ -349,18 +400,23 @@ impl AutomationRunWorkflow {
         let mut logs = plan.initial_logs;
         let mut had_failure = false;
         let mut max_attempts = 1_i32;
+        let mut active_created_page_id: Option<u64> = None;
 
         for item in plan.steps {
-            let action_type = item
+            let mut step_item = item;
+            if step_item.target_page_id.is_none() && active_created_page_id.is_some() {
+                step_item.target_page_id = active_created_page_id;
+            }
+            let action_type = step_item
                 .action
                 .get("type")
                 .and_then(Value::as_str)
                 .unwrap_or("unknown")
                 .to_owned();
-            let step_name = format!("action_{}_{}", item.index, action_type);
+            let step_name = format!("action_{}_{}", step_item.index, action_type);
 
             let res = run
-                .step(&step_name, Box::pin(self.execute_action_step(&item)))
+                .step(&step_name, Box::pin(self.execute_action_step(&step_item)))
                 .tries(3)
                 .backoff([1.seconds(), 5.seconds()])
                 .await;
@@ -371,19 +427,33 @@ impl AutomationRunWorkflow {
                     if log.status == "failed" {
                         had_failure = true;
                     }
+                    if let Some(created_id) = log
+                        .created_page_ids
+                        .as_ref()
+                        .and_then(|ids| ids.last().copied())
+                        .or_else(|| {
+                            if action_type == "create_doc_from_template" {
+                                log.target_page_id
+                            } else {
+                                None
+                            }
+                        })
+                    {
+                        active_created_page_id = Some(created_id);
+                    }
                     logs.push(serde_json::to_value(log).unwrap_or_else(|_| json!({})));
                 }
                 Err(err) => {
                     let _ = run
                         .step(
-                            format!("record_error_{}", item.index),
+                            format!("record_error_{}", step_item.index),
                             Box::pin(self.record_action_error(
                                 run.id(),
                                 started_epoch,
                                 logs,
                                 max_attempts,
                                 FailedAction {
-                                    item: &item,
+                                    item: &step_item,
                                     step_name: &step_name,
                                     action_type: &action_type,
                                     error: &err,
@@ -526,15 +596,18 @@ impl AutomationRunWorkflow {
         })
         .await?;
 
-        let trigger_issue = self
+        let subject = self
             .authorize_trigger(&actor, &rule)
             .await
             .map_err(fatal_if_non_retryable)?;
+        let trigger_issue = subject.as_issue();
+        let trigger_page = subject.as_page();
 
         let plan = build_plan(
             &actor,
             rule.organization_id,
-            trigger_issue.as_ref(),
+            trigger_issue,
+            trigger_page,
             self.trigger_type(),
             &self.trigger_payload,
             &rule.rule_tree,
@@ -572,6 +645,7 @@ pub(crate) async fn preview_rule_tree(
         actor,
         issue.organization_id,
         Some(issue),
+        None,
         trigger_type,
         trigger_payload,
         rule_tree,
@@ -579,6 +653,7 @@ pub(crate) async fn preview_rule_tree(
     .await?;
     let mut actions = Vec::with_capacity(plan.steps.len());
     let mut issues = HashMap::from([(issue.id, (*issue).clone())]);
+    let mut has_created_doc = false;
     for step in &plan.steps {
         if let Some(id) = step.target_issue_id
             && let std::collections::hash_map::Entry::Vacant(entry) = issues.entry(id)
@@ -591,16 +666,36 @@ pub(crate) async fn preview_rule_tree(
         {
             continue;
         }
-        let blocked = match authorize_action(actor, target, &step.action).await {
-            Ok(()) => false,
-            Err(error) if matches!(error.status().as_u16(), 403 | 404) => true,
-            Err(error) => return Err(error),
+        let step_action_type = step.action.get("type").and_then(Value::as_str).unwrap_or("");
+        let deferred_created_page =
+            step.target_page_id.is_none() && has_created_doc && docs_automation::is_docs_action_type(step_action_type);
+        let blocked = if deferred_created_page {
+            false
+        } else {
+            match authorize_action(
+                issue.organization_id,
+                Some(issue.project_id),
+                actor,
+                target,
+                None,
+                &step.action,
+            )
+            .await
+            {
+                Ok(()) => false,
+                Err(error) if matches!(error.status().as_u16(), 403 | 404) => true,
+                Err(error) => return Err(error),
+            }
         };
+        if step_action_type == "create_doc_from_template" && !blocked {
+            has_created_doc = true;
+        }
         actions.push(json!({
                 "type": step.action.get("type"),
                 "branch": step.branch_label,
                 "target_issue_id": step.target_issue_id,
                 "target_issue_key": step.target_issue_key,
+                "target_page_id": step.target_page_id,
                 "blocked": blocked,
         }));
     }
@@ -612,22 +707,90 @@ pub(crate) async fn preview_rule_tree(
     Ok(json!({ "trigger_matched": true, "steps": steps, "actions": actions }))
 }
 
+pub(crate) async fn preview_rule_tree_for_page(
+    actor: &User,
+    page: &Page,
+    trigger_type: &str,
+    trigger_payload: &Value,
+    rule_tree: &Value,
+) -> laravel::Result<Value> {
+    let project_id = docs_automation::resolve_page_project_id(page).await?;
+    let plan = build_plan(
+        actor,
+        page.organization_id,
+        None,
+        Some(page),
+        trigger_type,
+        trigger_payload,
+        rule_tree,
+    )
+    .await?;
+    let mut actions = Vec::with_capacity(plan.steps.len());
+    for step in &plan.steps {
+        let target_page = match step.target_page_id {
+            Some(pid) if pid != page.id => Page::find(pid)
+                .await?
+                .filter(|p| !p.is_deleted() && p.organization_id == page.organization_id),
+            _ => Some(page.clone()),
+        };
+        if let Some(ref tp) = target_page
+            && PagePolicy::view(actor, tp).await? != Access::allow()
+        {
+            continue;
+        }
+        let blocked = match authorize_action(
+            page.organization_id,
+            project_id,
+            actor,
+            None,
+            target_page.as_ref(),
+            &step.action,
+        )
+        .await
+        {
+            Ok(()) => false,
+            Err(error) if matches!(error.status().as_u16(), 403 | 404) => true,
+            Err(error) => return Err(error),
+        };
+        actions.push(json!({
+            "type": step.action.get("type"),
+            "branch": step.branch_label,
+            "target_issue_id": Value::Null,
+            "target_issue_key": Value::Null,
+            "target_page_id": target_page.as_ref().map(|p| p.id),
+            "blocked": blocked,
+        }));
+    }
+    let mut steps = plan.initial_logs;
+    if let Some(trigger) = steps[0].as_object_mut() {
+        trigger.remove("trigger_issue_id");
+        trigger.remove("trigger_page_id");
+        trigger.remove("related_issue_ids");
+    }
+    Ok(json!({ "trigger_matched": true, "steps": steps, "actions": actions }))
+}
+
 async fn build_plan(
     actor: &User,
     organization_id: u64,
     trigger_issue: Option<&Issue>,
+    trigger_page: Option<&Page>,
     trigger_event: &str,
     trigger_payload: &Value,
     rule_tree: &Value,
 ) -> laravel::Result<PreparedPlan> {
     validate_rule_tree(rule_tree)?;
     let mut related_scope = RelatedIssueScope::default();
-    let mut initial_logs = vec![json!({
+    let mut trigger_entry = json!({
         "step": "trigger",
         "trigger_issue_id": trigger_issue.map(|issue| issue.id),
         "status": "matched",
         "detail": format!("Trigger '{trigger_event}' fired"),
-    })];
+    });
+    if let Some(page) = trigger_page {
+        trigger_entry["trigger_page_id"] = json!(page.id);
+    }
+    let mut initial_logs = vec![trigger_entry];
 
     if let Some(conditions) = rule_tree.get("conditions").and_then(Value::as_array) {
         for (idx, cond) in conditions.iter().enumerate() {
@@ -635,6 +798,7 @@ async fn build_plan(
                 actor,
                 organization_id,
                 trigger_issue,
+                trigger_page,
                 trigger_payload,
                 cond,
                 &mut related_scope,
@@ -669,11 +833,22 @@ async fn build_plan(
             if cost > MAX_PLANNED_ACTIONS {
                 invalid!(rule_tree => "Too many automation actions would run.");
             }
+            let default_branch = if trigger_page.is_some() {
+                "trigger_page"
+            } else {
+                "trigger_issue"
+            };
+            let target_page_id = act
+                .get("target_page_id")
+                .and_then(Value::as_u64)
+                .filter(|id| *id > 0)
+                .or_else(|| trigger_page.map(|p| p.id));
             steps.push(PlannedAction {
                 index: next_idx,
-                branch_label: "trigger_issue".to_owned(),
+                branch_label: default_branch.to_owned(),
                 target_issue_id: trigger_issue.map(|i| i.id),
                 target_issue_key: trigger_issue.map(|i| i.key.clone()),
+                target_page_id,
                 action: act.clone(),
             });
             next_idx += 1;
@@ -714,6 +889,7 @@ async fn build_plan(
                         actor,
                         organization_id,
                         Some(&rel_issue),
+                        trigger_page,
                         trigger_payload,
                         cond,
                         &mut related_scope,
@@ -737,6 +913,11 @@ async fn build_plan(
                         branch_label: format!("branch:{relation}"),
                         target_issue_id: Some(rel_issue.id),
                         target_issue_key: Some(rel_issue.key.clone()),
+                        target_page_id: act
+                            .get("target_page_id")
+                            .and_then(Value::as_u64)
+                            .filter(|id| *id > 0)
+                            .or_else(|| trigger_page.map(|p| p.id)),
                         action: act.clone(),
                     });
                     next_idx += 1;
@@ -762,7 +943,7 @@ impl AutomationRunWorkflow {
         }
     }
 
-    async fn authorize_trigger(&self, actor: &User, rule: &AutomationRule) -> laravel::Result<Option<Issue>> {
+    async fn authorize_trigger(&self, actor: &User, rule: &AutomationRule) -> laravel::Result<AutomationSubject> {
         let status_id = self.trigger_payload.get("to_status_id").and_then(Value::as_u64);
         laravel::abort_unless(
             self.trigger_event != "incoming_webhook"
@@ -775,22 +956,74 @@ impl AutomationRunWorkflow {
                 ),
             403,
         )?;
-        let Some(id) = self.trigger_issue_id else {
-            return Ok(None);
-        };
-        let issue = Issue::find(id).await?.or_abort(404)?;
-        laravel::abort_unless(
-            issue.organization_id == rule.organization_id
-                && rule.project_id.is_none_or(|project_id| project_id == issue.project_id)
-                && self
-                    .trigger_payload
-                    .get("project_id")
-                    .and_then(Value::as_u64)
-                    .is_none_or(|id| id == issue.project_id)
-                && IssuePolicy::view(actor, &issue).await? == Access::allow(),
-            404,
-        )?;
-        Ok(Some(issue))
+        if let Some(id) = self.trigger_issue_id {
+            let issue = Issue::find(id).await?.or_abort(404)?;
+            laravel::abort_unless(
+                issue.organization_id == rule.organization_id
+                    && rule.project_id.is_none_or(|project_id| project_id == issue.project_id)
+                    && self
+                        .trigger_payload
+                        .get("project_id")
+                        .and_then(Value::as_u64)
+                        .is_none_or(|id| id == issue.project_id)
+                    && IssuePolicy::view(actor, &issue).await? == Access::allow(),
+                404,
+            )?;
+            return Ok(AutomationSubject::Issue(issue));
+        }
+
+        if let Some(page_id) = self
+            .trigger_payload
+            .get("page_id")
+            .and_then(Value::as_u64)
+            .filter(|id| *id > 0)
+        {
+            let page = Page::find(page_id).await?.or_abort(404)?;
+            laravel::abort_unless(!page.is_deleted() && page.organization_id == rule.organization_id, 404)?;
+            let page_project_id = docs_automation::resolve_page_project_id(&page).await?;
+            laravel::abort_unless(
+                rule.project_id.is_none_or(|pid| page_project_id == Some(pid))
+                    && PagePolicy::view(actor, &page).await? == Access::allow(),
+                404,
+            )?;
+            return Ok(AutomationSubject::Page(page));
+        }
+
+        if let Some(version_id) = self
+            .trigger_payload
+            .get("version_id")
+            .and_then(Value::as_u64)
+            .filter(|id| *id > 0)
+        {
+            let version = Version::find(version_id).await?.or_abort(404)?;
+            let project = Project::find(version.project_id).await?.or_abort(404)?;
+            laravel::abort_unless(
+                project.organization_id == rule.organization_id
+                    && rule.project_id.is_none_or(|pid| pid == project.id)
+                    && actor.can(ProjectPolicy::browse, &project).await?,
+                404,
+            )?;
+            return Ok(AutomationSubject::Release(version));
+        }
+
+        if let Some(sprint_id) = self
+            .trigger_payload
+            .get("sprint_id")
+            .and_then(Value::as_u64)
+            .filter(|id| *id > 0)
+        {
+            let sprint = Sprint::find(sprint_id).await?.or_abort(404)?;
+            let project = Project::find(sprint.project_id).await?.or_abort(404)?;
+            laravel::abort_unless(
+                project.organization_id == rule.organization_id
+                    && rule.project_id.is_none_or(|pid| pid == project.id)
+                    && actor.can(ProjectPolicy::browse, &project).await?,
+                404,
+            )?;
+            return Ok(AutomationSubject::Sprint(sprint));
+        }
+
+        Ok(AutomationSubject::None)
     }
 
     async fn execute_action_step(&self, planned: &PlannedAction) -> laravel::Result<StepResultLog> {
@@ -814,7 +1047,7 @@ impl AutomationRunWorkflow {
             .authorize(AutomationRulePolicy::manage, &rule)
             .await
             .map_err(workflow::fatal)?;
-        self.authorize_trigger(&actor, &rule).await.map_err(workflow::fatal)?;
+        let subject = self.authorize_trigger(&actor, &rule).await.map_err(workflow::fatal)?;
         let target_issue = match planned.target_issue_id {
             Some(iid) => {
                 let issue = Issue::find(iid)
@@ -827,15 +1060,67 @@ impl AutomationRunWorkflow {
             }
             None => None,
         };
-        authorize_action(&actor, target_issue.as_ref(), &planned.action)
-            .await
-            .map_err(workflow::fatal)?;
+        let target_page = match planned.target_page_id {
+            Some(pid) => {
+                let page = Page::find(pid)
+                    .await?
+                    .filter(|p| !p.is_deleted() && p.organization_id == rule.organization_id)
+                    .ok_or_else(|| workflow::fatal(laravel::abort(404)))?;
+                Some(page)
+            }
+            None => subject.as_page().cloned(),
+        };
+        authorize_action(
+            rule.organization_id,
+            rule.project_id,
+            &actor,
+            target_issue.as_ref(),
+            target_page.as_ref(),
+            &planned.action,
+        )
+        .await
+        .map_err(workflow::fatal)?;
         let next_depth = self.automation_depth.saturating_add(1);
         let correlation_id = (!self.correlation_id.trim().is_empty()).then(|| self.correlation_id.clone());
         let origin_rule_id = Some(self.rule_id);
         let action_type_for_step = action_type.clone();
+        let prev_depth = laravel::context::get::<u8>("automation.depth");
+        laravel::context::add("automation.depth", next_depth);
 
-        let detail = provenance::with_provenance(ActorType::Automation, correlation_id, origin_rule_id, async {
+        let corr_for_docs = (!self.correlation_id.trim().is_empty())
+            .then(|| self.correlation_id.clone())
+            .unwrap_or_else(provenance::generate_correlation_id);
+        let mut step_target_page_id = target_page.as_ref().map(|p| p.id);
+        let mut step_created_page_ids: Option<Vec<u64>> = None;
+
+        let step_result = provenance::with_provenance(ActorType::Automation, correlation_id, origin_rule_id, async {
+            if docs_automation::is_docs_action_type(action_type_for_step.as_str()) {
+                let res = Box::pin(docs_automation::execute_docs_action(
+                    &rule,
+                    &actor,
+                    action_type_for_step.as_str(),
+                    &planned.action,
+                    target_page.as_ref(),
+                    target_issue.as_ref(),
+                    &self.trigger_payload,
+                    &corr_for_docs,
+                ))
+                .await?;
+                if let Some(tid) = res
+                    .get("target_page_id")
+                    .or_else(|| res.get("created_page_id"))
+                    .and_then(Value::as_u64)
+                {
+                    step_target_page_id = Some(tid);
+                }
+                if let Some(arr) = res.get("created_page_ids").and_then(Value::as_array) {
+                    let ids: Vec<u64> = arr.iter().filter_map(Value::as_u64).collect();
+                    if !ids.is_empty() {
+                        step_created_page_ids = Some(ids);
+                    }
+                }
+                return Ok(res.to_string());
+            }
             match action_type_for_step.as_str() {
                 "edit_issue" => {
                     let issue = target_issue.ok_or_else(|| workflow::fatal(laravel::Error::msg("No target issue")))?;
@@ -908,7 +1193,15 @@ impl AutomationRunWorkflow {
                     .await
                 }
                 "send_chat_message" => {
-                    Box::pin(execute_send_chat_message(&rule, target_issue.as_ref(), &planned.action)).await
+                    Box::pin(execute_send_chat_message(
+                        &rule,
+                        &actor,
+                        target_issue.as_ref(),
+                        target_page.as_ref(),
+                        &self.trigger_payload,
+                        &planned.action,
+                    ))
+                    .await
                 }
                 "create_confluence_page" => {
                     Box::pin(execute_create_confluence_page(
@@ -922,8 +1215,13 @@ impl AutomationRunWorkflow {
                 _ => Err(workflow::fatal(laravel::Error::msg("Unsupported automation action"))),
             }
         })
-        .await
-        .map_err(fatal_if_non_retryable)?;
+        .await;
+
+        match prev_depth {
+            Some(v) => laravel::context::add("automation.depth", v),
+            None => laravel::context::forget("automation.depth"),
+        }
+        let detail = step_result.map_err(fatal_if_non_retryable)?;
 
         let elapsed = timer.elapsed().as_millis() as i64;
         Ok(StepResultLog {
@@ -931,6 +1229,8 @@ impl AutomationRunWorkflow {
             branch: planned.branch_label.clone(),
             action_type,
             target_issue_id: planned.target_issue_id,
+            target_page_id: step_target_page_id,
+            created_page_ids: step_created_page_ids,
             status: "success".to_owned(),
             duration_ms: elapsed,
             attempts: attempt,
@@ -1006,6 +1306,7 @@ async fn evaluate_condition(
     actor: &User,
     organization_id: u64,
     issue: Option<&Issue>,
+    page: Option<&Page>,
     trigger_payload: &Value,
     cond: &Value,
     scope: &mut RelatedIssueScope,
@@ -1015,6 +1316,9 @@ async fn evaluate_condition(
         invalid!(rule_tree => "Too many automation conditions to evaluate.");
     }
     let cond_type = cond.get("type").and_then(Value::as_str).unwrap_or("");
+    if docs_automation::is_docs_condition_type(cond_type) {
+        return docs_automation::evaluate_docs_condition(cond_type, cond, actor, page, trigger_payload).await;
+    }
     match cond_type {
         "jql" => {
             let Some(issue) = issue else {
@@ -1063,6 +1367,7 @@ async fn evaluate_condition(
                         actor,
                         organization_id,
                         Some(rel),
+                        page,
                         trigger_payload,
                         sc,
                         scope,
@@ -1087,11 +1392,21 @@ async fn evaluate_condition(
     }
 }
 
-async fn authorize_action(actor: &User, issue: Option<&Issue>, action: &Value) -> laravel::Result<()> {
+async fn authorize_action(
+    organization_id: u64,
+    project_id: Option<u64>,
+    actor: &User,
+    issue: Option<&Issue>,
+    page: Option<&Page>,
+    action: &Value,
+) -> laravel::Result<()> {
     if let Some(issue) = issue {
         laravel::abort_unless(IssuePolicy::view(actor, issue).await? == Access::allow(), 404)?;
     }
     let kind = action.get("type").and_then(Value::as_str).unwrap_or("");
+    if docs_automation::is_docs_action_type(kind) {
+        return docs_automation::authorize_docs_action(organization_id, project_id, actor, kind, action, page).await;
+    }
     match kind {
         "send_email" | "send_webhook" | "send_chat_message" | "create_confluence_page" | "plugin_action" => Ok(()),
         _ => {
@@ -2121,7 +2436,10 @@ async fn execute_plugin_action(
 
 async fn execute_send_chat_message(
     rule: &AutomationRule,
+    actor: &User,
     issue: Option<&Issue>,
+    page: Option<&Page>,
+    trigger_payload: &Value,
     action: &Value,
 ) -> laravel::Result<String> {
     let params = action.get("params").unwrap_or(action);
@@ -2136,26 +2454,45 @@ async fn execute_send_chat_message(
         .get("text")
         .or_else(|| params.get("message"))
         .and_then(Value::as_str)
-        .unwrap_or("Compasify automation notification for {{issue.key}}: {{issue.summary}}");
+        .unwrap_or(match (issue, page) {
+            (Some(_), _) => "Compasify automation notification for {{issue.key}}: {{issue.summary}}",
+            (None, Some(_)) => "Compasify Docs automation notification for {{page.title}}: {{page.url}}",
+            _ => "Compasify automation notification",
+        });
     let raw_title = params
         .get("title")
         .and_then(Value::as_str)
-        .unwrap_or("Automation Alert: {{issue.key}}");
+        .unwrap_or(match (issue, page) {
+            (Some(_), _) => "Automation Alert: {{issue.key}}",
+            (None, Some(_)) => "Docs Automation: {{page.title}}",
+            _ => "Automation Alert",
+        });
 
+    let custom_ns = docs_automation::build_doc_template_context(page, None, issue, trigger_payload).await;
     let (channel, text, title, issue_key, issue_url) = if let Some(iss) = issue {
         let base_url = laravel::config().app.url.trim_end_matches('/').to_owned();
         (
             render_template(raw_channel, iss),
-            render_template(raw_text, iss),
-            render_template(raw_title, iss),
+            docs_automation::render_template_text(&render_template(raw_text, iss), actor, page, Some(iss), &custom_ns),
+            docs_automation::render_template_text(&render_template(raw_title, iss), actor, page, Some(iss), &custom_ns),
             Some(iss.key.clone()),
             Some(format!("{base_url}/browse/{}", iss.key)),
         )
+    } else if let Some(pg) = page {
+        let base_url = laravel::config().app.url.trim_end_matches('/').to_owned();
+        let pid = docs_automation::resolve_page_project_id(pg).await.ok().flatten();
+        (
+            docs_automation::render_template_text(raw_channel, actor, Some(pg), None, &custom_ns),
+            docs_automation::render_template_text(raw_text, actor, Some(pg), None, &custom_ns),
+            docs_automation::render_template_text(raw_title, actor, Some(pg), None, &custom_ns),
+            None,
+            Some(format!("{base_url}{}", pg.url_for(pid))),
+        )
     } else {
         (
-            raw_channel.to_owned(),
-            raw_text.to_owned(),
-            raw_title.to_owned(),
+            docs_automation::render_template_text(raw_channel, actor, None, None, &custom_ns),
+            docs_automation::render_template_text(raw_text, actor, None, None, &custom_ns),
+            docs_automation::render_template_text(raw_title, actor, None, None, &custom_ns),
             None,
             None,
         )

@@ -95,6 +95,7 @@ pub async fn store(
     })
     .await?;
     version.load(PageVersion::author).await?;
+    crate::services::docs::dispatch_page_published_event(&page, user.id, version.version_number).await;
 
     if is_json {
         return Ok(Created(json!({ "version": version_summary(&version) })).into_response());

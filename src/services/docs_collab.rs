@@ -1326,6 +1326,89 @@ fn find_heading_section_span(children: &[Value], heading_anchor_or_text: &str) -
     None
 }
 
+/// Computes a sanitized TipTap document preview for a targeted heading-section patch
+/// without mutating the live page or CRDT state.
+pub fn preview_section_patch(
+    current_doc: &Value,
+    heading_anchor_or_text: &str,
+    replacement_blocks: &[Value],
+    create_if_missing: bool,
+) -> Result<Value, SectionPatchError> {
+    let target = heading_anchor_or_text.trim();
+    if target.is_empty() {
+        return Err(SectionPatchError::Validation(
+            "Target heading anchor or text cannot be empty.".to_owned(),
+        ));
+    }
+
+    let wrapped_replacement = json!({
+        "type": "doc",
+        "content": replacement_blocks,
+    });
+    let sanitized_wrapper = tiptap::sanitize_doc_for_page(&wrapped_replacement);
+    let sanitized_blocks: Vec<Value> = if replacement_blocks.is_empty() {
+        Vec::new()
+    } else {
+        sanitized_wrapper
+            .get("content")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+
+    let mut top_children = current_doc
+        .get("content")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let (replace_start, replace_end, blocks_to_insert) =
+        if let Some((heading_idx, section_end, _)) = find_heading_section_span(&top_children, target) {
+            let starts_with_heading = sanitized_blocks
+                .first()
+                .and_then(|n| n.get("type"))
+                .and_then(Value::as_str)
+                == Some("heading");
+            if starts_with_heading {
+                (heading_idx, section_end, sanitized_blocks)
+            } else {
+                (heading_idx + 1, section_end, sanitized_blocks)
+            }
+        } else if create_if_missing {
+            let mut appended = Vec::with_capacity(sanitized_blocks.len() + 1);
+            let starts_with_heading = sanitized_blocks
+                .first()
+                .and_then(|n| n.get("type"))
+                .and_then(Value::as_str)
+                == Some("heading");
+            if !starts_with_heading {
+                appended.push(json!({
+                    "type": "heading",
+                    "attrs": { "level": 2 },
+                    "content": [{ "type": "text", "text": target.trim_start_matches('#') }],
+                }));
+            }
+            appended.extend(sanitized_blocks);
+            (top_children.len(), top_children.len(), appended)
+        } else {
+            return Err(SectionPatchError::SectionNotFound(format!(
+                "Heading section '{target}' was not found."
+            )));
+        };
+
+    let clamped_start = replace_start.min(top_children.len());
+    let clamped_end = replace_end.min(top_children.len());
+    top_children.splice(clamped_start..clamped_end, blocks_to_insert);
+    if top_children.is_empty() {
+        top_children.push(json!({ "type": "paragraph" }));
+    }
+
+    Ok(tiptap::sanitize_doc_for_page(&json!({
+        "type": "doc",
+        "content": top_children,
+    })))
+}
+
 /// Applies a targeted heading-section patch directly inside the `XmlFragment("prosemirror")`
 /// CRDT tree so sibling sections remain untouched and concurrent human edits merge cleanly.
 pub async fn apply_section_patch(
