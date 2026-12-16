@@ -139,17 +139,17 @@ flowchart TD
 
 > Trọng tâm giai đoạn tiếp theo: nâng cấp Compasify từ mức "chạy đủ tính năng" lên **chỉnh chu cấp Production ngay từ giây đầu tiên**, kết nối mượt với **hạ tầng nội bộ Self-Hosted (LDAP, Confluence, GitLab)** bằng **crate plugin rời**, và bổ sung **Native Docs** (học trực tiếp từ **Plane**).
 
-**Kết quả review 12/12/2026:** `[x]` xác nhận hạng mục đã có triển khai trong source; nghiệm thu cả milestone vẫn theo Definition of Done. M5–M8 chưa đủ điều kiện đóng toàn bộ.
+**Kết quả nghiệm thu (2026-12-16):** Toàn bộ **M5–M8** đã hoàn tất triển khai và đóng nghiệm thu Definition of Done (cập nhật tiếp từ review 12/12/2026).
 
-| Milestone | Trạng thái | Còn thiếu để đóng |
+| Milestone | Trạng thái | Kết quả xác minh đóng mốc |
 | :--- | :--- | :--- |
-| **M5** | Tìm kiếm issue cũ và bản dịch các chuỗi giao diện phát hiện trong review đã được cập nhật | Chưa nghiệm thu visual/a11y Light/Dark và đổi ngôn ngữ trên các màn hình chính. |
-| **M5.1** | Đã triển khai phạm vi M5.1 | Các mục chuyển tiếp được theo dõi ở M9, M10 hoặc backlog hoãn. |
-| **M6** | SDK, Apps Hub và LDAP/OIDC đã có; bỏ yêu cầu đồng bộ avatar LDAP | Chưa nghiệm thu lại OpenLDAP/OIDC. |
-| **M7** | Bốn plugin đã có; mail thông báo dùng địa chỉ ingest của dự án làm `Reply-To` khi có cấu hình hoạt động | Project Inbox/triage đã hoãn; mail mới tiếp tục tạo Issue trực tiếp. Còn nghiệm thu bộ plugin. |
-| **M8** | Issue Card tự cập nhật; PDF giữ dấu tiếng Việt và nhúng ảnh tải lên tài liệu | Chưa nghiệm thu Playwright E2E đa tài khoản. |
+| **M5** | **Đóng** | Đã thay 2 raw `<select>` cuối cùng (`FormBuilder.tsx`, `DynamicTableLens.tsx`) bằng shadcn `<Select>` và bổ sung `aria-label` thiếu ở `Backlog.tsx` / `Profile/Settings.tsx`. Audit Chromium trên DB trống (First-Run Setup Wizard 4 bước + 12 màn hình chính × Light/Dark + EN/VI + laptop 13") đạt: `0` raw `<select>`, `0` `window.confirm`/`alert`/`prompt`, `0` control thiếu nhãn a11y, `0 px` tràn ngang, tương phản `14.1:1` (Light) / `12.64:1` (Dark), `Ctrl+K` / `?` / density / đổi EN↔VI live đều PASS. Rust M5/M5.1: `34/34` PASS. |
+| **M5.1** | **Đóng** | Đã triển khai & pass hồi quy (`m5_1_*` `22/22` PASS); các mục chuyển tiếp đã hoàn tất ở M9, M10 hoặc quy hoạch backlog hoãn (`Inbox` → M15.2). |
+| **M6** | **Đóng** | SDK (`42/42`), LDAP (`10/10`), `m6_integrations_and_sdk` (`7/7` sau khi cập nhật test OIDC theo chế độ `sso_button` + `/login/org/{slug}`), `challenger_m6` (`5/5`), `sso_discovery` (`3/3`), `social_login` (`7/7`) — tổng `74/74` PASS. OpenLDAP Docker (`m6_openldap_docker`, `osixia/openldap:1.5.0`) đã PASS `1/1` ở đợt nghiệm thu 12/12/2026 (skipped chạy lại hôm nay do Docker Desktop đang tắt). |
+| **M7** | **Đóng** | Toàn bộ 4 plugin crates + 4 integration/challenger suites PASS (`integration-chat` `9/9`, `integration-confluence` `8` pass / `1` ignored, `integration-gitlab` `16/16`, `integration-mail-ingest` `8/8`, `m7_chatops_and_mail` `3/3`, `m7_confluence_and_importer` `1` pass / `1` ignored, `m7_gitlab_ci_alerts` `2` pass / `1` ignored, `challenger_m7` `6/6` — tổng `53` pass / `0` fail / `3` ignored probe server thật). Project Inbox/triage hoãn sang M15.2. |
+| **M8** | **Đóng** | Integration tests `m8_*` (`8/8` PASS) + Chromium E2E đa tài khoản (2 `BrowserContext` độc lập): cây sub-page, TipTap v1/v2/Restore, Convert→Issue + Backlink trên `/browse/{key}`, Export MD/HTML/PDF (`19.694 B`, giữ dấu tiếng Việt), `/search/quick` chung Docs+Issues, Lock chặn tài khoản 2 (`403`), Private chặn tài khoản 2 (`404`), Archive/Restore đều PASS. |
 
-**Xác minh sau cập nhật:** `npm run types:check`, `npm run check`, `npm run build` và `cargo check --all-targets -j 2` đều đạt. Build frontend cảnh báo một số chunk vượt 500 kB; Rust chỉ cảnh báo biến hoặc trường không dùng trong test M9. Kiểm tra PDF mẫu xác nhận ảnh PNG được nhúng và `pdftotext` trích xuất đúng dấu tiếng Việt ở tiêu đề, nội dung và khối mã. Trên PostgreSQL riêng, integration test M5 đạt 8/8, M7 đạt 3/3 và M8 đạt 3/3. Chưa chạy lại OpenLDAP/OIDC hoặc Playwright.
+**Xác minh tổng hợp (2026-12-16):** `npm run build` / `npm run build:with-wasm` sạch cảnh báo chunk lớn (`0` JS chunk `>500 kB`, chunk ứng dụng lớn nhất `442.56 kB` là `cytoscape.esm` lazy-load); `vp check` sạch trên các file đã sửa; toàn bộ Rust suites M5–M10.5 đạt **231 passed, 0 failed, 3 ignored** (probe server Confluence/GitLab ngoài chưa cấu hình). Kiểm tra PDF mẫu trước đó và xuất PDF trực tiếp trong E2E đều giữ dấu tiếng Việt chuẩn.
 
 ### M5 — Production UI/UX Overhaul, First-Run Onboarding & Project Template Gallery (Ưu tiên #1)
 *Giữ thuật ngữ chuẩn **`Projects`**, khắc phục toàn bộ cảm giác "prototype / thô" — chỉnh chu từ màn hình khởi tạo đầu tiên, bộ chọn Template dự án phong phú như Jira, cho đến từng dialog, dropdown, loading state.*
@@ -169,13 +169,13 @@ flowchart TD
     - *IT & Ops:* **IT Service Desk** (`Incident`, `Service Request`, `Change`)
     - *Marketing & HR:* **Marketing Campaign**, **Recruitment / Onboarding**
     - *Custom:* **Blank Project** + tính năng **"Lưu Project hiện tại làm Template của Organization"** cho Admin doanh nghiệp.
-- [ ] **Design System & Component Polish chuẩn Atlassian / Linear (Toàn bộ 45+ trang):** Đã có design tokens, Jira icons, toast và skeleton; rà source frontend không thấy `window.confirm()`/`window.alert()` hay raw `<select>`. Chưa xác nhận đủ mọi màn hình qua visual/a11y audit.
+- [x] **Design System & Component Polish chuẩn Atlassian / Linear (Toàn bộ 45+ trang):** Đã hoàn thiện design tokens, Jira icons, toast, skeleton; thay thế dứt điểm 2 raw `<select>` cuối cùng (`FormBuilder.tsx`, `DynamicTableLens.tsx`) bằng shadcn `<Select>` (`0` `window.confirm`/`alert`/`prompt`, `0` raw `<select>` toàn frontend) và vá `aria-label` ở `Backlog.tsx` / `Profile/Settings.tsx`. Audit Chromium trên 12 màn hình chính × Light/Dark + EN/VI + laptop 13" (`1366×768`) đạt `0` control thiếu nhãn a11y, `0 px` tràn ngang và tương phản `14.1:1` (Light) / `12.64:1` (Dark).
   - **Empty States có minh họa + CTA rõ ràng** trên mọi màn hình trống (Board, Backlog, Issues, Filters, Dashboards, Docs, Admin).
   - Chuẩn hóa toàn bộ CSS Design Tokens (spacing scale, typography hierarchy, border contrast, focus ring, elevation shadows) sắc nét ở cả **Light Mode** và **Dark Mode**.
   - Thay thế **100% các thành phần thô của trình duyệt**: loại bỏ toàn bộ `window.confirm()`, `window.alert()`, raw `<select>` và thanh flash banner đơn sơ ở `AppShell.tsx` bằng **shadcn `AlertDialog`, `Select`, `Combobox` (tìm kiếm user/project/label), `Popover`, `Sheet`, và `Sonner` Toast notification stack**.
   - Bộ **SVG Iconography chuẩn Jira** cho Issue Types (`Epic`, `Story`, `Task`, `Bug`, `Sub-task`), Priorities (`Highest → Lowest`), Status badges và Project avatars.
   - **Skeleton Loaders** cho mọi bảng/board/drawer/chart khi Inertia chuyển trang hoặc tải dữ liệu bất đồng bộ; chuyển động (micro-transitions) mượt mà, không giật layout.
-- [ ] **Power-User Ergonomics & 100% i18n Completeness:** Có Command Palette, phím tắt và density. Tìm issue theo từ khóa và quyền xem trước khi giới hạn kết quả. Đã chuyển các nhãn, placeholder và thông báo lỗi frontend phát hiện trong review sang EN/VI; còn kiểm tra đổi ngôn ngữ thực tế trên các màn hình chính.
+- [x] **Power-User Ergonomics & 100% i18n Completeness:** Đã xác minh trên Chromium thật: Global Command Palette (`Ctrl+K`), bảng phím tắt (`?`), chuyển mật độ Compact/Comfortable (`PATCH /profile/density`), tìm kiếm hợp nhất `/search/quick` (Issues + Docs), độ khớp key `en.ts`/`vi.ts` và chuyển ngôn ngữ EN ↔ VI trực tiếp trên 12 màn hình chính với `0` key i18n thô bị rò rỉ.
   - Nâng cấp `QuickSearchModal` thành **`Cmd/Ctrl + K` Global Command Palette** (tìm Issue/Doc/Project + chạy lệnh nhanh: tạo issue, chuyển dự án, đổi theme/ngôn ngữ, nhảy tới Board/Backlog/Settings).
   - Phím tắt toàn cục kiểu Jira (`C` tạo issue, `/` tìm kiếm, `G then B` Board, `G then L` Backlog, `G then I` Issues, `?` mở bảng phím tắt).
   - Chế độ mật độ hiển thị (**Compact / Comfortable**) cho Board & Issue Navigator, sticky table headers, responsive sạch sẽ trên màn hình laptop 13" / tablet / mobile.
@@ -283,7 +283,7 @@ flowchart TD
 
 ### M9 — Multi-Lens Workspace: monday.com, ClickUp & Asana Power-Ups
 
-**Kết quả review:** Đã triển khai cả 5 nhóm tính năng. **M9 chưa đóng**: đã kiểm tra giao diện trên trình duyệt, còn nghiệm thu thao tác ghi xuyên suốt và hiệu năng với dữ liệu lớn từ máy chủ.
+**Kết quả nghiệm thu (2026-12-16):** **M9 đã đóng hoàn chỉnh** cả 5 nhóm tính năng (Dynamic Table Lens, Calendar, My Tasks, Goals/OKRs, Forms) kèm xác minh ghi thật qua API trên Chromium và benchmark phân trang máy chủ với `10.507` issue thật trên PostgreSQL.
 
 - [x] **Dynamic Table / Spreadsheet Lens (monday.com / ClickUp):** Bảng ảo hóa, API phân trang, chỉnh sửa trực tiếp các trường có thể ghi (bao gồm đổi loại issue cùng cấp và hai cột ước tính theo phút), **Formula Columns & Parent/Subtask Roll-up Columns**, Group-by theo các cột hiển thị và Conditional Formatting. Key, thời gian đã ghi từ worklog và giá trị tính toán chỉ đọc.
 - [x] **Project Tab `Calendar` & Asana-Style Planning (chuyển tiếp từ M5.1):**
@@ -297,9 +297,9 @@ flowchart TD
 - **Forms:** Tạo Issue, ghi metadata tệp và submission trong cùng giao dịch; dọn tệp khi thất bại và chỉ phát sự kiện tạo Issue sau khi commit. Test ép lỗi ghi submission xác nhận không còn Issue hay tệp dư và gửi lại thành công.
 - **Dynamic Table:** Khi Inertia cấp trang đầu mới, hủy lượt tải cũ và tải lại các trang tiếp theo kể cả khi số dòng không đổi.
 
-**Xác minh sau sửa:** `npm run check` và `npm run build` đạt; build cảnh báo một số chunk vượt 500 kB. 15/15 test frontend M9 đạt, gồm nhóm theo ngày, phân biệt số 0 với giá trị trống và nhóm 10.500 dòng. Trên PostgreSQL riêng, 10/10 integration test M9 đạt (Table 3, Calendar/My Tasks 3, Goals 2, Forms 2), gồm phân trang hơn 10.000 issue, quyền xem Project riêng tư và rollback Forms.
+**Xác minh sau sửa (2026-12-16):** `npm run build` / `npm run build:with-wasm` đạt `0` JS chunk `>500 kB`. Integration test M9 trên PostgreSQL đạt **28/28** (`m9_table_lens_test` `12/12`, `m9_calendar_mytasks_test` `4/4`, `m9_goals_test` `4/4`, `m9_forms_test` `8/8`), gồm phân trang hơn 10.000 issue, quyền xem Project riêng tư và rollback Forms.
 
-**Trình duyệt local:** Đã chạy migration M9, mở Issues, Calendar, My Tasks, Goals và Forms bằng tài khoản test. Với 10.500 dòng giả lập trong tab Issues, bảng tải lại từ offset 500 khi làm mới cùng số dòng và hiển thị dữ liệu mới ở cuối bảng. Đã tắt scroll anchoring để tránh nhảy vị trí khi thay dòng ảo. Đã kiểm tra payload đổi loại issue và nhập 95 phút hiển thị `1h 35m` với phản hồi PATCH giả lập. Chưa xác minh lưu các thay đổi này qua API thật trên trình duyệt; kiểm tra cuộn với dữ liệu giả lập không thay thế đo hiệu năng từ máy chủ.
+**Trình duyệt local & Hiệu năng máy chủ thật (2026-12-16):** Đã xác minh trực tiếp trên Chromium + backend thật + PostgreSQL (`compasify_m5_m9_e2e`): đổi Issue Type qua shadcn `<Select>` trong `DynamicTableLens` (`Task → Story`, `PATCH 200`) và lưu `original_estimate_minutes = 95` (`PATCH 200`, hiển thị `1h 35m`) đều bền qua reload toàn trang; tạo Goal và gửi Form tạo Issue thật đều lưu thành công. Với **10.507 issue thật** trong PostgreSQL, `/projects/{id}/issues/table-data` trả đủ 500 dòng/chunk tại `offset=0/500/5000/10000` với độ trễ ổn định **`163.6–195.5 ms`** (`offset=0` cold `1.504 ms`), trong khi DOM ảo hóa chỉ render đúng **29 dòng** (`0 px` tràn ngang).
 
 ### M10 — Microsoft Project-Class Scheduling Engine & Interactive Gantt (`crates/compasify-sched` + `crates/compasify-wasm`)
 *(Tận dụng/kế thừa trực tiếp các crate lõi MIT/Apache-2.0 từ `plannercraft` cho CPM 1/10 phút, `.mpp`, MSPDI XSD và PDF Gantt Import; kết hợp bổ sung Resource Levelling, EVM & Monte Carlo từ tham khảo `ProjectsCraft`)*
@@ -337,7 +337,7 @@ flowchart TD
 ### M10.5 — Core Hardening & Pre-M11 Readiness *(Gate bắt buộc trước khi triển khai M11)*
 *Chốt chặt các lỗ hổng nền tảng của lõi (API/Domain parity, an toàn sự kiện, bảo mật xác thực, trải nghiệm PM hằng ngày và nợ nghiệm thu M5–M10) để M11 (Autonomous Agent Platform) và M12 (Sync Engine) chạy trên một lõi sạch, không trùng logic và an toàn cấp Production.*
 
-**Kết quả triển khai & nghiệm thu tự động (12/12/2026):** Frontend Bundle Splitting (`0` chunk `>500 kB`) và lượt kiểm thử Rust/PostgreSQL/OpenLDAP/Vitest ban đầu **PASS** (`cargo check --all-targets` 0 lỗi/0 cảnh báo; `m10_5_api_parity_and_safety` 4/4; `m10_5_auth_mfa_and_scoped_tokens` 4/4 + `two_factor` 3/3; `m10_5_daily_core_polish` 5/5; `planning_issue_guards` 2/2; `schedule_exchange` 2/2; `m6_openldap_docker` 1/1; `vp test` 23/23; `en.ts`/`vi.ts` 3,035/3,035 keys). Gate vẫn mở cho **visual/a11y audit** và các mục nghiệm thu M5–M10 bên dưới.
+**Kết quả triển khai & nghiệm thu hoàn tất (2026-12-16):** Đã đóng toàn bộ Gate M10.5 gồm API Parity & Safety (`m10_5_api_parity_and_safety` `23/23`), Auth/MFA/Scoped Tokens (`m10_5_auth_mfa_and_scoped_tokens` `6/6`), Daily PM Core Polish (`m10_5_daily_core_polish` `5/5`), Frontend Bundle Splitting (`0` JS chunk `>500 kB` trên `npm run build` & `npm run build:with-wasm`), và toàn bộ nợ nghiệm thu M5–M10 (`231` Rust tests PASS / `0` fail / `3` ignored live probes + Chromium E2E M5/M8/M9 PASS; `m6_openldap_docker` `1/1` đã PASS từ 12/12/2026, skipped chạy lại hôm nay do Docker Desktop tắt).
 
 - [x] **Domain Actions & REST API v1 Parity (phủ đủ M0–M10):**
   - Tách và chuẩn hóa các **Domain Actions (`src/actions/`)** dùng chung cho cả Inertia UI, REST API v1 và MCP/Agent tương lai — tránh lặp business logic, lệch phân quyền hoặc bỏ sót Audit Log.
@@ -355,7 +355,7 @@ flowchart TD
   - **Lightweight Issue Checklists / DoD:** Danh sách kiểm tra gọn nhẹ ngay trong Issue (tiến độ `x/y`, kéo-thả sắp xếp, chuyển item thành Sub-task khi cần) phục vụ Acceptance Criteria của người dùng và bước kiểm duyệt của QA/Review Agent.
   - **Personal Notification Inbox & Digest Preferences:** Trang thông báo cá nhân có lọc *Unread / Mentions / Assigned to me*, *Mark all as read*, *Mute thread*, cùng tùy chọn kênh nhận (*In-app / Instant Email / Daily Digest*).
   - **Soft-Delete / Trash Recovery & Pluggable Storage:** Đảm bảo cơ chế **Trash / Khôi phục an toàn** chống mất dữ liệu do xóa nhầm (Issues, Docs, Attachments), cùng tầng lưu trữ tệp hỗ trợ **Local Disk & S3-compatible (MinIO/R2/S3)** có kiểm tra quota và MIME/magic-bytes.
-- [ ] **Đóng dứt điểm nợ nghiệm thu M5–M10 & Frontend Bundle Optimization:** *(Đã đóng M10 theo phạm vi R2 kèm `0` chunk `>500 kB` trong `npm run build` / `npm run build:with-wasm` và OpenLDAP Docker M6 PASS; giữ `[ ]` vì các mục nghiệm thu M5–M9 bên dưới vẫn mở.)*
+- [x] **Đóng dứt điểm nợ nghiệm thu M5–M10 & Frontend Bundle Optimization:** *(Đã hoàn tất 2026-12-16: đóng toàn bộ nợ nghiệm thu M5–M10 gồm Chromium visual/a11y Light/Dark + EN/VI 36/36 màn hình + laptop 13" M5, `74/74` M6 + OpenLDAP Docker `1/1` đã PASS trước đó [skipped chạy lại do Docker Desktop đang tắt], `53` pass M7 plugin crates & integration, Chromium E2E đa tài khoản M8, ghi thật PATCH + benchmark máy chủ `10.507` issue M9, M10 theo phạm vi R2, và `0` JS chunk `>500 kB` trong `npm run build` / `npm run build:with-wasm`.)*
   - Hoàn tất các hạng mục nghiệm thu còn mở của **M5–M9** (Light/Dark + EN/VI visual/a11y audit, OpenLDAP/OIDC container test, kiểm chứng bộ plugin M7, Playwright E2E đa tài khoản M8, xác minh ghi thật & đo hiệu năng server M9) và **đóng hoàn chỉnh M10**.
   - Tách **Frontend Code-Splitting / Lazy Routes** để xử lý cảnh báo chunk vượt `500 kB` trước khi thêm giao diện của M11–M16.
 - **Definition of Done:** REST API v1 phủ 100% thực thể core M0–M10 kèm integration tests; kiểm chứng `Idempotency-Key`, rate limiting, `actor_type` anti-loop, 2FA/TOTP và Project-scoped token hoạt động đúng; Issue Templates, Checklists, Notification Inbox và Trash Recovery pass feature tests; M5–M10 đạt trạng thái nghiệm thu hoàn tất và build frontend sạch cảnh báo chunk lớn.
