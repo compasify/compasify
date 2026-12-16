@@ -1005,12 +1005,10 @@ export function DynamicTableLens({
                             size={13}
                         />
                         {canEdit ? (
-                            <select
-                                aria-label={`${row.original.key} ${t('views.table.columnsType')}`}
-                                className="min-w-0 truncate bg-transparent"
-                                value={row.original.issue_type_id}
-                                onChange={(event) => {
-                                    const type = issueTypes.find((item) => item.id === Number(event.target.value));
+                            <Select
+                                value={String(row.original.issue_type_id)}
+                                onValueChange={(value) => {
+                                    const type = issueTypes.find((item) => item.id === Number(value));
                                     if (!type || type.id === row.original.issue_type_id) return;
                                     void handleCommitStandard(row.original, { issue_type_id: type.id }, (issue) => ({
                                         ...issue,
@@ -1019,18 +1017,26 @@ export function DynamicTableLens({
                                     }));
                                 }}
                             >
-                                {issueTypes
-                                    .filter(
-                                        (type) =>
-                                            type.hierarchy_level === row.original.issue_type.hierarchy_level &&
-                                            type.is_subtask === row.original.issue_type.is_subtask,
-                                    )
-                                    .map((type) => (
-                                        <option key={type.id} value={type.id}>
-                                            {type.name}
-                                        </option>
-                                    ))}
-                            </select>
+                                <SelectTrigger
+                                    aria-label={`${row.original.key} ${t('views.table.columnsType')}`}
+                                    className="h-6 min-w-0 border-0 bg-transparent px-1 py-0 text-xs shadow-none hover:bg-[var(--bg-subtle)] focus:ring-1"
+                                >
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {issueTypes
+                                        .filter(
+                                            (type) =>
+                                                type.hierarchy_level === row.original.issue_type.hierarchy_level &&
+                                                type.is_subtask === row.original.issue_type.is_subtask,
+                                        )
+                                        .map((type) => (
+                                            <SelectItem key={type.id} value={String(type.id)} className="text-xs">
+                                                {type.name}
+                                            </SelectItem>
+                                        ))}
+                                </SelectContent>
+                            </Select>
                         ) : (
                             <span className="truncate">{row.original.issue_type.name}</span>
                         )}

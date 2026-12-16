@@ -504,6 +504,8 @@ function SprintContainer({
                                     size="icon"
                                     variant="ghost"
                                     onClick={() => onDeleteSprint(sprint)}
+                                    aria-label={t('common.delete')}
+                                    title={t('common.delete')}
                                     className="h-7 w-7 text-[var(--danger-fg)]"
                                 >
                                     <Trash2 className="h-3.5 w-3.5" />

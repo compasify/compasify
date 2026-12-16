@@ -205,6 +205,7 @@ export default function ProfileSettings({
                                 <Input
                                     type="file"
                                     accept="image/*"
+                                    aria-label={t('profile.uploadAvatar')}
                                     onChange={(e) => avatarForm.setData('avatar', e.target.files?.[0] ?? null)}
                                 />
                                 {avatarForm.errors.avatar && (

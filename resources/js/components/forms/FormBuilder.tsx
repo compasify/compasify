@@ -1045,13 +1045,15 @@ export function FormBuilder({
                                                     field.field_key !== 'summary' &&
                                                     candidates.length > 0 && (
                                                         <>
-                                                            <label className="space-y-1 text-xs">
-                                                                <span>{t('views.forms.showWhen')}</span>
-                                                                <select
-                                                                    className="block h-8 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2"
-                                                                    value={condition?.field_key ?? ''}
-                                                                    onChange={(event) => {
-                                                                        const field_key = event.target.value;
+                                                            <div className="space-y-1 text-xs">
+                                                                <Label className="text-xs">
+                                                                    {t('views.forms.showWhen')}
+                                                                </Label>
+                                                                <Select
+                                                                    value={condition?.field_key || '__always__'}
+                                                                    onValueChange={(val) => {
+                                                                        const field_key =
+                                                                            val === '__always__' ? '' : val;
                                                                         updateField(idx, {
                                                                             show_when: field_key
                                                                                 ? { field_key, equals: '' }
@@ -1059,19 +1061,24 @@ export function FormBuilder({
                                                                         });
                                                                     }}
                                                                 >
-                                                                    <option value="">
-                                                                        {t('views.forms.alwaysVisible')}
-                                                                    </option>
-                                                                    {candidates.map((candidate) => (
-                                                                        <option
-                                                                            key={candidate.field_key}
-                                                                            value={candidate.field_key}
-                                                                        >
-                                                                            {candidate.label}
-                                                                        </option>
-                                                                    ))}
-                                                                </select>
-                                                            </label>
+                                                                    <SelectTrigger className="h-8 text-xs">
+                                                                        <SelectValue />
+                                                                    </SelectTrigger>
+                                                                    <SelectContent>
+                                                                        <SelectItem value="__always__">
+                                                                            {t('views.forms.alwaysVisible')}
+                                                                        </SelectItem>
+                                                                        {candidates.map((candidate) => (
+                                                                            <SelectItem
+                                                                                key={candidate.field_key}
+                                                                                value={candidate.field_key}
+                                                                            >
+                                                                                {candidate.label}
+                                                                            </SelectItem>
+                                                                        ))}
+                                                                    </SelectContent>
+                                                                </Select>
+                                                            </div>
                                                             {condition && (
                                                                 <label className="space-y-1 text-xs">
                                                                     <span>{t('views.forms.conditionEquals')}</span>
