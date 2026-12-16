@@ -113,7 +113,7 @@ pub struct Exchange {
     #[validate(max_length(8))]
     pub format: Option<String>,
     #[validate(max_length(4000000))]
-    pub document: String,
+    pub document: Option<String>,
     pub day_first: Option<bool>,
     pub strict: Option<bool>,
     #[validate(max_length(10))]
@@ -123,6 +123,18 @@ pub struct Exchange {
     #[validate(max_length(20000))]
     pub estimates: Option<String>,
     pub trials: Option<u32>,
+    #[validate(min_value(0), max_value(10))]
+    pub baseline_slot: Option<i32>,
+}
+
+fn response_with_security_headers(response: Response) -> Response {
+    response
+        .with_header("cache-control", "private, no-store")
+        .with_header("x-content-type-options", "nosniff")
+        .with_header(
+            "content-security-policy",
+            "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+        )
 }
 
 pub async fn store(
@@ -132,14 +144,28 @@ pub async fn store(
 ) -> laravel::Result<Response> {
     user.authorize(ProjectPolicy::browse, &project).await?;
     let (form, request) = input.into_parts();
+    if request.content().is_some_and(|raw| raw.len() > 5_000_000)
+        || form.document.as_deref().is_some_and(|doc| doc.len() > 4_000_000)
+    {
+        return Err(laravel::abort(413));
+    }
+    if form.operation == "project_evm" {
+        user.authorize(ProjectPolicy::administer, &project).await?;
+        let slot = form.baseline_slot.unwrap_or(0);
+        let status_date = match super::evm::parse_status_date(form.status.as_deref()) {
+            Ok(date) => date,
+            Err(message) => invalid!(status => message),
+        };
+        return match super::evm::compute_project_evm(&user, &project, slot, status_date).await? {
+            Ok(report) => Ok(response_with_security_headers(Json(report).into_response())),
+            Err(message) => invalid!(document => message),
+        };
+    }
     if form.operation == "import" {
         user.authorize(ProjectPolicy::administer, &project).await?;
         if project.is_archived() {
             return Err(laravel::abort(403));
         }
-    }
-    if request.content().is_some_and(|raw| raw.len() > 5_000_000) || form.document.len() > 4_000_000 {
-        return Err(laravel::abort(413));
     }
     let now = format!("{}T08:00", laravel::now().date())
         .parse()
@@ -152,13 +178,7 @@ pub async fn store(
     .await
     .map_err(|_| laravel::abort(500))?;
     match result {
-        Ok(response) => Ok(response
-            .with_header("cache-control", "private, no-store")
-            .with_header("x-content-type-options", "nosniff")
-            .with_header(
-                "content-security-policy",
-                "sandbox; default-src 'none'; style-src 'unsafe-inline'",
-            )),
+        Ok(response) => Ok(response_with_security_headers(response)),
         Err(message) => invalid!(document => message),
     }
 }
@@ -177,9 +197,8 @@ impl ImportWarnings {
 }
 
 fn reconstruct(input: &Exchange, now: Moment, warnings: &mut ImportWarnings) -> Result<Schedule, &'static str> {
-    let bytes = STANDARD
-        .decode(&input.document)
-        .map_err(|_| "Invalid upload encoding.")?;
+    let raw = input.document.as_deref().ok_or("Invalid upload encoding.")?;
+    let bytes = STANDARD.decode(raw).map_err(|_| "Invalid upload encoding.")?;
     let name = "Imported schedule";
     match input.format.as_deref() {
         Some("mpp" | "mpt") => format::read_mpp(&bytes, name, now).map(|d| {
@@ -253,7 +272,10 @@ fn exchange(input: Exchange, now: Moment) -> Result<Response, &'static str> {
     let mut warnings = ImportWarnings::default();
     let project: Schedule = match input.operation.as_str() {
         "import" => reconstruct(&input, now, &mut warnings)?,
-        "export" | "analyze" => serde_json::from_str(&input.document).map_err(|_| "Invalid schedule document.")?,
+        "export" | "analyze" => {
+            let raw = input.document.as_deref().ok_or("Invalid schedule document.")?;
+            serde_json::from_str(raw).map_err(|_| "Invalid schedule document.")?
+        }
         _ => return Err("Unknown schedule operation."),
     };
     let edges = project.tasks.iter().map(|t| t.predecessors.len()).sum::<usize>();
@@ -307,10 +329,11 @@ fn exchange(input: Exchange, now: Moment) -> Result<Response, &'static str> {
         if let Some(raw) = input.estimates.filter(|_| analyze) {
             let estimates: Vec<format::Estimate> = serde_json::from_str(&raw).map_err(|_| "Invalid PERT estimates.")?;
             let trials = input.trials.unwrap_or(100);
+            let doc_len = input.document.as_deref().map_or(0, str::len);
             if !(10..=1000).contains(&trials)
                 || estimates.len() > 100
                 || work * trials as usize > 250_000
-                || input.document.len() * trials as usize > 250_000_000
+                || doc_len * trials as usize > 250_000_000
             {
                 return Err("Reduce the schedule size or trial count (10–1000 trials, up to 100 estimates).");
             }

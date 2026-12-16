@@ -225,6 +225,7 @@ async fn build_timeline_payload(
         })
     });
 
+    let can_administer = user.can(ProjectPolicy::administer, project).await?;
     Ok(json!({
         "engine": engine_template()?,
         "tasks": tasks,
@@ -233,7 +234,8 @@ async fn build_timeline_payload(
         "releases": releases,
         "plan": portfolio,
         "today": laravel::now().date(),
-        "capture": plan.is_none() && !project.is_archived() && user.can(ProjectPolicy::administer, project).await?,
+        "capture": plan.is_none() && !project.is_archived() && can_administer,
+        "canAnalyzeCosts": plan.is_none() && can_administer,
     }))
 }
 
@@ -819,4 +821,65 @@ pub async fn schedule_preview(
         Ok(output) => Ok(Json(output)),
         Err(message) => invalid!(document => message),
     }
+}
+
+#[laravel::query]
+pub struct ApiScheduleEvmQuery {
+    pub baseline_slot: Option<i32>,
+    pub status: Option<String>,
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct ApiScheduleEvmParams {
+    pub baseline_slot: Option<i32>,
+    pub status: Option<String>,
+}
+
+async fn run_schedule_evm(
+    user: &User,
+    project: &Project,
+    params: ApiScheduleEvmParams,
+) -> laravel::Result<Json<Value>> {
+    user.authorize(ProjectPolicy::browse, project).await?;
+    user.authorize(ProjectPolicy::administer, project).await?;
+    let slot = params.baseline_slot.unwrap_or(0);
+    if !(0..=10).contains(&slot) {
+        invalid!(baseline_slot => "Baseline slot must be between 0 and 10.");
+    }
+    let status_date = match crate::http::handlers::planning::evm::parse_status_date(params.status.as_deref()) {
+        Ok(date) => date,
+        Err(message) => invalid!(status => message),
+    };
+    match crate::http::handlers::planning::evm::compute_project_evm(user, project, slot, status_date).await? {
+        Ok(report) => Ok(Json(json!(report))),
+        Err(message) => invalid!(document => message),
+    }
+}
+
+pub async fn schedule_evm_show(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    Query(query): Query<ApiScheduleEvmQuery>,
+) -> laravel::Result<Json<Value>> {
+    run_schedule_evm(
+        &user,
+        &project,
+        ApiScheduleEvmParams {
+            baseline_slot: query.baseline_slot,
+            status: query.status,
+        },
+    )
+    .await
+}
+
+pub async fn schedule_evm(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    let params: ApiScheduleEvmParams = match request.content().filter(|raw| !raw.is_empty()) {
+        Some(_) => parse_raw_json_body(&request)?,
+        None => ApiScheduleEvmParams::default(),
+    };
+    run_schedule_evm(&user, &project, params).await
 }

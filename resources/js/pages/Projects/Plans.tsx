@@ -1,5 +1,16 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
+import { useState } from 'react';
 import { toast } from 'sonner';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
@@ -24,20 +35,14 @@ interface Props {
 }
 
 export default function Plans({ project, plans, canEdit, recovery }: Props) {
-    const { t, locale } = useTranslation();
+    const { t } = useTranslation();
     const search = useProjectSearch();
     const visible = plans.filter((p) => search.matches(p.name, ...p.projects));
     const form = useForm({ name: '' });
     const url = `/projects/${project.id}/plans`;
-    const remove = (id: number) => {
-        if (confirm(`${t('projects.views.plan')} #${id}: ${t('common.confirmDeleteDesc')}`))
-            router.delete(`${url}/${id}`);
-    };
-    const prune = locale === 'vi' ? 'Gỡ dự án không còn truy cập được' : 'Remove unavailable projects';
-    const warning =
-        locale === 'vi'
-            ? 'Kế hoạch sẽ chuyển sang riêng tư và xóa bộ lọc.'
-            : 'The plan will become private and its filters will be cleared.';
+    const [pendingAction, setPendingAction] = useState<{ kind: 'delete' | 'prune'; id: number } | null>(null);
+    const prune = t('planning.pruneUnavailable');
+    const warning = t('planning.pruneWarning');
     return (
         <ProjectLayout project={project} wide tabs>
             <Head title={t('planning.portfolio')} />
@@ -91,7 +96,10 @@ export default function Plans({ project, plans, canEdit, recovery }: Props) {
                                 )
                             )}
                             {p.owner && (
-                                <Button variant="outline" onClick={() => remove(p.id)}>
+                                <Button
+                                    variant="outline"
+                                    onClick={() => setPendingAction({ kind: 'delete', id: p.id })}
+                                >
                                     {t('common.delete')}
                                 </Button>
                             )}
@@ -107,21 +115,52 @@ export default function Plans({ project, plans, canEdit, recovery }: Props) {
                             {item.canPrune && (
                                 <Button
                                     variant="outline"
-                                    onClick={() => {
-                                        if (confirm(`${prune}? ${warning}`))
-                                            router.delete(`${url}/${item.id}/unavailable-sources`);
-                                    }}
+                                    onClick={() => setPendingAction({ kind: 'prune', id: item.id })}
                                 >
                                     {prune}
                                 </Button>
                             )}
-                            <Button variant="destructive" onClick={() => remove(item.id)}>
+                            <Button
+                                variant="destructive"
+                                onClick={() => setPendingAction({ kind: 'delete', id: item.id })}
+                            >
                                 {t('common.delete')}
                             </Button>
                         </div>
                     </div>
                 ))}
             </section>
+            <AlertDialog open={!!pendingAction} onOpenChange={(open) => !open && setPendingAction(null)}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>
+                            {pendingAction?.kind === 'prune'
+                                ? prune
+                                : `${t('projects.views.plan')} #${pendingAction?.id ?? ''}`}
+                        </AlertDialogTitle>
+                        <AlertDialogDescription>
+                            {pendingAction?.kind === 'prune' ? warning : t('common.confirmDeleteDesc')}
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+                        <AlertDialogAction
+                            variant={pendingAction?.kind === 'delete' ? 'destructive' : 'default'}
+                            onClick={() => {
+                                if (!pendingAction) return;
+                                const target =
+                                    pendingAction.kind === 'prune'
+                                        ? `${url}/${pendingAction.id}/unavailable-sources`
+                                        : `${url}/${pendingAction.id}`;
+                                setPendingAction(null);
+                                router.delete(target);
+                            }}
+                        >
+                            {pendingAction?.kind === 'prune' ? prune : t('common.delete')}
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </ProjectLayout>
     );
 }

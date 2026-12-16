@@ -12,6 +12,7 @@ use crate::services::issue_security::IssueSecurityService;
 
 pub mod baselines;
 pub mod capacity;
+pub mod evm;
 pub mod exchange;
 pub mod plans;
 pub mod preview;
@@ -87,8 +88,10 @@ async fn timeline(
         json!({"id":p.id,"name":p.name,"owner":editable,"shared":p.shared,"filters":filters,
             "projects":projects.iter().map(|p| &p.name).collect::<Vec<_>>()})
     });
+    let can_administer = user.can(ProjectPolicy::administer, project).await?;
     let data = json!({"engine":preview::template()?,"tasks":tasks,"links":links,"baselines":baselines,"releases":releases,"plan":portfolio,
-        "today":laravel::now().date(),"capture":plan.is_none() && !project.is_archived() && user.can(ProjectPolicy::administer, project).await?});
+        "today":laravel::now().date(),"capture":plan.is_none() && !project.is_archived() && can_administer,
+        "canAnalyzeCosts":plan.is_none() && can_administer});
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Json(data).into_response());
     }

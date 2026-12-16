@@ -56,6 +56,7 @@ interface Filters {
 interface TimelineData extends PlanningData {
     baselines: (TaskDates & { slot: number; id: number })[];
     capture: boolean;
+    canAnalyzeCosts?: boolean;
     releases: { id: number; name: string; date: string | null }[];
     plan: null | {
         id: number;
@@ -78,7 +79,7 @@ export default function Timeline(props: Props) {
 }
 
 function TimelineView({ project, schedule, creationTypes = [] }: Props) {
-    const { t, locale } = useTranslation();
+    const { t } = useTranslation();
     const search = useProjectSearch();
     const { plan, tasks, links, today } = schedule;
     const base = `/projects/${project.id}`;
@@ -547,6 +548,8 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                         scheduleDocument={exchangeDocument}
                         today={today}
                         canImport={schedule.capture}
+                        canAnalyzeCosts={schedule.canAnalyzeCosts ?? schedule.capture}
+                        baselineSlots={[...new Set(schedule.baselines.map((b) => b.slot))].sort((a, b) => a - b)}
                     />
                 )}
                 {plan && (
@@ -652,11 +655,7 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                 </p>
                 {plan && (
                     <>
-                        <p className="text-xs text-[var(--text-muted)]">
-                            {locale === 'vi'
-                                ? 'Ngày tính toán và đường găng là ước tính theo lịch thứ Hai–thứ Sáu. Kế hoạch chưa có lịch làm việc dùng chung và không tính ngày nghỉ riêng của các dự án nguồn.'
-                                : 'Calculated dates and the critical path are estimates based on a Monday–Friday calendar. This plan has no shared working calendar and does not account for source project holidays.'}
-                        </p>
+                        <p className="text-xs text-[var(--text-muted)]">{t('planning.portfolioCalendarNote')}</p>
                         <PortfolioInsights
                             visible={visible}
                             dependencies={edges}

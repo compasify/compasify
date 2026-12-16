@@ -146,6 +146,8 @@ pub fn routes(route: &mut Router) {
                         "/projects/{project}/schedule/preview",
                         api_v1::planning::schedule_preview,
                     );
+                    route.get("/projects/{project}/schedule/evm", api_v1::planning::schedule_evm_show);
+                    route.post("/projects/{project}/schedule/evm", api_v1::planning::schedule_evm);
                 });
 
                 route.middleware(require_oauth_scope("write:projects")).group(|route| {

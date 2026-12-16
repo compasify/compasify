@@ -57,10 +57,9 @@ export default function Capacity({ project, capacity }: { project: Project; capa
         value === null
             ? '—'
             : (value / (unit === 'minutes' ? 60 : 1)).toLocaleString(locale, { maximumFractionDigits: 2 });
-    const detailsLabel = locale === 'vi' ? 'Chi tiết tải công việc' : 'Workload details';
-    const overloadLabel = locale === 'vi' ? 'Ngày quá tải' : 'Overloaded days';
-    const unknownDaysLabel = (count: number) =>
-        locale === 'vi' ? `${count} ngày có tải chưa rõ năng lực` : `Days with work and unknown capacity: ${count}`;
+    const detailsLabel = t('planning.workloadDetails');
+    const overloadLabel = t('planning.overloadedDays');
+    const unknownDaysLabel = (count: number) => t('planning.unknownDays', { count });
     const canLevel =
         rows.length > 0 &&
         rows.every((task) => effectiveRate(capacity.rates, `${group}:${task[group]}`, period.start)?.[unit]);

@@ -1,13 +1,14 @@
 //! Time-phased performance measurement. Each posting is an increment in the same
 //! currency's minor units. EV is budgeted cost of work performed, not cost spent.
+pub use crate::core::round_div;
 use crate::{
     Error, Result,
     core::{
-        BaselineNumber, CalendarSet, Moment, Project, TaskRole, TimeBasis, TimeOfDay, round_div, schedule,
+        BaselineNumber, CalendarSet, Moment, Project, TaskRole, TimeBasis, TimeOfDay, schedule,
         schedule::measure_calendar_in,
     },
 };
-use chrono::NaiveDate;
+pub use chrono::{Datelike, NaiveDate, Weekday};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

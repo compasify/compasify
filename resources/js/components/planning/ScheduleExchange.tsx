@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation } from '@/i18n';
 import { buildJsonHeaders } from '@/lib/http';
 
@@ -8,6 +9,8 @@ interface Props {
     scheduleDocument: string;
     today: string;
     canImport: boolean;
+    canAnalyzeCosts?: boolean;
+    baselineSlots?: number[];
 }
 interface Task {
     uid: number;
@@ -38,19 +41,38 @@ interface Preview {
         links: number;
     })[];
 }
+interface EvmReport {
+    status: string;
+    curve: { date: string; pv: number; ev: number | null; ac: number | null }[];
+    bac: number;
+    pv: number;
+    ev: number;
+    ac: number;
+    cv: number;
+    sv: number;
+    spi: number | null;
+    cpi: number | null;
+    eac: number | null;
+    etc: number | null;
+    vac: number | null;
+    tcpi_bac: number | null;
+}
+interface ProjectEvmDiagnostics {
+    baseline_slot: number;
+    status_date: string;
+    leaf_count: number;
+    baselined_count: number;
+    unbaselined_count: number;
+    priced_count: number;
+    unpriced_count: number;
+    excluded_summary_count: number;
+}
+interface ProjectEvmResponse {
+    evm: EvmReport | null;
+    diagnostics: ProjectEvmDiagnostics;
+}
 interface Analysis {
-    evm: null | {
-        curve: { date: string; pv: number; ev: number | null; ac: number | null }[];
-        bac: number;
-        pv: number;
-        ev: number;
-        ac: number;
-        cv: number;
-        sv: number;
-        spi: number | null;
-        cpi: number | null;
-        eac: number | null;
-    };
+    evm: null | EvmReport;
     risk: null | {
         p10: number;
         p50: number;
@@ -81,13 +103,15 @@ async function request(projectId: number, payload: Record<string, unknown>) {
     });
     if (!response.ok) {
         const body = await response.json().catch(() => null);
-        throw new Error(body?.errors?.document?.[0] ?? body?.message ?? response.statusText);
+        throw new Error(
+            body?.errors?.document?.[0] ?? body?.errors?.status?.[0] ?? body?.message ?? response.statusText,
+        );
     }
     return response;
 }
 
 export function ScheduleExchange(props: Props) {
-    const { locale } = useTranslation();
+    const { t } = useTranslation();
     const [opened, setOpened] = useState(false);
     return (
         <details
@@ -96,17 +120,22 @@ export function ScheduleExchange(props: Props) {
                 if (event.currentTarget.open) setOpened(true);
             }}
         >
-            <summary className="cursor-pointer font-medium">
-                {locale === 'vi' ? 'Trao đổi lịch trình' : 'Schedule exchange'} · EVM · PERT
-            </summary>
-            {opened && <Panel key={props.projectId} {...props} vi={locale === 'vi'} />}
+            <summary className="cursor-pointer font-medium">{t('planning.exchange.title')} · EVM · PERT</summary>
+            {opened && <Panel key={props.projectId} {...props} />}
         </details>
     );
 }
 
-function Panel({ projectId, scheduleDocument, today, canImport, vi }: Props & { vi: boolean }) {
+function Panel({ projectId, scheduleDocument, today, canImport, canAnalyzeCosts = false, baselineSlots = [] }: Props) {
+    const { t } = useTranslation();
     const [preview, setPreview] = useState<Preview>();
     const [strict, setStrict] = useState(false);
+    const [pdfOrder, setPdfOrder] = useState<'day' | 'month'>(
+        t('planning.exchange.defaultPdfDateOrder') === 'day' ? 'day' : 'month',
+    );
+    const [baselineSlot, setBaselineSlot] = useState('0');
+    const [evmStatusDate, setEvmStatusDate] = useState(today);
+    const [projectEvm, setProjectEvm] = useState<ProjectEvmResponse | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const source = preview?.document ?? scheduleDocument;
@@ -126,8 +155,9 @@ function Panel({ projectId, scheduleDocument, today, canImport, vi }: Props & { 
 
     async function upload(form: FormData) {
         const file = form.get('file');
-        if (!(file instanceof File) || !file.size || file.size > 3_000_000)
-            throw new Error(vi ? 'Chọn tệp tối đa 3 MB.' : 'Choose a non-empty file up to 3 MB.');
+        if (!(file instanceof File) || !file.size || file.size > 3_000_000) {
+            throw new Error(t('planning.exchange.filePrompt'));
+        }
         const bytes = new Uint8Array(await file.arrayBuffer());
         let data = '';
         for (let i = 0; i < bytes.length; i += 8192) data += String.fromCharCode(...bytes.subarray(i, i + 8192));
@@ -137,24 +167,28 @@ function Panel({ projectId, scheduleDocument, today, canImport, vi }: Props & { 
             format,
             strict: strict && format === 'xml',
             document: btoa(data),
-            day_first: form.get('order') === 'day',
+            day_first: pdfOrder === 'day',
         });
         setPreview(await response.json());
+    }
+
+    async function calculateProjectEvm() {
+        const response = await request(projectId, {
+            operation: 'project_evm',
+            baseline_slot: Number(baselineSlot),
+            status: evmStatusDate,
+            document: '',
+        });
+        setProjectEvm(await response.json());
     }
 
     return (
         <fieldset disabled={busy} className="mt-3 min-w-0 space-y-3" aria-busy={busy}>
             <label className="flex items-center gap-2">
                 <input type="checkbox" checked={strict} onChange={(e) => setStrict(e.target.checked)} />
-                {vi
-                    ? 'Kiểm tra XSD nghiêm ngặt khi nhập hoặc xuất MSPDI XML'
-                    : 'Require strict XSD validation for MSPDI XML imports and exports'}
+                {t('planning.exchange.strictXsd')}
             </label>
-            <p className="text-xs text-[var(--text-secondary)]">
-                {vi
-                    ? 'XML chỉ hỗ trợ một số phần mở rộng. Nếu phát hiện mất dữ liệu, hệ thống sẽ dừng xuất. Chế độ nghiêm ngặt cần lược đồ Project SDK trên máy chủ.'
-                    : 'XML supports a subset of extensions. Export stops on detected data loss. Strict mode requires a server-side Project SDK schema.'}
-            </p>
+            <p className="text-xs text-[var(--text-secondary)]">{t('planning.exchange.strictXsdHint')}</p>
             {canImport && (
                 <form
                     className="flex flex-wrap items-center gap-2"
@@ -165,43 +199,54 @@ function Panel({ projectId, scheduleDocument, today, canImport, vi }: Props & { 
                     }}
                 >
                     <label>
-                        MPP / MPT / XML / XER / PDF ≤ 3 MB{' '}
+                        {t('planning.exchange.fileLabel')}{' '}
                         <input required type="file" name="file" accept=".mpp,.mpt,.xml,.xer,.pdf" />
                     </label>
-                    <label>
-                        PDF{' '}
-                        <select className={field} name="order" defaultValue={vi ? 'day' : 'month'}>
-                            <option value="day">DD/MM</option>
-                            <option value="month">MM/DD</option>
-                        </select>
-                    </label>
+                    <div className="flex items-center gap-1.5">
+                        <span id="exchange-pdf-order-label">PDF</span>
+                        <Select value={pdfOrder} onValueChange={(v) => setPdfOrder(v as 'day' | 'month')}>
+                            <SelectTrigger
+                                aria-labelledby="exchange-pdf-order-label"
+                                aria-label={t('planning.exchange.pdfDateOrder')}
+                                className="h-8 w-24 text-xs"
+                            >
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="day">DD/MM</SelectItem>
+                                <SelectItem value="month">MM/DD</SelectItem>
+                            </SelectContent>
+                        </Select>
+                    </div>
                     <Button size="sm" type="submit">
-                        {vi ? 'Xem trước' : 'Preview file'}
+                        {t('planning.exchange.previewFile')}
                     </Button>
                 </form>
             )}
             {preview && (
                 <>
                     <p role="status">
-                        {vi ? 'Bản xem trước riêng, không ghi issue.' : 'Isolated preview. No issues saved.'}{' '}
-                        {preview.rows.length} {vi ? 'tác vụ' : 'tasks'} · {preview.diagnostics}{' '}
-                        {vi ? 'chẩn đoán' : 'diagnostics'}
-                        {preview.xsd_validated && (vi ? ' · Đã xác thực XSD' : ' · XSD validated')}
+                        {t('planning.exchange.previewBanner')}{' '}
+                        {t('planning.exchange.tasksCount', { n: preview.rows.length })} ·{' '}
+                        {t('planning.exchange.diagnosticsCount', { n: preview.diagnostics })}
+                        {preview.xsd_validated && ` · ${t('planning.exchange.xsdValidated')}`}
                     </p>
                     {preview.warning_count > 0 && (
                         <details className="max-h-40 overflow-auto text-xs">
                             <summary className="cursor-pointer font-medium">
-                                {preview.format.toUpperCase()} · {preview.warning_count}{' '}
-                                {vi ? 'chẩn đoán chuyển đổi' : 'conversion diagnostics'}
+                                {t('planning.exchange.conversionDiagnostics', {
+                                    format: preview.format.toUpperCase(),
+                                    count: preview.warning_count,
+                                })}
                                 {preview.warning_count > preview.warnings.length &&
-                                    (vi ? ' (50 cảnh báo đầu)' : ' (first 50)')}
+                                    ` ${t('planning.exchange.firstFifty')}`}
                             </summary>
                             <ul className="list-inside list-disc">
                                 {preview.warnings.map((warning, i) => (
                                     <li key={i}>
                                         {warning.code.replaceAll('_', ' ')}
                                         {warning.id != null && ` · ID ${warning.id}`}
-                                        {warning.page != null && ` · ${vi ? 'trang' : 'page'} ${warning.page}`}
+                                        {warning.page != null && ` · ${t('planning.exchange.page')} ${warning.page}`}
                                         {warning.count !== undefined && ` · ×${warning.count}`}
                                         {warning.field && ` · ${warning.field}`}
                                         {warning.read && ` · ${warning.read} → ${warning.computed}`}
@@ -218,10 +263,10 @@ function Panel({ projectId, scheduleDocument, today, canImport, vi }: Props & { 
                             <thead>
                                 <tr>
                                     <th>UID</th>
-                                    <th>{vi ? 'Tác vụ' : 'Task'}</th>
-                                    <th>{vi ? 'Bắt đầu' : 'Start'}</th>
-                                    <th>{vi ? 'Kết thúc' : 'Finish'}</th>
-                                    <th>{vi ? 'Tiền nhiệm' : 'Predecessors'}</th>
+                                    <th>{t('planning.exchange.task')}</th>
+                                    <th>{t('planning.start')}</th>
+                                    <th>{t('planning.end')}</th>
+                                    <th>{t('planning.exchange.predecessors')}</th>
                                     <th>CPM</th>
                                 </tr>
                             </thead>
@@ -233,14 +278,14 @@ function Panel({ projectId, scheduleDocument, today, canImport, vi }: Props & { 
                                         <td>{row.start ?? '—'}</td>
                                         <td>{row.finish ?? '—'}</td>
                                         <td>{row.links}</td>
-                                        <td>{row.critical ? (vi ? 'Găng' : 'Critical') : '—'}</td>
+                                        <td>{row.critical ? t('planning.exchange.critical') : '—'}</td>
                                     </tr>
                                 ))}
                             </tbody>
                         </table>
                     </div>
                     <Button type="button" size="sm" variant="outline" onClick={() => setPreview(undefined)}>
-                        {vi ? 'Về Timeline' : 'Return to timeline'}
+                        {t('planning.exchange.returnToTimeline')}
                     </Button>
                     <Button
                         type="button"
@@ -254,13 +299,7 @@ function Panel({ projectId, scheduleDocument, today, canImport, vi }: Props & { 
             )}
             <div className="flex flex-wrap items-center gap-2">
                 <strong>
-                    {preview
-                        ? vi
-                            ? 'Xuất bản xem trước'
-                            : 'Export preview'
-                        : vi
-                          ? 'Xuất toàn bộ lịch'
-                          : 'Export full timeline'}
+                    {preview ? t('planning.exchange.exportPreview') : t('planning.exchange.exportTimeline')}
                 </strong>
                 {['pdf', 'svg', 'html', 'xml', 'xer'].map((format) => (
                     <Button
@@ -284,12 +323,76 @@ function Panel({ projectId, scheduleDocument, today, canImport, vi }: Props & { 
                     </Button>
                 ))}
             </div>
+            {canAnalyzeCosts && (
+                <div className="space-y-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 p-3">
+                    <div className="space-y-0.5">
+                        <strong>{t('planning.exchange.projectEvmTitle')}</strong>
+                        <p className="text-xs text-[var(--text-secondary)]">{t('planning.exchange.projectEvmHint')}</p>
+                    </div>
+                    <div className="flex flex-wrap items-end gap-2">
+                        <label className="grid gap-1 text-xs">
+                            <span>{t('planning.exchange.baselineSlot')}</span>
+                            <Select value={baselineSlot} onValueChange={setBaselineSlot}>
+                                <SelectTrigger
+                                    aria-label={t('planning.exchange.baselineSlot')}
+                                    className="h-8 w-40 text-xs"
+                                >
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {Array.from({ length: 11 }, (_, i) => (
+                                        <SelectItem key={i} value={String(i)}>
+                                            {t('planning.baseline')} {i} {baselineSlots.includes(i) ? '✓' : ''}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </label>
+                        <label className="grid gap-1 text-xs">
+                            <span>{t('planning.exchange.statusDate')}</span>
+                            <input
+                                className={field}
+                                type="date"
+                                value={evmStatusDate}
+                                onChange={(e) => setEvmStatusDate(e.target.value)}
+                                required
+                            />
+                        </label>
+                        <Button size="sm" type="button" onClick={() => void run(calculateProjectEvm)}>
+                            {t('planning.exchange.calculateProjectEvm')}
+                        </Button>
+                    </div>
+                    {projectEvm && (
+                        <div className="space-y-2 pt-1">
+                            <p className="text-xs text-[var(--text-secondary)]" role="status">
+                                {t('planning.exchange.diagnosticsSummary', {
+                                    leaves: projectEvm.diagnostics.leaf_count,
+                                    baselined: projectEvm.diagnostics.baselined_count,
+                                    unbaselined: projectEvm.diagnostics.unbaselined_count,
+                                    priced: projectEvm.diagnostics.priced_count,
+                                    unpriced: projectEvm.diagnostics.unpriced_count,
+                                    summaries: projectEvm.diagnostics.excluded_summary_count,
+                                })}
+                            </p>
+                            {projectEvm.evm ? (
+                                <EvmReportView evm={projectEvm.evm} />
+                            ) : (
+                                <p className="text-xs text-[var(--text-muted)]">
+                                    {t('planning.exchange.noPricedBudget', {
+                                        unpriced: projectEvm.diagnostics.unpriced_count,
+                                        leaves: projectEvm.diagnostics.leaf_count,
+                                    })}
+                                </p>
+                            )}
+                        </div>
+                    )}
+                </div>
+            )}
             <AnalysisForm
                 key={preview ? `preview:${source}` : 'timeline'}
                 source={source}
                 tasks={tasks}
                 today={today}
-                vi={vi}
                 submit={(data, show) =>
                     void run(async () => {
                         const report = data.get('action') === 'html';
@@ -319,7 +422,7 @@ function Panel({ projectId, scheduleDocument, today, canImport, vi }: Props & { 
                     })
                 }
             />
-            {busy && <p role="status">{vi ? 'Đang xử lý…' : 'Processing…'}</p>}
+            {busy && <p role="status">{t('planning.exchange.processing')}</p>}
             {error && (
                 <p role="alert" className="text-red-600 dark:text-red-400">
                     {error}
@@ -329,30 +432,89 @@ function Panel({ projectId, scheduleDocument, today, canImport, vi }: Props & { 
     );
 }
 
+function EvmReportView({ evm }: { evm: EvmReport }) {
+    const peak = Math.max(1, ...evm.curve.flatMap((p) => [p.pv, p.ev ?? 0, p.ac ?? 0]));
+    const metricKeys = ['bac', 'pv', 'ev', 'ac', 'sv', 'cv', 'spi', 'cpi', 'eac', 'etc', 'vac', 'tcpi_bac'] as const;
+    return (
+        <>
+            <p className="text-xs tabular-nums">
+                {metricKeys
+                    .map((k) => {
+                        const val = evm[k];
+                        const label = k === 'tcpi_bac' ? 'TCPI' : k.toUpperCase();
+                        const formatted =
+                            val === null
+                                ? '—'
+                                : k === 'spi' || k === 'cpi' || k === 'tcpi_bac'
+                                  ? val.toFixed(3)
+                                  : val.toLocaleString();
+                        return `${label} ${formatted}`;
+                    })
+                    .join(' · ')}
+            </p>
+            <div className="max-h-60 overflow-auto">
+                <table className="w-full text-left text-xs tabular-nums">
+                    <thead>
+                        <tr>
+                            <th>S-curve</th>
+                            <th>PV</th>
+                            <th>EV</th>
+                            <th>AC</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {evm.curve.map((p) => (
+                            <tr key={p.date}>
+                                <td>{p.date}</td>
+                                {[p.pv, p.ev, p.ac].map((n, i) => (
+                                    <td key={i}>
+                                        {n === null ? (
+                                            '—'
+                                        ) : (
+                                            <>
+                                                <meter max={peak} value={n} /> {n}
+                                            </>
+                                        )}
+                                    </td>
+                                ))}
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </>
+    );
+}
+
 interface FormProps {
     source: string;
     today: string;
-    vi: boolean;
     tasks: Task[];
     submit: (data: FormData, show: (result: Analysis) => void) => void;
 }
 
-function AnalysisForm({ today, vi, tasks, source, submit }: FormProps) {
+function AnalysisForm({ today, tasks, source, submit }: FormProps) {
+    const { t } = useTranslation();
     const [costs, setCosts] = useState(0);
-    const [risks, setRisks] = useState(0);
+    const [riskUids, setRiskUids] = useState<string[]>([]);
+    const [selectionError, setSelectionError] = useState('');
     const [snapshot, setResult] = useState<{ source: string; analysis: Analysis }>();
     const result = snapshot?.source === source ? snapshot.analysis : undefined;
-    // Local UIDs can be reassigned when the outline changes. Keep estimates but require a fresh selection then.
     const taskIdentity = useMemo(() => JSON.stringify(tasks.map(({ uid, name }) => [uid, name])), [tasks]);
     const evm = result?.evm;
     const risk = result?.risk;
-    const peak = Math.max(1, ...(evm?.curve.flatMap((p) => [p.pv, p.ev ?? 0, p.ac ?? 0]) ?? []));
+    const risks = riskUids.length;
     return (
         <form
             className="space-y-2"
             onChange={() => setResult(undefined)}
             onSubmit={(e) => {
                 e.preventDefault();
+                if (risks > 0 && riskUids.some((uid) => !uid)) {
+                    setSelectionError(t('planning.exchange.selectTask'));
+                    return;
+                }
+                setSelectionError('');
                 submit(new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter), (analysis) =>
                     setResult({ source, analysis }),
                 );
@@ -369,7 +531,7 @@ function AnalysisForm({ today, vi, tasks, source, submit }: FormProps) {
                         setCosts(costs + 1);
                     }}
                 >
-                    + EVM · {vi ? 'Chi phí theo kỳ' : 'Period costs'}
+                    + EVM · {t('planning.exchange.periodCosts')}
                 </Button>
                 <Button
                     size="sm"
@@ -378,32 +540,29 @@ function AnalysisForm({ today, vi, tasks, source, submit }: FormProps) {
                     disabled={!tasks.length || risks >= 100}
                     onClick={() => {
                         setResult(undefined);
-                        setRisks(risks + 1);
+                        setSelectionError('');
+                        setRiskUids([...riskUids, '']);
                     }}
                 >
-                    + PERT · {vi ? 'Ước tính' : 'Estimate'}
+                    + PERT · {t('planning.exchange.estimate')}
                 </Button>
             </div>
             {costs > 0 && (
                 <>
                     <label>
-                        {vi ? 'Ngày báo cáo' : 'Status date'}{' '}
+                        {t('planning.exchange.statusDate')}{' '}
                         <input className={field} name="status" type="date" defaultValue={today} required />
                     </label>
-                    <p>
-                        {vi
-                            ? 'Đơn vị tiền nhỏ nhất, nhập cả kế hoạch tương lai.'
-                            : 'Minor currency units. Include planned costs for future periods.'}
-                    </p>
+                    <p>{t('planning.exchange.minorCurrencyHint')}</p>
                     {Array.from({ length: costs }, (_, i) => (
                         <div className="flex flex-wrap gap-2" key={i}>
                             <label>
-                                {vi ? 'Ngày' : 'Date'}{' '}
+                                {t('planning.exchange.date')}{' '}
                                 <input className={field} type="date" name="date" defaultValue={today} required />
                             </label>
-                            {(['planned', 'earned', 'actual'] as const).map((name, j) => (
+                            {(['planned', 'earned', 'actual'] as const).map((name) => (
                                 <label key={name}>
-                                    {vi ? ['Kế hoạch', 'Đạt được', 'Thực tế'][j] : ['Planned', 'Earned', 'Actual'][j]}{' '}
+                                    {t(`planning.exchange.${name}`)}{' '}
                                     <input
                                         className={`${field} w-28`}
                                         type="number"
@@ -434,7 +593,7 @@ function AnalysisForm({ today, vi, tasks, source, submit }: FormProps) {
             {risks > 0 && (
                 <>
                     <label>
-                        Monte Carlo · {vi ? 'Số lần chạy' : 'Trials'}{' '}
+                        Monte Carlo · {t('planning.exchange.trials')}{' '}
                         <input
                             className={field}
                             type="number"
@@ -445,29 +604,35 @@ function AnalysisForm({ today, vi, tasks, source, submit }: FormProps) {
                             defaultValue={100}
                         />
                     </label>
-                    <p>{vi ? 'Tác vụ lá tự động chưa bắt đầu · giờ' : 'Unstarted automatic leaf tasks · hours'}</p>
-                    {Array.from({ length: risks }, (_, i) => (
-                        <div className="flex flex-wrap gap-2" key={i}>
-                            <select
-                                key={taskIdentity}
-                                className={`${field} max-w-64`}
-                                name="uid"
-                                required
-                                aria-label={vi ? 'Tác vụ' : 'Task'}
-                                defaultValue=""
+                    <p>{t('planning.exchange.pertHint')}</p>
+                    {riskUids.map((uid, i) => (
+                        <div className="flex flex-wrap items-center gap-2" key={`${taskIdentity}-${i}`}>
+                            <input type="hidden" name="uid" value={uid} />
+                            <Select
+                                value={uid}
+                                onValueChange={(value) => {
+                                    setResult(undefined);
+                                    setSelectionError('');
+                                    setRiskUids((current) => current.map((item, idx) => (idx === i ? value : item)));
+                                }}
                             >
-                                <option value="">{vi ? 'Chọn tác vụ' : 'Select task'}</option>
-                                {tasks.map((task) => (
-                                    <option key={task.uid} value={task.uid}>
-                                        {task.uid} · {task.name}
-                                    </option>
-                                ))}
-                            </select>
-                            {['optimistic', 'likely', 'pessimistic'].map((name, j) => (
+                                <SelectTrigger
+                                    aria-label={t('planning.exchange.task')}
+                                    className="h-8 w-64 max-w-64 text-xs"
+                                >
+                                    <SelectValue placeholder={t('planning.exchange.selectTask')} />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {tasks.map((task) => (
+                                        <SelectItem key={task.uid} value={String(task.uid)}>
+                                            {task.uid} · {task.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                            {(['optimistic', 'likely', 'pessimistic'] as const).map((name) => (
                                 <label key={name}>
-                                    {vi
-                                        ? ['Lạc quan', 'Khả dĩ', 'Bi quan'][j]
-                                        : ['Optimistic', 'Likely', 'Pessimistic'][j]}{' '}
+                                    {t(`planning.exchange.${name}`)}{' '}
                                     <input
                                         className={`${field} w-24`}
                                         type="number"
@@ -480,13 +645,19 @@ function AnalysisForm({ today, vi, tasks, source, submit }: FormProps) {
                             ))}
                         </div>
                     ))}
+                    {selectionError && (
+                        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                            {selectionError}
+                        </p>
+                    )}
                     <Button
                         variant="ghost"
                         size="sm"
                         type="button"
                         onClick={() => {
                             setResult(undefined);
-                            setRisks(risks - 1);
+                            setSelectionError('');
+                            setRiskUids((current) => current.slice(0, -1));
                         }}
                     >
                         − PERT
@@ -496,56 +667,18 @@ function AnalysisForm({ today, vi, tasks, source, submit }: FormProps) {
             {costs + risks > 0 && (
                 <div className="flex gap-2">
                     <Button size="sm" type="submit">
-                        {vi ? 'Phân tích' : 'Analyze'}
+                        {t('planning.exchange.analyze')}
                     </Button>
                     <Button size="sm" type="submit" name="action" value="html" variant="outline">
-                        {vi ? 'Báo cáo HTML' : 'HTML with analysis'} ↓
+                        {t('planning.exchange.htmlReport')} ↓
                     </Button>
                 </div>
             )}
-            {evm && (
-                <>
-                    <p>
-                        {(['bac', 'pv', 'ev', 'ac', 'sv', 'cv', 'spi', 'cpi', 'eac'] as const)
-                            .map((k) => `${k.toUpperCase()} ${evm[k]?.toLocaleString() ?? '—'}`)
-                            .join(' · ')}
-                    </p>
-                    <div className="max-h-60 overflow-auto">
-                        <table className="w-full text-left text-xs">
-                            <thead>
-                                <tr>
-                                    <th>S-curve</th>
-                                    <th>PV</th>
-                                    <th>EV</th>
-                                    <th>AC</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {evm.curve.map((p) => (
-                                    <tr key={p.date}>
-                                        <td>{p.date}</td>
-                                        {[p.pv, p.ev, p.ac].map((n, i) => (
-                                            <td key={i}>
-                                                {n === null ? (
-                                                    '—'
-                                                ) : (
-                                                    <>
-                                                        <meter max={peak} value={n} /> {n}
-                                                    </>
-                                                )}
-                                            </td>
-                                        ))}
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                </>
-            )}
+            {evm && <EvmReportView evm={evm} />}
             {risk && (
                 <>
                     <p>
-                        {vi ? 'Thời gian trôi qua' : 'Elapsed hours'} ·{' '}
+                        {t('planning.exchange.elapsedHours')} ·{' '}
                         {(['p10', 'p50', 'p80', 'p90'] as const)
                             .map((k) => `${k.toUpperCase()} ${hours(risk[k])} h`)
                             .join(' · ')}
