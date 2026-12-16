@@ -1,3 +1,4 @@
+pub mod agent_events;
 pub mod automation_triggers;
 pub mod chatops_notifications;
 pub mod issue_notifications;

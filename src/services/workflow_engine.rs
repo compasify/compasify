@@ -1209,6 +1209,39 @@ impl WorkflowEngine {
                             updated_fields.push("assignee_id".to_owned());
                         }
                     }
+                    "assign_to_agent" => {
+                        let agent_account_id = pf.get("agent_account_id").and_then(Value::as_u64);
+                        let target_user_id = pf.get("user_id").and_then(Value::as_u64);
+                        let skill = pf.get("skill").and_then(Value::as_str);
+                        if (agent_account_id.is_some() || target_user_id.is_some() || skill.is_some())
+                            && let Some(project) = Project::find(issue.project_id).await?
+                            && let Some(agent_user) = crate::models::AgentAccount::resolve_assignable_user(
+                                org_id,
+                                &project,
+                                agent_account_id,
+                                target_user_id,
+                                skill,
+                            )
+                            .await?
+                            && issue.assignee_id != Some(agent_user.id)
+                        {
+                            let old_id = issue.assignee_id;
+                            let aid = agent_user.id;
+                            update!(issue { assignee_id: Some(aid) }).await?;
+                            record_activity(
+                                issue.id,
+                                actor_id,
+                                "assignee_id",
+                                old_id.map(|v| json!(v)),
+                                Some(json!(aid)),
+                                None,
+                                Some(agent_user.name),
+                            )
+                            .await?;
+                            assignee_changed = true;
+                            updated_fields.push("assignee_id".to_owned());
+                        }
+                    }
                     "set_resolved_at" => {
                         let now: Timestamp = laravel::now().into();
                         update!(issue { resolved_at: Some(now) }).await?;

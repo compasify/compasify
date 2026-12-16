@@ -11,7 +11,8 @@ use crate::actions::issues::create::resolve_mentioned_targets;
 use crate::events::{PageCommentChanged, PageCommented};
 use crate::http::handlers::pages::{comment_dto, comments_for, wants_json};
 use crate::models::{
-    Page, PageComment, PageCommentPolicy, PageCommentReaction, PagePolicy, PageSpace, ProjectPage, User,
+    AgentDelivery, Page, PageComment, PageCommentPolicy, PageCommentReaction, PagePolicy, PageSpace, ProjectPage,
+    SignalEvent, User,
 };
 use crate::services::{docs_notifications, tiptap};
 use crate::support::provenance::{self, ActorType};
@@ -84,6 +85,7 @@ pub async fn store(
     let excerpt: String = body_text.chars().take(180).collect();
     docs_notifications::dispatch_page_mentions(&page, &user, &mentioned_user_ids, &excerpt).await?;
     docs_notifications::dispatch_page_commented(&page, &user, &excerpt, &mentioned_user_ids).await?;
+    enqueue_page_comment_agent_mentions(&page, comment.id, user.id, &mentioned_user_ids, &excerpt).await;
 
     let project_id = if let Ok(Some(pp)) = ProjectPage::first_where(ProjectPage::page_id.eq(page.id)).await {
         Some(pp.project_id)
@@ -150,6 +152,7 @@ pub async fn update(
     if !delta_user_ids.is_empty() {
         let excerpt: String = body_text.chars().take(180).collect();
         docs_notifications::dispatch_page_mentions(&page, &user, &delta_user_ids, &excerpt).await?;
+        enqueue_page_comment_agent_mentions(&page, page_comment.id, user.id, &delta_user_ids, &excerpt).await;
     }
 
     broadcast_change(&page, &page_comment, &user, "updated").await;
@@ -325,3 +328,41 @@ async fn broadcast_change(page: &Page, comment: &PageComment, actor: &User, acti
     .await;
 }
 
+async fn enqueue_page_comment_agent_mentions(
+    page: &Page,
+    comment_id: u64,
+    actor_id: u64,
+    mentioned_user_ids: &[u64],
+    excerpt: &str,
+) {
+    if mentioned_user_ids.is_empty() {
+        return;
+    }
+    let Ok(links) = ProjectPage::query()
+        .filter(ProjectPage::page_id.eq(page.id))
+        .get()
+        .await
+    else {
+        return;
+    };
+    for link in links {
+        let _ = AgentDelivery::enqueue_signal(SignalEvent {
+            organization_id: page.organization_id,
+            project_id: link.project_id,
+            event_kind: AgentDelivery::COMMENT_MENTIONED,
+            event_key: format!("page_comment:{comment_id}:mention"),
+            target_agent_user_ids: Some(mentioned_user_ids.to_vec()),
+            issue_id: None,
+            page_id: Some(page.id),
+            payload_json: json!({
+                "source": "page_comment",
+                "comment_id": comment_id,
+                "page_id": page.id,
+                "page_title": page.title,
+                "actor_id": actor_id,
+                "excerpt": excerpt,
+            }),
+        })
+        .await;
+    }
+}

@@ -35,9 +35,74 @@ impl AgentAccount {
         "work:events",
         "work:runs",
         "write:comments",
+        "write:docs",
         "write:issues",
         "write:projects",
     ];
+
+    pub async fn resolve_assignable_user(
+        organization_id: u64,
+        project: &Project,
+        agent_account_id: Option<u64>,
+        user_id: Option<u64>,
+        skill: Option<&str>,
+    ) -> laravel::Result<Option<User>> {
+        if project.organization_id != organization_id || project.archived_at.is_some() {
+            return Ok(None);
+        }
+        let mut accounts = Self::query()
+            .filter(
+                Self::organization_id.eq(organization_id)
+                    & Self::project_id.eq(project.id)
+                    & Self::revoked_at.is_null(),
+            )
+            .order_by(Self::id.asc())
+            .get()
+            .await?;
+
+        if let Some(id) = agent_account_id {
+            accounts.retain(|a| a.id == id);
+        }
+        if let Some(uid) = user_id {
+            accounts.retain(|a| a.user_id == uid);
+        }
+        if let Some(wanted) = skill.map(str::trim).filter(|s| !s.is_empty()) {
+            let needle = wanted.to_lowercase();
+            accounts.retain(|a| a.skills.0.iter().any(|s| s.trim().to_lowercase() == needle));
+        }
+
+        for account in accounts {
+            let Some(sponsor_id) = account.sponsor_id else {
+                continue;
+            };
+            let Some(sponsor) = User::find(sponsor_id).await? else {
+                continue;
+            };
+            if sponsor.is_agent() || sponsor.suspended_at.is_some() {
+                continue;
+            }
+            #[cfg(feature = "agent-runtime")]
+            if !crate::services::agent_runtime_settings::runtime_enabled(project.id, sponsor_id).await? {
+                continue;
+            }
+            let Some(agent_user) = User::find(account.user_id).await? else {
+                continue;
+            };
+            if !agent_user.is_agent() || agent_user.suspended_at.is_some() {
+                continue;
+            }
+            if crate::services::permissions::PermissionService::can_project(
+                &agent_user,
+                project,
+                crate::models::ProjectPermission::AssignableUser,
+            )
+            .await?
+            {
+                return Ok(Some(agent_user));
+            }
+        }
+        Ok(None)
+    }
 
     pub async fn for_user(user: &User) -> laravel::Result<Option<Self>> {
         Self::first_where(Self::user_id.eq(user.id) & Self::revoked_at.is_null()).await

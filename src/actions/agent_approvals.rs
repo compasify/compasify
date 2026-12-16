@@ -523,7 +523,7 @@ pub(crate) async fn decide(
         .select_one_as::<ApprovalRow>()
         .await?
         .or_abort(404)?;
-    db::transaction(async |_| {
+    let (state, signal) = db::transaction(async |_| {
         let issue = lock_issue(initial.issue_id as u64).await?;
         laravel::abort_unless(
             issue.project_id == project.id && issue.organization_id == project.organization_id,
@@ -547,7 +547,7 @@ pub(crate) async fn decide(
                     && row.state == decision,
                 409,
             )?;
-            return Ok(row.state);
+            return Ok((row.state, None));
         }
         laravel::abort_unless(
             row.version == expected_version && control(run.id).await?.as_deref() == Some("waiting"),
@@ -658,9 +658,40 @@ pub(crate) async fn decide(
             None,
         )
         .await?;
-        Ok(state.to_owned())
+        let signal = matches!(state, "approved" | "rejected" | "changes_requested").then(|| {
+            (
+                run.id,
+                row.issue_id as u64,
+                row.requesting_user_id as u64,
+                row.action_kind.clone(),
+            )
+        });
+        Ok((state.to_owned(), signal))
     })
-    .await
+    .await?;
+
+    if let Some((run_id, issue_id, requesting_user_id, action_kind)) = signal {
+        let _ = crate::models::AgentDelivery::enqueue_signal(crate::models::SignalEvent {
+            organization_id: project.organization_id,
+            project_id: project.id,
+            event_kind: crate::models::AgentDelivery::APPROVAL_RESOLVED,
+            event_key: format!("approval:{id}:{state}"),
+            target_agent_user_ids: Some(vec![requesting_user_id]),
+            issue_id: Some(issue_id),
+            page_id: None,
+            payload_json: json!({
+                "approval_id": id,
+                "run_id": run_id,
+                "issue_id": issue_id,
+                "action_kind": action_kind,
+                "state": state,
+                "reviewer_id": user.id,
+            }),
+        })
+        .await;
+    }
+
+    Ok(state)
 }
 
 #[derive(db::FromRow)]

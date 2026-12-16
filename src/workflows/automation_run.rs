@@ -614,6 +614,26 @@ impl AutomationRunWorkflow {
         )
         .await
         .map_err(fatal_if_non_retryable)?;
+        if self.trigger_type() == "scheduled"
+            && let Some(project_id) = rule.project_id
+        {
+            let _ = crate::models::AgentDelivery::enqueue_signal(crate::models::SignalEvent {
+                organization_id: rule.organization_id,
+                project_id,
+                event_kind: crate::models::AgentDelivery::SCHEDULE_TRIGGERED,
+                event_key: format!("schedule:{}:{}", rule.id, self.run_record_id),
+                target_agent_user_ids: None,
+                issue_id: trigger_issue.map(|i| i.id),
+                page_id: trigger_page.map(|p| p.id),
+                payload_json: json!({
+                    "rule_id": rule.id,
+                    "rule_name": rule.name,
+                    "run_id": self.run_record_id,
+                    "trigger_payload": self.trigger_payload,
+                }),
+            })
+            .await;
+        }
         if !plan.should_execute {
             let finish = laravel::now();
             let elapsed = (finish.timestamp().as_millisecond() - run_rec.started_at.as_millisecond()).max(0) as i32;
@@ -1827,6 +1847,21 @@ async fn execute_assign_issue(
 
     let target_user_id: Option<u64> = match mode {
         "specific" => action.get("user_id").and_then(Value::as_u64),
+        "agent" => {
+            let project = Project::find_or_fail(issue.project_id).await?;
+            let agent_account_id = action.get("agent_account_id").and_then(Value::as_u64);
+            let user_id = action.get("user_id").and_then(Value::as_u64);
+            let skill = action.get("skill").and_then(Value::as_str);
+            crate::models::AgentAccount::resolve_assignable_user(
+                issue.organization_id,
+                &project,
+                agent_account_id,
+                user_id,
+                skill,
+            )
+            .await?
+            .map(|u| u.id)
+        }
         "balanced_workload" => {
             let candidates = resolve_candidate_users(&rule, &issue, action).await?;
             if candidates.is_empty() {
@@ -2019,6 +2054,19 @@ async fn resolve_candidate_users(rule: &AutomationRule, issue: &Issue, action: &
             && u.suspended_at.is_none()
             && PermissionService::can_project(&u, &project, ProjectPermission::AssignableUser).await?
         {
+            if u.is_agent()
+                && crate::models::AgentAccount::resolve_assignable_user(
+                    issue.organization_id,
+                    &project,
+                    None,
+                    Some(u.id),
+                    None,
+                )
+                .await?
+                .is_none()
+            {
+                continue;
+            }
             assignable.push(uid);
         }
     }

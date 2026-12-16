@@ -1,9 +1,11 @@
+use laravel::auth::Access;
 use laravel::db;
 use laravel::model::model;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
+use serde_json::{Value, json};
 
-use super::{ActivityAction, IssueActivity};
+use super::{ActivityAction, Issue, IssueActivity, IssuePolicy, Page, PagePolicy, Project, User};
 #[cfg(feature = "agent-runtime")]
 use crate::services::audit_logger::AuditLogger;
 use crate::support::provenance;
@@ -60,9 +62,188 @@ pub struct AgentDelivery {
     pub updated_at: Timestamp,
 }
 
+#[derive(Clone, Debug)]
+pub struct SignalEvent {
+    pub organization_id: u64,
+    pub project_id: u64,
+    pub event_kind: &'static str,
+    pub event_key: String,
+    pub target_agent_user_ids: Option<Vec<u64>>,
+    pub issue_id: Option<u64>,
+    pub page_id: Option<u64>,
+    pub payload_json: Value,
+}
+
+#[derive(db::FromRow)]
+struct SubscribedAgentRow {
+    subscription_id: i64,
+    agent_account_id: i64,
+    user_id: i64,
+    sponsor_id: Option<i64>,
+}
+
 impl AgentDelivery {
     pub const ASSIGNED: &str = "issue.assigned";
     pub const TRANSITIONED: &str = "issue.transitioned";
+    pub const COMMENT_MENTIONED: &str = "comment.mentioned";
+    pub const DOC_UPDATED: &str = "doc.updated";
+    pub const APPROVAL_RESOLVED: &str = "approval.resolved";
+    pub const SCHEDULE_TRIGGERED: &str = "schedule.triggered";
+    pub const DEAL_WON: &str = "deal.won";
+    pub const ALL_EVENT_KINDS: &[&str] = &[
+        Self::ASSIGNED,
+        Self::TRANSITIONED,
+        Self::COMMENT_MENTIONED,
+        Self::DOC_UPDATED,
+        Self::APPROVAL_RESOLVED,
+        Self::SCHEDULE_TRIGGERED,
+        Self::DEAL_WON,
+    ];
+
+    pub async fn enqueue_signal(event: SignalEvent) -> laravel::Result<Vec<i64>> {
+        if !Self::ALL_EVENT_KINDS.contains(&event.event_kind)
+            || matches!(event.event_kind, Self::ASSIGNED | Self::TRANSITIONED)
+        {
+            return Ok(Vec::new());
+        }
+        let Some(project) = Project::find(event.project_id).await? else {
+            return Ok(Vec::new());
+        };
+        if project.organization_id != event.organization_id || project.archived_at.is_some() {
+            return Ok(Vec::new());
+        }
+        let issue = match event.issue_id {
+            Some(id) => match Issue::find(id).await? {
+                Some(i)
+                    if i.organization_id == event.organization_id
+                        && i.project_id == event.project_id
+                        && i.deleted_at.is_none()
+                        && i.archived_at.is_none() =>
+                {
+                    Some(i)
+                }
+                _ => return Ok(Vec::new()),
+            },
+            None => None,
+        };
+        let page = match event.page_id {
+            Some(id) => match Page::find(id).await? {
+                Some(p) if p.organization_id == event.organization_id && p.deleted_at.is_none() => Some(p),
+                _ => return Ok(Vec::new()),
+            },
+            None => None,
+        };
+
+        let org_id = event.organization_id as i64;
+        let project_id = event.project_id as i64;
+        let kind = event.event_kind;
+        let candidates = db::query!(
+            "SELECT s.id AS subscription_id, a.id AS agent_account_id, a.user_id, a.sponsor_id
+             FROM agent_subscriptions s
+             JOIN agent_accounts a ON a.id = s.agent_account_id
+             WHERE a.organization_id = {org_id} AND a.project_id = {project_id}
+               AND a.revoked_at IS NULL AND s.event_kind = {kind}
+             ORDER BY a.id ASC"
+        )
+        .select_as::<SubscribedAgentRow>()
+        .await?;
+
+        let now = laravel::now();
+        let mut created = Vec::new();
+        for row in candidates {
+            let agent_uid = row.user_id as u64;
+            if let Some(targets) = &event.target_agent_user_ids
+                && !targets.contains(&agent_uid)
+            {
+                continue;
+            }
+            let Some(sponsor_id) = row.sponsor_id.map(|id| id as u64) else {
+                continue;
+            };
+            let Some(sponsor) = User::find(sponsor_id).await? else {
+                continue;
+            };
+            if sponsor.is_agent() || sponsor.suspended_at.is_some() {
+                continue;
+            }
+            #[cfg(feature = "agent-runtime")]
+            if !crate::services::agent_runtime_settings::runtime_enabled(event.project_id, sponsor_id).await? {
+                continue;
+            }
+            let Some(agent_user) = User::find(agent_uid).await? else {
+                continue;
+            };
+            if !agent_user.is_agent() || agent_user.suspended_at.is_some() {
+                continue;
+            }
+            if let Some(ref iss) = issue
+                && IssuePolicy::view(&agent_user, iss).await? != Access::allow()
+            {
+                continue;
+            }
+            if let Some(ref pg) = page
+                && PagePolicy::view(&agent_user, pg).await? != Access::allow()
+            {
+                continue;
+            }
+
+            let sub_id = row.subscription_id;
+            let event_key = event.event_key.as_str();
+            let issue_id = event.issue_id.map(|id| id as i64);
+            let page_id = event.page_id.map(|id| id as i64);
+            let payload_json = event.payload_json.clone();
+            let inserted = db::query!(
+                "INSERT INTO agent_signal_deliveries
+                    (agent_subscription_id, organization_id, project_id, event_kind, event_key,
+                     issue_id, page_id, payload_json, attempts, attempt_cap, available_at, created_at, updated_at)
+                 VALUES
+                    ({sub_id}, {org_id}, {project_id}, {kind}, {event_key},
+                     {issue_id}, {page_id}, {payload_json}, 0, 5, {now}, {now}, {now})
+                 ON CONFLICT (agent_subscription_id, event_key) DO NOTHING
+                 RETURNING id"
+            )
+            .select_one_as::<DeliveryId>()
+            .await?;
+
+            if let Some(rec) = inserted {
+                created.push(rec.id);
+                let _ = Box::pin(crate::actions::agent_webhooks::deliver_event(
+                    row.agent_account_id as u64,
+                    rec.id,
+                    kind,
+                    event.payload_json.clone(),
+                ))
+                .await;
+            }
+        }
+        Ok(created)
+    }
+
+    pub async fn enqueue_deal_won(
+        organization_id: u64,
+        project_id: u64,
+        deal_id: u64,
+        deal_title: &str,
+        value_cents: i64,
+        metadata: Value,
+    ) -> laravel::Result<Vec<i64>> {
+        Self::enqueue_signal(SignalEvent {
+            organization_id,
+            project_id,
+            event_kind: Self::DEAL_WON,
+            event_key: format!("deal.won:{deal_id}"),
+            target_agent_user_ids: None,
+            issue_id: None,
+            page_id: None,
+            payload_json: json!({
+                "deal_id": deal_id,
+                "deal_title": deal_title,
+                "value_cents": value_cents,
+                "metadata": metadata,
+            }),
+        })
+        .await
+    }
 
     // Stop source replay before removing its dedupe row, even if the assignment
     // has not changed. Pending deliveries do not expire at this cutoff.
@@ -249,6 +430,7 @@ impl AgentDelivery {
         )
         .select_one_as::<DeliveryId>()
         .await?;
+        let delivery_id_for_webhook = created.as_ref().map(|row| row.id);
         #[cfg(not(feature = "agent-runtime"))]
         let _legacy_delivery_id = created.map(|row| row.id);
         #[cfg(feature = "agent-runtime")]
@@ -276,6 +458,28 @@ impl AgentDelivery {
             db::query!("UPDATE agent_runs SET handoffs = handoffs + 1 WHERE id = {root}")
                 .update()
                 .await?;
+        }
+        if let Some(delivery_id) = delivery_id_for_webhook {
+            if let Some(account_id) = db::query!(
+                "SELECT s.agent_account_id AS id FROM agent_deliveries d
+                 JOIN agent_subscriptions s ON s.id = d.agent_subscription_id
+                 WHERE d.id = {delivery_id}"
+            )
+            .select_one_as::<DeliveryId>()
+            .await?
+            {
+                let _ = Box::pin(crate::actions::agent_webhooks::deliver_event(
+                    account_id.id as u64,
+                    delivery_id,
+                    kind,
+                    json!({
+                        "issue_id": activity.issue_id,
+                        "issue_activity_id": activity.id,
+                        "event_kind": kind,
+                    }),
+                ))
+                .await;
+            }
         }
         Ok(())
     }

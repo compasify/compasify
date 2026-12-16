@@ -57,7 +57,7 @@ mod workflow;
 pub use agent_account::AgentAccount;
 #[cfg(feature = "agent-runtime")]
 pub(crate) use agent_approval::{ApprovalRow, ControlRow, PolicyRow, PolicyView};
-pub use agent_delivery::{AgentDelivery, AgentSubscription};
+pub use agent_delivery::{AgentDelivery, AgentSubscription, SignalEvent};
 #[cfg(feature = "agent-runtime")]
 pub(crate) use agent_run::AgentRun;
 pub use api_idempotency_key::ApiIdempotencyKey;
