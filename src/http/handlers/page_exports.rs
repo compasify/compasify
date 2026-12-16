@@ -6,6 +6,7 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use crate::models::{Page, PageAsset, PageAssetKind, PagePolicy, User};
+use crate::services::audit_logger::AuditLogger;
 use crate::services::docs_archive_export::ArchiveFormat;
 use crate::services::docs_export::PdfSection;
 use crate::services::{
@@ -24,8 +25,9 @@ pub async fn export(
     Authenticated(user): Authenticated<User>,
     page: Page,
     Query(query): Query<ExportQuery>,
+    request: Request,
 ) -> laravel::Result<Response> {
-    user.authorize(PagePolicy::view, &page).await?;
+    user.authorize(PagePolicy::export, &page).await?;
     let include_assets = !matches!(query.include_assets.as_deref(), Some("false" | "0"));
     let scope = match query.scope.as_deref().unwrap_or("single") {
         "single" => "single",
@@ -38,8 +40,12 @@ pub async fn export(
         _ => invalid!(bundle_format => "Bundle format must be md or html."),
     };
     let filename = export_filename(&page);
+    let format_name = query.format.as_deref().unwrap_or("md").to_owned();
+    let page_title = page.title.clone();
+    let page_id = page.id;
+    let org_id = page.organization_id;
 
-    let (body, content_type, extension) = match query.format.as_deref().unwrap_or("md") {
+    let (body, content_type, extension) = match format_name.as_str() {
         "md" | "markdown" => {
             let summaries = docs::issue_summaries_for_export(&user, &page).await?;
             let macros = docs_macros::resolve_for_document(&user, &page, &page.content_json).await?;
@@ -160,6 +166,23 @@ pub async fn export(
         _ => invalid!(format => "Format must be md, html, pdf, docx, or zip."),
     };
 
+    AuditLogger::record_from_request(
+        &request,
+        org_id,
+        user.id,
+        "docs",
+        "page.exported",
+        Some("page"),
+        Some(page_id),
+        format!("Exported page '{}' ({}/{})", page_title, extension, scope),
+        serde_json::json!({
+            "format": extension,
+            "scope": scope,
+            "include_assets": include_assets,
+        }),
+    )
+    .await?;
+
     Ok(Response::new(body)
         .with_header("content-type", content_type)
         .with_header(
@@ -233,11 +256,27 @@ async fn pdf_images(page: &Page) -> laravel::Result<HashMap<String, Image>> {
     Ok(images)
 }
 
-pub async fn print_view(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Response> {
-    user.authorize(PagePolicy::view, &page).await?;
+pub async fn print_view(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    request: Request,
+) -> laravel::Result<Response> {
+    user.authorize(PagePolicy::export, &page).await?;
     let summaries = docs::issue_summaries_for_export(&user, &page).await?;
     let macros = docs_macros::resolve_for_document(&user, &page, &page.content_json).await?;
     let body_html = tiptap::to_clean_html_with_macros(&page.title, &page.content_json, true, &summaries, &macros);
+    AuditLogger::record_from_request(
+        &request,
+        page.organization_id,
+        user.id,
+        "docs",
+        "page.printed",
+        Some("page"),
+        Some(page.id),
+        format!("Opened print view for page '{}'", page.title),
+        serde_json::json!({ "format": "print" }),
+    )
+    .await?;
     Ok(Response::new(docs_export::html_document(&page.title, &body_html))
         .with_header("content-type", "text/html; charset=utf-8"))
 }

@@ -6,8 +6,9 @@ use serde_json::json;
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::http::handlers::pages::wants_json;
-use crate::models::{Page, User};
+use crate::models::{Page, PageSpace, User};
 use crate::services::docs::{self, DuplicatePageOptions};
+use crate::services::docs_spaces;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -20,6 +21,9 @@ pub struct BulkArchivePagesInput {
 #[validate(authenticated)]
 pub struct BulkMovePagesInput {
     pub page_ids: Vec<u64>,
+    pub space_id: Option<u64>,
+    #[validate(max_length(32))]
+    pub space_key: Option<String>,
     #[validate(max_length(16))]
     pub scope: Option<String>,
     pub project_id: Option<u64>,
@@ -64,10 +68,27 @@ pub async fn bulk_move(
 ) -> laravel::Result<Response> {
     let org = ensure_user_has_organization(&mut user).await?;
     let (form, request) = input.into_parts();
-    let ids = docs::bulk_move(
+    let target_space_id = if let Some(sid) = form.space_id {
+        let space = PageSpace::find(sid).await?.or_abort(404)?;
+        if space.organization_id != org.id || space.is_archived() {
+            return Err(laravel::abort(404));
+        }
+        Some(space.id)
+    } else if let Some(ref key) = form.space_key {
+        let space = docs_spaces::resolve_space(org.id, key).await?.or_abort(404)?;
+        if space.is_archived() {
+            return Err(laravel::abort(404));
+        }
+        Some(space.id)
+    } else {
+        None
+    };
+
+    let ids = docs::bulk_move_to_space(
         &user,
         org.id,
         &form.page_ids,
+        target_space_id,
         form.scope.as_deref(),
         form.project_id,
         form.parent_id,

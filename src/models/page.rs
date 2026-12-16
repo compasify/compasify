@@ -8,9 +8,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::models::{
-    Group, GroupMember, Organization, OrganizationMember, Project, ProjectPermission, ProjectRoleAssignment,
-    SubjectType, User,
+    DocsPermission, Group, GroupMember, Organization, OrganizationMember, PageApprovalStatus, PageContentType,
+    PageSpace, PageSpaceKind, PageSpacePolicy, PageVerificationStatus, Project, ProjectPermission,
+    ProjectRoleAssignment, SubjectType, User,
 };
+use crate::services::docs_permissions;
 use crate::services::permissions::PermissionService;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
@@ -51,6 +53,7 @@ impl PageScope {
 #[serde(rename_all = "snake_case")]
 pub enum PageShareSubjectType {
     User,
+    Group,
     ProjectRole,
 }
 
@@ -106,6 +109,7 @@ impl PageAssetKind {
 pub struct Page {
     pub id: u64,
     pub organization_id: u64,
+    pub space_id: Option<u64>,
     pub owned_by_id: u64,
     pub parent_id: Option<u64>,
     #[default]
@@ -126,6 +130,9 @@ pub struct Page {
     #[default]
     pub scope: PageScope,
     #[default]
+    pub content_type: PageContentType,
+    pub published_at: Option<Timestamp>,
+    #[default]
     pub view_props: Value,
     #[default]
     pub properties: Value,
@@ -136,6 +143,15 @@ pub struct Page {
     pub content_stripped: Option<String>,
     #[default]
     pub content_version: i32,
+    #[default]
+    pub approval_status: PageApprovalStatus,
+    #[default]
+    pub edited_after_approval: bool,
+    pub verified_at: Option<Timestamp>,
+    pub verified_by_id: Option<u64>,
+    pub verified_until: Option<Timestamp>,
+    #[default]
+    pub verification_status: PageVerificationStatus,
     pub moved_to_page_id: Option<u64>,
     pub moved_to_project_id: Option<u64>,
     pub external_id: Option<String>,
@@ -150,10 +166,14 @@ pub struct Page {
 
     #[belongs_to]
     pub organization: BelongsTo<Organization>,
+    #[belongs_to(foreign_key = "space_id")]
+    pub space: BelongsTo<Option<PageSpace>>,
     #[belongs_to(foreign_key = "owned_by_id")]
     pub owner: BelongsTo<User>,
     #[belongs_to(foreign_key = "created_by_id")]
     pub creator: BelongsTo<User>,
+    #[belongs_to(foreign_key = "verified_by_id")]
+    pub verifier: BelongsTo<Option<User>>,
 }
 
 impl Page {
@@ -186,6 +206,17 @@ impl Page {
             Some(pid) if self.scope == PageScope::Project => format!("/projects/{pid}/docs/{}", self.id),
             _ => format!("/docs/{}", self.id),
         }
+    }
+
+    pub async fn resolve_space(&self) -> laravel::Result<Option<PageSpace>> {
+        if let Some(space_id) = self.space_id {
+            return PageSpace::find(space_id).await;
+        }
+        if let Some(pid) = self.project_id().await? {
+            return PageSpace::first_where(PageSpace::project_id.eq(pid)).await;
+        }
+        PageSpace::first_where(PageSpace::organization_id.eq(self.organization_id) & PageSpace::is_default.eq(true))
+            .await
     }
 }
 
@@ -340,6 +371,8 @@ impl PageAsset {
 pub struct PageTemplate {
     pub id: u64,
     pub organization_id: Option<u64>,
+    pub space_id: Option<u64>,
+    pub project_id: Option<u64>,
     pub slug: String,
     pub name: String,
     pub description: Option<String>,
@@ -349,10 +382,17 @@ pub struct PageTemplate {
     pub cover_color: Option<String>,
     pub content_json: Value,
     #[default]
+    pub variables_schema: Value,
+    #[default]
     pub is_system: bool,
     pub created_by_id: Option<u64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+
+    #[belongs_to(foreign_key = "space_id")]
+    pub space: BelongsTo<Option<PageSpace>>,
+    #[belongs_to]
+    pub project: BelongsTo<Option<Project>>,
 }
 
 #[model]
@@ -547,27 +587,7 @@ pub struct PagePolicy;
 #[policy]
 impl PagePolicy {
     pub async fn view(user: &User, page: &Page) -> laravel::Result<Access> {
-        if page.is_deleted() || Self::membership(user, page.organization_id).await?.is_none() {
-            return Ok(Access::deny_as_not_found());
-        }
-
-        let project = match page.scope {
-            PageScope::Workspace => None,
-            PageScope::Project => {
-                let Some(project) = page.project().await? else {
-                    return Ok(Access::deny_as_not_found());
-                };
-                if !PermissionService::can_project(user, &project, ProjectPermission::BrowseProjects).await? {
-                    return Ok(Access::deny_as_not_found());
-                }
-                Some(project)
-            }
-        };
-
-        if page.access == PageAccess::Public
-            || page.owned_by_id == user.id
-            || Self::share_role(user, page, project.as_ref()).await?.is_some()
-        {
+        if docs_permissions::evaluate_page_access(user, page).await?.viewable {
             Ok(Access::allow())
         } else {
             Ok(Access::deny_as_not_found())
@@ -575,31 +595,14 @@ impl PagePolicy {
     }
 
     pub async fn update(user: &User, page: &Page) -> laravel::Result<Access> {
-        let view = Self::view(user, page).await?;
-        if view != Access::allow() {
-            return Ok(view);
+        let access = docs_permissions::evaluate_page_access(user, page).await?;
+        if !access.viewable {
+            return Ok(Access::deny_as_not_found());
         }
         if page.is_locked || page.is_archived() {
             return Ok(Access::deny("Page is locked or archived."));
         }
-        if page.owned_by_id == user.id {
-            return Ok(Access::allow());
-        }
-
-        let project = page.project().await?;
-        let allowed = match (page.access, project.as_ref()) {
-            (PageAccess::Private, project) => {
-                Self::share_role(user, page, project).await? == Some(PageShareRole::Editor)
-            }
-            (PageAccess::Public, None) => true,
-            (PageAccess::Public, Some(project)) => {
-                PermissionService::can_project(user, project, ProjectPermission::EditIssues).await?
-                    || PermissionService::can_project(user, project, ProjectPermission::AdministerProjects).await?
-                    || Self::share_role(user, page, Some(project)).await? == Some(PageShareRole::Editor)
-            }
-        };
-
-        if allowed {
+        if access.editable {
             Ok(Access::allow())
         } else {
             Ok(Access::deny("You do not have permission to edit this page."))
@@ -611,25 +614,17 @@ impl PagePolicy {
     }
 
     pub async fn manage_access(user: &User, page: &Page) -> laravel::Result<Access> {
-        let view = Self::view(user, page).await?;
-        if view != Access::allow() {
-            return Ok(view);
+        let access = docs_permissions::evaluate_page_access(user, page).await?;
+        if !access.viewable {
+            return Ok(Access::deny_as_not_found());
         }
-        if page.owned_by_id == user.id {
-            return Ok(Access::allow());
+        if Self::membership(user, page.organization_id)
+            .await?
+            .is_some_and(|m| m.role.is_guest())
+        {
+            return Ok(Access::deny("External guests cannot perform this action."));
         }
-        if page.access == PageAccess::Private {
-            return Ok(Access::deny("Only the page owner can manage this private page."));
-        }
-
-        let allowed = match page.project().await? {
-            Some(project) => {
-                PermissionService::can_project(user, &project, ProjectPermission::AdministerProjects).await?
-            }
-            None => Self::is_org_admin(user, page.organization_id).await?,
-        };
-
-        if allowed {
+        if access.restrictable {
             Ok(Access::allow())
         } else {
             Ok(Access::deny(
@@ -643,22 +638,77 @@ impl PagePolicy {
     }
 
     pub async fn delete(user: &User, page: &Page) -> laravel::Result<Access> {
-        Self::manage_access(user, page).await
+        let access = docs_permissions::evaluate_page_access(user, page).await?;
+        if !access.viewable {
+            return Ok(Access::deny_as_not_found());
+        }
+        if Self::membership(user, page.organization_id)
+            .await?
+            .is_some_and(|m| m.role.is_guest())
+        {
+            return Ok(Access::deny("External guests cannot perform this action."));
+        }
+        if access.deletable {
+            Ok(Access::allow())
+        } else {
+            Ok(Access::deny("You do not have permission to delete this page."))
+        }
     }
 
     pub async fn move_page(user: &User, page: &Page) -> laravel::Result<Access> {
         Self::manage_access(user, page).await
     }
 
-    pub async fn create_in_org(user: &User, organization: &Organization) -> laravel::Result<Access> {
-        if Self::membership(user, organization.id).await?.is_some() {
+    pub async fn export(user: &User, page: &Page) -> laravel::Result<Access> {
+        let access = docs_permissions::evaluate_page_access(user, page).await?;
+        if !access.viewable {
+            return Ok(Access::deny_as_not_found());
+        }
+        if access.exportable {
             Ok(Access::allow())
         } else {
-            Ok(Access::deny_as_not_found())
+            Ok(Access::deny(
+                "You do not have permission to export pages in this space.",
+            ))
         }
     }
 
+    pub async fn create_in_space(user: &User, space: &PageSpace) -> laravel::Result<Access> {
+        if !PageSpacePolicy::has_permission(user, space, DocsPermission::ViewSpace).await? {
+            return Ok(Access::deny_as_not_found());
+        }
+        if docs_permissions::can_create_in_space(user, space, None).await? {
+            Ok(Access::allow())
+        } else {
+            Ok(Access::deny(
+                "You do not have permission to create pages in this space.",
+            ))
+        }
+    }
+
+    pub async fn create_in_org(user: &User, organization: &Organization) -> laravel::Result<Access> {
+        let Some(member) = Self::membership(user, organization.id).await? else {
+            return Ok(Access::deny_as_not_found());
+        };
+        if let Some(space) = PageSpace::first_where(
+            PageSpace::organization_id.eq(organization.id)
+                & PageSpace::kind.eq(PageSpaceKind::Workspace)
+                & PageSpace::is_default.eq(true),
+        )
+        .await?
+        {
+            return Self::create_in_space(user, &space).await;
+        }
+        if member.role.is_guest() {
+            return Ok(Access::deny("External guests cannot create pages in the workspace."));
+        }
+        Ok(Access::allow())
+    }
+
     pub async fn create_in_project(user: &User, project: &Project) -> laravel::Result<Access> {
+        if let Some(space) = PageSpace::first_where(PageSpace::project_id.eq(project.id)).await? {
+            return Self::create_in_space(user, &space).await;
+        }
         if !PermissionService::can_project(user, project, ProjectPermission::BrowseProjects).await? {
             return Ok(Access::deny_as_not_found());
         }
@@ -677,27 +727,9 @@ impl PagePolicy {
     }
 
     pub async fn view_trashed(user: &User, page: &Page) -> laravel::Result<Access> {
-        if !page.is_deleted() || Self::membership(user, page.organization_id).await?.is_none() {
-            return Ok(Access::deny_as_not_found());
-        }
-
-        let project = match page.scope {
-            PageScope::Workspace => None,
-            PageScope::Project => {
-                let Some(project) = page.project().await? else {
-                    return Ok(Access::deny_as_not_found());
-                };
-                if !PermissionService::can_project(user, &project, ProjectPermission::BrowseProjects).await? {
-                    return Ok(Access::deny_as_not_found());
-                }
-                Some(project)
-            }
-        };
-
-        if page.access == PageAccess::Public
-            || page.owned_by_id == user.id
-            || Self::share_role(user, page, project.as_ref()).await?.is_some()
-            || Self::is_org_admin(user, page.organization_id).await?
+        if docs_permissions::evaluate_trashed_page_access(user, page)
+            .await?
+            .viewable
         {
             Ok(Access::allow())
         } else {
@@ -706,9 +738,18 @@ impl PagePolicy {
     }
 
     pub async fn restore_trashed(user: &User, page: &Page) -> laravel::Result<Access> {
-        let view = Self::view_trashed(user, page).await?;
-        if view != Access::allow() {
-            return Ok(view);
+        if Self::membership(user, page.organization_id)
+            .await?
+            .is_some_and(|m| m.role.is_guest())
+        {
+            return Ok(Access::deny("External guests cannot perform this action."));
+        }
+        let access = docs_permissions::evaluate_trashed_page_access(user, page).await?;
+        if !access.viewable {
+            return Ok(Access::deny_as_not_found());
+        }
+        if access.ancestor_cap == Some(PageShareRole::Viewer) {
+            return Ok(Access::deny("You do not have permission to restore this page."));
         }
         if page.owned_by_id == user.id
             || (page.access == PageAccess::Public && Self::is_space_admin(user, page).await?)
@@ -720,9 +761,20 @@ impl PagePolicy {
     }
 
     pub async fn purge_trashed(user: &User, page: &Page) -> laravel::Result<Access> {
-        let view = Self::view_trashed(user, page).await?;
-        if view != Access::allow() {
-            return Ok(view);
+        if Self::membership(user, page.organization_id)
+            .await?
+            .is_some_and(|m| m.role.is_guest())
+        {
+            return Ok(Access::deny("External guests cannot perform this action."));
+        }
+        let access = docs_permissions::evaluate_trashed_page_access(user, page).await?;
+        if !access.viewable {
+            return Ok(Access::deny_as_not_found());
+        }
+        if access.ancestor_cap == Some(PageShareRole::Viewer) {
+            return Ok(Access::deny(
+                "You do not have permission to permanently delete this page.",
+            ));
         }
         if !Self::is_space_admin(user, page).await? {
             return Ok(Access::deny(
@@ -741,6 +793,9 @@ impl PagePolicy {
 
 impl PagePolicy {
     pub async fn is_space_admin(user: &User, page: &Page) -> laravel::Result<bool> {
+        if let Some(space) = page.resolve_space().await? {
+            return PageSpacePolicy::has_permission(user, &space, DocsPermission::AdminSpace).await;
+        }
         match page.project().await? {
             Some(project) => {
                 if PermissionService::can_project(user, &project, ProjectPermission::AdministerProjects).await? {
@@ -791,6 +846,21 @@ impl PagePolicy {
             .filter(|s| s.subject_type == PageShareSubjectType::User && s.subject_id == user.id)
             .map(|s| s.role)
             .max();
+
+        if shares.iter().any(|s| s.subject_type == PageShareSubjectType::Group) {
+            let group_ids: HashSet<u64> = GroupMember::query()
+                .filter(GroupMember::user_id.eq(user.id))
+                .pluck(GroupMember::group_id)
+                .await?
+                .into_iter()
+                .collect();
+            let group_best = shares
+                .iter()
+                .filter(|s| s.subject_type == PageShareSubjectType::Group && group_ids.contains(&s.subject_id))
+                .map(|s| s.role)
+                .max();
+            best = best.max(group_best);
+        }
 
         if let Some(project) = project
             && shares
@@ -854,14 +924,20 @@ impl PageCommentPolicy {
     }
 
     pub async fn create(user: &User, page: &Page) -> laravel::Result<Access> {
-        let view = PagePolicy::view(user, page).await?;
-        if view != Access::allow() {
-            return Ok(view);
+        let access = docs_permissions::evaluate_page_access(user, page).await?;
+        if !access.viewable {
+            return Ok(Access::deny_as_not_found());
         }
         if page.is_archived() {
             return Ok(Access::deny("Archived pages cannot receive comments."));
         }
-        Ok(Access::allow())
+        if access.commentable {
+            Ok(Access::allow())
+        } else {
+            Ok(Access::deny(
+                "You do not have permission to comment on pages in this space.",
+            ))
+        }
     }
 
     pub async fn resolve(user: &User, comment: &PageComment) -> laravel::Result<Access> {
@@ -912,17 +988,29 @@ impl PageTemplatePolicy {
     pub async fn view(user: &User, template: &PageTemplate) -> laravel::Result<Access> {
         match template.organization_id {
             None if template.is_system => Ok(Access::allow()),
-            Some(org_id) if PagePolicy::membership(user, org_id).await?.is_some() => Ok(Access::allow()),
+            Some(org_id)
+                if PagePolicy::membership(user, org_id)
+                    .await?
+                    .is_some_and(|m| !m.role.is_guest()) =>
+            {
+                Ok(Access::allow())
+            }
             _ => Ok(Access::deny_as_not_found()),
         }
     }
 
     pub async fn create_from_page(user: &User, page: &Page) -> laravel::Result<Access> {
-        let view = PagePolicy::view(user, page).await?;
-        if view != Access::allow() {
-            return Ok(view);
+        let access = docs_permissions::evaluate_page_access(user, page).await?;
+        if !access.viewable {
+            return Ok(Access::deny_as_not_found());
         }
-        if page.access == PageAccess::Public
+        if PagePolicy::membership(user, page.organization_id)
+            .await?
+            .is_some_and(|m| m.role.is_guest())
+        {
+            return Ok(Access::deny("External guests cannot create templates."));
+        }
+        if (page.access == PageAccess::Public && access.ancestor_cap != Some(PageShareRole::Viewer))
             || page.owned_by_id == user.id
             || PagePolicy::update(user, page).await? == Access::allow()
         {

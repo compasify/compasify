@@ -162,7 +162,7 @@ pub async fn index(
             continue;
         }
         let can_restore = can_restore_doc(&user, &project, &doc, can_purge).await?;
-        let can_purge_this_doc = can_purge_doc(&user, &doc, can_purge);
+        let can_purge_this_doc = can_purge_doc(&user, &doc).await?;
         doc_rows.push(json!({
             "id": doc.id,
             "title": doc.title,
@@ -301,6 +301,14 @@ pub async fn restore(
                 return Err(laravel::abort(404));
             }
             laravel::abort_unless(can_restore_doc(&user, &project, &page, can_purge).await?, 403)?;
+            if let Some(pid) = page.parent_id
+                && let Some(parent) = Page::find(pid).await?
+                && parent.is_deleted()
+                && (parent.access == PageAccess::Private
+                    || crate::services::docs_permissions::has_private_ancestor(parent.id).await?)
+            {
+                invalid!(id => "Restore the restricted parent page first.");
+            }
             crate::services::docs::restore_from_trash(&page).await?;
         }
         "attachment" => {
@@ -422,7 +430,7 @@ pub async fn purge(
             if !can_see_trashed_doc(&user, &project, &page).await? {
                 return Err(laravel::abort(404));
             }
-            laravel::abort_unless(can_purge_doc(&user, &page, true), 403)?;
+            user.authorize(PagePolicy::purge_trashed, &page).await?;
             let assets: Vec<(String, String)> = PageAsset::query()
                 .filter(PageAsset::page_id.eq(page.id))
                 .get()
@@ -502,28 +510,16 @@ async fn can_restore_issue(user: &User, project: &Project, issue: &Issue) -> lar
     Ok(false)
 }
 
-async fn can_see_trashed_doc(user: &User, project: &Project, page: &Page) -> laravel::Result<bool> {
-    if page.access == PageAccess::Public || page.owned_by_id == user.id {
-        return Ok(true);
-    }
-    Ok(PagePolicy::share_role(user, page, Some(project)).await?.is_some())
+async fn can_see_trashed_doc(user: &User, _project: &Project, page: &Page) -> laravel::Result<bool> {
+    Ok(PagePolicy::view_trashed(user, page).await? == laravel::auth::Access::allow())
 }
 
-fn can_purge_doc(user: &User, page: &Page, can_purge: bool) -> bool {
-    if !can_purge {
-        return false;
-    }
-    page.access == PageAccess::Public || page.owned_by_id == user.id
+async fn can_purge_doc(user: &User, page: &Page) -> laravel::Result<bool> {
+    user.can(PagePolicy::purge_trashed, page).await
 }
 
-async fn can_restore_doc(user: &User, _project: &Project, page: &Page, can_purge: bool) -> laravel::Result<bool> {
-    if page.owned_by_id == user.id {
-        return Ok(true);
-    }
-    if page.access == PageAccess::Private {
-        return Ok(false);
-    }
-    Ok(can_purge)
+async fn can_restore_doc(user: &User, _project: &Project, page: &Page, _can_purge: bool) -> laravel::Result<bool> {
+    Ok(PagePolicy::restore_trashed(user, page).await? == laravel::auth::Access::allow())
 }
 
 fn wants_json(request: &Request) -> bool {

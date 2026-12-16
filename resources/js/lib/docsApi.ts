@@ -1,4 +1,6 @@
 import { buildJsonHeaders, buildUploadHeaders } from '@/lib/http';
+import type { SharedAuth } from '@/types/auth';
+import type { DocsSpace, PageTemplateDto, TemplateVariableDescriptor } from '@/types/docs';
 
 export type DocsResponse<T> = {
     ok: boolean;
@@ -17,6 +19,10 @@ function extractMessage(body: unknown): string | null {
         if (typeof first === 'string') return first;
         if (Array.isArray(first) && typeof first[0] === 'string') return first[0];
     }
+    if (record.cql_error && typeof record.cql_error === 'object') {
+        const msg = (record.cql_error as { message?: unknown }).message;
+        if (typeof msg === 'string') return msg;
+    }
     return typeof record.message === 'string' ? record.message : null;
 }
 
@@ -25,7 +31,7 @@ async function toResponse<T>(res: Response): Promise<DocsResponse<T>> {
     return {
         ok: res.ok,
         status: res.status,
-        data: res.ok || res.status === 409 ? (body as T) : null,
+        data: res.ok || res.status === 409 || res.status === 422 ? (body as T) : null,
         message: res.ok ? null : extractMessage(body),
         networkError: false,
     };
@@ -36,7 +42,7 @@ function networkFailure<T>(): DocsResponse<T> {
 }
 
 export async function docsRequest<T>(
-    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
     url: string,
     body?: unknown,
 ): Promise<DocsResponse<T>> {
@@ -77,8 +83,83 @@ export function docsIndexUrl(scope: 'workspace' | 'project', projectId: number |
     return scope === 'project' && projectId ? `/projects/${projectId}/docs` : '/docs';
 }
 
+export function docsSpaceUrl(
+    space:
+        | DocsSpace
+        | {
+              key?: string | null;
+              scope?: 'workspace' | 'project';
+              project_id?: number | null;
+              project?: { id: number } | null;
+              is_default?: boolean;
+          },
+): string {
+    const scope = 'scope' in space && space.scope ? space.scope : 'workspace';
+    const projectId = 'project_id' in space ? space.project_id : (space.project?.id ?? null);
+    if (scope === 'project' && projectId) {
+        return `/projects/${projectId}/docs`;
+    }
+    if (space.key && !space.is_default) {
+        return `/docs/spaces/${encodeURIComponent(space.key)}`;
+    }
+    if (space.key && space.key !== 'WORKSPACE') {
+        return `/docs/spaces/${encodeURIComponent(space.key)}`;
+    }
+    return '/docs';
+}
+
 export function docsPageUrl(scope: 'workspace' | 'project', projectId: number | null | undefined, pageId: number) {
     return `${docsIndexUrl(scope, projectId)}/${pageId}`;
+}
+
+export function docsAnalyticsUrl(space: DocsSpace): string {
+    if (space.key) return `/docs/spaces/${encodeURIComponent(space.key)}/analytics`;
+    return '/docs/analytics';
+}
+
+export function isGuestUser(auth: SharedAuth | null | undefined): boolean {
+    if (!auth) return false;
+    if (auth.isGuest === true) return true;
+    const role = auth.activeOrganization?.role as string | undefined;
+    return role === 'guest';
+}
+
+export function normalizeSpaceKeyInput(raw: string): string {
+    return raw
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]+/g, '-')
+        .replace(/^[-_]+|[-_]+$/g, '')
+        .slice(0, 32);
+}
+
+const INPUT_VAR_RE = /\{\{\s*input:([^}]+?)\s*\}\}/g;
+
+export function extractTemplateInputVariables(template: PageTemplateDto): TemplateVariableDescriptor[] {
+    if (Array.isArray(template.variables_schema) && template.variables_schema.length > 0) {
+        const inputs = template.variables_schema.filter((v) => v.kind === 'input');
+        if (inputs.length > 0) return inputs;
+    }
+    const found: TemplateVariableDescriptor[] = [];
+    const seen = new Set<string>();
+    const scanText = (txt: string) => {
+        for (const match of txt.matchAll(INPUT_VAR_RE)) {
+            const name = match[1].trim();
+            if (name && !seen.has(name)) {
+                seen.add(name);
+                found.push({ key: `input:${name}`, name, kind: 'input', required: true });
+            }
+        }
+    };
+    const walk = (node: unknown) => {
+        if (!node || typeof node !== 'object') return;
+        const rec = node as Record<string, unknown>;
+        if (typeof rec.text === 'string') scanText(rec.text);
+        if (Array.isArray(rec.content)) {
+            for (const child of rec.content) walk(child);
+        }
+    };
+    if (template.content_json) walk(template.content_json);
+    return found;
 }
 
 export function formatBytes(bytes: number): string {

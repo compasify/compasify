@@ -18,12 +18,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::models::{
-    Issue, IssueKeyRedirect, Organization, Page, PageAccess, PageImportBatch, PagePolicy, PageScope, PageVersionReason,
-    Project, ProjectPage, User,
+    Issue, IssueKeyRedirect, Page, PageAccess, PageImportBatch, PagePolicy, PageScope, PageSpace, PageSpaceKind,
+    PageSpacePolicy, PageVersionReason, Project, ProjectPage, User,
 };
 use crate::services::file_storage::{self, UploadPolicy};
 use crate::services::tiptap::{self, ImportLinkContext, MarkdownImportResult, UnresolvedDocLink, UnresolvedLinkKind};
-use crate::services::{docs, docs_notifications};
+use crate::services::{docs, docs_notifications, docs_permissions, docs_spaces};
 use crate::support::lexorank;
 
 pub const MAX_XML_DEPTH: usize = 64;
@@ -203,21 +203,27 @@ pub struct ImportRequestContext<'a> {
     pub actor: &'a User,
     pub organization_id: u64,
     pub project: Option<&'a Project>,
+    pub space_id: Option<u64>,
+    pub space_key: Option<String>,
     pub parent_id: Option<u64>,
     pub conflict_strategy: ConflictStrategy,
     pub mirror_remote_images: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn stage_preview(
     actor: &User,
     organization_id: u64,
     project: Option<&Project>,
+    space_id: Option<u64>,
+    space_key: Option<&str>,
     parent_id: Option<u64>,
     mirror_remote_images: bool,
     filename: &str,
     bytes: &[u8],
 ) -> laravel::Result<ImportPreviewResult> {
-    authorize_target_space(actor, organization_id, project, parent_id).await?;
+    let space = resolve_target_space(actor, organization_id, project, space_id, space_key, parent_id).await?;
+    authorize_target_space(actor, organization_id, project, &space, parent_id).await?;
     let _ = purge_expired_previews().await;
 
     let format = SourceFormat::from_filename(filename)?;
@@ -238,6 +244,7 @@ pub async fn stage_preview(
         organization_id,
         scope,
         project_id,
+        &space,
         parent_id,
         ConflictStrategy::CreateCopy,
         parsed_pages,
@@ -256,6 +263,7 @@ pub async fn stage_preview(
             organization_id,
             scope,
             project_id,
+            &space,
             parent_id,
             &planned.parsed,
             &plan,
@@ -282,6 +290,8 @@ pub async fn stage_preview(
 
     let preview_json = json!({
         "filename": filename,
+        "space_id": space.id,
+        "space_key": space.key,
         "tree": preview_tree,
     });
     let warnings_json = serde_json::to_value(&all_warnings).unwrap_or_else(|_| json!([]));
@@ -332,11 +342,14 @@ pub async fn stage_preview(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn execute_staged_batch(
     actor: &User,
     organization_id: u64,
     project: Option<&Project>,
     batch_id: u64,
+    space_id_override: Option<u64>,
+    space_key_override: Option<&str>,
     parent_id_override: Option<u64>,
     conflict_strategy: ConflictStrategy,
     mirror_remote_images: bool,
@@ -358,7 +371,22 @@ pub async fn execute_staged_batch(
     }
 
     let target_parent_id = parent_id_override.or(batch.parent_page_id);
-    authorize_target_space(actor, organization_id, project, target_parent_id).await?;
+    let staged_space_id = if space_id_override.is_none() && space_key_override.map(str::trim).is_none_or(str::is_empty)
+    {
+        batch.preview_json.get("space_id").and_then(Value::as_u64)
+    } else {
+        space_id_override
+    };
+    let space = resolve_target_space(
+        actor,
+        organization_id,
+        project,
+        staged_space_id,
+        space_key_override,
+        target_parent_id,
+    )
+    .await?;
+    authorize_target_space(actor, organization_id, project, &space, target_parent_id).await?;
 
     let Some(staged_disk) = batch.staged_storage_disk.clone() else {
         invalid!(batch_id => "Staged import archive is missing.");
@@ -402,6 +430,7 @@ pub async fn execute_staged_batch(
         organization_id,
         scope,
         project_id,
+        &space,
         target_parent_id,
         conflict_strategy,
         parsed_pages,
@@ -412,12 +441,18 @@ pub async fn execute_staged_batch(
 
     let total_pages = plan.len();
     if total_pages > SYNC_PAGE_THRESHOLD {
+        let mut preview_json = batch.preview_json.clone();
+        if let Some(obj) = preview_json.as_object_mut() {
+            obj.insert("space_id".to_owned(), json!(space.id));
+            obj.insert("space_key".to_owned(), json!(space.key));
+        }
         update!(batch {
             parent_page_id: target_parent_id,
             conflict_strategy: conflict_strategy.as_str(),
             mirror_remote_images,
             status: "pending",
             total_pages: total_pages as i32,
+            preview_json,
         })
         .await?;
 
@@ -451,6 +486,7 @@ pub async fn execute_staged_batch(
         &mut batch,
         organization_id,
         project,
+        &space,
         target_parent_id,
         mirror_remote_images,
         &mut plan,
@@ -481,7 +517,16 @@ pub async fn execute_direct_import(
     filename: &str,
     bytes: &[u8],
 ) -> laravel::Result<ImportExecutionOutcome> {
-    authorize_target_space(ctx.actor, ctx.organization_id, ctx.project, ctx.parent_id).await?;
+    let space = resolve_target_space(
+        ctx.actor,
+        ctx.organization_id,
+        ctx.project,
+        ctx.space_id,
+        ctx.space_key.as_deref(),
+        ctx.parent_id,
+    )
+    .await?;
+    authorize_target_space(ctx.actor, ctx.organization_id, ctx.project, &space, ctx.parent_id).await?;
     let _ = purge_expired_previews().await;
 
     let format = SourceFormat::from_filename(filename)?;
@@ -502,6 +547,7 @@ pub async fn execute_direct_import(
         ctx.organization_id,
         scope,
         project_id,
+        &space,
         ctx.parent_id,
         ctx.conflict_strategy,
         parsed_pages,
@@ -533,7 +579,7 @@ pub async fn execute_direct_import(
             assets_count: 0,
             staged_storage_disk: Some(disk_name.as_str()),
             staged_storage_path: None::<&str>,
-            preview_json: json!({ "filename": filename }),
+            preview_json: json!({ "filename": filename, "space_id": space.id, "space_key": space.key }),
             summary_json: json!({}),
             warnings_json: serde_json::to_value(&global_warnings).unwrap_or_else(|_| json!([])),
             error_message: None::<&str>,
@@ -583,7 +629,7 @@ pub async fn execute_direct_import(
         assets_count: 0,
         staged_storage_disk: None::<&str>,
         staged_storage_path: None::<&str>,
-        preview_json: json!({ "filename": filename }),
+        preview_json: json!({ "filename": filename, "space_id": space.id, "space_key": space.key }),
         summary_json: json!({}),
         warnings_json: json!([]),
         error_message: None::<&str>,
@@ -597,6 +643,7 @@ pub async fn execute_direct_import(
         &mut batch,
         ctx.organization_id,
         ctx.project,
+        &space,
         ctx.parent_id,
         ctx.mirror_remote_images,
         &mut plan,
@@ -654,7 +701,24 @@ pub async fn run_staged_batch_job(batch_id: u64, actor_id: u64) -> laravel::Resu
 
         let format = SourceFormat::from_filename(&filename)?;
         let strategy = ConflictStrategy::parse(Some(batch.conflict_strategy.as_str()))?;
-        authorize_target_space(&actor, batch.organization_id, project.as_ref(), batch.parent_page_id).await?;
+        let staged_space_id = batch.preview_json.get("space_id").and_then(Value::as_u64);
+        let space = resolve_target_space(
+            &actor,
+            batch.organization_id,
+            project.as_ref(),
+            staged_space_id,
+            None,
+            batch.parent_page_id,
+        )
+        .await?;
+        authorize_target_space(
+            &actor,
+            batch.organization_id,
+            project.as_ref(),
+            &space,
+            batch.parent_page_id,
+        )
+        .await?;
 
         let link_ctx = build_import_link_context(batch.organization_id).await?;
         let (parsed_pages, global_warnings) = parse_import_payload(format, &filename, &bytes, &link_ctx)?;
@@ -668,6 +732,7 @@ pub async fn run_staged_batch_job(batch_id: u64, actor_id: u64) -> laravel::Resu
             batch.organization_id,
             scope,
             batch.project_id,
+            &space,
             batch.parent_page_id,
             strategy,
             parsed_pages,
@@ -685,6 +750,7 @@ pub async fn run_staged_batch_job(batch_id: u64, actor_id: u64) -> laravel::Resu
             &mut batch,
             organization_id,
             project.as_ref(),
+            &space,
             parent_page_id,
             mirror_remote_images,
             &mut plan,
@@ -757,23 +823,94 @@ pub async fn purge_expired_previews() -> laravel::Result<usize> {
     Ok(deleted)
 }
 
+async fn resolve_target_space(
+    actor: &User,
+    organization_id: u64,
+    project: Option<&Project>,
+    space_id: Option<u64>,
+    space_key: Option<&str>,
+    parent_id: Option<u64>,
+) -> laravel::Result<PageSpace> {
+    if let Some(project) = project {
+        if project.organization_id != organization_id {
+            return Err(laravel::abort(404));
+        }
+        let space = docs_spaces::ensure_project_space(project, actor.id).await?;
+        if let Some(req_sid) = space_id
+            && req_sid != space.id
+        {
+            invalid!(space_id => "Selected space does not match this project.");
+        }
+        if let Some(req_key) = space_key.map(str::trim).filter(|k| !k.is_empty())
+            && !req_key.eq_ignore_ascii_case(&space.key)
+            && req_key != space.id.to_string()
+        {
+            invalid!(space_key => "Selected space does not match this project.");
+        }
+        return Ok(space);
+    }
+
+    if let Some(req_sid) = space_id {
+        let token = req_sid.to_string();
+        let Some(space) = docs_spaces::resolve_space(organization_id, &token).await? else {
+            invalid!(space_id => "The selected space does not exist.");
+        };
+        if space.kind == PageSpaceKind::Project || space.project_id.is_some() {
+            invalid!(space_id => "Project spaces must be imported through the project docs route.");
+        }
+        if space.is_archived() {
+            invalid!(space_id => "Archived spaces cannot accept imported pages.");
+        }
+        return Ok(space);
+    }
+
+    if let Some(req_key) = space_key.map(str::trim).filter(|k| !k.is_empty()) {
+        let Some(space) = docs_spaces::resolve_space(organization_id, req_key).await? else {
+            invalid!(space_key => "The selected space does not exist.");
+        };
+        if space.kind == PageSpaceKind::Project || space.project_id.is_some() {
+            invalid!(space_key => "Project spaces must be imported through the project docs route.");
+        }
+        if space.is_archived() {
+            invalid!(space_key => "Archived spaces cannot accept imported pages.");
+        }
+        return Ok(space);
+    }
+
+    if let Some(pid) = parent_id
+        && let Some(parent) = Page::find(pid).await?
+        && parent.organization_id == organization_id
+        && !parent.is_deleted()
+        && parent.scope == PageScope::Workspace
+        && let Some(parent_sid) = parent.space_id
+        && let Some(space) = docs_spaces::resolve_space(organization_id, &parent_sid.to_string()).await?
+        && !space.is_archived()
+        && space.kind != PageSpaceKind::Project
+        && space.project_id.is_none()
+    {
+        return Ok(space);
+    }
+
+    docs_spaces::ensure_default_workspace_space(organization_id, actor.id).await
+}
+
 async fn authorize_target_space(
     actor: &User,
     organization_id: u64,
     project: Option<&Project>,
+    space: &PageSpace,
     parent_id: Option<u64>,
 ) -> laravel::Result<()> {
-    match project {
-        Some(project) => {
-            if project.organization_id != organization_id {
-                return Err(laravel::abort(404));
-            }
-            actor.authorize(PagePolicy::create_in_project, project).await?;
-        }
-        None => {
-            let org = Organization::find_or_fail(organization_id).await?;
-            actor.authorize(PagePolicy::create_in_org, &org).await?;
-        }
+    if let Some(project) = project
+        && project.organization_id != organization_id
+    {
+        return Err(laravel::abort(404));
+    }
+
+    actor.authorize(PageSpacePolicy::view, space).await?;
+
+    if !docs_permissions::can_create_in_space(actor, space, parent_id).await? {
+        return Err(laravel::abort(403));
     }
 
     if let Some(pid) = parent_id {
@@ -793,6 +930,11 @@ async fn authorize_target_space(
         };
         if parent.scope != expected_scope || parent.project_id().await? != project.map(|p| p.id) {
             invalid!(parent_id => "The parent page must live in the same project or workspace.");
+        }
+        let matches_space = parent.space_id == Some(space.id)
+            || (parent.space_id.is_none() && (space.is_default || space.project_id.is_some()));
+        if !matches_space {
+            invalid!(parent_id => "The parent page must live in the selected space.");
         }
     }
     Ok(())
@@ -824,6 +966,7 @@ async fn load_siblings(
     organization_id: u64,
     scope: PageScope,
     project_id: Option<u64>,
+    space: &PageSpace,
     parent_id: Option<u64>,
     visible_only: bool,
 ) -> laravel::Result<Vec<ExistingSibling>> {
@@ -833,6 +976,11 @@ async fn load_siblings(
             & Page::deleted_at.is_null()
             & Page::moved_to_page_id.is_null(),
     );
+    query = if space.is_default || space.project_id.is_some() {
+        query.filter(Page::space_id.eq(space.id) | Page::space_id.is_null())
+    } else {
+        query.filter(Page::space_id.eq(space.id))
+    };
     query = match parent_id {
         Some(pid) => query.filter(Page::parent_id.eq(pid)),
         None => query.filter(Page::parent_id.is_null()),
@@ -874,11 +1022,13 @@ async fn load_siblings(
         .collect())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn find_matching_sibling_id(
     actor: &User,
     organization_id: u64,
     scope: PageScope,
     project_id: Option<u64>,
+    space: &PageSpace,
     root_parent_id: Option<u64>,
     parsed: &ParsedImportPage,
     plan: &[PlannedPage],
@@ -894,7 +1044,7 @@ async fn find_matching_sibling_id(
             };
         }
     }
-    let siblings = load_siblings(actor, organization_id, scope, project_id, db_parent, true).await?;
+    let siblings = load_siblings(actor, organization_id, scope, project_id, space, db_parent, true).await?;
     let target_title = parsed.title.trim().to_ascii_lowercase();
     Ok(siblings
         .into_iter()
@@ -902,11 +1052,13 @@ async fn find_matching_sibling_id(
         .map(|s| s.page.id))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn build_conflict_plan(
     actor: &User,
     organization_id: u64,
     scope: PageScope,
     project_id: Option<u64>,
+    space: &PageSpace,
     root_parent_id: Option<u64>,
     strategy: ConflictStrategy,
     parsed_pages: Vec<ParsedImportPage>,
@@ -934,6 +1086,7 @@ async fn build_conflict_plan(
                     organization_id,
                     scope,
                     project_id,
+                    space,
                     actual_parent_id,
                     visible_only,
                 )
@@ -1024,6 +1177,7 @@ async fn execute_import_plan(
     batch: &mut PageImportBatch,
     organization_id: u64,
     project: Option<&Project>,
+    space: &PageSpace,
     root_parent_id: Option<u64>,
     mirror_remote_images: bool,
     plan: &mut [PlannedPage],
@@ -1090,7 +1244,7 @@ async fn execute_import_plan(
             let mut processed_indices: Vec<(usize, Page, bool)> = Vec::new();
 
             // Preload visible org pages for fallback wiki-link resolution
-            let existing_visible = load_visible_org_pages(actor, organization_id, project_id).await?;
+            let existing_visible = load_visible_org_pages(actor, organization_id, project_id, space).await?;
             for ep in &existing_visible {
                 title_to_page
                     .entry(ep.title.trim().to_ascii_lowercase())
@@ -1117,7 +1271,7 @@ async fn execute_import_plan(
                         let sort_order = if let Some(prev_rank) = last_rank_by_parent.get(&actual_parent_id) {
                             lexorank::after(prev_rank)
                         } else {
-                            docs::next_sibling_rank(organization_id, scope, project_id, actual_parent_id).await?
+                            docs::next_sibling_rank_in_space(organization_id, space.id, actual_parent_id).await?
                         };
                         last_rank_by_parent.insert(actual_parent_id, sort_order.clone());
 
@@ -1127,6 +1281,7 @@ async fn execute_import_plan(
                         let html = tiptap::to_clean_html("", &placeholder_doc, true, &HashMap::new());
                         let page = create!(Page {
                             organization_id,
+                            space_id: Some(space.id),
                             owned_by_id: actor.id,
                             parent_id: actual_parent_id,
                             sort_order: &sort_order,
@@ -1427,22 +1582,25 @@ async fn load_visible_org_pages(
     actor: &User,
     organization_id: u64,
     project_id: Option<u64>,
+    space: &PageSpace,
 ) -> laravel::Result<Vec<Page>> {
     let scope = if project_id.is_some() {
         PageScope::Project
     } else {
         PageScope::Workspace
     };
-    let mut pages = Page::query()
-        .filter(
-            Page::organization_id.eq(organization_id)
-                & Page::scope.eq(scope)
-                & Page::deleted_at.is_null()
-                & Page::moved_to_page_id.is_null(),
-        )
-        .limit(500)
-        .get()
-        .await?;
+    let query = Page::query().filter(
+        Page::organization_id.eq(organization_id)
+            & Page::scope.eq(scope)
+            & Page::deleted_at.is_null()
+            & Page::moved_to_page_id.is_null(),
+    );
+    let query = if space.is_default || space.project_id.is_some() {
+        query.filter(Page::space_id.eq(space.id) | Page::space_id.is_null())
+    } else {
+        query.filter(Page::space_id.eq(space.id))
+    };
+    let mut pages = query.limit(500).get().await?;
     let mut visible = Vec::new();
     for p in pages.drain(..) {
         if let Some(pid) = project_id

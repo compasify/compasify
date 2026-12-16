@@ -12,18 +12,26 @@ import { Link, router, usePage } from '@inertiajs/react';
 import {
     Archive,
     ArrowUpDown,
+    BadgeCheck,
+    BarChart2,
     CheckSquare,
+    ChevronDown,
     ChevronRight,
     CopyPlus,
+    ExternalLink,
     EyeOff,
     FileText,
     FolderInput,
     Home,
     Lock,
     MoreHorizontal,
+    Newspaper,
     Plus,
     Search,
+    Settings,
+    ShieldAlert,
     Star,
+    Tag,
     Trash2,
     Upload,
     X,
@@ -49,6 +57,7 @@ import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
+    DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
@@ -57,9 +66,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
-import { docsIndexUrl, docsRequest } from '@/lib/docsApi';
+import { docsAnalyticsUrl, docsIndexUrl, docsRequest, docsSpaceUrl, isGuestUser } from '@/lib/docsApi';
 import type { SharedPageProps } from '@/types/auth';
-import type { DocsIndexPayload, DocsSpace, PageDto, PageTreeItem } from '@/types/docs';
+import type { DocsIndexPayload, DocsSpace, PageDto, PageSpaceDto, PageTreeItem } from '@/types/docs';
 
 type TreeNode = PageTreeItem & { children: TreeNode[] };
 type TreeFilter = 'all' | 'public' | 'private' | 'favorites' | 'archived';
@@ -235,6 +244,23 @@ function TreeRow({
                         aria-label={t('docs.access.private')}
                     />
                 )}
+                {node.has_restricted_ancestor && node.access !== 'private' && (
+                    <Tooltip>
+                        <TooltipTrigger asChild>
+                            <ShieldAlert
+                                className="h-3 w-3 shrink-0 text-[var(--warning-fg)]"
+                                aria-label={t('docs.restrictions.inheritedBadge')}
+                            />
+                        </TooltipTrigger>
+                        <TooltipContent>{t('docs.restrictions.inheritedBadge')}</TooltipContent>
+                    </Tooltip>
+                )}
+                {node.verification_status === 'verified' && (
+                    <BadgeCheck
+                        className="h-3 w-3 shrink-0 text-[var(--status-done-fg)]"
+                        aria-label={t('docs.verification.verifiedBadge')}
+                    />
+                )}
                 {node.is_locked && <Lock className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />}
                 {canCreate && !node.archived_at && !bulkMode && (
                     <div className="flex shrink-0 items-center opacity-0 focus-within:opacity-100 group-hover:opacity-100">
@@ -336,21 +362,30 @@ function RootDropZone({ active }: { active: boolean }) {
 
 export function PageTreeSidebar({
     space,
+    spaces = [],
     tree,
     activePageId = null,
     canCreate,
+    canAdminSpace = false,
     onCreatePage,
+    onOpenSpaceSettings,
+    onCreateSpace,
 }: {
     space: DocsSpace;
+    spaces?: PageSpaceDto[];
     tree: PageTreeItem[];
     activePageId?: number | null;
     canCreate: boolean;
+    canAdminSpace?: boolean;
     onCreatePage: (parentId: number | null) => void;
+    onOpenSpaceSettings?: () => void;
+    onCreateSpace?: () => void;
 }) {
     const { t } = useTranslation();
     const { props: pageProps } = usePage<SharedPageProps>();
-    const navProjects = pageProps.navProjects ?? [];
-    const indexUrl = docsIndexUrl(space.scope, space.project?.id ?? null);
+    const isGuest = isGuestUser(pageProps.auth);
+    const navProjects = isGuest ? [] : (pageProps.navProjects ?? []);
+    const indexUrl = docsSpaceUrl(space);
     const [query, setQuery] = useState('');
     const [filter, setFilter] = useState<TreeFilter>('all');
     const [sortMode, setSortMode] = useState<TreeSort>('manual');
@@ -363,7 +398,10 @@ export function PageTreeSidebar({
     const [bulkBusy, setBulkBusy] = useState(false);
     const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
     const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
-    const currentDestination = space.scope === 'project' && space.project ? String(space.project.id) : WORKSPACE;
+    const currentDestination = useMemo(() => {
+        if (spaces.length > 0 && space.id) return `space:${space.id}`;
+        return space.scope === 'project' && space.project ? String(space.project.id) : WORKSPACE;
+    }, [space.id, space.project, space.scope, spaces.length]);
     const [bulkMoveDest, setBulkMoveDest] = useState(currentDestination);
     const [bulkMoveParent, setBulkMoveParent] = useState(ROOT);
     const [bulkMoveTree, setBulkMoveTree] = useState<PageTreeItem[]>(tree);
@@ -425,7 +463,19 @@ export function PageTreeSidebar({
             return;
         }
         setBulkMoveTree([]);
-        const url = docsIndexUrl(bulkMoveDest === WORKSPACE ? 'workspace' : 'project', Number(bulkMoveDest) || null);
+        let url = docsIndexUrl(bulkMoveDest === WORKSPACE ? 'workspace' : 'project', Number(bulkMoveDest) || null);
+        if (bulkMoveDest.startsWith('space:')) {
+            const spaceId = Number(bulkMoveDest.slice(6));
+            const target = spaces.find((s) => s.id === spaceId);
+            if (target) {
+                url = docsSpaceUrl({
+                    key: target.key,
+                    scope: target.project_id ? 'project' : 'workspace',
+                    project_id: target.project_id,
+                    is_default: target.is_default,
+                });
+            }
+        }
         void docsRequest<DocsIndexPayload>('GET', url).then((res) => {
             if (res.ok && res.data) setBulkMoveTree(res.data.tree);
         });
@@ -532,10 +582,22 @@ export function PageTreeSidebar({
         setBulkBusy(true);
         const body: Record<string, unknown> = {
             page_ids: selectedArray,
-            scope: bulkMoveDest === WORKSPACE ? 'workspace' : 'project',
             parent_id: bulkMoveParent === ROOT ? null : Number(bulkMoveParent),
         };
-        if (bulkMoveDest !== WORKSPACE) body.project_id = Number(bulkMoveDest);
+        if (bulkMoveDest.startsWith('space:')) {
+            const spaceId = Number(bulkMoveDest.slice(6));
+            const target = spaces.find((s) => s.id === spaceId);
+            body.space_id = spaceId;
+            if (target?.project_id) {
+                body.scope = 'project';
+                body.project_id = target.project_id;
+            } else {
+                body.scope = 'workspace';
+            }
+        } else {
+            body.scope = bulkMoveDest === WORKSPACE ? 'workspace' : 'project';
+            if (bulkMoveDest !== WORKSPACE) body.project_id = Number(bulkMoveDest);
+        }
         const res = await docsRequest<{ ok: boolean }>('POST', '/docs/bulk/move', body);
         setBulkBusy(false);
         if (res.ok) {
@@ -702,17 +764,120 @@ export function PageTreeSidebar({
                 </div>
             )}
             <div className="space-y-2 border-b border-[var(--border-subtle)] p-3">
-                <Link
-                    href={indexUrl}
-                    className="flex items-center gap-2 rounded-md px-1.5 py-1 text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                >
-                    <Home className="h-4 w-4 text-[var(--accent-fg)]" />
-                    <span className="truncate">
-                        {space.scope === 'project' && space.project
-                            ? t('docs.projectDocsOf', { name: space.project.name })
-                            : t('docs.workspaceDocs')}
-                    </span>
-                </Link>
+                <div className="flex items-center gap-1">
+                    <Link
+                        href={indexUrl}
+                        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-1 text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    >
+                        {space.icon_emoji ? (
+                            <span className="text-base leading-none">{space.icon_emoji}</span>
+                        ) : (
+                            <Home className="h-4 w-4 shrink-0 text-[var(--accent-fg)]" />
+                        )}
+                        <span className="truncate">
+                            {space.name ??
+                                (space.scope === 'project' && space.project
+                                    ? t('docs.projectDocsOf', { name: space.project.name })
+                                    : t('docs.workspaceDocs'))}
+                        </span>
+                    </Link>
+                    {(spaces.length > 0 || onCreateSpace || (canAdminSpace && onOpenSpaceSettings)) && (
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-7 w-7 shrink-0"
+                                    aria-label={t('docs.spaces.switcherLabel')}
+                                    data-testid="space-switcher-trigger"
+                                >
+                                    <ChevronDown className="h-3.5 w-3.5" />
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-60">
+                                {spaces.map((s) => (
+                                    <DropdownMenuItem
+                                        key={s.id}
+                                        onSelect={() => router.visit(s.url ?? docsSpaceUrl(s))}
+                                        data-testid={`space-switch-item-${s.key}`}
+                                    >
+                                        <span className="w-4 text-center">{s.icon_emoji ?? '📚'}</span>
+                                        <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                                        <span className="font-mono text-[10px] text-[var(--text-muted)]">{s.key}</span>
+                                    </DropdownMenuItem>
+                                ))}
+                                {!isGuest && (onCreateSpace || (canAdminSpace && onOpenSpaceSettings)) && (
+                                    <>
+                                        {spaces.length > 0 && <DropdownMenuSeparator />}
+                                        {canAdminSpace && onOpenSpaceSettings && (
+                                            <DropdownMenuItem
+                                                onSelect={onOpenSpaceSettings}
+                                                data-testid="sidebar-space-settings"
+                                            >
+                                                <Settings className="h-3.5 w-3.5" />
+                                                {t('docs.spaces.manageSpace')}
+                                            </DropdownMenuItem>
+                                        )}
+                                        {onCreateSpace && (
+                                            <DropdownMenuItem
+                                                onSelect={onCreateSpace}
+                                                data-testid="sidebar-create-space"
+                                            >
+                                                <Plus className="h-3.5 w-3.5" />
+                                                {t('docs.spaces.createSpace')}
+                                            </DropdownMenuItem>
+                                        )}
+                                    </>
+                                )}
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    )}
+                </div>
+                {!isGuest && (
+                    <div className="flex flex-wrap items-center gap-1 text-[11px]">
+                        <Link
+                            href={`${indexUrl}${indexUrl.includes('?') ? '&' : '?'}tab=blog`}
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                            data-testid="sidebar-blog-link"
+                        >
+                            <Newspaper className="h-3 w-3" />
+                            <span>{t('docs.spaces.blogTab')}</span>
+                        </Link>
+                        <Link
+                            href="/docs/labels"
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                            data-testid="sidebar-labels-link"
+                        >
+                            <Tag className="h-3 w-3" />
+                            <span>{t('docs.spaces.labelsDirectory')}</span>
+                        </Link>
+                        <Link
+                            href={docsAnalyticsUrl(space)}
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                            data-testid="sidebar-analytics-link"
+                        >
+                            <BarChart2 className="h-3 w-3" />
+                            <span>{t('docs.spaces.analyticsLink')}</span>
+                        </Link>
+                    </div>
+                )}
+                {Array.isArray(space.sidebar_links) && space.sidebar_links.length > 0 && (
+                    <div className="space-y-0.5 pt-0.5">
+                        {space.sidebar_links.map((slink) => (
+                            <a
+                                key={slink.id}
+                                href={slink.url}
+                                target={slink.url.startsWith('http') ? '_blank' : undefined}
+                                rel={slink.url.startsWith('http') ? 'noopener noreferrer' : undefined}
+                                className="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                            >
+                                <ExternalLink className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                                <span className="truncate">{slink.label}</span>
+                            </a>
+                        ))}
+                    </div>
+                )}
                 <div className="relative">
                     <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
                     <Input
@@ -949,10 +1114,10 @@ export function PageTreeSidebar({
                 )}
             </div>
 
-            {space.scope === 'workspace' && (
+            {space.scope === 'workspace' && !isGuest && (
                 <div className="border-t border-[var(--border-subtle)] p-2">
                     <Link
-                        href="/docs/trash"
+                        href={space.key ? `/docs/trash?space=${encodeURIComponent(space.key)}` : '/docs/trash'}
                         data-testid="page-tree-trash-link"
                         className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                     >
@@ -1021,14 +1186,22 @@ export function PageTreeSidebar({
                         <div className="space-y-1">
                             <Label>{t('docs.move.destination')}</Label>
                             <Combobox
-                                options={[
-                                    { value: WORKSPACE, label: t('docs.workspaceDocs') },
-                                    ...navProjects.map((p) => ({
-                                        value: String(p.id),
-                                        label: `${p.name} (${p.key})`,
-                                        keywords: p.key,
-                                    })),
-                                ]}
+                                options={
+                                    spaces.length > 0
+                                        ? spaces.map((s) => ({
+                                              value: `space:${s.id}`,
+                                              label: `${s.icon_emoji ?? '📚'} ${s.name} (${s.key})`,
+                                              keywords: s.key,
+                                          }))
+                                        : [
+                                              { value: WORKSPACE, label: t('docs.workspaceDocs') },
+                                              ...navProjects.map((p) => ({
+                                                  value: String(p.id),
+                                                  label: `${p.name} (${p.key})`,
+                                                  keywords: p.key,
+                                              })),
+                                          ]
+                                }
                                 value={bulkMoveDest}
                                 onValueChange={(v) => {
                                     setBulkMoveDest(v);
@@ -1044,7 +1217,12 @@ export function PageTreeSidebar({
                                 options={[
                                     { value: ROOT, label: t('docs.move.topLevel') },
                                     ...bulkMoveTree
-                                        .filter((p) => !bulkMoveExcluded.has(p.id) && !p.archived_at)
+                                        .filter(
+                                            (p) =>
+                                                !bulkMoveExcluded.has(p.id) &&
+                                                !p.archived_at &&
+                                                p.content_type !== 'blog_post',
+                                        )
                                         .map((p) => ({
                                             value: String(p.id),
                                             label: `${p.icon_emoji ?? '📄'} ${p.title || t('docs.untitled')}`,
@@ -1099,6 +1277,8 @@ export function PageTreeSidebar({
                     open={importState.open}
                     onOpenChange={(open) => setImportState((prev) => ({ ...prev, open }))}
                     space={space}
+                    spaceId={space.id}
+                    spaceKey={space.key}
                     tree={tree}
                     initialParentId={importState.parentId}
                     initialFile={importState.file}

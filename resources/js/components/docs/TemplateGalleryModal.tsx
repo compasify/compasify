@@ -1,4 +1,4 @@
-import { FilePlus2, Trash2 } from 'lucide-react';
+import { FilePlus2, Sparkles, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import {
@@ -12,10 +12,96 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { useTranslation } from '@/i18n';
-import { docsRequest } from '@/lib/docsApi';
-import type { PageTemplateDto } from '@/types/docs';
+import { docsRequest, extractTemplateInputVariables } from '@/lib/docsApi';
+import type { PageTemplateDto, TemplateVariableDescriptor } from '@/types/docs';
+
+export function TemplateVariablesDialog({
+    template,
+    creating,
+    onClose,
+    onConfirm,
+}: {
+    template: PageTemplateDto | null;
+    creating: boolean;
+    onClose: () => void;
+    onConfirm: (template: PageTemplateDto, inputs: Record<string, string>, customTitle?: string) => void;
+}) {
+    const { t } = useTranslation();
+    const variables: TemplateVariableDescriptor[] = template ? extractTemplateInputVariables(template) : [];
+    const [values, setValues] = useState<Record<string, string>>({});
+    const [customTitle, setCustomTitle] = useState('');
+
+    useEffect(() => {
+        if (!template) return;
+        const init: Record<string, string> = {};
+        for (const v of extractTemplateInputVariables(template)) {
+            init[v.name] = v.default_value ?? '';
+        }
+        setValues(init);
+        setCustomTitle('');
+    }, [template]);
+
+    const handleSubmit = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!template || creating) return;
+        onConfirm(template, values, customTitle.trim() || undefined);
+    };
+
+    return (
+        <Dialog open={template !== null} onOpenChange={(o) => !o && onClose()}>
+            <DialogContent className="max-w-md" data-testid="template-variables-dialog">
+                <DialogHeader>
+                    <DialogTitle className="flex items-center gap-2">
+                        <Sparkles className="h-4 w-4 text-[var(--accent-fg)]" />
+                        <span>{t('docs.templateVars.fillTitle')}</span>
+                    </DialogTitle>
+                    <DialogDescription>
+                        {t('docs.templateVars.fillDesc', { name: template?.name ?? '' })}
+                    </DialogDescription>
+                </DialogHeader>
+                <form onSubmit={handleSubmit} className="space-y-3">
+                    <div className="space-y-1">
+                        <Label htmlFor="template-var-page-title">{t('docs.templateVars.pageTitleLabel')}</Label>
+                        <Input
+                            id="template-var-page-title"
+                            value={customTitle}
+                            maxLength={500}
+                            placeholder={t('docs.templateVars.pageTitlePlaceholder')}
+                            onChange={(e) => setCustomTitle(e.target.value)}
+                            data-testid="template-var-title-input"
+                        />
+                    </div>
+                    {variables.map((v) => (
+                        <div key={v.name} className="space-y-1">
+                            <Label htmlFor={`template-var-${v.name}`}>{v.name}</Label>
+                            <Input
+                                id={`template-var-${v.name}`}
+                                value={values[v.name] ?? ''}
+                                required={v.required !== false}
+                                placeholder={t('docs.templateVars.variablePlaceholder', { name: v.name })}
+                                onChange={(e) => setValues((prev) => ({ ...prev, [v.name]: e.target.value }))}
+                                data-testid={`template-var-input-${v.name}`}
+                            />
+                        </div>
+                    ))}
+                    <div className="flex justify-end gap-2 pt-1">
+                        <Button type="button" variant="ghost" onClick={onClose}>
+                            {t('common.cancel')}
+                        </Button>
+                        <Button type="submit" disabled={creating} data-testid="template-var-submit">
+                            {t('docs.templateVars.createWithVariables')}
+                        </Button>
+                    </div>
+                </form>
+            </DialogContent>
+        </Dialog>
+    );
+}
 
 export function TemplateCard({
     template,
@@ -29,6 +115,7 @@ export function TemplateCard({
     disabled?: boolean;
 }) {
     const { t } = useTranslation();
+    const inputVars = extractTemplateInputVariables(template);
     return (
         <div
             className="group relative flex flex-col overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] transition-shadow hover:shadow-[var(--shadow-md)]"
@@ -57,6 +144,12 @@ export function TemplateCard({
                     </div>
                     {template.description && (
                         <p className="line-clamp-2 text-xs text-[var(--text-secondary)]">{template.description}</p>
+                    )}
+                    {inputVars.length > 0 && (
+                        <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-[var(--accent-fg)]">
+                            <Sparkles className="h-3 w-3" />
+                            {t('docs.templateVars.hasVariablesBadge')}
+                        </span>
                     )}
                 </div>
             </button>
@@ -87,13 +180,14 @@ export function TemplateGalleryModal({
     onOpenChange: (open: boolean) => void;
     templates: PageTemplateDto[];
     creating: boolean;
-    onUseTemplate: (template: PageTemplateDto) => void;
+    onUseTemplate: (template: PageTemplateDto, templateInputs?: Record<string, string>, customTitle?: string) => void;
     onBlankPage: () => void;
 }) {
     const { t } = useTranslation();
     const [templates, setTemplates] = useState(initialTemplates);
     const [category, setCategory] = useState<string>('all');
     const [pendingDelete, setPendingDelete] = useState<PageTemplateDto | null>(null);
+    const [pendingVarsTemplate, setPendingVarsTemplate] = useState<PageTemplateDto | null>(null);
 
     useEffect(() => {
         setTemplates(initialTemplates);
@@ -108,6 +202,15 @@ export function TemplateGalleryModal({
 
     const categories = Array.from(new Set(templates.map((tp) => tp.category).filter((c): c is string => !!c)));
     const visible = category === 'all' ? templates : templates.filter((tp) => tp.category === category);
+
+    const handleSelectTemplate = (tp: PageTemplateDto) => {
+        const inputVars = extractTemplateInputVariables(tp);
+        if (inputVars.length > 0) {
+            setPendingVarsTemplate(tp);
+            return;
+        }
+        onUseTemplate(tp);
+    };
 
     const confirmDelete = async () => {
         if (!pendingDelete) return;
@@ -169,13 +272,24 @@ export function TemplateGalleryModal({
                                 key={tp.id}
                                 template={tp}
                                 disabled={creating}
-                                onSelect={() => onUseTemplate(tp)}
+                                onSelect={() => handleSelectTemplate(tp)}
                                 onDelete={() => setPendingDelete(tp)}
                             />
                         ))}
                     </div>
                 </DialogContent>
             </Dialog>
+
+            <TemplateVariablesDialog
+                template={pendingVarsTemplate}
+                creating={creating}
+                onClose={() => setPendingVarsTemplate(null)}
+                onConfirm={(tp, inputs, title) => {
+                    setPendingVarsTemplate(null);
+                    onUseTemplate(tp, inputs, title);
+                }}
+            />
+
             <AlertDialog open={pendingDelete !== null} onOpenChange={(o) => !o && setPendingDelete(null)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>

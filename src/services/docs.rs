@@ -14,14 +14,14 @@ use serde_json::{Value, json};
 use crate::actions::issues::create::resolve_mentioned_targets;
 use crate::events::{PageContentSynced, PageMetadataUpdated};
 use crate::models::{
-    ConfluenceImportBatch, ImportedDocDraft, Issue, IssueKeyRedirect, IssuePolicy, Organization, OrganizationMember,
-    Page, PageAccess, PageAsset, PageAssetKind, PageFavorite, PageLabel, PageLabelAssignment, PageLog,
-    PageLogEntityType, PagePolicy, PageScope, PageTemplate, PageVersion, PageVersionReason, Project, ProjectPage,
-    ProjectPolicy, User,
+    ConfluenceImportBatch, DocsPermission, ImportedDocDraft, Issue, IssueKeyRedirect, IssuePolicy, Organization,
+    OrganizationMember, Page, PageAccess, PageApprovalStatus, PageAsset, PageAssetKind, PageContentType, PageFavorite,
+    PageLabel, PageLabelAssignment, PageLog, PageLogEntityType, PagePolicy, PageScope, PageSpace, PageSpacePolicy,
+    PageTemplate, PageVersion, PageVersionReason, Project, ProjectPage, User,
 };
 use crate::services::file_storage::{self, UploadPolicy, UploadRejection};
-use crate::services::page_search::{DocsVisibility, project_ids_for_pages};
-use crate::services::{docs_notifications, tiptap};
+use crate::services::page_search::project_ids_for_pages;
+use crate::services::{docs_notifications, docs_permissions, docs_spaces, tiptap};
 use crate::support::lexorank;
 
 const AUTO_SNAPSHOT_INTERVAL_SECS: i64 = 300;
@@ -37,6 +37,20 @@ pub struct NewPage<'a> {
     pub icon_emoji: Option<String>,
     pub cover_color: Option<String>,
     pub access: PageAccess,
+    pub content_json: Option<Value>,
+    pub external: Option<(&'a str, String)>,
+}
+
+pub struct NewSpacePage<'a> {
+    pub organization_id: u64,
+    pub space: &'a PageSpace,
+    pub project: Option<&'a Project>,
+    pub parent_id: Option<u64>,
+    pub title: String,
+    pub icon_emoji: Option<String>,
+    pub cover_color: Option<String>,
+    pub access: PageAccess,
+    pub content_type: PageContentType,
     pub content_json: Option<Value>,
     pub external: Option<(&'a str, String)>,
 }
@@ -76,31 +90,72 @@ pub fn normalize_title(title: &str) -> String {
 }
 
 pub async fn create_page(actor: &User, params: NewPage<'_>) -> laravel::Result<Page> {
-    let scope = if params.project.is_some() {
+    let space = match params.project {
+        Some(project) => docs_spaces::ensure_project_space(project, actor.id).await?,
+        None => docs_spaces::ensure_default_workspace_space(params.organization_id, actor.id).await?,
+    };
+    create_page_in_space(
+        actor,
+        NewSpacePage {
+            organization_id: params.organization_id,
+            space: &space,
+            project: params.project,
+            parent_id: params.parent_id,
+            title: params.title,
+            icon_emoji: params.icon_emoji,
+            cover_color: params.cover_color,
+            access: params.access,
+            content_type: PageContentType::Page,
+            content_json: params.content_json,
+            external: params.external,
+        },
+    )
+    .await
+}
+
+pub async fn create_page_in_space(actor: &User, params: NewSpacePage<'_>) -> laravel::Result<Page> {
+    if params.space.organization_id != params.organization_id {
+        return Err(laravel::abort(404));
+    }
+    let project_id = params.project.map(|p| p.id).or(params.space.project_id);
+    let scope = if project_id.is_some() {
         PageScope::Project
     } else {
         PageScope::Workspace
     };
-    let project_id = params.project.map(|p| p.id);
-    if let Some(parent_id) = params.parent_id {
-        ensure_valid_parent(params.organization_id, parent_id, scope, project_id, None).await?;
-    }
+
+    let published_at = match params.content_type {
+        PageContentType::BlogPost => {
+            if params.parent_id.is_some() {
+                invalid!(parent_id => "Blog posts cannot be nested under a parent page.");
+            }
+            Some(laravel::now())
+        }
+        PageContentType::Page => {
+            if let Some(parent_id) = params.parent_id {
+                ensure_valid_parent_in_space(params.organization_id, parent_id, params.space.id, None).await?;
+            }
+            None
+        }
+    };
 
     let doc = tiptap::sanitize_doc_for_page(&params.content_json.unwrap_or_else(tiptap::empty_doc));
     let content_html = tiptap::to_clean_html("", &doc, true, &HashMap::new());
     let content_stripped = tiptap::extract_text(&doc);
     let title = normalize_title(&params.title);
     let slug = slugify(&title);
-    let sort_order = next_sibling_rank(params.organization_id, scope, project_id, params.parent_id).await?;
+    let sort_order = next_sibling_rank_in_space(params.organization_id, params.space.id, params.parent_id).await?;
     let (external_source, external_id) = match params.external {
         Some((source, id)) => (Some(source.to_owned()), Some(id)),
         None => (None, None),
     };
     let organization_id = params.organization_id;
+    let space_id = params.space.id;
 
     let page = db::transaction(async |_| {
         let page = create!(Page {
             organization_id,
+            space_id: Some(space_id),
             owned_by_id: actor.id,
             parent_id: params.parent_id,
             sort_order: &sort_order,
@@ -111,6 +166,8 @@ pub async fn create_page(actor: &User, params: NewPage<'_>) -> laravel::Result<P
             access: params.access,
             is_global: scope == PageScope::Workspace,
             scope,
+            content_type: params.content_type,
+            published_at,
             content_json: doc.clone(),
             content_html: &content_html,
             content_stripped: Some(content_stripped.as_str()),
@@ -139,6 +196,36 @@ pub async fn create_page(actor: &User, params: NewPage<'_>) -> laravel::Result<P
     Ok(page)
 }
 
+pub async fn ensure_valid_parent_in_space(
+    organization_id: u64,
+    parent_id: u64,
+    target_space_id: u64,
+    moving_page: Option<&Page>,
+) -> laravel::Result<Page> {
+    let Some(parent) = Page::find(parent_id).await? else {
+        invalid!(parent_id => "The selected parent page does not exist.");
+    };
+    if parent.organization_id != organization_id || parent.is_deleted() {
+        invalid!(parent_id => "The selected parent page does not exist.");
+    }
+    if parent.content_type != PageContentType::Page {
+        invalid!(parent_id => "Blog posts cannot have child pages.");
+    }
+    if let Some(page) = moving_page
+        && (parent.id == page.id || descendant_ids(page.id).await?.contains(&parent.id))
+    {
+        invalid!(parent_id => "A page cannot be moved inside itself or one of its sub-pages.");
+    }
+    let parent_space_id = match parent.space_id {
+        Some(sid) => Some(sid),
+        None => parent.resolve_space().await?.map(|s| s.id),
+    };
+    if parent_space_id != Some(target_space_id) {
+        invalid!(parent_id => "The parent page must live in the same space.");
+    }
+    Ok(parent)
+}
+
 pub async fn ensure_valid_parent(
     organization_id: u64,
     parent_id: u64,
@@ -152,6 +239,9 @@ pub async fn ensure_valid_parent(
     if parent.organization_id != organization_id || parent.is_deleted() {
         invalid!(parent_id => "The selected parent page does not exist.");
     }
+    if parent.content_type != PageContentType::Page {
+        invalid!(parent_id => "Blog posts cannot have child pages.");
+    }
     if let Some(page) = moving_page
         && (parent.id == page.id || descendant_ids(page.id).await?.contains(&parent.id))
     {
@@ -161,6 +251,53 @@ pub async fn ensure_valid_parent(
         invalid!(parent_id => "The parent page must live in the same project or workspace.");
     }
     Ok(parent)
+}
+
+pub(crate) async fn next_sibling_rank_in_space(
+    organization_id: u64,
+    space_id: u64,
+    parent_id: Option<u64>,
+) -> laravel::Result<String> {
+    let siblings = sibling_ranks_in_space(organization_id, space_id, parent_id, None).await?;
+    Ok(match siblings.last() {
+        Some((_, rank)) => lexorank::after(rank),
+        None => lexorank::INITIAL_RANK.to_owned(),
+    })
+}
+
+pub(crate) async fn sibling_ranks_in_space(
+    organization_id: u64,
+    space_id: u64,
+    parent_id: Option<u64>,
+    exclude_id: Option<u64>,
+) -> laravel::Result<Vec<(u64, String)>> {
+    let oid = organization_id as i64;
+    let sid = space_id as i64;
+    let parent = parent_id.map(|id| id as i64);
+    let exclude = exclude_id.map_or(-1, |id| id as i64);
+
+    #[derive(db::FromRow)]
+    struct SiblingRow {
+        id: i64,
+        sort_order: String,
+    }
+
+    let rows = db::query!(
+        "SELECT p.id, p.sort_order
+         FROM pages p
+         WHERE p.organization_id = {oid}
+           AND p.space_id = {sid}
+           AND p.content_type = 'page'
+           AND p.deleted_at IS NULL
+           AND p.moved_to_page_id IS NULL
+           AND p.id <> {exclude}
+           AND p.parent_id IS NOT DISTINCT FROM {parent}::bigint
+         ORDER BY p.sort_order COLLATE \"C\" ASC, p.id ASC"
+    )
+    .select_as::<SiblingRow>()
+    .await?;
+
+    Ok(rows.into_iter().map(|r| (r.id as u64, r.sort_order)).collect())
 }
 
 pub(crate) async fn next_sibling_rank(
@@ -201,6 +338,7 @@ pub(crate) async fn sibling_ranks(
          LEFT JOIN project_pages pp ON pp.page_id = p.id
          WHERE p.organization_id = {oid}
            AND p.scope = {scope_str}
+           AND p.content_type = 'page'
            AND p.deleted_at IS NULL
            AND p.moved_to_page_id IS NULL
            AND p.id <> {exclude}
@@ -336,7 +474,7 @@ pub async fn save_content(
     })
     .await?;
 
-    let Some((refreshed, _, prev_title, prev_stripped, prev_doc)) = outcome else {
+    let Some((mut refreshed, _, prev_title, prev_stripped, prev_doc)) = outcome else {
         let latest = Page::find_or_fail(page_id).await?;
         let updated_by = match latest.updated_by_id {
             Some(uid) => User::find(uid).await?.map(|u| u.name),
@@ -351,6 +489,10 @@ pub async fn save_content(
             updated_at: latest.updated_at,
         }));
     };
+
+    if refreshed.title != prev_title || refreshed.content_json != prev_doc {
+        on_page_content_or_title_changed(&mut refreshed, actor.id).await?;
+    }
 
     broadcast_content(&refreshed, actor).await;
 
@@ -434,7 +576,7 @@ pub async fn restore_version(page: &Page, version: &PageVersion, actor: &User) -
     let title = version.title.clone();
     let slug = slugify(&title);
 
-    let restored = db::transaction(async |_| {
+    let mut restored = db::transaction(async |_| {
         let current = Page::find_or_fail(page_id).await?;
         snapshot(&current, actor.id, PageVersionReason::PreRestore).await?;
         db::query!(
@@ -452,8 +594,75 @@ pub async fn restore_version(page: &Page, version: &PageVersion, actor: &User) -
     })
     .await?;
 
+    on_page_content_or_title_changed(&mut restored, actor.id).await?;
     broadcast_content(&restored, actor).await;
     Ok(restored)
+}
+
+pub async fn on_page_content_or_title_changed(page: &mut Page, _actor_id: u64) -> laravel::Result<()> {
+    if page.approval_status != PageApprovalStatus::Approved {
+        return Ok(());
+    }
+
+    let space = page.resolve_space().await?;
+    let behavior = space.as_ref().map_or("mark_edited", PageSpace::approval_edit_behavior);
+    let pid = page.id as i64;
+    let now: Timestamp = laravel::now().into();
+
+    if behavior == "reset_status" {
+        db::transaction(async |_| {
+            db::query!(
+                "UPDATE pages
+                 SET approval_status = 'draft', edited_after_approval = FALSE, updated_at = {now}
+                 WHERE id = {pid}"
+            )
+            .update()
+            .await?;
+            db::query!(
+                "UPDATE page_approvals
+                 SET status = 'draft', edited_after_approval = FALSE, updated_at = {now}
+                 WHERE id = (
+                     SELECT id FROM page_approvals
+                     WHERE page_id = {pid} AND status = 'approved'
+                     ORDER BY decided_at DESC NULLS LAST, id DESC
+                     LIMIT 1
+                 )"
+            )
+            .update()
+            .await?;
+            Ok(())
+        })
+        .await?;
+        page.approval_status = PageApprovalStatus::Draft;
+        page.edited_after_approval = false;
+    } else {
+        db::transaction(async |_| {
+            db::query!(
+                "UPDATE pages
+                 SET edited_after_approval = TRUE, updated_at = {now}
+                 WHERE id = {pid}"
+            )
+            .update()
+            .await?;
+            db::query!(
+                "UPDATE page_approvals
+                 SET edited_after_approval = TRUE, updated_at = {now}
+                 WHERE id = (
+                     SELECT id FROM page_approvals
+                     WHERE page_id = {pid} AND status = 'approved'
+                     ORDER BY decided_at DESC NULLS LAST, id DESC
+                     LIMIT 1
+                 )"
+            )
+            .update()
+            .await?;
+            Ok(())
+        })
+        .await?;
+        page.edited_after_approval = true;
+    }
+
+    Ok(())
 }
 
 pub async fn resolve_issue_keys(organization_id: u64, keys: &[String]) -> laravel::Result<HashMap<String, Issue>> {
@@ -669,29 +878,44 @@ pub async fn visible_pages(user: &User, organization_id: u64, ids: &[u64]) -> la
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let visibility = DocsVisibility::for_user(user, organization_id).await?;
     let projects = project_ids_for_pages(ids).await?;
+    let project_map: HashMap<u64, Project> = if projects.is_empty() {
+        HashMap::new()
+    } else {
+        let pids: Vec<u64> = projects.values().copied().collect::<HashSet<_>>().into_iter().collect();
+        Project::find_many(pids).await?.into_iter().map(|p| (p.id, p)).collect()
+    };
     let pages = Page::query()
-        .filter(Page::id.is_in(ids) & Page::deleted_at.is_null())
+        .filter(Page::id.is_in(ids) & Page::organization_id.eq(organization_id) & Page::deleted_at.is_null())
         .order_by(Page::updated_at.desc())
         .get()
         .await?;
 
+    let is_guest = PagePolicy::membership(user, organization_id)
+        .await?
+        .is_some_and(|m| m.role.is_guest());
     let mut out = Vec::new();
     for page in pages {
-        let project_id = projects.get(&page.id).copied();
-        if !visibility.can_view(&page, project_id) || PagePolicy::view(user, &page).await? != Access::allow() {
+        if PagePolicy::view(user, &page).await? != Access::allow() {
             continue;
         }
+        let project_id = projects.get(&page.id).copied();
+        let url = if is_guest {
+            format!("/docs/{}", page.id)
+        } else {
+            page.url_for(project_id)
+        };
         out.push(json!({
             "id": page.id,
             "title": page.title,
             "icon_emoji": page.icon_emoji,
             "scope": page.scope,
+            "space_id": page.space_id,
+            "content_type": page.content_type,
             "access": page.access,
             "project_id": project_id,
-            "project_key": project_id.and_then(|pid| visibility.browsable_projects.get(&pid)).map(|p| p.key.clone()),
-            "url": page.url_for(project_id),
+            "project_key": project_id.and_then(|pid| project_map.get(&pid)).map(|p| p.key.clone()),
+            "url": url,
             "updated_at": page.updated_at,
         }));
     }
@@ -773,11 +997,20 @@ pub async fn contributors(page: &Page) -> laravel::Result<Vec<Value>> {
 }
 
 pub async fn page_dto(page: &Page, user: &User, project: Option<&Project>) -> laravel::Result<Value> {
+    let is_guest = PagePolicy::membership(user, page.organization_id)
+        .await?
+        .is_some_and(|m| m.role.is_guest());
     let is_favorite = PageFavorite::query()
         .filter(PageFavorite::page_id.eq(page.id) & PageFavorite::user_id.eq(user.id))
         .exists()
         .await?;
-    let owner = User::find(page.owned_by_id).await?.map(|u| u.to_summary());
+    let owner = User::find(page.owned_by_id).await?.map(|u| {
+        let mut val = json!(u.to_summary());
+        if is_guest && let Some(obj) = val.as_object_mut() {
+            obj.insert("email".to_owned(), Value::Null);
+        }
+        val
+    });
     let label_ids: Vec<u64> = PageLabelAssignment::query()
         .filter(PageLabelAssignment::page_id.eq(page.id))
         .pluck(PageLabelAssignment::page_label_id)
@@ -789,9 +1022,26 @@ pub async fn page_dto(page: &Page, user: &User, project: Option<&Project>) -> la
     };
     let project_id = project.map(|p| p.id);
 
+    let verified_by = match page.verified_by_id {
+        Some(uid) => User::find(uid).await?.map(|u| {
+            let mut val = json!(u.to_summary());
+            if is_guest && let Some(obj) = val.as_object_mut() {
+                obj.insert("email".to_owned(), Value::Null);
+            }
+            val
+        }),
+        None => None,
+    };
+    let url = if is_guest {
+        format!("/docs/{}", page.id)
+    } else {
+        page.url_for(project_id)
+    };
+
     Ok(json!({
         "id": page.id,
         "organization_id": page.organization_id,
+        "space_id": page.space_id,
         "parent_id": page.parent_id,
         "title": page.title,
         "slug": page.slug,
@@ -799,6 +1049,15 @@ pub async fn page_dto(page: &Page, user: &User, project: Option<&Project>) -> la
         "logo_props": page.logo_props,
         "cover_color": page.cover_color,
         "access": page.access,
+        "content_type": page.content_type,
+        "published_at": page.published_at,
+        "approval_status": page.approval_status,
+        "edited_after_approval": page.edited_after_approval,
+        "verified_at": page.verified_at,
+        "verified_by_id": page.verified_by_id,
+        "verified_by": verified_by,
+        "verified_until": page.verified_until,
+        "verification_status": page.verification_status,
         "is_locked": page.is_locked,
         "is_global": page.is_global,
         "scope": page.scope,
@@ -815,7 +1074,7 @@ pub async fn page_dto(page: &Page, user: &User, project: Option<&Project>) -> la
         "updated_at": page.updated_at,
         "is_favorite": is_favorite,
         "labels": labels,
-        "url": page.url_for(project_id),
+        "url": url,
     }))
 }
 
@@ -826,37 +1085,30 @@ pub async fn tree_items(
     project: Option<&Project>,
     include_archived: bool,
 ) -> laravel::Result<Vec<Value>> {
-    let visibility = match project {
-        Some(project) => DocsVisibility::for_project(user, project).await?,
-        None => DocsVisibility::for_user(user, organization_id).await?,
+    let space = match project {
+        Some(project) => docs_spaces::ensure_project_space(project, user.id).await?,
+        None => docs_spaces::ensure_default_workspace_space(organization_id, user.id).await?,
     };
-    let scope = if project.is_some() {
-        PageScope::Project
-    } else {
-        PageScope::Workspace
-    };
+    tree_items_in_space(user, &space, include_archived).await
+}
 
-    let mut query = Page::query().filter(
-        Page::organization_id.eq(organization_id)
-            & Page::scope.eq(scope)
-            & Page::deleted_at.is_null()
-            & Page::moved_to_page_id.is_null(),
-    );
-    if !include_archived {
-        query = query.filter(Page::archived_at.is_null());
+pub async fn tree_items_in_space(
+    user: &User,
+    space: &PageSpace,
+    include_archived: bool,
+) -> laravel::Result<Vec<Value>> {
+    let visible_map = docs_permissions::visible_tree_page_ids_in_space(user, space, include_archived).await?;
+    if visible_map.is_empty() {
+        return Ok(Vec::new());
     }
-    let mut pages = query.get().await?;
 
-    let ids: Vec<u64> = pages.iter().map(|p| p.id).collect();
-    let page_projects = project_ids_for_pages(&ids).await?;
-    if let Some(project) = project {
-        pages.retain(|p| page_projects.get(&p.id) == Some(&project.id));
-    }
-    pages.retain(|p| visibility.can_view(p, page_projects.get(&p.id).copied()));
-    let can_administer_space = match project {
-        Some(project) => ProjectPolicy::administer(user, project).await? == Access::allow(),
-        None => PagePolicy::is_org_admin(user, organization_id).await?,
-    };
+    let visible_ids: Vec<u64> = visible_map.keys().copied().collect();
+    let mut pages = Page::query().filter(Page::id.is_in(&visible_ids)).get().await?;
+    let page_projects = project_ids_for_pages(&visible_ids).await?;
+
+    let can_administer_space = PageSpacePolicy::has_permission(user, space, DocsPermission::AdminSpace).await?;
+    let can_restrict_space = PageSpacePolicy::has_permission(user, space, DocsPermission::RestrictPages).await?;
+
     pages.sort_by(|a, b| {
         a.sort_order
             .as_bytes()
@@ -865,33 +1117,55 @@ pub async fn tree_items(
     });
 
     let favorites: HashSet<u64> = PageFavorite::query()
-        .filter(PageFavorite::user_id.eq(user.id) & PageFavorite::organization_id.eq(organization_id))
+        .filter(PageFavorite::user_id.eq(user.id) & PageFavorite::organization_id.eq(space.organization_id))
         .pluck(PageFavorite::page_id)
         .await?
         .into_iter()
         .collect();
 
-    Ok(pages
-        .iter()
-        .map(|page| {
-            let project_id = page_projects.get(&page.id).copied();
-            json!({
-                "id": page.id,
-                "parent_id": page.parent_id,
-                "title": page.title,
-                "icon_emoji": page.icon_emoji,
-                "access": page.access,
-                "is_locked": page.is_locked,
-                "archived_at": page.archived_at,
-                "sort_order": page.sort_order,
-                "owned_by_id": page.owned_by_id,
-                "can_move": page.owned_by_id == user.id || (page.access == PageAccess::Public && can_administer_space),
-                "is_favorite": favorites.contains(&page.id),
-                "updated_at": page.updated_at,
-                "url": page.url_for(project_id),
-            })
-        })
-        .collect())
+    let is_guest = PagePolicy::membership(user, space.organization_id)
+        .await?
+        .is_some_and(|m| m.role.is_guest());
+    let mut items = Vec::with_capacity(pages.len());
+    for page in &pages {
+        let project_id = page_projects.get(&page.id).copied().or(space.project_id);
+        let has_restricted_ancestor = visible_map.get(&page.id).copied().unwrap_or(false);
+        let can_move = if is_guest {
+            false
+        } else if has_restricted_ancestor {
+            docs_permissions::evaluate_page_access(user, page).await?.restrictable
+        } else {
+            page.owned_by_id == user.id
+                || (page.access == PageAccess::Public && (can_administer_space || can_restrict_space))
+        };
+        let url = if is_guest {
+            format!("/docs/{}", page.id)
+        } else {
+            page.url_for(project_id)
+        };
+        items.push(json!({
+            "id": page.id,
+            "parent_id": page.parent_id,
+            "space_id": page.space_id.unwrap_or(space.id),
+            "title": page.title,
+            "icon_emoji": page.icon_emoji,
+            "access": page.access,
+            "content_type": page.content_type,
+            "published_at": page.published_at,
+            "has_restricted_ancestor": has_restricted_ancestor,
+            "approval_status": page.approval_status,
+            "verification_status": page.verification_status,
+            "is_locked": page.is_locked,
+            "archived_at": page.archived_at,
+            "sort_order": page.sort_order,
+            "owned_by_id": page.owned_by_id,
+            "can_move": can_move,
+            "is_favorite": favorites.contains(&page.id),
+            "updated_at": page.updated_at,
+            "url": url,
+        }));
+    }
+    Ok(items)
 }
 
 pub async fn set_archived(page: &Page, archived: bool) -> laravel::Result<()> {
@@ -935,7 +1209,12 @@ pub async fn restore_from_trash(page: &Page) -> laravel::Result<()> {
     let org_id = page.organization_id;
     let clear_parent = match page.parent_id {
         Some(parent_id) => match Page::find(parent_id).await? {
-            Some(parent) => parent.organization_id != org_id || parent.is_deleted(),
+            Some(parent) => {
+                parent.organization_id != org_id
+                    || parent.is_deleted()
+                    || parent.space_id != page.space_id
+                    || parent.content_type != PageContentType::Page
+            }
             None => true,
         },
         None => false,
@@ -978,17 +1257,34 @@ pub async fn duplicate_page(actor: &User, source: &Page, opts: DuplicatePageOpti
 
     let source_project = source.project().await?;
     let project_id = source_project.as_ref().map(|p| p.id);
-    match source_project.as_ref() {
-        Some(project) => actor.authorize(PagePolicy::create_in_project, project).await?,
-        None => {
-            let org = Organization::find_or_fail(source.organization_id).await?;
-            actor.authorize(PagePolicy::create_in_org, &org).await?;
+    let source_space = source.resolve_space().await?;
+    let space_id = match source_space.as_ref() {
+        Some(sp) => {
+            actor.authorize(PagePolicy::create_in_space, sp).await?;
+            Some(sp.id)
         }
+        None => {
+            match source_project.as_ref() {
+                Some(project) => actor.authorize(PagePolicy::create_in_project, project).await?,
+                None => {
+                    let org = Organization::find_or_fail(source.organization_id).await?;
+                    actor.authorize(PagePolicy::create_in_org, &org).await?;
+                }
+            }
+            None
+        }
+    };
+
+    if source.content_type == PageContentType::BlogPost && opts.parent_id.is_some() {
+        invalid!(parent_id => "Blog posts cannot be nested under a parent page.");
     }
 
     let root_parent_id = match opts.parent_id {
         Some(pid) => {
-            let parent = ensure_valid_parent(source.organization_id, pid, source.scope, project_id, None).await?;
+            let parent = match space_id {
+                Some(sid) => ensure_valid_parent_in_space(source.organization_id, pid, sid, None).await?,
+                None => ensure_valid_parent(source.organization_id, pid, source.scope, project_id, None).await?,
+            };
             if PagePolicy::view(actor, &parent).await? != Access::allow() {
                 invalid!(parent_id => "The selected parent page does not exist.");
             }
@@ -999,6 +1295,8 @@ pub async fn duplicate_page(actor: &User, source: &Page, opts: DuplicatePageOpti
                 Some(parent)
                     if parent.organization_id == source.organization_id
                         && !parent.is_deleted()
+                        && parent.content_type == PageContentType::Page
+                        && parent.space_id == source.space_id
                         && parent.scope == source.scope
                         && parent.project_id().await? == project_id
                         && PagePolicy::view(actor, &parent).await? == Access::allow() =>
@@ -1051,6 +1349,8 @@ pub async fn duplicate_page(actor: &User, source: &Page, opts: DuplicatePageOpti
 
     let newly_stored_objects: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
     let stored_tracker = Arc::clone(&newly_stored_objects);
+    let created_asset_ids: Arc<Mutex<Vec<u64>>> = Arc::new(Mutex::new(Vec::new()));
+    let asset_id_tracker = Arc::clone(&created_asset_ids);
     let org_id = source.organization_id;
 
     let tx_res: laravel::Result<Page> = db::transaction(async |_| {
@@ -1072,6 +1372,8 @@ pub async fn duplicate_page(actor: &User, source: &Page, opts: DuplicatePageOpti
             let slug = slugify(&title);
             let sort_order = if let Some(prev_rank) = last_rank_by_parent.get(&new_parent_id) {
                 lexorank::after(prev_rank)
+            } else if let Some(sid) = space_id {
+                next_sibling_rank_in_space(org_id, sid, new_parent_id).await?
             } else {
                 next_sibling_rank(org_id, old_page.scope, project_id, new_parent_id).await?
             };
@@ -1079,9 +1381,12 @@ pub async fn duplicate_page(actor: &User, source: &Page, opts: DuplicatePageOpti
 
             let placeholder_doc = tiptap::empty_doc();
             let placeholder_html = tiptap::to_clean_html("", &placeholder_doc, true, &HashMap::new());
+            let cloned_published_at: Option<Timestamp> =
+                (old_page.content_type == PageContentType::BlogPost).then(|| laravel::now().into());
 
             let new_page = create!(Page {
                 organization_id: org_id,
+                space_id,
                 owned_by_id: actor.id,
                 parent_id: new_parent_id,
                 sort_order: &sort_order,
@@ -1093,6 +1398,8 @@ pub async fn duplicate_page(actor: &User, source: &Page, opts: DuplicatePageOpti
                 access: old_page.access,
                 is_global: old_page.is_global,
                 scope: old_page.scope,
+                content_type: old_page.content_type,
+                published_at: cloned_published_at,
                 view_props: old_page.view_props.clone(),
                 properties: old_page.properties.clone(),
                 content_json: placeholder_doc,
@@ -1147,10 +1454,13 @@ pub async fn duplicate_page(actor: &User, source: &Page, opts: DuplicatePageOpti
                     let disk = file_storage::disk_for_stored(&asset.storage_disk).await?;
                     disk.get(&asset.storage_path).await?.to_vec()
                 };
-                match try_store_asset_bytes(&new_page, actor.id, &asset.filename, &bytes).await? {
+                match try_store_asset_bytes_inner(&new_page, actor.id, &asset.filename, &bytes, false).await? {
                     Ok(cloned_asset) => {
                         if let Ok(mut guard) = stored_tracker.lock() {
                             guard.push((cloned_asset.storage_disk.clone(), cloned_asset.storage_path.clone()));
+                        }
+                        if let Ok(mut guard) = asset_id_tracker.lock() {
+                            guard.push(cloned_asset.id);
                         }
                         asset_url_map.insert(asset.url(), cloned_asset.url());
                         asset_id_map.insert(asset.id, (cloned_asset.id, cloned_asset.url()));
@@ -1186,7 +1496,18 @@ pub async fn duplicate_page(actor: &User, source: &Page, opts: DuplicatePageOpti
     .await;
 
     match tx_res {
-        Ok(root) => Ok(root),
+        Ok(root) => {
+            let ids = created_asset_ids.lock().map(|g| g.clone()).unwrap_or_default();
+            for page_asset_id in ids {
+                if let Err(err) = (crate::jobs::ExtractPageAssetTextJob { page_asset_id })
+                    .dispatch()
+                    .await
+                {
+                    tracing::warn!(page_asset_id, error = %err, "Failed to dispatch asset text extraction job");
+                }
+            }
+            Ok(root)
+        }
         Err(err) => {
             let to_delete = newly_stored_objects.lock().map(|g| g.clone()).unwrap_or_default();
             for (disk, path) in to_delete {
@@ -1461,42 +1782,87 @@ pub async fn bulk_move(
     project_id: Option<u64>,
     parent_id: Option<u64>,
 ) -> laravel::Result<Vec<u64>> {
+    bulk_move_to_space(actor, org_id, page_ids, None, scope, project_id, parent_id).await
+}
+
+pub async fn bulk_move_to_space(
+    actor: &User,
+    org_id: u64,
+    page_ids: &[u64],
+    target_space_id: Option<u64>,
+    scope: Option<&str>,
+    project_id: Option<u64>,
+    parent_id: Option<u64>,
+) -> laravel::Result<Vec<u64>> {
     let pages = load_and_dedup_bulk_pages(org_id, page_ids).await?;
     for page in &pages {
         actor.authorize(PagePolicy::move_page, page).await?;
+        if page.content_type == PageContentType::BlogPost && parent_id.is_some() {
+            invalid!(parent_id => "Blog posts cannot be nested under a parent page.");
+        }
     }
 
-    let (target_scope, target_project): (Option<PageScope>, Option<Project>) = match (scope, project_id) {
-        (Some("workspace"), _) => (Some(PageScope::Workspace), None),
-        (Some("project") | None, Some(pid)) => {
-            let project = Project::find(pid).await?.or_abort(404)?;
-            if project.organization_id != org_id {
-                return Err(laravel::abort(404));
-            }
-            (Some(PageScope::Project), Some(project))
+    let explicit_target_space: Option<PageSpace> = if let Some(sid) = target_space_id {
+        let space = PageSpace::find(sid).await?.or_abort(404)?;
+        if space.organization_id != org_id || space.is_archived() {
+            return Err(laravel::abort(404));
         }
-        (Some("project"), None) => invalid!(project_id => "Choose a target project."),
-        (Some(_), _) => invalid!(scope => "Scope must be project or workspace."),
-        (None, None) => {
-            if let Some(tp_id) = parent_id {
-                let Some(parent) = Page::find(tp_id).await? else {
-                    invalid!(parent_id => "The selected parent page does not exist.");
-                };
-                if parent.organization_id != org_id
-                    || parent.is_deleted()
-                    || PagePolicy::view(actor, &parent).await? != Access::allow()
-                {
-                    invalid!(parent_id => "The selected parent page does not exist.");
-                }
-                (Some(parent.scope), parent.project().await?)
-            } else {
-                (None, None)
-            }
-        }
+        Some(space)
+    } else {
+        None
     };
 
+    let (target_scope, target_project, target_space): (Option<PageScope>, Option<Project>, Option<PageSpace>) =
+        if let Some(space) = explicit_target_space {
+            match space.project_id {
+                Some(pid) => {
+                    let project = Project::find(pid).await?.or_abort(404)?;
+                    (Some(PageScope::Project), Some(project), Some(space))
+                }
+                None => (Some(PageScope::Workspace), None, Some(space)),
+            }
+        } else {
+            match (scope, project_id) {
+                (Some("workspace"), _) => {
+                    let space = docs_spaces::ensure_default_workspace_space(org_id, actor.id).await?;
+                    (Some(PageScope::Workspace), None, Some(space))
+                }
+                (Some("project") | None, Some(pid)) => {
+                    let project = Project::find(pid).await?.or_abort(404)?;
+                    if project.organization_id != org_id {
+                        return Err(laravel::abort(404));
+                    }
+                    let space = docs_spaces::ensure_project_space(&project, actor.id).await?;
+                    (Some(PageScope::Project), Some(project), Some(space))
+                }
+                (Some("project"), None) => invalid!(project_id => "Choose a target project."),
+                (Some(_), _) => invalid!(scope => "Scope must be project or workspace."),
+                (None, None) => {
+                    if let Some(tp_id) = parent_id {
+                        let Some(parent) = Page::find(tp_id).await? else {
+                            invalid!(parent_id => "The selected parent page does not exist.");
+                        };
+                        if parent.organization_id != org_id
+                            || parent.is_deleted()
+                            || parent.content_type != PageContentType::Page
+                            || PagePolicy::view(actor, &parent).await? != Access::allow()
+                        {
+                            invalid!(parent_id => "The selected parent page does not exist.");
+                        }
+                        let parent_project = parent.project().await?;
+                        let parent_space = parent.resolve_space().await?;
+                        (Some(parent.scope), parent_project, parent_space)
+                    } else {
+                        (None, None, None)
+                    }
+                }
+            }
+        };
+
     let target_project_id = target_project.as_ref().map(|p| p.id);
-    if let Some(ref project) = target_project {
+    if let Some(ref space) = target_space {
+        actor.authorize(PagePolicy::create_in_space, space).await?;
+    } else if let Some(ref project) = target_project {
         actor.authorize(PagePolicy::create_in_project, project).await?;
     } else if target_scope == Some(PageScope::Workspace) {
         let org = Organization::find_or_fail(org_id).await?;
@@ -1509,9 +1875,15 @@ pub async fn bulk_move(
         };
         if parent.organization_id != org_id
             || parent.is_deleted()
+            || parent.content_type != PageContentType::Page
             || PagePolicy::view(actor, &parent).await? != Access::allow()
         {
             invalid!(parent_id => "The selected parent page does not exist.");
+        }
+        if let Some(ref ts) = target_space
+            && parent.resolve_space().await?.map(|s| s.id) != Some(ts.id)
+        {
+            invalid!(parent_id => "The parent page must live in the same space.");
         }
         if let Some(ts) = target_scope
             && (parent.scope != ts || parent.project_id().await? != target_project_id)
@@ -1526,22 +1898,28 @@ pub async fn bulk_move(
     }
 
     let roots = maximal_root_pages(org_id, &pages).await?;
-    let mut root_plans: Vec<(Page, Option<u64>, PageScope, Option<u64>, Vec<i64>)> = Vec::with_capacity(roots.len());
+    let mut root_plans: Vec<(Page, Option<u64>, Option<u64>, PageScope, Option<u64>, Vec<i64>)> =
+        Vec::with_capacity(roots.len());
     for root in &roots {
         let current_pid = root.project_id().await?;
+        let current_sid = match root.space_id {
+            Some(sid) => Some(sid),
+            None => root.resolve_space().await?.map(|s| s.id),
+        };
         let dest_scope = target_scope.unwrap_or(root.scope);
         let dest_pid = if target_scope.is_some() {
             target_project_id
         } else {
             current_pid
         };
-        let changes_space = root.scope != dest_scope || current_pid != dest_pid;
+        let dest_sid = target_space.as_ref().map(|s| s.id).or(current_sid);
+        let changes_space = root.scope != dest_scope || current_pid != dest_pid || current_sid != dest_sid;
         let ids = if changes_space {
             subtree_ids(root.id).await?
         } else {
             vec![root.id as i64]
         };
-        root_plans.push((root.clone(), current_pid, dest_scope, dest_pid, ids));
+        root_plans.push((root.clone(), current_pid, dest_sid, dest_scope, dest_pid, ids));
     }
 
     let now: Timestamp = laravel::now().into();
@@ -1550,14 +1928,17 @@ pub async fn bulk_move(
     let actor_i64 = actor.id as i64;
 
     db::transaction(async |_| {
-        let mut last_rank_by_space: HashMap<(PageScope, Option<u64>), String> = HashMap::new();
-        for (root, src_pid, dest_scope, dest_pid, ids) in &root_plans {
-            let rank = if let Some(prev_rank) = last_rank_by_space.get(&(*dest_scope, *dest_pid)) {
+        let mut last_rank_by_space: HashMap<(Option<u64>, PageScope, Option<u64>), String> = HashMap::new();
+        for (root, src_pid, dest_sid, dest_scope, dest_pid, ids) in &root_plans {
+            let key = (*dest_sid, *dest_scope, *dest_pid);
+            let rank = if let Some(prev_rank) = last_rank_by_space.get(&key) {
                 lexorank::after(prev_rank)
+            } else if let Some(sid) = *dest_sid {
+                next_sibling_rank_in_space(org_id, sid, parent_id).await?
             } else {
                 next_sibling_rank(org_id, *dest_scope, *dest_pid, parent_id).await?
             };
-            last_rank_by_space.insert((*dest_scope, *dest_pid), rank.clone());
+            last_rank_by_space.insert(key, rank.clone());
 
             let root_id_i64 = root.id as i64;
             db::query!(
@@ -1566,12 +1947,17 @@ pub async fn bulk_move(
             .update()
             .await?;
 
-            if root.scope != *dest_scope || *src_pid != *dest_pid {
+            if root.space_id != *dest_sid || root.scope != *dest_scope || *src_pid != *dest_pid {
                 let scope_str = dest_scope.as_str();
                 let is_global = *dest_scope == PageScope::Workspace;
-                db::query!("UPDATE pages SET scope = {scope_str}, is_global = {is_global} WHERE id IN ({...ids})")
-                    .update()
-                    .await?;
+                let dest_sid_i64 = dest_sid.map(|id| id as i64);
+                db::query!(
+                    "UPDATE pages
+                     SET space_id = {dest_sid_i64}::bigint, scope = {scope_str}, is_global = {is_global}
+                     WHERE id IN ({...ids})"
+                )
+                .update()
+                .await?;
                 db::query!("DELETE FROM project_pages WHERE page_id IN ({...ids})")
                     .delete()
                     .await?;
@@ -1618,34 +2004,69 @@ pub struct MoveTarget {
     pub after_page_id: Option<u64>,
 }
 
+pub struct MoveSpaceTarget {
+    pub space_id: u64,
+    pub scope: PageScope,
+    pub project_id: Option<u64>,
+    pub parent_id: Option<u64>,
+    pub before_page_id: Option<u64>,
+    pub after_page_id: Option<u64>,
+}
+
 /// Moves a page (and its whole subtree) under a new parent or into another project / the workspace, re-ranking among siblings.
 pub async fn move_page(page: &Page, target: MoveTarget) -> laravel::Result<Page> {
     move_page_with_actor(page, target, None).await
 }
 
 pub async fn move_page_with_actor(page: &Page, target: MoveTarget, actor_id: Option<u64>) -> laravel::Result<Page> {
-    if let Some(parent_id) = target.parent_id {
-        ensure_valid_parent(
-            page.organization_id,
-            parent_id,
-            target.scope,
-            target.project_id,
-            Some(page),
-        )
-        .await?;
-    }
-    let siblings = sibling_ranks(
-        page.organization_id,
-        target.scope,
-        target.project_id,
-        target.parent_id,
-        Some(page.id),
+    let fallback_actor = actor_id.unwrap_or(page.owned_by_id);
+    let space_id = if let Some(pid) = target.project_id {
+        let project = Project::find_or_fail(pid).await?;
+        docs_spaces::ensure_project_space(&project, fallback_actor).await?.id
+    } else if let Some(parent_id) = target.parent_id
+        && let Some(parent) = Page::find(parent_id).await?
+        && let Some(sid) = parent.space_id
+    {
+        sid
+    } else if page.scope == PageScope::Workspace
+        && let Some(sid) = page.space_id
+    {
+        sid
+    } else {
+        docs_spaces::ensure_default_workspace_space(page.organization_id, fallback_actor)
+            .await?
+            .id
+    };
+
+    move_page_to_space(
+        page,
+        MoveSpaceTarget {
+            space_id,
+            scope: target.scope,
+            project_id: target.project_id,
+            parent_id: target.parent_id,
+            before_page_id: target.before_page_id,
+            after_page_id: target.after_page_id,
+        },
+        actor_id,
     )
-    .await?;
+    .await
+}
+
+pub async fn move_page_to_space(page: &Page, target: MoveSpaceTarget, actor_id: Option<u64>) -> laravel::Result<Page> {
+    if page.content_type == PageContentType::BlogPost && target.parent_id.is_some() {
+        invalid!(parent_id => "Blog posts cannot be nested under a parent page.");
+    }
+    if let Some(parent_id) = target.parent_id {
+        ensure_valid_parent_in_space(page.organization_id, parent_id, target.space_id, Some(page)).await?;
+    }
+    let siblings =
+        sibling_ranks_in_space(page.organization_id, target.space_id, target.parent_id, Some(page.id)).await?;
     let rank = rank_between_siblings(&siblings, target.before_page_id, target.after_page_id).await?;
 
     let current_project_id = page.project_id().await?;
-    let changes_space = page.scope != target.scope || current_project_id != target.project_id;
+    let changes_space =
+        page.space_id != Some(target.space_id) || page.scope != target.scope || current_project_id != target.project_id;
     let ids = if changes_space {
         subtree_ids(page.id).await?
     } else {
@@ -1659,6 +2080,7 @@ pub async fn move_page_with_actor(page: &Page, target: MoveTarget, actor_id: Opt
     let src_proj_i64 = current_project_id.map(|id| id as i64);
     let dst_proj_i64 = target.project_id.map(|id| id as i64);
     let actor_i64 = actor_id.map(|id| id as i64);
+    let target_space_i64 = target.space_id as i64;
 
     db::transaction(async |_| {
         db::query!(
@@ -1669,9 +2091,13 @@ pub async fn move_page_with_actor(page: &Page, target: MoveTarget, actor_id: Opt
         if changes_space {
             let scope_str = target.scope.as_str();
             let is_global = target.scope == PageScope::Workspace;
-            db::query!("UPDATE pages SET scope = {scope_str}, is_global = {is_global} WHERE id IN ({...ids})")
-                .update()
-                .await?;
+            db::query!(
+                "UPDATE pages
+                 SET space_id = {target_space_i64}, scope = {scope_str}, is_global = {is_global}
+                 WHERE id IN ({...ids})"
+            )
+            .update()
+            .await?;
             db::query!("DELETE FROM project_pages WHERE page_id IN ({...ids})")
                 .delete()
                 .await?;
@@ -1826,8 +2252,18 @@ pub async fn try_store_asset_bytes(
     filename: &str,
     bytes: &[u8],
 ) -> laravel::Result<Result<PageAsset, UploadRejection>> {
+    try_store_asset_bytes_inner(page, uploader_id, filename, bytes, true).await
+}
+
+async fn try_store_asset_bytes_inner(
+    page: &Page,
+    uploader_id: u64,
+    filename: &str,
+    bytes: &[u8],
+    dispatch_extraction: bool,
+) -> laravel::Result<Result<PageAsset, UploadRejection>> {
     let dir = format!("pages/{}", page.id);
-    db::transaction(async |_| {
+    let outcome = db::transaction(async |_| {
         crate::actions::sync::snapshot::fence::page_file(page).await?;
         let stored = match file_storage::store_validated_bytes(
             page.organization_id,
@@ -1859,7 +2295,20 @@ pub async fn try_store_asset_bytes(
 
         Ok(Ok(asset))
     })
-    .await
+    .await?;
+
+    if dispatch_extraction
+        && let Ok(ref asset) = outcome
+        && let Err(err) = (crate::jobs::ExtractPageAssetTextJob {
+            page_asset_id: asset.id,
+        })
+        .dispatch()
+        .await
+    {
+        tracing::warn!(page_asset_id = asset.id, error = %err, "Failed to dispatch asset text extraction job");
+    }
+
+    Ok(outcome)
 }
 
 pub async fn store_asset_bytes(

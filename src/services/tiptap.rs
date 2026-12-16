@@ -846,6 +846,334 @@ pub fn sanitize_doc_for_page(doc: &Value) -> Value {
     sanitize_doc_internal(doc, false)
 }
 
+/// Sanitizes a document for anonymous public link rendering: rewrites eligible asset and subpage
+/// URLs to public-link routes and redacts restricted pages, assets, issues, macros, and user metadata.
+pub fn sanitize_doc_for_public(doc: &Value, token: &str, allowed_public_page_ids: &HashSet<u64>) -> Value {
+    let base = sanitize_doc_for_page(doc);
+    let mut sanitized = sanitize_public_node(&base, token, allowed_public_page_ids).unwrap_or_else(empty_doc);
+    if sanitized.get("type").and_then(Value::as_str) != Some("doc") {
+        sanitized = json!({ "type": "doc", "content": [sanitized] });
+    }
+    let empty = sanitized
+        .get("content")
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty);
+    if empty {
+        sanitized["content"] = json!([{ "type": "paragraph" }]);
+    }
+    sanitized
+}
+
+pub fn to_public_clean_html(title: &str, doc: &Value, token: &str, allowed_public_page_ids: &HashSet<u64>) -> String {
+    let sanitized = sanitize_doc_for_public(doc, token, allowed_public_page_ids);
+    let macros = MacroRenderContext::default();
+    let summaries = HashMap::new();
+    render_clean_html_internal(title, &sanitized, true, &summaries, &macros, 0)
+}
+
+fn sanitize_public_node(node: &Value, token: &str, allowed_public_page_ids: &HashSet<u64>) -> Option<Value> {
+    let obj = node.as_object()?;
+    let node_type = obj.get("type").and_then(Value::as_str)?;
+    let attrs = obj.get("attrs").and_then(Value::as_object);
+
+    match node_type {
+        "excerptInclude" | "contentByLabel" | "pagePropertiesReport" | "inlineTasksReport" => Some(json!({
+            "type": "paragraph",
+            "content": [{ "type": "text", "text": "[Restricted]" }]
+        })),
+        "issueEmbed" => {
+            let key = attrs
+                .and_then(|a| a.get("issue_key"))
+                .and_then(Value::as_str)?
+                .trim()
+                .to_uppercase();
+            if !is_issue_key(&key) {
+                return None;
+            }
+            Some(json!({
+                "type": "issueEmbed",
+                "attrs": { "issue_key": key, "restricted": true }
+            }))
+        }
+        "pageEmbed" => {
+            let page_id = attrs.and_then(|a| a.get("page_id")).and_then(value_as_u64)?;
+            if allowed_public_page_ids.contains(&page_id) {
+                let title = attrs
+                    .and_then(|a| a.get("title"))
+                    .and_then(Value::as_str)
+                    .map(|s| truncate_chars(s.trim(), MAX_COLLAPSE_TEXT_LEN))
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "Untitled".to_owned());
+                Some(json!({
+                    "type": "pageEmbed",
+                    "attrs": {
+                        "page_id": page_id,
+                        "title": title,
+                        "public_url": format!("/public/docs/{token}/pages/{page_id}"),
+                    }
+                }))
+            } else {
+                Some(json!({ "type": "text", "text": "[Restricted Page]" }))
+            }
+        }
+        "image" => {
+            let src = attrs.and_then(|a| a.get("src")).and_then(Value::as_str)?.trim();
+            let rewritten_src = rewrite_public_asset_src(src, token, allowed_public_page_ids)?;
+            let mut safe_attrs = attrs.cloned().unwrap_or_default();
+            safe_attrs.insert("src".to_owned(), Value::String(rewritten_src));
+            Some(json!({ "type": "image", "attrs": safe_attrs }))
+        }
+        "mediaEmbed" => {
+            let src = attrs.and_then(|a| a.get("src")).and_then(Value::as_str)?.trim();
+            let rewritten_src = rewrite_public_asset_src(src, token, allowed_public_page_ids)?;
+            let mut safe_attrs = attrs.cloned().unwrap_or_default();
+            safe_attrs.insert("src".to_owned(), Value::String(rewritten_src));
+            Some(json!({ "type": "mediaEmbed", "attrs": safe_attrs }))
+        }
+        "smartLink" => {
+            let url = attrs.and_then(|a| a.get("url")).and_then(Value::as_str)?.trim();
+            if let Some((pid, aid)) = parse_doc_asset_url(url) {
+                if allowed_public_page_ids.contains(&pid) {
+                    let mut safe_attrs = attrs.cloned().unwrap_or_default();
+                    safe_attrs.insert(
+                        "url".to_owned(),
+                        Value::String(format!("/public/docs/{token}/assets/{aid}")),
+                    );
+                    return Some(json!({ "type": "smartLink", "attrs": safe_attrs }));
+                }
+                return Some(json!({ "type": "text", "text": "[Restricted]" }));
+            }
+            if let Some(pid) = page_id_from_href(url) {
+                if allowed_public_page_ids.contains(&pid) {
+                    let mut safe_attrs = attrs.cloned().unwrap_or_default();
+                    safe_attrs.insert(
+                        "url".to_owned(),
+                        Value::String(format!("/public/docs/{token}/pages/{pid}")),
+                    );
+                    return Some(json!({ "type": "smartLink", "attrs": safe_attrs }));
+                }
+                return Some(json!({ "type": "text", "text": "[Restricted Page]" }));
+            }
+            if is_internal_app_path(url) {
+                return Some(json!({ "type": "text", "text": "[Restricted]" }));
+            }
+            Some(node.clone())
+        }
+        "mention" => {
+            let raw_label = attrs
+                .and_then(|a| a.get("label"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Member");
+            let clean_label = if raw_label.contains('@') && raw_label.contains('.') {
+                "Member".to_owned()
+            } else {
+                truncate_chars(raw_label.trim_start_matches('@'), 120)
+            };
+            Some(json!({
+                "type": "mention",
+                "attrs": { "label": clean_label }
+            }))
+        }
+        "taskItem" => {
+            let mut safe_attrs = Map::new();
+            let checked = attrs
+                .and_then(|a| a.get("checked"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            safe_attrs.insert("checked".to_owned(), Value::Bool(checked));
+            if let Some(due_date) = attrs.and_then(|a| a.get("due_date")).and_then(Value::as_str) {
+                safe_attrs.insert("due_date".to_owned(), Value::String(due_date.to_owned()));
+            }
+            let content = ensure_block_content(sanitize_public_children(
+                obj.get("content"),
+                token,
+                allowed_public_page_ids,
+            ));
+            Some(json!({
+                "type": "taskItem",
+                "attrs": safe_attrs,
+                "content": content,
+            }))
+        }
+        "text" => {
+            let text = obj.get("text").and_then(Value::as_str)?;
+            let mut redacted_page_link = false;
+            let mut safe_marks = Vec::new();
+            if let Some(marks_arr) = obj.get("marks").and_then(Value::as_array) {
+                for mark in marks_arr {
+                    let Some(m_obj) = mark.as_object() else { continue };
+                    let m_type = m_obj.get("type").and_then(Value::as_str).unwrap_or_default();
+                    if m_type == "commentHighlight" {
+                        continue;
+                    }
+                    if m_type == "link" {
+                        let href = m_obj
+                            .get("attrs")
+                            .and_then(|a| a.get("href"))
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .unwrap_or_default();
+                        if let Some((pid, aid)) = parse_doc_asset_url(href) {
+                            if allowed_public_page_ids.contains(&pid) {
+                                let mut next_mark = m_obj.clone();
+                                if let Some(Value::Object(a)) = next_mark.get_mut("attrs") {
+                                    a.insert(
+                                        "href".to_owned(),
+                                        Value::String(format!("/public/docs/{token}/assets/{aid}")),
+                                    );
+                                }
+                                safe_marks.push(Value::Object(next_mark));
+                            }
+                            continue;
+                        }
+                        if let Some(pid) = page_id_from_href(href) {
+                            if allowed_public_page_ids.contains(&pid) {
+                                let mut next_mark = m_obj.clone();
+                                if let Some(Value::Object(a)) = next_mark.get_mut("attrs") {
+                                    a.insert(
+                                        "href".to_owned(),
+                                        Value::String(format!("/public/docs/{token}/pages/{pid}")),
+                                    );
+                                }
+                                safe_marks.push(Value::Object(next_mark));
+                            } else {
+                                redacted_page_link = true;
+                            }
+                            continue;
+                        }
+                        if is_internal_app_path(href) {
+                            continue;
+                        }
+                    }
+                    safe_marks.push(mark.clone());
+                }
+            }
+            if redacted_page_link {
+                return Some(json!({ "type": "text", "text": "[Restricted Page]" }));
+            }
+            let mut out = Map::new();
+            out.insert("type".to_owned(), Value::String("text".to_owned()));
+            out.insert("text".to_owned(), Value::String(text.to_owned()));
+            if !safe_marks.is_empty() {
+                out.insert("marks".to_owned(), Value::Array(safe_marks));
+            }
+            Some(Value::Object(out))
+        }
+        _ => {
+            let mut out = obj.clone();
+            if let Some(raw_content) = obj.get("content") {
+                let next_content = sanitize_public_children(Some(raw_content), token, allowed_public_page_ids);
+                if matches!(
+                    node_type,
+                    "blockquote" | "bulletList" | "orderedList" | "taskList" | "table" | "tableRow"
+                ) && next_content.is_empty()
+                {
+                    return None;
+                }
+                if matches!(
+                    node_type,
+                    "listItem"
+                        | "tableHeader"
+                        | "tableCell"
+                        | "callout"
+                        | "toggleBlock"
+                        | "footnoteDefinition"
+                        | "layoutColumn"
+                        | "tabPanel"
+                        | "excerpt"
+                ) {
+                    out.insert("content".to_owned(), Value::Array(ensure_block_content(next_content)));
+                } else if matches!(node_type, "doc") && next_content.is_empty() {
+                    out.insert("content".to_owned(), json!([{ "type": "paragraph" }]));
+                } else if next_content.is_empty() {
+                    out.remove("content");
+                } else {
+                    out.insert("content".to_owned(), Value::Array(next_content));
+                }
+            }
+            Some(Value::Object(out))
+        }
+    }
+}
+
+fn sanitize_public_children(raw: Option<&Value>, token: &str, allowed_public_page_ids: &HashSet<u64>) -> Vec<Value> {
+    raw.and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| sanitize_public_node(item, token, allowed_public_page_ids))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn strip_url_origin(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let Some(idx) = trimmed.find("://") {
+        let rest = &trimmed[idx + 3..];
+        match rest.find('/') {
+            Some(slash) => &rest[slash..],
+            None => "/",
+        }
+    } else {
+        trimmed
+    }
+}
+
+fn parse_doc_asset_url(raw: &str) -> Option<(u64, u64)> {
+    let path = strip_url_origin(raw);
+    if !path.starts_with('/') {
+        return None;
+    }
+    let path = path.split(['?', '#']).next()?.trim_end_matches('/');
+    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    match segments.as_slice() {
+        ["docs", pid, "assets", aid] | ["projects", _, "docs", pid, "assets", aid] => {
+            Some((pid.parse().ok()?, aid.parse().ok()?))
+        }
+        _ => None,
+    }
+}
+
+fn is_internal_app_path(raw: &str) -> bool {
+    let path = strip_url_origin(raw);
+    if !path.starts_with('/') {
+        return false;
+    }
+    let clean = path.split(['?', '#']).next().unwrap_or(path);
+    [
+        "/docs",
+        "/projects",
+        "/issues",
+        "/browse",
+        "/attachments",
+        "/uploads",
+        "/organizations",
+        "/teams",
+        "/admin",
+        "/filters",
+        "/dashboards",
+        "/goals",
+        "/profile",
+    ]
+    .iter()
+    .any(|prefix| clean == *prefix || clean.starts_with(&format!("{prefix}/")))
+}
+
+fn rewrite_public_asset_src(src: &str, token: &str, allowed_public_page_ids: &HashSet<u64>) -> Option<String> {
+    if let Some((pid, aid)) = parse_doc_asset_url(src) {
+        return allowed_public_page_ids
+            .contains(&pid)
+            .then(|| format!("/public/docs/{token}/assets/{aid}"));
+    }
+    if is_internal_app_path(src) {
+        return None;
+    }
+    Some(src.to_owned())
+}
+
 fn sanitize_doc_internal(doc: &Value, allow_placeholders: bool) -> Value {
     let mut sanitized = sanitize_node(doc, allow_placeholders).unwrap_or_else(empty_doc);
     if sanitized.get("type").and_then(Value::as_str) != Some("doc") {
@@ -2484,17 +2812,32 @@ fn html_node(node: &Value, ctx: &RenderContext<'_>, cursor: &mut usize, out: &mu
         }
         "issueEmbed" => {
             if let Some(key) = attr_str(node, "issue_key") {
-                out.push_str(&format!(
-                    "<span class=\"issue-embed\" data-issue-key=\"{}\">{}</span>",
-                    html_escape(&key),
-                    html_escape(&ctx.issue_label(&key))
-                ));
+                let is_restricted = node
+                    .get("attrs")
+                    .and_then(|a| a.get("restricted"))
+                    .and_then(Value::as_bool)
+                    == Some(true);
+                if is_restricted {
+                    out.push_str(&format!(
+                        "<span class=\"issue-embed-restricted\" data-issue-key=\"{0}\">{0}</span>",
+                        html_escape(&key)
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        "<span class=\"issue-embed\" data-issue-key=\"{}\">{}</span>",
+                        html_escape(&key),
+                        html_escape(&ctx.issue_label(&key))
+                    ));
+                }
             }
         }
         "pageEmbed" => {
             if let Some(id) = node.get("attrs").and_then(|a| a.get("page_id")).and_then(value_as_u64) {
                 let title = html_escape(&attr_str(node, "title").unwrap_or_else(|| "Untitled".to_owned()));
-                out.push_str(&format!("<a class=\"page-embed\" href=\"/docs/{id}\">{title}</a>"));
+                let href = attr_str(node, "public_url")
+                    .and_then(|u| safe_href(&u))
+                    .unwrap_or_else(|| format!("/docs/{id}"));
+                out.push_str(&format!("<a class=\"page-embed\" href=\"{href}\">{title}</a>"));
             }
         }
         "smartLink" => {
@@ -7149,5 +7492,96 @@ Paragraph with <span style="color:#ef4444">red</span> and <mark data-color="#fef
         assert!(!is_valid_iso_date("1900-02-29"));
         assert!(is_valid_iso_date("2024-02-29"));
         assert!(is_valid_iso_date("2000-02-29"));
+    }
+
+    #[test]
+    fn sanitizes_doc_and_html_for_public_links() {
+        let mut allowed = HashSet::new();
+        allowed.insert(10);
+        allowed.insert(11);
+
+        let dirty = json!({
+            "type": "doc",
+            "content": [
+                {
+                    "type": "paragraph",
+                    "content": [
+                        { "type": "issueEmbed", "attrs": { "issue_id": 99, "issue_key": "PROJ-99", "summary": "Secret internal bug" } },
+                        { "type": "text", "text": " " },
+                        { "type": "pageEmbed", "attrs": { "page_id": 11, "title": "Public Child" } },
+                        { "type": "text", "text": " " },
+                        { "type": "pageEmbed", "attrs": { "page_id": 999, "title": "Private Secret Page" } },
+                        { "type": "text", "text": " " },
+                        { "type": "mention", "attrs": { "id": "user:42", "label": "alice@secret.org", "type": "user" } },
+                        { "type": "text", "text": " " },
+                        {
+                            "type": "text",
+                            "text": "Private Link",
+                            "marks": [{ "type": "link", "attrs": { "href": "/docs/999" } }]
+                        },
+                        { "type": "text", "text": " " },
+                        {
+                            "type": "text",
+                            "text": "Child Link",
+                            "marks": [{ "type": "link", "attrs": { "href": "/docs/11" } }]
+                        },
+                        { "type": "text", "text": " " },
+                        {
+                            "type": "text",
+                            "text": "Asset Link",
+                            "marks": [{ "type": "link", "attrs": { "href": "/docs/11/assets/55" } }]
+                        },
+                        { "type": "text", "text": " " },
+                        {
+                            "type": "text",
+                            "text": "Private Asset Link",
+                            "marks": [{ "type": "link", "attrs": { "href": "/docs/999/assets/88" } }]
+                        }
+                    ]
+                },
+                { "type": "image", "attrs": { "src": "/docs/10/assets/1", "alt": "Allowed" } },
+                { "type": "image", "attrs": { "src": "/docs/999/assets/2", "alt": "Secret" } },
+                { "type": "mediaEmbed", "attrs": { "src": "/docs/11/assets/3", "kind": "file", "filename": "spec.pdf", "asset_id": 3 } },
+                { "type": "mediaEmbed", "attrs": { "src": "/docs/999/assets/4", "kind": "file", "filename": "secret.pdf", "asset_id": 4 } },
+                { "type": "excerptInclude", "attrs": { "page_id": 999, "excerpt_name": "secret" } },
+                { "type": "contentByLabel", "attrs": { "labels": ["confidential"] } },
+                { "type": "pagePropertiesReport", "attrs": { "labels": ["hr"] } },
+                { "type": "inlineTasksReport", "attrs": { "scope": "all" } }
+            ]
+        });
+
+        let clean = sanitize_doc_for_public(&dirty, "tok_abc", &allowed);
+        let serialized = clean.to_string();
+
+        assert!(!serialized.contains("Secret internal bug"));
+        assert!(!serialized.contains("\"issue_id\""));
+        assert!(!serialized.contains("Private Secret Page"));
+        assert!(!serialized.contains("999"));
+        assert!(!serialized.contains("alice@secret.org"));
+        assert!(!serialized.contains("user:42"));
+        assert!(!serialized.contains("/docs/10/assets/1"));
+        assert!(!serialized.contains("/docs/999/assets"));
+        assert!(!serialized.contains("secret.pdf"));
+        assert!(!serialized.contains("confidential"));
+
+        assert!(serialized.contains("\"restricted\":true"));
+        assert!(serialized.contains("\"issue_key\":\"PROJ-99\""));
+        assert!(serialized.contains("/public/docs/tok_abc/assets/1"));
+        assert!(serialized.contains("/public/docs/tok_abc/assets/3"));
+        assert!(serialized.contains("/public/docs/tok_abc/assets/55"));
+        assert!(serialized.contains("/public/docs/tok_abc/pages/11"));
+        assert!(serialized.contains("[Restricted Page]"));
+        assert!(serialized.contains("[Restricted]"));
+
+        let html = to_public_clean_html("Public Doc", &dirty, "tok_abc", &allowed);
+        assert!(html.contains("<span class=\"issue-embed-restricted\" data-issue-key=\"PROJ-99\">PROJ-99</span>"));
+        assert!(html.contains("href=\"/public/docs/tok_abc/pages/11\""));
+        assert!(html.contains("src=\"/public/docs/tok_abc/assets/1\""));
+        assert!(html.contains("href=\"/public/docs/tok_abc/assets/3\""));
+        assert!(html.contains("[Restricted Page]"));
+        assert!(html.contains("[Restricted]"));
+        assert!(!html.contains("Private Secret Page"));
+        assert!(!html.contains("Secret internal bug"));
+        assert!(!html.contains("alice@secret.org"));
     }
 }

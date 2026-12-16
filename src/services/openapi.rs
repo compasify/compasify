@@ -403,6 +403,11 @@ fn docs_paths() -> Value {
                     "properties": {
                         "title": { "type": "string", "maxLength": 500 },
                         "parent_id": { "type": ["integer", "null"] },
+                        "space_id": { "type": ["integer", "null"] },
+                        "space_key": { "type": ["string", "null"], "maxLength": 32 },
+                        "content_type": { "type": "string", "enum": ["page", "blog_post"] },
+                        "template_id": { "type": ["integer", "null"] },
+                        "template_inputs": { "type": "object", "additionalProperties": { "type": "string" } },
                         "icon_emoji": { "type": ["string", "null"], "maxLength": 64 },
                         "cover_color": { "type": ["string", "null"], "maxLength": 32 },
                         "access": { "type": "string", "enum": ["public", "private"] },
@@ -456,7 +461,7 @@ fn docs_paths() -> Value {
             }
         }
     });
-    json!({
+    let mut base = json!({
         "/pages": {
             "get": {
                 "summary": "List visible workspace docs pages",
@@ -473,7 +478,15 @@ fn docs_paths() -> Value {
             }
         },
         "/docs/pages": {
-            "get": { "summary": "List visible workspace docs pages", "tags": ["Docs"], "responses": { "200": { "description": "Workspace pages list" } } },
+            "get": {
+                "summary": "List visible workspace docs pages",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "archived", "in": "query", "schema": { "type": "boolean" } },
+                    { "name": "space", "in": "query", "schema": { "type": "string" } }
+                ],
+                "responses": { "200": { "description": "Workspace pages list" } }
+            },
             "post": {
                 "summary": "Create a workspace docs page",
                 "tags": ["Docs"],
@@ -484,15 +497,75 @@ fn docs_paths() -> Value {
         },
         "/docs/search": {
             "get": {
-                "summary": "Search visible docs pages",
+                "summary": "Search visible docs pages (full-text, structured filters, or CQL)",
                 "tags": ["Docs"],
                 "parameters": [
                     { "name": "q", "in": "query", "required": false, "schema": { "type": "string" } },
+                    { "name": "cql", "in": "query", "required": false, "schema": { "type": "string" } },
+                    { "name": "space", "in": "query", "required": false, "schema": { "type": "string" } },
+                    { "name": "label", "in": "query", "required": false, "schema": { "type": "string" } },
+                    { "name": "status", "in": "query", "required": false, "schema": { "type": "string" } },
+                    { "name": "verified", "in": "query", "required": false, "schema": { "type": "string" } },
+                    { "name": "access", "in": "query", "required": false, "schema": { "type": "string" } },
+                    { "name": "type", "in": "query", "required": false, "schema": { "type": "string", "enum": ["page", "blog_post"] } },
                     { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 50, "default": 10 } },
                     { "name": "archived", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } },
                     { "name": "project_id", "in": "query", "required": false, "schema": { "type": "integer" } }
                 ],
-                "responses": { "200": { "description": "Matching docs pages" } }
+                "responses": { "200": { "description": "Matching docs pages" }, "422": { "description": "Invalid CQL syntax or field" } }
+            }
+        },
+        "/docs/spaces": {
+            "get": {
+                "summary": "List visible docs spaces",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "archived", "in": "query", "schema": { "type": "boolean" } }],
+                "responses": { "200": { "description": "Spaces list" } }
+            },
+            "post": {
+                "summary": "Create a docs space",
+                "tags": ["Docs"],
+                "parameters": [idem.clone()],
+                "responses": { "201": { "description": "Space created" }, "403": { "description": "Forbidden" }, "422": { "description": "Validation error" } }
+            }
+        },
+        "/docs/spaces/{space}": {
+            "get": {
+                "summary": "Get a docs space by key or ID",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "space", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Space details" }, "404": { "description": "Space not found" } }
+            },
+            "patch": {
+                "summary": "Update docs space settings or metadata",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "space", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Space updated" }, "403": { "description": "Forbidden" } }
+            },
+            "delete": {
+                "summary": "Archive a custom docs space",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "space", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Space archived" }, "403": { "description": "Forbidden" }, "422": { "description": "Cannot archive default or project space" } }
+            }
+        },
+        "/docs/labels": {
+            "get": {
+                "summary": "List docs labels with visibility-scoped page counts",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "space", "in": "query", "schema": { "type": "string" } },
+                    { "name": "q", "in": "query", "schema": { "type": "string" } }
+                ],
+                "responses": { "200": { "description": "Labels list" }, "403": { "description": "Forbidden for external guests" } }
+            }
+        },
+        "/docs/templates": {
+            "get": {
+                "summary": "List available page templates (optionally filtered by space)",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "space", "in": "query", "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Templates list" }, "403": { "description": "Forbidden for external guests" } }
             }
         },
         "/docs/import/preview": {
@@ -766,11 +839,92 @@ fn docs_paths() -> Value {
             "post": {
                 "summary": "Create an issue linked from a docs page",
                 "tags": ["Docs"],
-                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
                 "responses": { "201": { "description": "Issue created and linked to page" } }
             }
         }
-    })
+    });
+    let extra = json!({
+        "/docs/{page}/export": {
+            "get": {
+                "summary": "Export a docs page in Markdown, HTML, DOCX, PDF, or archive bundle",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "format", "in": "query", "schema": { "type": "string", "enum": ["md", "html", "docx", "pdf", "zip"] } },
+                    { "name": "scope", "in": "query", "schema": { "type": "string", "enum": ["single", "subtree"] } }
+                ],
+                "responses": { "200": { "description": "Exported document bytes" }, "403": { "description": "Export disallowed by space policy or permission" } }
+            }
+        },
+        "/docs/{page}/approvals": {
+            "get": {
+                "summary": "Get approval state and review history for a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Approval state and history" } }
+            },
+            "post": {
+                "summary": "Request approval from reviewers for a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem.clone()],
+                "responses": { "201": { "description": "Approval requested" }, "422": { "description": "Validation error" } }
+            }
+        },
+        "/docs/{page}/approvals/decide": {
+            "post": {
+                "summary": "Record an approval decision on a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Decision recorded" }, "403": { "description": "Forbidden" }, "422": { "description": "Validation error" } }
+            }
+        },
+        "/docs/{page}/verify": {
+            "post": {
+                "summary": "Mark a docs page as verified with an expiration TTL",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Page verified" }, "403": { "description": "Forbidden" }, "422": { "description": "Invalid TTL" } }
+            },
+            "delete": {
+                "summary": "Clear verification status from a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Page unverified" }, "403": { "description": "Forbidden" } }
+            }
+        },
+        "/docs/{page}/public-links": {
+            "get": {
+                "summary": "List active public share links for a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Public links list" }, "403": { "description": "Forbidden" } }
+            },
+            "post": {
+                "summary": "Create a public share link for a docs page",
+                "tags": ["Docs"],
+                "parameters": [{ "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }, idem],
+                "responses": { "201": { "description": "Public link created" }, "403": { "description": "Public links disabled or forbidden" }, "422": { "description": "Validation error" } }
+            }
+        },
+        "/docs/{page}/public-links/{page_public_link}": {
+            "delete": {
+                "summary": "Revoke a public share link for a docs page",
+                "tags": ["Docs"],
+                "parameters": [
+                    { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } },
+                    { "name": "page_public_link", "in": "path", "required": true, "schema": { "type": "integer" } }
+                ],
+                "responses": { "200": { "description": "Public link revoked" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" } }
+            }
+        }
+    });
+    if let (Some(dst), Some(src)) = (base.as_object_mut(), extra.as_object()) {
+        for (k, v) in src {
+            dst.insert(k.clone(), v.clone());
+        }
+    }
+    base
 }
 
 fn goals_forms_calendar_paths() -> Value {
@@ -1208,12 +1362,28 @@ pub fn build_openapi_spec(server_url: &str) -> Value {
                     "type": "object",
                     "properties": {
                         "id": { "type": "integer" },
+                        "space_id": { "type": ["integer", "null"] },
                         "title": { "type": "string" },
                         "scope": { "type": "string", "enum": ["workspace", "project"] },
+                        "content_type": { "type": "string", "enum": ["page", "blog_post"] },
                         "access": { "type": "string", "enum": ["public", "private"] },
+                        "approval_status": { "type": "string", "enum": ["draft", "in_review", "approved", "changes_requested"] },
+                        "verification_status": { "type": "string", "enum": ["unverified", "verified", "needs_review"] },
                         "content_version": { "type": "integer" },
                         "content_json": { "type": "object" },
                         "properties": { "$ref": "#/components/schemas/PageProperties" }
+                    }
+                },
+                "PageSpace": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "integer" },
+                        "key": { "type": "string" },
+                        "name": { "type": "string" },
+                        "kind": { "type": "string", "enum": ["workspace", "project", "team", "personal"] },
+                        "is_default": { "type": "boolean" },
+                        "home_page_id": { "type": ["integer", "null"] },
+                        "project_id": { "type": ["integer", "null"] }
                     }
                 },
                 "Goal": {

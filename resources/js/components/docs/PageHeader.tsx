@@ -23,6 +23,7 @@ import {
     MoreHorizontal,
     PanelRight,
     Share2,
+    ShieldCheck,
     Star,
     Trash2,
 } from 'lucide-react';
@@ -39,7 +40,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
-import { docsIndexUrl } from '@/lib/docsApi';
+import { docsSpaceUrl } from '@/lib/docsApi';
 import type {
     DocEditorViewMode,
     DocsPermissions,
@@ -48,6 +49,7 @@ import type {
     PageTreeItem,
     PageWatcherItem,
 } from '@/types/docs';
+import { ApprovalStatusBadge, VerificationStatusBadge } from './PageApprovalPanel';
 import { ancestorsOf } from './PageTreeSidebar';
 import { PresenceSyncBar, type SyncStatus } from './PresenceSyncBar';
 
@@ -121,6 +123,8 @@ export function PageHeader({
     onToggleFullWidth,
     onCopyLink,
     onCopyMarkdown,
+    onOpenApprovals,
+    isGuest = false,
 }: {
     space: DocsSpace;
     page: PageDto;
@@ -157,11 +161,15 @@ export function PageHeader({
     onToggleFullWidth: () => void;
     onCopyLink: () => void;
     onCopyMarkdown?: () => void;
+    onOpenApprovals?: () => void;
+    isGuest?: boolean;
 }) {
     const { t } = useTranslation();
     const ancestors = ancestorsOf(tree, page.id);
-    const rootLabel = space.scope === 'project' && space.project ? space.project.name : t('docs.workspaceDocs');
+    const rootLabel =
+        space.name ?? (space.scope === 'project' && space.project ? space.project.name : t('docs.workspaceDocs'));
     const archived = Boolean(page.archived_at);
+    const canExport = permissions.canExport !== false;
 
     return (
         <div
@@ -174,7 +182,7 @@ export function PageHeader({
                 className="flex min-w-0 flex-1 items-center gap-1 text-[13px]"
             >
                 <Link
-                    href={docsIndexUrl(space.scope, space.project?.id ?? null)}
+                    href={docsSpaceUrl(space)}
                     className="shrink-0 truncate text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline"
                 >
                     {rootLabel}
@@ -208,7 +216,32 @@ export function PageHeader({
                         {t('docs.header.archived')}
                     </span>
                 )}
+                {page.content_type === 'blog_post' && (
+                    <span className="ml-1 hidden shrink-0 items-center rounded bg-[var(--accent-subtle)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-fg)] sm:inline-flex">
+                        {t('docs.blog.badge')}
+                    </span>
+                )}
+                <span className="hidden shrink-0 items-center gap-1 lg:inline-flex">
+                    <VerificationStatusBadge status={page.verification_status} />
+                </span>
             </nav>
+
+            {onOpenApprovals && !isGuest && (
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={onOpenApprovals}
+                    className="hidden h-7 gap-1 px-2 text-xs sm:inline-flex"
+                    data-testid="page-approvals-trigger"
+                >
+                    <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
+                    <ApprovalStatusBadge
+                        status={page.approval_status}
+                        editedAfterApproval={page.edited_after_approval}
+                    />
+                </Button>
+            )}
 
             <PresenceSyncBar pageId={page.id} status={syncStatus} currentUserId={currentUserId} />
 
@@ -516,28 +549,36 @@ export function PageHeader({
                             <Copy className="h-3.5 w-3.5" />
                             {t('docs.share.copyLink')}
                         </DropdownMenuItem>
-                        {permissions.canCreate && onDuplicate && (
+                        {permissions.canCreate && onDuplicate && !isGuest && (
                             <DropdownMenuItem onSelect={onDuplicate} data-testid="page-duplicate">
                                 <CopyPlus className="h-3.5 w-3.5" />
                                 {t('docs.header.duplicatePage')}
                             </DropdownMenuItem>
                         )}
-                        {permissions.canManage && (
+                        {permissions.canManage && !isGuest && (
                             <DropdownMenuItem onSelect={onMove} data-testid="page-move">
                                 <FolderInput className="h-3.5 w-3.5" />
                                 {t('docs.move.title')}
                             </DropdownMenuItem>
                         )}
-                        {permissions.canSaveTemplate && (
+                        {permissions.canSaveTemplate && !isGuest && (
                             <DropdownMenuItem onSelect={onSaveTemplate} data-testid="page-save-template">
                                 <LayoutTemplate className="h-3.5 w-3.5" />
                                 {t('docs.templates.saveAs')}
                             </DropdownMenuItem>
                         )}
-                        <DropdownMenuItem onSelect={onExport} data-testid="page-export">
-                            <Download className="h-3.5 w-3.5" />
-                            {t('docs.export.title')}
-                        </DropdownMenuItem>
+                        {onOpenApprovals && !isGuest && (
+                            <DropdownMenuItem onSelect={onOpenApprovals} data-testid="page-menu-approvals">
+                                <ShieldCheck className="h-3.5 w-3.5" />
+                                {t('docs.approvals.buttonLabel')}
+                            </DropdownMenuItem>
+                        )}
+                        {canExport && (
+                            <DropdownMenuItem onSelect={onExport} data-testid="page-export">
+                                <Download className="h-3.5 w-3.5" />
+                                {t('docs.export.title')}
+                            </DropdownMenuItem>
+                        )}
                         {permissions.canManage && (
                             <>
                                 <DropdownMenuSeparator />

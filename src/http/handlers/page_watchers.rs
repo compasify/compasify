@@ -29,6 +29,12 @@ pub async fn index(Authenticated(user): Authenticated<User>, page: Page) -> lara
         return Err(laravel::abort(404));
     }
     user.authorize(PagePolicy::view, &page).await?;
+    if PagePolicy::membership(&user, page.organization_id)
+        .await?
+        .is_some_and(|m| m.role.is_guest())
+    {
+        return Err(laravel::abort_with(403, "External guests cannot view page watchers."));
+    }
     Ok(Json(json!({
         "watchers": watchers_for(&page).await?,
         "watching": PageWatcher::is_watching(page.id, user.id).await?,
@@ -44,6 +50,13 @@ pub async fn store(
 ) -> laravel::Result<Response> {
     if page.is_deleted() {
         return Err(laravel::abort(404));
+    }
+    user.authorize(PagePolicy::view, &page).await?;
+    if PagePolicy::membership(&user, page.organization_id)
+        .await?
+        .is_some_and(|m| m.role.is_guest())
+    {
+        return Err(laravel::abort_with(403, "External guests cannot manage page watchers."));
     }
     let body = request.json::<PageWatcherStoreInput>().unwrap_or_default();
     let target_id = body.user_id.unwrap_or(user.id);
@@ -92,6 +105,13 @@ pub async fn destroy(
 ) -> laravel::Result<Response> {
     if page.is_deleted() {
         return Err(laravel::abort(404));
+    }
+    user.authorize(PagePolicy::view, &page).await?;
+    if PagePolicy::membership(&user, page.organization_id)
+        .await?
+        .is_some_and(|m| m.role.is_guest())
+    {
+        return Err(laravel::abort_with(403, "External guests cannot manage page watchers."));
     }
     let body_uid = request.json::<PageWatcherDestroyBody>().ok().and_then(|v| v.user_id);
     let target_id = body_uid.or(query.user_id).unwrap_or(user.id);

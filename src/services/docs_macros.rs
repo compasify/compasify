@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use crate::models::{
     IssuePolicy, Page, PageAccess, PageLabel, PageLabelAssignment, PagePolicy, PageScope, User, UserSummary,
 };
+use crate::services::docs_cql::{self, CqlExecError};
 use crate::services::page_search::{DocsVisibility, project_ids_for_pages};
 use crate::services::{docs, tiptap};
 
@@ -131,7 +132,16 @@ impl MacroRenderContext {
             .and_then(|a| a.get("show_excerpt"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        format!("cbl:{labels}|{scope}|{parent_id}|{limit}|{show_excerpt}")
+        let cql = attrs
+            .and_then(|a| a.get("cql"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if cql.is_empty() {
+            format!("cbl:{labels}|{scope}|{parent_id}|{limit}|{show_excerpt}")
+        } else {
+            format!("cbl:{labels}|{scope}|{parent_id}|{limit}|{show_excerpt}|{cql}")
+        }
     }
 
     pub fn page_properties_report_key(node: &Value) -> String {
@@ -324,44 +334,106 @@ pub async fn query_content_by_label(
     limit: usize,
     show_excerpt: bool,
 ) -> laravel::Result<Vec<ContentByLabelDetailedEntry>> {
+    query_content_by_label_with_cql(
+        user,
+        organization_id,
+        labels,
+        scope,
+        parent_page_id,
+        current_page,
+        limit,
+        show_excerpt,
+        None,
+    )
+    .await
+}
+
+pub async fn query_content_by_label_with_cql(
+    user: &User,
+    organization_id: u64,
+    labels: &[String],
+    scope: &str,
+    parent_page_id: Option<u64>,
+    current_page: Option<&Page>,
+    limit: usize,
+    show_excerpt: bool,
+    cql: Option<&str>,
+) -> laravel::Result<Vec<ContentByLabelDetailedEntry>> {
     let limit = limit.clamp(1, 50);
     let normalized_labels = normalize_labels(labels);
-    if normalized_labels.is_empty() {
+    let trimmed_cql = cql.map(str::trim).filter(|s| !s.is_empty());
+    if normalized_labels.is_empty() && trimmed_cql.is_none() {
         return Ok(Vec::new());
     }
 
     let visibility = DocsVisibility::for_user(user, organization_id).await?;
-    if !visibility.is_member {
+    if !visibility.is_member || visibility.visible_page_ids.is_empty() {
         return Ok(Vec::new());
     }
 
-    let org_labels = PageLabel::query()
-        .filter(PageLabel::organization_id.eq(organization_id))
-        .get()
-        .await?;
-    let label_ids: Vec<u64> = org_labels
+    let mut candidate_set: Option<HashSet<u64>> = None;
+
+    if !normalized_labels.is_empty() {
+        let org_labels = PageLabel::query()
+            .filter(PageLabel::organization_id.eq(organization_id))
+            .get()
+            .await?;
+        let label_ids: Vec<u64> = org_labels
+            .into_iter()
+            .filter(|l| normalized_labels.contains(&l.name.trim().to_ascii_lowercase()))
+            .map(|l| l.id)
+            .collect();
+        if label_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let assigned_page_ids: Vec<u64> = PageLabelAssignment::query()
+            .filter(
+                PageLabelAssignment::organization_id.eq(organization_id)
+                    & PageLabelAssignment::page_label_id.is_in(&label_ids),
+            )
+            .pluck(PageLabelAssignment::page_id)
+            .await?;
+        let unique_ids: HashSet<u64> = assigned_page_ids
+            .into_iter()
+            .filter(|id| visibility.visible_page_ids.contains(id))
+            .collect();
+        if unique_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        candidate_set = Some(unique_ids);
+    }
+
+    if let Some(cql_query) = trimmed_cql {
+        let cql_ids = match docs_cql::search_matching_page_ids(user, &visibility, cql_query, 200, false).await {
+            Ok(ids) => ids,
+            Err(CqlExecError::Cql(_)) => return Ok(Vec::new()),
+            Err(CqlExecError::Framework(err)) => return Err(err),
+        };
+        let cql_set: HashSet<u64> = cql_ids.into_iter().collect();
+        if cql_set.is_empty() {
+            return Ok(Vec::new());
+        }
+        candidate_set = Some(match candidate_set {
+            Some(existing) => existing.intersection(&cql_set).copied().collect(),
+            None => cql_set,
+        });
+    }
+
+    let mut candidate_ids: Vec<u64> = candidate_set
+        .unwrap_or_else(|| visibility.visible_page_ids.clone())
         .into_iter()
-        .filter(|l| normalized_labels.contains(&l.name.trim().to_ascii_lowercase()))
-        .map(|l| l.id)
         .collect();
-    if label_ids.is_empty() {
+    if candidate_ids.is_empty() {
         return Ok(Vec::new());
     }
 
-    let assigned_page_ids: Vec<u64> = PageLabelAssignment::query()
-        .filter(
-            PageLabelAssignment::organization_id.eq(organization_id)
-                & PageLabelAssignment::page_label_id.is_in(&label_ids),
-        )
-        .pluck(PageLabelAssignment::page_id)
-        .await?;
-    let unique_ids: HashSet<u64> = assigned_page_ids.into_iter().collect();
-    if unique_ids.is_empty() {
-        return Ok(Vec::new());
+    enum SpaceScopeFilter {
+        SpaceId(u64),
+        Legacy(PageScope, Option<u64>),
     }
 
-    let mut candidate_ids: Vec<u64> = unique_ids.into_iter().collect();
-    let scope_filter = match scope {
+    let scope_filter: Option<SpaceScopeFilter> = match scope {
         "all" => None,
         "subtree" => {
             let Some(root_id) = parent_page_id.or_else(|| current_page.map(|p| p.id)) else {
@@ -382,7 +454,14 @@ pub async fn query_content_by_label(
         }
         _ => {
             if let Some(cp) = current_page {
-                Some((cp.scope, cp.project_id().await?))
+                let sid = match cp.space_id {
+                    Some(id) => Some(id),
+                    None => cp.resolve_space().await?.map(|s| s.id),
+                };
+                match sid {
+                    Some(id) => Some(SpaceScopeFilter::SpaceId(id)),
+                    None => Some(SpaceScopeFilter::Legacy(cp.scope, cp.project_id().await?)),
+                }
             } else if let Some(pid) = parent_page_id {
                 let Some(parent) = Page::find(pid).await? else {
                     return Ok(Vec::new());
@@ -393,7 +472,14 @@ pub async fn query_content_by_label(
                 {
                     return Ok(Vec::new());
                 }
-                Some((parent.scope, parent.project_id().await?))
+                let sid = match parent.space_id {
+                    Some(id) => Some(id),
+                    None => parent.resolve_space().await?.map(|s| s.id),
+                };
+                match sid {
+                    Some(id) => Some(SpaceScopeFilter::SpaceId(id)),
+                    None => Some(SpaceScopeFilter::Legacy(parent.scope, parent.project_id().await?)),
+                }
             } else {
                 None
             }
@@ -426,10 +512,18 @@ pub async fn query_content_by_label(
             break;
         }
         let project_id = page_projects.get(&page.id).copied();
-        if let Some((target_scope, target_project_id)) = scope_filter {
-            if page.scope != target_scope || project_id != target_project_id {
-                continue;
+        match scope_filter {
+            Some(SpaceScopeFilter::SpaceId(target_sid)) => {
+                if page.space_id != Some(target_sid) {
+                    continue;
+                }
             }
+            Some(SpaceScopeFilter::Legacy(target_scope, target_project_id)) => {
+                if page.scope != target_scope || project_id != target_project_id {
+                    continue;
+                }
+            }
+            None => {}
         }
         if !visibility.can_view(&page, project_id) || PagePolicy::view(user, &page).await? != Access::allow() {
             continue;
@@ -486,7 +580,7 @@ pub async fn query_properties_report(
     let normalized_labels = normalize_labels(labels);
 
     let visibility = DocsVisibility::for_user(user, organization_id).await?;
-    if !visibility.is_member {
+    if !visibility.is_member || visibility.visible_page_ids.is_empty() {
         return Ok(Vec::new());
     }
 
@@ -614,7 +708,7 @@ pub async fn query_inline_tasks(
 ) -> laravel::Result<Vec<InlineTaskReportDetailedEntry>> {
     let limit = limit.clamp(1, 100);
     let visibility = DocsVisibility::for_user(user, organization_id).await?;
-    if !visibility.is_member {
+    if !visibility.is_member || visibility.visible_page_ids.is_empty() {
         return Ok(Vec::new());
     }
 
@@ -651,7 +745,12 @@ pub async fn query_inline_tasks(
         None
     };
 
-    let space_filter = if scope == "space" {
+    enum TaskSpaceFilter {
+        SpaceId(u64),
+        Legacy(PageScope, Option<u64>),
+    }
+
+    let space_filter: Option<TaskSpaceFilter> = if scope == "space" {
         if let Some(sp) = scope_page {
             if sp.organization_id != organization_id
                 || sp.is_deleted()
@@ -659,7 +758,14 @@ pub async fn query_inline_tasks(
             {
                 return Ok(Vec::new());
             }
-            Some((sp.scope, sp.project_id().await?))
+            let sid = match sp.space_id {
+                Some(id) => Some(id),
+                None => sp.resolve_space().await?.map(|s| s.id),
+            };
+            match sid {
+                Some(id) => Some(TaskSpaceFilter::SpaceId(id)),
+                None => Some(TaskSpaceFilter::Legacy(sp.scope, sp.project_id().await?)),
+            }
         } else {
             None
         }
@@ -668,19 +774,13 @@ pub async fn query_inline_tasks(
     };
 
     let oid = organization_id as i64;
-    let uid = user.id as i64;
-    let mut project_ids: Vec<i64> = visibility.browsable_projects.keys().map(|id| *id as i64).collect();
-    if project_ids.is_empty() {
-        project_ids.push(-1);
-    }
-    let mut shared_ids: Vec<i64> = visibility.shared_page_ids().into_iter().map(|id| id as i64).collect();
-    if shared_ids.is_empty() {
-        shared_ids.push(-1);
-    }
-    let (filter_space, target_scope_str, target_project_i64) = match space_filter {
-        Some((s, pid)) => (true, s.as_str(), pid.map(|id| id as i64)),
-        None => (false, "", None),
-    };
+    let visible_csv = visibility.visible_ids_csv();
+    let (filter_by_space_id, target_space_i64, filter_legacy_space, target_scope_str, target_project_i64) =
+        match space_filter {
+            Some(TaskSpaceFilter::SpaceId(sid)) => (true, Some(sid as i64), false, "", None),
+            Some(TaskSpaceFilter::Legacy(s, pid)) => (false, None, true, s.as_str(), pid.map(|id| id as i64)),
+            None => (false, None, false, "", None),
+        };
 
     let rows = db::query!(
         "SELECT t.id, t.page_id, t.task_key, t.body_text, t.checked, t.assignee_id, t.due_date, t.position
@@ -692,16 +792,12 @@ pub async fn query_inline_tasks(
            AND p.deleted_at IS NULL
            AND p.moved_to_page_id IS NULL
            AND p.archived_at IS NULL
+           AND p.id = ANY(string_to_array({visible_csv}::text, ',')::bigint[])
            AND ({checked_filter}::boolean IS NULL OR t.checked = {checked_filter}::boolean)
            AND ({effective_assignee}::bigint IS NULL OR t.assignee_id = {effective_assignee}::bigint)
            AND ({page_filter}::bigint IS NULL OR t.page_id = {page_filter}::bigint)
-           AND ({filter_space}::boolean = FALSE OR (p.scope = {target_scope_str}::varchar AND pp.project_id IS NOT DISTINCT FROM {target_project_i64}::bigint))
-           AND (
-               (p.scope = 'workspace' AND p.access = 'public')
-               OR (p.scope = 'project' AND p.access = 'public' AND pp.project_id IN ({...project_ids}))
-               OR (p.owned_by_id = {uid} AND (p.scope = 'workspace' OR pp.project_id IN ({...project_ids})))
-               OR (p.id IN ({...shared_ids}) AND (p.scope = 'workspace' OR pp.project_id IN ({...project_ids})))
-           )
+           AND ({filter_by_space_id}::boolean = FALSE OR p.space_id = {target_space_i64}::bigint)
+           AND ({filter_legacy_space}::boolean = FALSE OR (p.scope = {target_scope_str}::varchar AND pp.project_id IS NOT DISTINCT FROM {target_project_i64}::bigint))
          ORDER BY p.updated_at DESC, t.position ASC, t.id ASC"
     )
     .select_as::<InlineTaskJoinRow>()
@@ -755,10 +851,18 @@ pub async fn query_inline_tasks(
             continue;
         };
         let project_id = page_projects.get(&pid).copied();
-        if let Some((target_scope, target_project_id)) = space_filter
-            && (page.scope != target_scope || project_id != target_project_id)
-        {
-            continue;
+        match space_filter {
+            Some(TaskSpaceFilter::SpaceId(target_sid)) => {
+                if page.space_id != Some(target_sid) {
+                    continue;
+                }
+            }
+            Some(TaskSpaceFilter::Legacy(target_scope, target_project_id)) => {
+                if page.scope != target_scope || project_id != target_project_id {
+                    continue;
+                }
+            }
+            None => {}
         }
 
         let allowed = match page_auth_cache.get(&pid).copied() {
@@ -836,7 +940,8 @@ pub async fn resolve_for_document(
                         .and_then(|a| a.get("show_excerpt"))
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
-                    let items = query_content_by_label(
+                    let cql = attrs.and_then(|a| a.get("cql")).and_then(Value::as_str);
+                    let items = query_content_by_label_with_cql(
                         user,
                         current_page.organization_id,
                         &labels,
@@ -845,6 +950,7 @@ pub async fn resolve_for_document(
                         Some(current_page),
                         limit,
                         show_excerpt,
+                        cql,
                     )
                     .await?
                     .into_iter()

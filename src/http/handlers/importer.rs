@@ -90,7 +90,12 @@ pub async fn store(
     )
     .await;
 
-    ImportJiraArchive { import_job_id: job.id, revision: Some(revision) }.dispatch().await?;
+    ImportJiraArchive {
+        import_job_id: job.id,
+        revision: Some(revision),
+    }
+    .dispatch()
+    .await?;
 
     let refreshed = ImportJob::find(job.id).await?.unwrap_or(job);
     if refreshed.status == ImportJobStatus::Failed {

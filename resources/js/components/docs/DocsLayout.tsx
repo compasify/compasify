@@ -2,25 +2,33 @@ import { type ReactNode, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
-import type { DocsSpace, PageTreeItem } from '@/types/docs';
+import type { DocsSpace, PageSpaceDto, PageTreeItem } from '@/types/docs';
 import type { Project } from '@/types/org';
 import { PageTreeSidebar } from './PageTreeSidebar';
 
 export function DocsLayout({
     space,
+    spaces = [],
     project,
     tree,
     activePageId = null,
     canCreate,
+    canAdminSpace = false,
     onCreatePage,
+    onOpenSpaceSettings,
+    onCreateSpace,
     children,
 }: {
     space: DocsSpace;
+    spaces?: PageSpaceDto[];
     project?: Project | null;
     tree: PageTreeItem[];
     activePageId?: number | null;
     canCreate: boolean;
+    canAdminSpace?: boolean;
     onCreatePage: (parentId: number | null) => void;
+    onOpenSpaceSettings?: () => void;
+    onCreateSpace?: () => void;
     children: ReactNode;
 }) {
     const { t } = useTranslation();
@@ -46,10 +54,14 @@ export function DocsLayout({
                 <div id="docs-layout-tree" className={showTree ? 'contents' : 'hidden md:contents'}>
                     <PageTreeSidebar
                         space={space}
+                        spaces={spaces}
                         tree={tree}
                         activePageId={activePageId}
                         canCreate={canCreate}
+                        canAdminSpace={canAdminSpace}
                         onCreatePage={onCreatePage}
+                        onOpenSpaceSettings={onOpenSpaceSettings}
+                        onCreateSpace={onCreateSpace}
                     />
                 </div>
                 <div className="flex min-w-0 flex-1">{children}</div>

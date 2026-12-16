@@ -157,6 +157,7 @@ async fn create_project_inner(params: CreateProjectParams<'_>, assign_admin: boo
         }
 
         create_default_board_for_project(&project).await?;
+        crate::services::docs_spaces::ensure_project_space(&project, params.creator.id).await?;
 
         Ok(project)
     })

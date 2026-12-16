@@ -4,7 +4,37 @@ import type { Project } from './org';
 
 export type PageScope = 'workspace' | 'project';
 export type PageAccess = 'public' | 'private';
+export type PageSpaceKind = 'workspace' | 'project' | 'team' | 'personal';
+export type PageContentType = 'page' | 'blog_post';
+export type PageApprovalStatus = 'draft' | 'in_review' | 'approved' | 'changes_requested';
+export type PageVerificationStatus = 'unverified' | 'verified' | 'needs_review';
 export type TipTapDoc = Record<string, unknown>;
+
+export type DocsPermissionKey =
+    | 'view_space'
+    | 'create_edit_pages'
+    | 'delete_pages'
+    | 'export_pages'
+    | 'comment_pages'
+    | 'restrict_pages'
+    | 'admin_space';
+
+export type SpacePermissionSubjectType = 'user' | 'group' | 'project_role' | 'org_members';
+export type SpaceGuestRole = 'viewer' | 'commenter' | 'editor';
+
+export interface SpaceSidebarLink {
+    id: string;
+    label: string;
+    url: string;
+    icon?: string | null;
+}
+
+export interface PageSpaceSettings {
+    approval_edit_behavior?: 'mark_edited' | 'reset_status';
+    default_verify_days?: number;
+    allow_public_links?: boolean;
+    allow_guest_access?: boolean;
+}
 
 export interface DocsProjectSummary {
     id: number;
@@ -14,18 +44,92 @@ export interface DocsProjectSummary {
     avatar_url?: string | null;
 }
 
+export interface PageSpaceDto {
+    id: number;
+    organization_id: number;
+    key: string;
+    name: string;
+    description: string | null;
+    kind: PageSpaceKind;
+    project_id: number | null;
+    home_page_id: number | null;
+    icon_emoji: string | null;
+    cover_color: string | null;
+    is_default: boolean;
+    sidebar_links: SpaceSidebarLink[];
+    settings: PageSpaceSettings;
+    archived_at?: string | null;
+    created_at?: string;
+    updated_at?: string;
+    url?: string;
+}
+
 export interface DocsSpace {
     scope: PageScope;
     project: DocsProjectSummary | null;
+    id?: number;
+    key?: string;
+    name?: string;
+    description?: string | null;
+    kind?: PageSpaceKind;
+    project_id?: number | null;
+    home_page_id?: number | null;
+    icon_emoji?: string | null;
+    cover_color?: string | null;
+    is_default?: boolean;
+    sidebar_links?: SpaceSidebarLink[];
+    settings?: PageSpaceSettings;
+}
+
+export interface SpacePermissionDto {
+    id?: number;
+    subject_type: SpacePermissionSubjectType;
+    subject_id: number;
+    label?: string;
+    permission: DocsPermissionKey;
+}
+
+export interface SpaceGuestDto {
+    id: number;
+    space_id: number;
+    user_id: number;
+    page_id: number | null;
+    page_title?: string | null;
+    role: SpaceGuestRole;
+    expires_at: string | null;
+    created_at: string;
+    user: UserSummary;
+}
+
+export interface PagePublicLinkDto {
+    id: number;
+    page_id: number;
+    token: string;
+    url: string;
+    label: string | null;
+    include_subpages: boolean;
+    has_password: boolean;
+    allow_search_index: boolean;
+    expires_at: string | null;
+    revoked_at: string | null;
+    last_accessed_at: string | null;
+    created_at: string;
+    created_by?: UserSummary | null;
 }
 
 export interface PageTreeItem {
     can_move?: boolean;
     id: number;
     parent_id: number | null;
+    space_id?: number | null;
     title: string;
     icon_emoji: string | null;
     access: PageAccess;
+    content_type?: PageContentType;
+    published_at?: string | null;
+    has_restricted_ancestor?: boolean;
+    approval_status?: PageApprovalStatus;
+    verification_status?: PageVerificationStatus;
     is_locked: boolean;
     archived_at: string | null;
     sort_order: string;
@@ -54,9 +158,16 @@ export interface PageProperties {
     custom?: Record<string, string>;
 }
 
+export interface RestrictedAncestorInfo {
+    id: number;
+    title: string;
+    url?: string;
+}
+
 export interface PageDto {
     id: number;
     organization_id: number;
+    space_id?: number | null;
     parent_id: number | null;
     title: string;
     slug: string;
@@ -64,6 +175,17 @@ export interface PageDto {
     logo_props: Record<string, unknown> | null;
     cover_color: string | null;
     access: PageAccess;
+    content_type?: PageContentType;
+    published_at?: string | null;
+    approval_status?: PageApprovalStatus;
+    edited_after_approval?: boolean;
+    verified_at?: string | null;
+    verified_by_id?: number | null;
+    verified_by?: UserSummary | null;
+    verified_until?: string | null;
+    verification_status?: PageVerificationStatus;
+    has_restricted_ancestor?: boolean;
+    restricted_ancestor?: RestrictedAncestorInfo | null;
     is_locked: boolean;
     is_global: boolean;
     scope: PageScope;
@@ -255,10 +377,18 @@ export interface PageCommentDto {
 
 export interface PageShareDto {
     id: number;
-    subject_type: 'user' | 'project_role';
+    subject_type: 'user' | 'group' | 'project_role';
     subject_id: number;
     role: 'viewer' | 'editor';
     label: string;
+}
+
+export interface TemplateVariableDescriptor {
+    key: string;
+    name: string;
+    kind: 'input' | 'builtin';
+    required?: boolean;
+    default_value?: string | null;
 }
 
 export interface PageTemplateDto {
@@ -270,8 +400,43 @@ export interface PageTemplateDto {
     icon_emoji: string | null;
     cover_color: string | null;
     content_json: TipTapDoc | null;
+    space_id?: number | null;
+    project_id?: number | null;
+    variables_schema?: TemplateVariableDescriptor[];
     is_system: boolean;
     can_delete: boolean;
+}
+
+export interface PageApprovalReviewerDto {
+    id: number;
+    user_id: number;
+    decision: 'pending' | 'approved' | 'changes_requested';
+    comment: string | null;
+    decided_at: string | null;
+    user: UserSummary;
+}
+
+export interface PageApprovalDto {
+    id: number;
+    page_id: number;
+    status: PageApprovalStatus;
+    requested_by_id: number;
+    requested_by?: UserSummary | null;
+    due_at: string | null;
+    content_version_at_request: number;
+    content_version_at_decision: number | null;
+    edited_after_approval: boolean;
+    note: string | null;
+    decided_at: string | null;
+    created_at: string;
+    reviewers: PageApprovalReviewerDto[];
+}
+
+export interface PageApprovalsResponse {
+    approval_status: PageApprovalStatus;
+    edited_after_approval: boolean;
+    active: PageApprovalDto | null;
+    history: PageApprovalDto[];
 }
 
 export interface DocStats {
@@ -293,20 +458,38 @@ export interface DocsPermissions {
     canComment: boolean;
     canCreate: boolean;
     canSaveTemplate: boolean;
+    canExport?: boolean;
+    canDelete?: boolean;
+    canRestrict?: boolean;
+    canAdminSpace?: boolean;
+    canApprove?: boolean;
+    canVerify?: boolean;
+}
+
+export interface DocsGroupSummary {
+    id: number;
+    name: string;
+    slug: string;
 }
 
 export interface DocsIndexPayload {
     space: DocsSpace;
+    spaces?: PageSpaceDto[];
     project?: Project;
     tree: PageTreeItem[];
     recent: PageTreeItem[];
+    blogPosts?: PageTreeItem[];
+    homePage?: PageDto | null;
     templates: PageTemplateDto[];
     canCreate: boolean;
+    canAdminSpace?: boolean;
+    spacePermissions?: DocsPermissionKey[];
 }
 
 export interface DocsShowPayload {
     page: PageDto;
     space: DocsSpace;
+    spaces?: PageSpaceDto[];
     project?: Project | null;
     tree: PageTreeItem[];
     issuePreviews: Record<string, DocIssuePreview>;
@@ -327,14 +510,54 @@ export interface DocsShowPayload {
     properties?: PageProperties | null;
     orgLabels: PageLabelDto[];
     projectRoles: { id: number; name: string }[];
+    groups?: DocsGroupSummary[];
     templates: PageTemplateDto[];
     permissions: DocsPermissions;
+    approval?: PageApprovalDto | null;
+    publicLinks?: PagePublicLinkDto[];
+    restrictedAncestor?: RestrictedAncestorInfo | null;
+}
+
+export interface PublicSubpageTreeItem {
+    id: number;
+    parent_id: number | null;
+    title: string;
+    icon_emoji: string | null;
+    url: string;
+}
+
+export interface PublicDocsShowPayload {
+    requiresPassword: boolean;
+    token: string;
+    rateLimited?: boolean;
+    retryAfterSeconds?: number | null;
+    link?: {
+        label: string | null;
+        include_subpages: boolean;
+        allow_search_index: boolean;
+        expires_at: string | null;
+    } | null;
+    page?: {
+        id: number;
+        title: string;
+        icon_emoji: string | null;
+        cover_color: string | null;
+        content_json: TipTapDoc | null;
+        updated_at: string;
+        space_name?: string | null;
+        space_key?: string | null;
+        root_page_id: number;
+    } | null;
+    subpagesTree?: PublicSubpageTreeItem[];
+    headings?: DocHeading[];
 }
 
 export interface CreatedPageResponse {
     id: number;
     title: string;
     scope: PageScope;
+    space_id?: number | null;
+    content_type?: PageContentType;
     access: PageAccess;
     parent_id: number | null;
     project_id: number | null;
@@ -351,6 +574,8 @@ export interface SaveContentOk {
     updated_at: string;
     stats: DocStats;
     headings: DocHeading[];
+    edited_after_approval?: boolean;
+    approval_status?: PageApprovalStatus;
     links?: DocsShowPayload['links'] | null;
 }
 
@@ -406,11 +631,104 @@ export interface PageSearchItem {
     title: string;
     icon_emoji: string | null;
     scope: PageScope;
+    space_id?: number | null;
+    space_key?: string | null;
     project_id: number | null;
     project_key: string | null;
     access: PageAccess;
+    content_type?: PageContentType;
+    approval_status?: PageApprovalStatus;
+    verification_status?: PageVerificationStatus;
+    snippet?: string | null;
     url: string;
     updated_at?: string;
+}
+
+export interface CqlSearchHit extends PageSearchItem {
+    rank?: number;
+    match_source?: 'title' | 'body' | 'comment' | 'attachment';
+}
+
+export interface PageSearchResponse {
+    items: CqlSearchHit[];
+    total?: number;
+    cql_error?: { message: string; position?: number | null } | null;
+}
+
+export interface DocsLabelDirectoryItem extends PageLabelDto {
+    page_count: number;
+}
+
+export interface DocsLabelsPayload {
+    labels: DocsLabelDirectoryItem[];
+    selectedLabel?: PageLabelDto | null;
+    pages?: CqlSearchHit[];
+    spaces?: PageSpaceDto[];
+    spaceKey?: string | null;
+}
+
+export interface DocsAnalyticsDailyPoint {
+    day: string;
+    views: number;
+    unique_readers: number;
+}
+
+export interface DocsAnalyticsTopPage {
+    id: number;
+    title: string;
+    icon_emoji: string | null;
+    space_key?: string | null;
+    url: string;
+    views: number;
+    unique_readers: number;
+    updated_at: string;
+}
+
+export interface DocsZeroResultQuery {
+    query_text: string;
+    search_count: number;
+    last_searched_at: string;
+}
+
+export interface DocsStalePage {
+    id: number;
+    title: string;
+    icon_emoji: string | null;
+    space_key?: string | null;
+    url: string;
+    updated_at: string;
+    days_stale: number;
+    verification_status?: PageVerificationStatus;
+    owner?: UserSummary | null;
+}
+
+export interface SpaceRetentionPolicyDto {
+    id?: number;
+    space_id: number;
+    is_enabled: boolean;
+    trash_retention_days: number | null;
+    draft_retention_days: number | null;
+    archive_stale_days: number | null;
+    updated_at?: string | null;
+}
+
+export interface DocsAnalyticsPayload {
+    space?: DocsSpace | null;
+    spaces?: PageSpaceDto[];
+    rangeDays: number;
+    staleDays: number;
+    canManageGovernance: boolean;
+    summary: {
+        total_views: number;
+        unique_readers: number;
+        stale_pages_count: number;
+        zero_result_count: number;
+    };
+    daily: DocsAnalyticsDailyPoint[];
+    topPages: DocsAnalyticsTopPage[];
+    zeroResultQueries: DocsZeroResultQuery[];
+    stalePages: DocsStalePage[];
+    retentionPolicy?: SpaceRetentionPolicyDto | null;
 }
 
 export type StatusBadgeColor = 'neutral' | 'blue' | 'green' | 'yellow' | 'red' | 'purple';

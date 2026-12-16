@@ -12,15 +12,17 @@ use crate::http::handlers::{
     issue_links, issue_moves, issue_navigator, issue_previews, issue_security_schemes, issue_templates,
     issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, jira_sync, jql_autocomplete, managed_apps,
     mentions, my_tasks, notification_preferences, notification_schemes, notifications, oauth_server,
-    onboarding_checklists, organization_logos, organization_switches, organizations, page_assets, page_comments,
-    page_exports, page_imports, page_issue_links, page_macros, page_tree, page_versions, page_watchers, pages,
-    permission_schemes, planning, profile, profile_locales, project_apps, project_archived_issues, project_archives,
-    project_calendar, project_favorites, project_feedback, project_forms, project_memories, project_roles,
-    project_settings, project_shares, project_shortcuts, project_teams, project_templates, project_view_configs,
-    project_views, projects, public_forms, quick_search, redmine_sync, releases, reports, saved_filters, setup,
+    onboarding_checklists, organization_logos, organization_switches, organizations, page_analytics, page_approvals,
+    page_assets, page_comments, page_exports, page_imports, page_issue_links, page_labels, page_macros,
+    page_public_links, page_spaces, page_tree, page_versions, page_watchers, pages, permission_schemes, planning,
+    profile, profile_locales, project_apps, project_archived_issues, project_archives, project_calendar,
+    project_favorites, project_feedback, project_forms, project_memories, project_roles, project_settings,
+    project_shares, project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects,
+    public_forms, quick_search, redmine_sync, releases, reports, saved_filters, setup, space_guests,
     sprint_completions, sprint_starts, sprints, sync_wizard, system_settings, table_views, teams, trash, webhooks,
     welcome, workflow_schemes, workflows, workspace_trash, your_work,
 };
+use crate::http::middleware::block_guest_workspace_routes;
 
 pub fn routes(route: &mut Router) {
     route.get("/", welcome::root);
@@ -37,6 +39,17 @@ pub fn routes(route: &mut Router) {
         .post("/intake/{token}", public_forms::submit)
         .without_middleware::<PreventRequestForgery>()
         .middleware(Throttle::per_minute(30).bucket("public-intake"));
+
+    // Unauthenticated public shared Docs links
+    route.get("/public/docs/{token}", page_public_links::show);
+    route
+        .post("/public/docs/{token}/unlock", page_public_links::unlock)
+        .without_middleware::<PreventRequestForgery>();
+    route.get("/public/docs/{token}/pages/{page}", page_public_links::show_subpage);
+    route.get(
+        "/public/docs/{token}/assets/{page_asset}",
+        page_public_links::show_asset,
+    );
 
     route.get("/auth/{provider}/redirect", auth::social::redirect);
     route.get("/auth/{provider}/callback", auth::social::callback);
@@ -93,42 +106,44 @@ pub fn routes(route: &mut Router) {
             .get("/verify-email/{id}/{hash}", auth::verification::verify)
             .middleware(Throttle::per_minute(6).bucket("verification-verify"));
 
-        route.get("/your-work", your_work::index);
-        route.get("/admin/system/overview", admin_overview::system_index);
-        route.get("/admin/overview", admin_overview::org_index);
-        route.get("/admin/system-settings", system_settings::show);
-        route.get("/admin/system-apps", managed_apps::system);
-        route.post("/admin/system-apps", managed_apps::publish);
-        route
-            .post(
-                "/admin/system-apps/packages",
-                crate::http::handlers::system_apps::review,
-            )
-            .middleware(laravel::http::middleware::LimitBody::bytes(
-                integration_sdk::app_package::MAX_BYTES.div_ceil(3) * 4 + 1024,
-            ));
-        route
-            .post("/admin/development-apps", managed_apps::development)
-            .middleware(laravel::http::middleware::LimitBody::bytes(1024));
-        route
-            .post("/admin/development-apps/preview", managed_apps::preview)
-            .middleware((
-                laravel::http::middleware::LimitBody::bytes(1024),
-                Throttle::per_minute(20).bucket("dev-preview"),
-            ));
-        route.get("/admin/managed-apps", managed_apps::index);
-        route.post("/admin/managed-apps", managed_apps::change);
-        route.patch("/admin/system-settings", system_settings::update);
-        route.patch(
-            "/admin/system-settings/social-providers/{provider}",
-            system_settings::update_social_provider,
-        );
+        route.middleware(block_guest_workspace_routes).group(|route| {
+            route.get("/your-work", your_work::index);
+            route.get("/admin/system/overview", admin_overview::system_index);
+            route.get("/admin/overview", admin_overview::org_index);
+            route.get("/admin/system-settings", system_settings::show);
+            route.get("/admin/system-apps", managed_apps::system);
+            route.post("/admin/system-apps", managed_apps::publish);
+            route
+                .post(
+                    "/admin/system-apps/packages",
+                    crate::http::handlers::system_apps::review,
+                )
+                .middleware(laravel::http::middleware::LimitBody::bytes(
+                    integration_sdk::app_package::MAX_BYTES.div_ceil(3) * 4 + 1024,
+                ));
+            route
+                .post("/admin/development-apps", managed_apps::development)
+                .middleware(laravel::http::middleware::LimitBody::bytes(1024));
+            route
+                .post("/admin/development-apps/preview", managed_apps::preview)
+                .middleware((
+                    laravel::http::middleware::LimitBody::bytes(1024),
+                    Throttle::per_minute(20).bucket("dev-preview"),
+                ));
+            route.get("/admin/managed-apps", managed_apps::index);
+            route.post("/admin/managed-apps", managed_apps::change);
+            route.patch("/admin/system-settings", system_settings::update);
+            route.patch(
+                "/admin/system-settings/social-providers/{provider}",
+                system_settings::update_social_provider,
+            );
 
-        route.post("/setup/organization", setup::store_organization);
-        route.post("/setup/project", setup::store_project);
-        route.post("/setup/invite", setup::store_invite);
+            route.post("/setup/organization", setup::store_organization);
+            route.post("/setup/project", setup::store_project);
+            route.post("/setup/invite", setup::store_invite);
 
-        route.patch("/onboarding/checklist", onboarding_checklists::update);
+            route.patch("/onboarding/checklist", onboarding_checklists::update);
+        });
 
         route.get("/profile", profile::show);
         route.patch("/profile", profile::update);
@@ -158,227 +173,231 @@ pub fn routes(route: &mut Router) {
         route.get("/organizations", organizations::index);
         route.post("/organizations", organizations::store);
         route.post("/organizations/switch/{organization}", organization_switches::store);
-        route.get("/organizations/settings", organizations::settings);
-        route.patch("/organizations/settings", organizations::update);
-        route.post("/organizations/logo", organization_logos::store);
-        route.get("/organizations/{organization}/logo", organization_logos::show);
-        route.get("/organizations/project-templates", project_templates::index);
-        route.delete(
-            "/organizations/project-templates/{template}",
-            project_templates::destroy,
-        );
+        route.middleware(block_guest_workspace_routes).group(|route| {
+            route.get("/organizations/settings", organizations::settings);
+            route.patch("/organizations/settings", organizations::update);
+            route.post("/organizations/logo", organization_logos::store);
+            route.get("/organizations/{organization}/logo", organization_logos::show);
+            route.get("/organizations/project-templates", project_templates::index);
+            route.delete(
+                "/organizations/project-templates/{template}",
+                project_templates::destroy,
+            );
 
-        route.get("/organizations/members", invitations::index);
-        route.patch("/organizations/members/{member}", invitations::update_member);
-        route.patch(
-            "/organizations/global-permissions",
-            invitations::update_global_permissions,
-        );
-        route.post("/organizations/invitations", invitations::store);
-        route.delete("/organizations/invitations/{invitation}", invitations::destroy);
+            route.get("/organizations/members", invitations::index);
+            route.patch("/organizations/members/{member}", invitations::update_member);
+            route.patch(
+                "/organizations/global-permissions",
+                invitations::update_global_permissions,
+            );
+            route.post("/organizations/invitations", invitations::store);
+            route.delete("/organizations/invitations/{invitation}", invitations::destroy);
+        });
 
         route.get("/invitations/{token}/accept", invitation_accepts::show);
         route.post("/invitations/{token}/accept", invitation_accepts::store);
 
-        route.get("/organizations/groups", groups::index);
-        route.post("/organizations/groups", groups::store);
-        route.patch("/organizations/groups/{group}", groups::update);
-        route.delete("/organizations/groups/{group}", groups::destroy);
-        route.post("/organizations/groups/{group}/members", groups::add_member);
-        route.delete("/organizations/groups/{group}/members/{member}", groups::remove_member);
+        route.middleware(block_guest_workspace_routes).group(|route| {
+            route.get("/organizations/groups", groups::index);
+            route.post("/organizations/groups", groups::store);
+            route.patch("/organizations/groups/{group}", groups::update);
+            route.delete("/organizations/groups/{group}", groups::destroy);
+            route.post("/organizations/groups/{group}/members", groups::add_member);
+            route.delete("/organizations/groups/{group}/members/{member}", groups::remove_member);
 
-        route.get("/organizations/permission-schemes", permission_schemes::index);
-        route.post("/organizations/permission-schemes", permission_schemes::store);
-        route.patch("/organizations/permission-schemes/{scheme}", permission_schemes::update);
-        route.delete(
-            "/organizations/permission-schemes/{scheme}",
-            permission_schemes::destroy,
-        );
+            route.get("/organizations/permission-schemes", permission_schemes::index);
+            route.post("/organizations/permission-schemes", permission_schemes::store);
+            route.patch("/organizations/permission-schemes/{scheme}", permission_schemes::update);
+            route.delete(
+                "/organizations/permission-schemes/{scheme}",
+                permission_schemes::destroy,
+            );
 
-        route.get("/organizations/project-roles", permission_schemes::roles_index);
-        route.post("/organizations/project-roles", permission_schemes::roles_store);
-        route.delete("/organizations/project-roles/{role}", permission_schemes::roles_destroy);
+            route.get("/organizations/project-roles", permission_schemes::roles_index);
+            route.post("/organizations/project-roles", permission_schemes::roles_store);
+            route.delete("/organizations/project-roles/{role}", permission_schemes::roles_destroy);
 
-        route.post("/organizations/project-categories", project_settings::store_category);
-        route.delete(
-            "/organizations/project-categories/{project_category}",
-            project_settings::destroy_category,
-        );
-        route.post("/organizations/issue-types", project_settings::store_issue_type);
-        route.delete(
-            "/organizations/issue-types/{issue_type}",
-            project_settings::destroy_issue_type,
-        );
+            route.post("/organizations/project-categories", project_settings::store_category);
+            route.delete(
+                "/organizations/project-categories/{project_category}",
+                project_settings::destroy_category,
+            );
+            route.post("/organizations/issue-types", project_settings::store_issue_type);
+            route.delete(
+                "/organizations/issue-types/{issue_type}",
+                project_settings::destroy_issue_type,
+            );
 
-        route.get("/organizations/notification-schemes", notification_schemes::index);
-        route.post("/organizations/notification-schemes", notification_schemes::store);
-        route.patch(
-            "/organizations/notification-schemes/{notification_scheme}",
-            notification_schemes::update,
-        );
-        route.delete(
-            "/organizations/notification-schemes/{notification_scheme}",
-            notification_schemes::destroy,
-        );
+            route.get("/organizations/notification-schemes", notification_schemes::index);
+            route.post("/organizations/notification-schemes", notification_schemes::store);
+            route.patch(
+                "/organizations/notification-schemes/{notification_scheme}",
+                notification_schemes::update,
+            );
+            route.delete(
+                "/organizations/notification-schemes/{notification_scheme}",
+                notification_schemes::destroy,
+            );
 
-        route.get("/teams", teams::index);
-        route.post("/teams", teams::store);
-        route.get("/teams/{team}", teams::show);
-        route.patch("/teams/{team}", teams::update);
-        route.delete("/teams/{team}", teams::destroy);
-        route.post("/teams/{team}/members", teams::add_member);
-        route.delete("/teams/{team}/members/{member}", teams::remove_member);
+            route.get("/teams", teams::index);
+            route.post("/teams", teams::store);
+            route.get("/teams/{team}", teams::show);
+            route.patch("/teams/{team}", teams::update);
+            route.delete("/teams/{team}", teams::destroy);
+            route.post("/teams/{team}/members", teams::add_member);
+            route.delete("/teams/{team}/members/{member}", teams::remove_member);
 
-        route.get("/projects", projects::index);
-        route.get("/projects/create", projects::create);
-        route.post("/projects", projects::store);
-        route.get("/projects/{project}/settings", projects::settings);
-        route.patch("/projects/{project}/settings", projects::update);
-        route.post("/projects/{project}/avatar", projects::upload_avatar);
-        route.get("/projects/{project}/avatar", projects::avatar);
-        route.post("/projects/{project}/background", projects::upload_background);
-        route.get("/projects/{project}/background", projects::background);
-        route.patch(
-            "/projects/{project}/settings/agent-runtime",
-            agent_runtime_settings::update_project,
-        );
-        #[cfg(feature = "agent-runtime")]
-        route
-            .patch(
-                "/projects/{project}/settings/agent-runtime/runner",
-                agent_runtime_settings::update_runner,
-            )
-            .middleware(laravel::http::middleware::LimitBody::bytes(8192));
+            route.get("/projects", projects::index);
+            route.get("/projects/create", projects::create);
+            route.post("/projects", projects::store);
+            route.get("/projects/{project}/settings", projects::settings);
+            route.patch("/projects/{project}/settings", projects::update);
+            route.post("/projects/{project}/avatar", projects::upload_avatar);
+            route.get("/projects/{project}/avatar", projects::avatar);
+            route.post("/projects/{project}/background", projects::upload_background);
+            route.get("/projects/{project}/background", projects::background);
+            route.patch(
+                "/projects/{project}/settings/agent-runtime",
+                agent_runtime_settings::update_project,
+            );
+            #[cfg(feature = "agent-runtime")]
+            route
+                .patch(
+                    "/projects/{project}/settings/agent-runtime/runner",
+                    agent_runtime_settings::update_runner,
+                )
+                .middleware(laravel::http::middleware::LimitBody::bytes(8192));
 
-        route.post("/projects/{project}/templates", project_templates::store);
-        route.post("/projects/{project}/roles", project_roles::store);
-        route.delete("/projects/{project}/roles", project_roles::destroy);
-        route.post("/projects/{project}/archive", project_archives::store);
-        route.delete("/projects/{project}/archive", project_archives::destroy);
+            route.post("/projects/{project}/templates", project_templates::store);
+            route.post("/projects/{project}/roles", project_roles::store);
+            route.delete("/projects/{project}/roles", project_roles::destroy);
+            route.post("/projects/{project}/archive", project_archives::store);
+            route.delete("/projects/{project}/archive", project_archives::destroy);
 
-        // M5.1-B: Project header, actions, views config & deletion
-        route.delete("/projects/{project}", projects::destroy);
-        route.get(
-            "/projects/{project}/preferences",
-            crate::http::handlers::project_preferences::show,
-        );
-        route.patch(
-            "/projects/{project}/preferences",
-            crate::http::handlers::project_preferences::update,
-        );
-        route.patch("/projects/{project}/views", project_view_configs::update);
-        route.get("/projects/{project}/teams", project_teams::index);
-        route.post("/projects/{project}/teams", project_teams::store);
-        route.delete("/projects/{project}/teams/{team}", project_teams::destroy);
-        route.post("/projects/{project}/favorite", project_favorites::store);
-        route.delete("/projects/{project}/favorite", project_favorites::destroy);
-        route.get("/projects/{project}/share", project_shares::show);
-        route.patch("/projects/{project}/share/access", project_shares::update_access);
-        route.post("/projects/{project}/feedback", project_feedback::store);
-        route.get(
-            "/projects/{project}/automation/audit-log",
-            automation_rules::project_audit_log,
-        );
+            // M5.1-B: Project header, actions, views config & deletion
+            route.delete("/projects/{project}", projects::destroy);
+            route.get(
+                "/projects/{project}/preferences",
+                crate::http::handlers::project_preferences::show,
+            );
+            route.patch(
+                "/projects/{project}/preferences",
+                crate::http::handlers::project_preferences::update,
+            );
+            route.patch("/projects/{project}/views", project_view_configs::update);
+            route.get("/projects/{project}/teams", project_teams::index);
+            route.post("/projects/{project}/teams", project_teams::store);
+            route.delete("/projects/{project}/teams/{team}", project_teams::destroy);
+            route.post("/projects/{project}/favorite", project_favorites::store);
+            route.delete("/projects/{project}/favorite", project_favorites::destroy);
+            route.get("/projects/{project}/share", project_shares::show);
+            route.patch("/projects/{project}/share/access", project_shares::update_access);
+            route.post("/projects/{project}/feedback", project_feedback::store);
+            route.get(
+                "/projects/{project}/automation/audit-log",
+                automation_rules::project_audit_log,
+            );
 
-        // M5.1-C: Project views & issue archiving
-        route.get("/projects/{project}/summary", project_views::summary);
-        route.get("/projects/{project}/archived", project_archived_issues::index);
-        route.post("/issues/{issue}/archive", issue_archives::store);
-        route.delete("/issues/{issue}/archive", issue_archives::destroy);
-        route.get("/projects/{project}/attachments", project_views::attachments);
-        route.get("/projects/{project}/development", project_views::development);
-        route.get("/projects/{project}/shortcuts", project_shortcuts::index);
-        route.post("/projects/{project}/shortcuts", project_shortcuts::store);
-        route.patch(
-            "/projects/{project}/shortcuts/{project_shortcut}",
-            project_shortcuts::update,
-        );
-        route.delete(
-            "/projects/{project}/shortcuts/{project_shortcut}",
-            project_shortcuts::destroy,
-        );
+            // M5.1-C: Project views & issue archiving
+            route.get("/projects/{project}/summary", project_views::summary);
+            route.get("/projects/{project}/archived", project_archived_issues::index);
+            route.post("/issues/{issue}/archive", issue_archives::store);
+            route.delete("/issues/{issue}/archive", issue_archives::destroy);
+            route.get("/projects/{project}/attachments", project_views::attachments);
+            route.get("/projects/{project}/development", project_views::development);
+            route.get("/projects/{project}/shortcuts", project_shortcuts::index);
+            route.post("/projects/{project}/shortcuts", project_shortcuts::store);
+            route.patch(
+                "/projects/{project}/shortcuts/{project_shortcut}",
+                project_shortcuts::update,
+            );
+            route.delete(
+                "/projects/{project}/shortcuts/{project_shortcut}",
+                project_shortcuts::destroy,
+            );
 
-        route.get("/projects/{project}/issue-templates", issue_templates::index);
-        route.post("/projects/{project}/issue-templates", issue_templates::store);
-        route.patch(
-            "/projects/{project}/issue-templates/{issue_template}",
-            issue_templates::update,
-        );
-        route.delete(
-            "/projects/{project}/issue-templates/{issue_template}",
-            issue_templates::destroy,
-        );
-        route.get(
-            "/projects/{project}/issue-templates/{issue_template}/apply",
-            issue_templates::apply,
-        );
+            route.get("/projects/{project}/issue-templates", issue_templates::index);
+            route.post("/projects/{project}/issue-templates", issue_templates::store);
+            route.patch(
+                "/projects/{project}/issue-templates/{issue_template}",
+                issue_templates::update,
+            );
+            route.delete(
+                "/projects/{project}/issue-templates/{issue_template}",
+                issue_templates::destroy,
+            );
+            route.get(
+                "/projects/{project}/issue-templates/{issue_template}/apply",
+                issue_templates::apply,
+            );
 
-        route.get("/projects/{project}/trash", trash::index);
-        route.post("/projects/{project}/trash/restore", trash::restore);
-        route.delete("/projects/{project}/trash/purge", trash::purge);
+            route.get("/projects/{project}/trash", trash::index);
+            route.post("/projects/{project}/trash/restore", trash::restore);
+            route.delete("/projects/{project}/trash/purge", trash::purge);
 
-        route.get("/projects/{project}/issues", issues::index);
-        route.post("/projects/{project}/issues", issues::store);
+            route.get("/projects/{project}/issues", issues::index);
+            route.post("/projects/{project}/issues", issues::store);
 
-        route.get("/issues/create-meta", issues::create_meta);
-        route.get("/projects/{project}/issue-create-fields", issues::create_fields);
-        route.get("/issues/{issue}/activity", issues::activity);
-        route.get("/browse/{key}", issues::show_by_key);
-        route.get(
-            "/legacy/redmine/{connection_id}/issues/{source_id}",
-            issues::legacy_redmine,
-        );
-        route.get("/issues/preview/{key}", issue_previews::show);
-        route.get(
-            "/projects/{project}/issues/{issue}/preview",
-            crate::http::handlers::project_issue_previews::show,
-        );
-        route.patch("/issues/{issue}", issues::update);
-        route.delete("/issues/{issue}", issues::destroy);
-        route.patch("/issues/{issue}/description", issue_descriptions::update);
-        route.post("/issues/{issue}/move", issue_moves::store);
+            route.get("/issues/create-meta", issues::create_meta);
+            route.get("/projects/{project}/issue-create-fields", issues::create_fields);
+            route.get("/issues/{issue}/activity", issues::activity);
+            route.get("/browse/{key}", issues::show_by_key);
+            route.get(
+                "/legacy/redmine/{connection_id}/issues/{source_id}",
+                issues::legacy_redmine,
+            );
+            route.get("/issues/preview/{key}", issue_previews::show);
+            route.get(
+                "/projects/{project}/issues/{issue}/preview",
+                crate::http::handlers::project_issue_previews::show,
+            );
+            route.patch("/issues/{issue}", issues::update);
+            route.delete("/issues/{issue}", issues::destroy);
+            route.patch("/issues/{issue}/description", issue_descriptions::update);
+            route.post("/issues/{issue}/move", issue_moves::store);
 
-        route.get("/mentions/search", mentions::index);
+            route.get("/mentions/search", mentions::index);
 
-        route.post("/issues/{issue}/comments", issue_comments::store);
-        route.patch("/issues/{issue}/comments", issue_comments::update);
-        route.delete("/issues/{issue}/comments", issue_comments::destroy);
-        route.patch("/issues/{issue}/comments/{comment}", issue_comments::update_by_id);
-        route.delete("/issues/{issue}/comments/{comment}", issue_comments::destroy_by_id);
-        route.post("/comments/{comment}/reactions", comment_reactions::store);
+            route.post("/issues/{issue}/comments", issue_comments::store);
+            route.patch("/issues/{issue}/comments", issue_comments::update);
+            route.delete("/issues/{issue}/comments", issue_comments::destroy);
+            route.patch("/issues/{issue}/comments/{comment}", issue_comments::update_by_id);
+            route.delete("/issues/{issue}/comments/{comment}", issue_comments::destroy_by_id);
+            route.post("/comments/{comment}/reactions", comment_reactions::store);
 
-        route.post("/issues/{issue}/watchers", issue_watchers::store);
-        route.delete("/issues/{issue}/watchers", issue_watchers::destroy);
-        route.post("/issues/{issue}/votes", issue_votes::store);
-        route.delete("/issues/{issue}/votes", issue_votes::destroy);
+            route.post("/issues/{issue}/watchers", issue_watchers::store);
+            route.delete("/issues/{issue}/watchers", issue_watchers::destroy);
+            route.post("/issues/{issue}/votes", issue_votes::store);
+            route.delete("/issues/{issue}/votes", issue_votes::destroy);
 
-        route.post("/issues/{issue}/links", issue_links::store);
-        route.delete("/issues/{issue}/links", issue_links::destroy);
-        route.delete("/issues/{issue}/links/{issue_link}", issue_links::destroy_by_id);
+            route.post("/issues/{issue}/links", issue_links::store);
+            route.delete("/issues/{issue}/links", issue_links::destroy);
+            route.delete("/issues/{issue}/links/{issue_link}", issue_links::destroy_by_id);
 
-        route.post("/issues/{issue}/worklogs", issue_worklogs::store);
-        route.delete("/issues/{issue}/worklogs", issue_worklogs::destroy);
-        route.delete("/issues/{issue}/worklogs/{worklog}", issue_worklogs::destroy_by_id);
+            route.post("/issues/{issue}/worklogs", issue_worklogs::store);
+            route.delete("/issues/{issue}/worklogs", issue_worklogs::destroy);
+            route.delete("/issues/{issue}/worklogs/{worklog}", issue_worklogs::destroy_by_id);
 
-        route.post("/issues/{issue}/attachments", issue_attachments::store);
-        route.get("/attachments/{attachment}", issue_attachments::show);
-        route.delete("/attachments/{attachment}", issue_attachments::destroy);
+            route.post("/issues/{issue}/attachments", issue_attachments::store);
+            route.get("/attachments/{attachment}", issue_attachments::show);
+            route.delete("/attachments/{attachment}", issue_attachments::destroy);
 
-        route.post("/uploads/editor-images", editor_uploads::store);
-        route.get("/uploads/editor-images/{file}", editor_uploads::show);
+            route.post("/uploads/editor-images", editor_uploads::store);
+            route.get("/uploads/editor-images/{file}", editor_uploads::show);
 
-        route.get("/issues/{issue}/checklists", issue_checklists::index);
-        route.post("/issues/{issue}/checklists", issue_checklists::store);
-        route.patch("/issues/{issue}/checklists/reorder", issue_checklists::reorder);
-        route.patch("/issues/{issue}/checklists/{checklist_item}", issue_checklists::update);
-        route.delete("/issues/{issue}/checklists/{checklist_item}", issue_checklists::destroy);
-        route.post(
-            "/issues/{issue}/checklists/{checklist_item}/convert",
-            issue_checklists::convert_to_subtask,
-        );
+            route.get("/issues/{issue}/checklists", issue_checklists::index);
+            route.post("/issues/{issue}/checklists", issue_checklists::store);
+            route.patch("/issues/{issue}/checklists/reorder", issue_checklists::reorder);
+            route.patch("/issues/{issue}/checklists/{checklist_item}", issue_checklists::update);
+            route.delete("/issues/{issue}/checklists/{checklist_item}", issue_checklists::destroy);
+            route.post(
+                "/issues/{issue}/checklists/{checklist_item}/convert",
+                issue_checklists::convert_to_subtask,
+            );
 
-        route.post("/issues/{issue}/mute", notification_preferences::mute_issue);
-        route.delete("/issues/{issue}/mute", notification_preferences::unmute_issue);
+            route.post("/issues/{issue}/mute", notification_preferences::mute_issue);
+            route.delete("/issues/{issue}/mute", notification_preferences::unmute_issue);
+        });
 
         route.get("/notifications", notifications::index);
         route.get("/notifications/inbox", notifications::inbox);
@@ -389,519 +408,555 @@ pub fn routes(route: &mut Router) {
         route.post("/notifications/{notification}/unread", notifications::mark_unread);
 
         // M2: Workflows, Backlog, Sprints, Boards, Releases, Components, Reports
-        route.get("/organizations/workflows", workflows::index);
-        route.post("/organizations/workflows", workflows::store);
-        route.patch("/organizations/workflows/{workflow}", workflows::update);
-        route.delete("/organizations/workflows/{workflow}", workflows::destroy);
-        route.post("/organizations/statuses", workflows::store_status);
+        route.middleware(block_guest_workspace_routes).group(|route| {
+            route.get("/organizations/workflows", workflows::index);
+            route.post("/organizations/workflows", workflows::store);
+            route.patch("/organizations/workflows/{workflow}", workflows::update);
+            route.delete("/organizations/workflows/{workflow}", workflows::destroy);
+            route.post("/organizations/statuses", workflows::store_status);
 
-        route.get("/organizations/workflow-schemes", workflow_schemes::index);
-        route.post("/organizations/workflow-schemes", workflow_schemes::store);
-        route.patch(
-            "/organizations/workflow-schemes/{workflow_scheme}",
-            workflow_schemes::update,
-        );
-        route.delete(
-            "/organizations/workflow-schemes/{workflow_scheme}",
-            workflow_schemes::destroy,
-        );
+            route.get("/organizations/workflow-schemes", workflow_schemes::index);
+            route.post("/organizations/workflow-schemes", workflow_schemes::store);
+            route.patch(
+                "/organizations/workflow-schemes/{workflow_scheme}",
+                workflow_schemes::update,
+            );
+            route.delete(
+                "/organizations/workflow-schemes/{workflow_scheme}",
+                workflow_schemes::destroy,
+            );
 
-        route.get("/projects/{project}/backlog", backlog::index);
-        route.get("/projects/{project}/board", boards::show);
-        route.get("/projects/{project}/board/settings", board_settings::edit);
-        route.patch("/projects/{project}/board/settings", board_settings::update);
-        route.post("/projects/{project}/board/columns", board_columns::store);
-        route.patch(
-            "/projects/{project}/board/columns/{board_column}",
-            board_columns::update,
-        );
-        route.delete(
-            "/projects/{project}/board/columns/{board_column}",
-            board_columns::destroy,
-        );
-        route.post("/issues/{issue}/flag", issue_flags::store);
-        route.delete("/issues/{issue}/flag", issue_flags::destroy);
+            route.get("/projects/{project}/backlog", backlog::index);
+            route.get("/projects/{project}/board", boards::show);
+            route.get("/projects/{project}/board/settings", board_settings::edit);
+            route.patch("/projects/{project}/board/settings", board_settings::update);
+            route.post("/projects/{project}/board/columns", board_columns::store);
+            route.patch(
+                "/projects/{project}/board/columns/{board_column}",
+                board_columns::update,
+            );
+            route.delete(
+                "/projects/{project}/board/columns/{board_column}",
+                board_columns::destroy,
+            );
+            route.post("/issues/{issue}/flag", issue_flags::store);
+            route.delete("/issues/{issue}/flag", issue_flags::destroy);
 
-        route.post("/projects/{project}/sprints", sprints::store);
-        route.patch("/sprints/{sprint}", sprints::update);
-        route.delete("/sprints/{sprint}", sprints::destroy);
-        route.post("/sprints/{sprint}/start", sprint_starts::store);
-        route.post("/sprints/{sprint}/complete", sprint_completions::store);
-        // M5.1-D: Complete sprint summary
-        route.get("/sprints/{sprint}/completion-summary", sprint_completions::summary);
+            route.post("/projects/{project}/sprints", sprints::store);
+            route.patch("/sprints/{sprint}", sprints::update);
+            route.delete("/sprints/{sprint}", sprints::destroy);
+            route.post("/sprints/{sprint}/start", sprint_starts::store);
+            route.post("/sprints/{sprint}/complete", sprint_completions::store);
+            // M5.1-D: Complete sprint summary
+            route.get("/sprints/{sprint}/completion-summary", sprint_completions::summary);
 
-        route.patch("/issues/{issue}/rank", backlog::rank);
-        route.get("/issues/{issue}/transitions", issue_transitions::index);
-        route.post("/issues/{issue}/transitions", issue_transitions::store);
+            route.patch("/issues/{issue}/rank", backlog::rank);
+            route.get("/issues/{issue}/transitions", issue_transitions::index);
+            route.post("/issues/{issue}/transitions", issue_transitions::store);
 
-        route.get("/projects/{project}/releases", releases::index);
-        route.post("/projects/{project}/releases", releases::store);
-        route.get("/projects/{project}/releases/{version}", releases::show);
-        route.patch("/projects/{project}/releases/{version}", releases::update);
-        route.delete("/projects/{project}/releases/{version}", releases::destroy);
+            route.get("/projects/{project}/releases", releases::index);
+            route.post("/projects/{project}/releases", releases::store);
+            route.get("/projects/{project}/releases/{version}", releases::show);
+            route.patch("/projects/{project}/releases/{version}", releases::update);
+            route.delete("/projects/{project}/releases/{version}", releases::destroy);
 
-        route.get("/projects/{project}/components", components::index);
-        route.post("/projects/{project}/components", components::store);
-        route.patch("/projects/{project}/components/{component}", components::update);
-        route.delete("/projects/{project}/components/{component}", components::destroy);
+            route.get("/projects/{project}/components", components::index);
+            route.post("/projects/{project}/components", components::store);
+            route.patch("/projects/{project}/components/{component}", components::update);
+            route.delete("/projects/{project}/components/{component}", components::destroy);
 
-        route.get("/projects/{project}/reports", reports::index);
-        route.get("/projects/{project}/reports/{report_type}", reports::show);
+            route.get("/projects/{project}/reports", reports::index);
+            route.get("/projects/{project}/reports/{report_type}", reports::show);
+        });
 
         route.get("/search/quick", quick_search::index);
 
         // M3: Issue Navigator, JQL, Saved Filters, Bulk Ops, Dashboards, Custom Fields, Screens & Security
-        route.get("/issues", issue_navigator::index);
-        route.get("/issues/export", issue_navigator::export);
-        route.get("/jql/autocomplete", jql_autocomplete::index);
-        route.post("/issues/bulk", bulk_issues::store);
+        route.middleware(block_guest_workspace_routes).group(|route| {
+            route.get("/issues", issue_navigator::index);
+            route.get("/issues/export", issue_navigator::export);
+            route.get("/jql/autocomplete", jql_autocomplete::index);
+            route.post("/issues/bulk", bulk_issues::store);
 
-        route.get("/filters", saved_filters::index);
-        route.get("/filters/list", saved_filters::list_json);
-        route.post("/filters", saved_filters::store);
-        route.patch("/filters/{saved_filter}", saved_filters::update);
-        route.delete("/filters/{saved_filter}", saved_filters::destroy);
-        route.post("/filters/{saved_filter}/favorite", saved_filters::favorite);
-        route.delete("/filters/{saved_filter}/favorite", saved_filters::unfavorite);
-        route.post("/filters/{saved_filter}/subscriptions", filter_subscriptions::store);
-        route.patch("/filters/{saved_filter}/subscriptions", filter_subscriptions::update);
-        route.delete("/filters/{saved_filter}/subscriptions", filter_subscriptions::destroy);
-        route.patch(
-            "/filters/{saved_filter}/subscriptions/{subscription}",
-            filter_subscriptions::update_by_id,
-        );
-        route.delete(
-            "/filters/{saved_filter}/subscriptions/{subscription}",
-            filter_subscriptions::destroy_by_id,
-        );
+            route.get("/filters", saved_filters::index);
+            route.get("/filters/list", saved_filters::list_json);
+            route.post("/filters", saved_filters::store);
+            route.patch("/filters/{saved_filter}", saved_filters::update);
+            route.delete("/filters/{saved_filter}", saved_filters::destroy);
+            route.post("/filters/{saved_filter}/favorite", saved_filters::favorite);
+            route.delete("/filters/{saved_filter}/favorite", saved_filters::unfavorite);
+            route.post("/filters/{saved_filter}/subscriptions", filter_subscriptions::store);
+            route.patch("/filters/{saved_filter}/subscriptions", filter_subscriptions::update);
+            route.delete("/filters/{saved_filter}/subscriptions", filter_subscriptions::destroy);
+            route.patch(
+                "/filters/{saved_filter}/subscriptions/{subscription}",
+                filter_subscriptions::update_by_id,
+            );
+            route.delete(
+                "/filters/{saved_filter}/subscriptions/{subscription}",
+                filter_subscriptions::destroy_by_id,
+            );
 
-        route.get("/dashboards", dashboards::index);
-        route.post("/dashboards", dashboards::store);
-        route.get("/dashboards/{dashboard}", dashboards::show);
-        route.patch("/dashboards/{dashboard}", dashboards::update);
-        route.delete("/dashboards/{dashboard}", dashboards::destroy);
-        route.post("/dashboards/{dashboard}/gadgets", dashboard_gadgets::store);
-        route.patch("/dashboards/{dashboard}/gadgets", dashboard_gadgets::update);
-        route.delete("/dashboards/{dashboard}/gadgets", dashboard_gadgets::destroy);
-        route.patch(
-            "/dashboards/{dashboard}/gadgets/{gadget}",
-            dashboard_gadgets::update_by_id,
-        );
-        route.delete(
-            "/dashboards/{dashboard}/gadgets/{gadget}",
-            dashboard_gadgets::destroy_by_id,
-        );
+            route.get("/dashboards", dashboards::index);
+            route.post("/dashboards", dashboards::store);
+            route.get("/dashboards/{dashboard}", dashboards::show);
+            route.patch("/dashboards/{dashboard}", dashboards::update);
+            route.delete("/dashboards/{dashboard}", dashboards::destroy);
+            route.post("/dashboards/{dashboard}/gadgets", dashboard_gadgets::store);
+            route.patch("/dashboards/{dashboard}/gadgets", dashboard_gadgets::update);
+            route.delete("/dashboards/{dashboard}/gadgets", dashboard_gadgets::destroy);
+            route.patch(
+                "/dashboards/{dashboard}/gadgets/{gadget}",
+                dashboard_gadgets::update_by_id,
+            );
+            route.delete(
+                "/dashboards/{dashboard}/gadgets/{gadget}",
+                dashboard_gadgets::destroy_by_id,
+            );
 
-        route.get("/admin/custom-fields", custom_fields::index);
-        route.post("/admin/custom-fields", custom_fields::store);
-        route.patch("/admin/custom-fields/{custom_field}", custom_fields::update);
-        route.delete("/admin/custom-fields/{custom_field}", custom_fields::destroy);
+            route.get("/admin/custom-fields", custom_fields::index);
+            route.post("/admin/custom-fields", custom_fields::store);
+            route.patch("/admin/custom-fields/{custom_field}", custom_fields::update);
+            route.delete("/admin/custom-fields/{custom_field}", custom_fields::destroy);
 
-        route.get("/admin/field-screens", field_screens::index);
-        route.post("/admin/field-screens", field_screens::store);
-        route.patch("/admin/field-screens/{id}", field_screens::update);
-        route.delete("/admin/field-screens/{id}", field_screens::destroy);
+            route.get("/admin/field-screens", field_screens::index);
+            route.post("/admin/field-screens", field_screens::store);
+            route.patch("/admin/field-screens/{id}", field_screens::update);
+            route.delete("/admin/field-screens/{id}", field_screens::destroy);
 
-        route.get("/admin/security-schemes", issue_security_schemes::index);
-        route.post("/admin/security-schemes", issue_security_schemes::store);
-        route.patch(
-            "/admin/security-schemes/{issue_security_scheme}",
-            issue_security_schemes::update,
-        );
-        route.delete(
-            "/admin/security-schemes/{issue_security_scheme}",
-            issue_security_schemes::destroy,
-        );
+            route.get("/admin/security-schemes", issue_security_schemes::index);
+            route.post("/admin/security-schemes", issue_security_schemes::store);
+            route.patch(
+                "/admin/security-schemes/{issue_security_scheme}",
+                issue_security_schemes::update,
+            );
+            route.delete(
+                "/admin/security-schemes/{issue_security_scheme}",
+                issue_security_schemes::destroy,
+            );
 
-        // M4: Automation Rules, Dev Integrations, Jira Importer, Audit Log & Webhooks
-        route.get("/projects/{project}/automation", automation_rules::project_index);
-        route.get(
-            "/projects/{project}/automation/builder",
-            automation_rules::project_create_builder,
-        );
-        route.post("/projects/{project}/automation", automation_rules::project_store);
-        route.post(
-            "/projects/{project}/automation/preview",
-            automation_rules::preview::project_store,
-        );
-        route.get(
-            "/projects/{project}/automation/{automation_rule}/edit",
-            automation_rules::project_edit_builder,
-        );
-        route.patch(
-            "/projects/{project}/automation/{automation_rule}",
-            automation_rules::project_update,
-        );
-        route.delete(
-            "/projects/{project}/automation/{automation_rule}",
-            automation_rules::project_destroy,
-        );
-        route.get(
-            "/projects/{project}/automation/{automation_rule}/runs",
-            automation_rules::project_runs,
-        );
+            // M4: Automation Rules, Dev Integrations, Jira Importer, Audit Log & Webhooks
+            route.get("/projects/{project}/automation", automation_rules::project_index);
+            route.get(
+                "/projects/{project}/automation/builder",
+                automation_rules::project_create_builder,
+            );
+            route.post("/projects/{project}/automation", automation_rules::project_store);
+            route.post(
+                "/projects/{project}/automation/preview",
+                automation_rules::preview::project_store,
+            );
+            route.get(
+                "/projects/{project}/automation/{automation_rule}/edit",
+                automation_rules::project_edit_builder,
+            );
+            route.patch(
+                "/projects/{project}/automation/{automation_rule}",
+                automation_rules::project_update,
+            );
+            route.delete(
+                "/projects/{project}/automation/{automation_rule}",
+                automation_rules::project_destroy,
+            );
+            route.get(
+                "/projects/{project}/automation/{automation_rule}/runs",
+                automation_rules::project_runs,
+            );
 
-        route.get("/admin/automation", automation_rules::admin_index);
-        route.get("/admin/automation/builder", automation_rules::admin_create_builder);
-        route.post("/admin/automation", automation_rules::admin_store);
-        route.post("/admin/automation/preview", automation_rules::preview::admin_store);
-        route.get(
-            "/admin/automation/{automation_rule}/edit",
-            automation_rules::admin_edit_builder,
-        );
-        route.patch("/admin/automation/{automation_rule}", automation_rules::admin_update);
-        route.delete("/admin/automation/{automation_rule}", automation_rules::admin_destroy);
-        route.get("/admin/automation/{automation_rule}/runs", automation_rules::admin_runs);
+            route.get("/admin/automation", automation_rules::admin_index);
+            route.get("/admin/automation/builder", automation_rules::admin_create_builder);
+            route.post("/admin/automation", automation_rules::admin_store);
+            route.post("/admin/automation/preview", automation_rules::preview::admin_store);
+            route.get(
+                "/admin/automation/{automation_rule}/edit",
+                automation_rules::admin_edit_builder,
+            );
+            route.patch("/admin/automation/{automation_rule}", automation_rules::admin_update);
+            route.delete("/admin/automation/{automation_rule}", automation_rules::admin_destroy);
+            route.get("/admin/automation/{automation_rule}/runs", automation_rules::admin_runs);
 
-        route.get("/admin/integrations", dev_integrations::index);
-        route.post("/admin/integrations", dev_integrations::store);
-        route.patch("/admin/integrations/{dev_integration}", dev_integrations::update);
-        route.delete("/admin/integrations/{dev_integration}", dev_integrations::destroy);
+            route.get("/admin/integrations", dev_integrations::index);
+            route.post("/admin/integrations", dev_integrations::store);
+            route.patch("/admin/integrations/{dev_integration}", dev_integrations::update);
+            route.delete("/admin/integrations/{dev_integration}", dev_integrations::destroy);
 
-        // M6: Apps & Integrations Hub, Read-Only Directory, OIDC SSO, OAuth 2.0 3LO & User Suspension
-        route.post("/admin/apps/install", admin_apps::store);
-        route.patch("/admin/apps/{plugin_installation}", admin_apps::update);
-        route.delete("/admin/apps/{plugin_installation}", admin_apps::destroy);
-        route.post(
-            "/admin/apps/{plugin_installation}/health-check",
-            admin_apps::health_check,
-        );
+            // M6: Apps & Integrations Hub, Read-Only Directory, OIDC SSO, OAuth 2.0 3LO & User Suspension
+            route.post("/admin/apps/install", admin_apps::store);
+            route.patch("/admin/apps/{plugin_installation}", admin_apps::update);
+            route.delete("/admin/apps/{plugin_installation}", admin_apps::destroy);
+            route.post(
+                "/admin/apps/{plugin_installation}/health-check",
+                admin_apps::health_check,
+            );
 
-        route.post("/admin/directories", admin_directories::store);
-        route.patch("/admin/directories/{directory_config}", admin_directories::update);
-        route.delete("/admin/directories/{directory_config}", admin_directories::destroy);
-        route.post(
-            "/admin/directories/{directory_config}/test-connection",
-            admin_directories::test_connection,
-        );
-        route.post(
-            "/admin/directories/{directory_config}/test-auth",
-            admin_directories::test_auth,
-        );
-        route.post(
-            "/admin/directories/{directory_config}/dry-run",
-            admin_directories::dry_run,
-        );
-        route.post("/admin/directories/{directory_config}/sync", admin_directories::sync);
+            route.post("/admin/directories", admin_directories::store);
+            route.patch("/admin/directories/{directory_config}", admin_directories::update);
+            route.delete("/admin/directories/{directory_config}", admin_directories::destroy);
+            route.post(
+                "/admin/directories/{directory_config}/test-connection",
+                admin_directories::test_connection,
+            );
+            route.post(
+                "/admin/directories/{directory_config}/test-auth",
+                admin_directories::test_auth,
+            );
+            route.post(
+                "/admin/directories/{directory_config}/dry-run",
+                admin_directories::dry_run,
+            );
+            route.post("/admin/directories/{directory_config}/sync", admin_directories::sync);
 
-        route.post("/admin/oidc-providers", admin_oidc_providers::store);
-        route.patch("/admin/oidc-providers/{oidc_provider}", admin_oidc_providers::update);
-        route.delete("/admin/oidc-providers/{oidc_provider}", admin_oidc_providers::destroy);
-        route.post(
-            "/admin/oidc-providers/{oidc_provider}/test-discovery",
-            admin_oidc_providers::test_discovery,
-        );
+            route.post("/admin/oidc-providers", admin_oidc_providers::store);
+            route.patch("/admin/oidc-providers/{oidc_provider}", admin_oidc_providers::update);
+            route.delete("/admin/oidc-providers/{oidc_provider}", admin_oidc_providers::destroy);
+            route.post(
+                "/admin/oidc-providers/{oidc_provider}/test-discovery",
+                admin_oidc_providers::test_discovery,
+            );
 
-        route.post("/admin/organization-domains", admin_org_domains::store);
-        route.post(
-            "/admin/organization-domains/{organization_domain}/verify",
-            admin_org_domains::verify,
-        );
-        route.patch(
-            "/admin/organization-domains/{organization_domain}",
-            admin_org_domains::update_domain,
-        );
-        route.delete(
-            "/admin/organization-domains/{organization_domain}",
-            admin_org_domains::destroy,
-        );
+            route.post("/admin/organization-domains", admin_org_domains::store);
+            route.post(
+                "/admin/organization-domains/{organization_domain}/verify",
+                admin_org_domains::verify,
+            );
+            route.patch(
+                "/admin/organization-domains/{organization_domain}",
+                admin_org_domains::update_domain,
+            );
+            route.delete(
+                "/admin/organization-domains/{organization_domain}",
+                admin_org_domains::destroy,
+            );
 
-        route.post("/admin/oauth-apps", admin_oauth_apps::store);
-        route.patch("/admin/oauth-apps/{oauth_app}", admin_oauth_apps::update);
-        route.delete("/admin/oauth-apps/{oauth_app}", admin_oauth_apps::destroy);
+            route.post("/admin/oauth-apps", admin_oauth_apps::store);
+            route.patch("/admin/oauth-apps/{oauth_app}", admin_oauth_apps::update);
+            route.delete("/admin/oauth-apps/{oauth_app}", admin_oauth_apps::destroy);
 
-        route.post("/admin/users/{user}/suspend", admin_user_suspensions::store);
-        route.delete("/admin/users/{user}/suspend", admin_user_suspensions::destroy);
+            route.post("/admin/users/{user}/suspend", admin_user_suspensions::store);
+            route.delete("/admin/users/{user}/suspend", admin_user_suspensions::destroy);
 
-        route.get("/oauth/authorize", oauth_server::authorize);
-        route.post("/oauth/authorize", oauth_server::approve);
+            route.get("/oauth/authorize", oauth_server::authorize);
+            route.post("/oauth/authorize", oauth_server::approve);
 
-        route.get("/projects/{project}/apps/{plugin_id}", project_apps::show);
+            route.get("/projects/{project}/apps/{plugin_id}", project_apps::show);
 
-        route.post("/admin/importer", importer::store);
-        route.get("/admin/importer/{import_job}", importer::show);
+            route.post("/admin/importer", importer::store);
+            route.get("/admin/importer/{import_job}", importer::show);
 
-        route.get("/admin/sync/catalog/{provider}", collaboration_sync::index);
-        route.post(
-            "/admin/sync/catalog/{provider}/{alias}/preview",
-            collaboration_sync::preview,
-        );
-        route.post(
-            "/admin/sync/catalog/{provider}/{alias}/apply",
-            collaboration_sync::apply,
-        );
-        route.get("/admin/sync/jira", jira_sync::index);
-        route.post("/admin/sync/jira/{alias}/preview", jira_sync::preview);
-        route.post("/admin/sync/jira/{alias}/apply", jira_sync::apply);
-        route.get("/admin/sync/sources", sync_wizard::sources);
-        route.get("/admin/sync/redmine", redmine_sync::list);
-        route.get("/admin/sync/redmine/{id}/conflicts", redmine_sync::conflicts);
-        route.post("/admin/sync/redmine/{id}/mode", redmine_sync::mode);
-        route.post("/admin/sync/redmine/{id}/cycle", redmine_sync::cycle);
-        route.post("/admin/sync/redmine/{id}/resolve", redmine_sync::resolve);
-        route.post("/admin/sync/redmine/connections", redmine_sync::connect);
-        route.get("/admin/sync/redmine/{id}/discovery", redmine_sync::discovery);
-        route.post("/admin/sync/redmine/{id}/approve", redmine_sync::approve);
-        route.get("/admin/sync/redmine/{id}/status", redmine_sync::status);
-        route.post("/admin/sync/redmine/{id}/scan", redmine_sync::scan);
-        route.post("/admin/sync/redmine/{id}/pause", redmine_sync::pause);
-        route.get("/admin/sync/redmine/{id}/import/options", redmine_sync::import_options);
-        route.post("/admin/sync/redmine/{id}/import/project", redmine_sync::create_import_project);
-        route.post("/admin/sync/redmine/{id}/import/preview", redmine_sync::import_preview);
-        route.post("/admin/sync/redmine/{id}/import/apply", redmine_sync::import_apply);
+            route.get("/admin/sync/catalog/{provider}", collaboration_sync::index);
+            route.post(
+                "/admin/sync/catalog/{provider}/{alias}/preview",
+                collaboration_sync::preview,
+            );
+            route.post(
+                "/admin/sync/catalog/{provider}/{alias}/apply",
+                collaboration_sync::apply,
+            );
+            route.get("/admin/sync/jira", jira_sync::index);
+            route.post("/admin/sync/jira/{alias}/preview", jira_sync::preview);
+            route.post("/admin/sync/jira/{alias}/apply", jira_sync::apply);
+            route.get("/admin/sync/sources", sync_wizard::sources);
+            route.get("/admin/sync/redmine", redmine_sync::list);
+            route.get("/admin/sync/redmine/{id}/conflicts", redmine_sync::conflicts);
+            route.post("/admin/sync/redmine/{id}/mode", redmine_sync::mode);
+            route.post("/admin/sync/redmine/{id}/cycle", redmine_sync::cycle);
+            route.post("/admin/sync/redmine/{id}/resolve", redmine_sync::resolve);
+            route.post("/admin/sync/redmine/connections", redmine_sync::connect);
+            route.get("/admin/sync/redmine/{id}/discovery", redmine_sync::discovery);
+            route.post("/admin/sync/redmine/{id}/approve", redmine_sync::approve);
+            route.get("/admin/sync/redmine/{id}/status", redmine_sync::status);
+            route.post("/admin/sync/redmine/{id}/scan", redmine_sync::scan);
+            route.post("/admin/sync/redmine/{id}/pause", redmine_sync::pause);
+            route.get("/admin/sync/redmine/{id}/import/options", redmine_sync::import_options);
+            route.post("/admin/sync/redmine/{id}/import/project", redmine_sync::create_import_project);
+            route.post("/admin/sync/redmine/{id}/import/preview", redmine_sync::import_preview);
+            route.post("/admin/sync/redmine/{id}/import/apply", redmine_sync::import_apply);
 
-        route.post("/admin/sync/connections", sync_wizard::connection);
-        route.post("/admin/sync/projects", sync_wizard::project);
-        route.post("/admin/sync/connections/{connection}/revisions", sync_wizard::revision);
-        route.post("/admin/sync/revisions/{revision}/preview", sync_wizard::preview);
-        route.post("/admin/sync/runs", sync_wizard::confirm);
-        route.post("/admin/sync/runs/{id}/steps", sync_wizard::advance);
-        route.post("/admin/sync/runs/{id}/control/{action}", sync_wizard::control);
-        route.get("/admin/sync/runs/{id}/report", sync_wizard::report);
+            route.post("/admin/sync/connections", sync_wizard::connection);
+            route.post("/admin/sync/projects", sync_wizard::project);
+            route.post("/admin/sync/connections/{connection}/revisions", sync_wizard::revision);
+            route.post("/admin/sync/revisions/{revision}/preview", sync_wizard::preview);
+            route.post("/admin/sync/runs", sync_wizard::confirm);
+            route.post("/admin/sync/runs/{id}/steps", sync_wizard::advance);
+            route.post("/admin/sync/runs/{id}/control/{action}", sync_wizard::control);
+            route.get("/admin/sync/runs/{id}/report", sync_wizard::report);
 
-        route.get("/admin/audit-log", audit_logs::index);
+            route.get("/admin/audit-log", audit_logs::index);
 
-        route.get("/admin/webhooks", webhooks::index);
-        route.post("/admin/webhooks", webhooks::store);
-        route.patch("/admin/webhooks/{webhook}", webhooks::update);
-        route.delete("/admin/webhooks/{webhook}", webhooks::destroy);
+            route.get("/admin/webhooks", webhooks::index);
+            route.post("/admin/webhooks", webhooks::store);
+            route.patch("/admin/webhooks/{webhook}", webhooks::update);
+            route.delete("/admin/webhooks/{webhook}", webhooks::destroy);
 
-        // M7: Enterprise Integrations Hub (Confluence, GitLab, CI/Alert Receivers, ChatOps, Mail Ingest, Smart Links)
-        route.post(
-            "/admin/confluence-instances",
-            enterprise_integrations::store_confluence_instance,
-        );
-        route.patch(
-            "/admin/confluence-instances/{confluence_instance}",
-            enterprise_integrations::update_confluence_instance,
-        );
-        route.delete(
-            "/admin/confluence-instances/{confluence_instance}",
-            enterprise_integrations::destroy_confluence_instance,
-        );
-        route.post(
-            "/admin/confluence-instances/{confluence_instance}/test-connection",
-            enterprise_integrations::test_confluence_instance,
-        );
-        route.get(
-            "/admin/confluence-instances/{confluence_instance}/spaces",
-            enterprise_integrations::list_confluence_spaces,
-        );
+            // M7: Enterprise Integrations Hub (Confluence, GitLab, CI/Alert Receivers, ChatOps, Mail Ingest, Smart Links)
+            route.post(
+                "/admin/confluence-instances",
+                enterprise_integrations::store_confluence_instance,
+            );
+            route.patch(
+                "/admin/confluence-instances/{confluence_instance}",
+                enterprise_integrations::update_confluence_instance,
+            );
+            route.delete(
+                "/admin/confluence-instances/{confluence_instance}",
+                enterprise_integrations::destroy_confluence_instance,
+            );
+            route.post(
+                "/admin/confluence-instances/{confluence_instance}/test-connection",
+                enterprise_integrations::test_confluence_instance,
+            );
+            route.get(
+                "/admin/confluence-instances/{confluence_instance}/spaces",
+                enterprise_integrations::list_confluence_spaces,
+            );
 
-        route.post(
-            "/admin/gitlab-instances",
-            enterprise_integrations::store_gitlab_instance,
-        );
-        route.patch(
-            "/admin/gitlab-instances/{gitlab_instance}",
-            enterprise_integrations::update_gitlab_instance,
-        );
-        route.delete(
-            "/admin/gitlab-instances/{gitlab_instance}",
-            enterprise_integrations::destroy_gitlab_instance,
-        );
-        route.post(
-            "/admin/gitlab-instances/{gitlab_instance}/test-connection",
-            enterprise_integrations::test_gitlab_instance,
-        );
-        route.get(
-            "/admin/gitlab-instances/{gitlab_instance}/groups",
-            enterprise_integrations::list_gitlab_groups,
-        );
-        route.get(
-            "/admin/gitlab-instances/{gitlab_instance}/projects",
-            enterprise_integrations::list_gitlab_projects,
-        );
-        route.get(
-            "/admin/gitlab-instances/{gitlab_instance}/oauth/authorize",
-            enterprise_integrations::gitlab_oauth_authorize,
-        );
-        route.get(
-            "/admin/gitlab-instances/{gitlab_instance}/oauth/callback",
-            enterprise_integrations::gitlab_oauth_callback,
-        );
+            route.post(
+                "/admin/gitlab-instances",
+                enterprise_integrations::store_gitlab_instance,
+            );
+            route.patch(
+                "/admin/gitlab-instances/{gitlab_instance}",
+                enterprise_integrations::update_gitlab_instance,
+            );
+            route.delete(
+                "/admin/gitlab-instances/{gitlab_instance}",
+                enterprise_integrations::destroy_gitlab_instance,
+            );
+            route.post(
+                "/admin/gitlab-instances/{gitlab_instance}/test-connection",
+                enterprise_integrations::test_gitlab_instance,
+            );
+            route.get(
+                "/admin/gitlab-instances/{gitlab_instance}/groups",
+                enterprise_integrations::list_gitlab_groups,
+            );
+            route.get(
+                "/admin/gitlab-instances/{gitlab_instance}/projects",
+                enterprise_integrations::list_gitlab_projects,
+            );
+            route.get(
+                "/admin/gitlab-instances/{gitlab_instance}/oauth/authorize",
+                enterprise_integrations::gitlab_oauth_authorize,
+            );
+            route.get(
+                "/admin/gitlab-instances/{gitlab_instance}/oauth/callback",
+                enterprise_integrations::gitlab_oauth_callback,
+            );
 
-        route.post(
-            "/admin/chat-connections",
-            enterprise_integrations::store_chat_connection,
-        );
-        route.patch(
-            "/admin/chat-connections/{chat_connection}",
-            enterprise_integrations::update_chat_connection,
-        );
-        route.delete(
-            "/admin/chat-connections/{chat_connection}",
-            enterprise_integrations::destroy_chat_connection,
-        );
-        route.post(
-            "/admin/chat-connections/{chat_connection}/test-message",
-            enterprise_integrations::test_chat_connection,
-        );
+            route.post(
+                "/admin/chat-connections",
+                enterprise_integrations::store_chat_connection,
+            );
+            route.patch(
+                "/admin/chat-connections/{chat_connection}",
+                enterprise_integrations::update_chat_connection,
+            );
+            route.delete(
+                "/admin/chat-connections/{chat_connection}",
+                enterprise_integrations::destroy_chat_connection,
+            );
+            route.post(
+                "/admin/chat-connections/{chat_connection}/test-message",
+                enterprise_integrations::test_chat_connection,
+            );
 
-        route.post("/admin/mail-ingest", enterprise_integrations::store_mail_ingest);
-        route.patch(
-            "/admin/mail-ingest/{mail_ingest_config}",
-            enterprise_integrations::update_mail_ingest,
-        );
-        route.delete(
-            "/admin/mail-ingest/{mail_ingest_config}",
-            enterprise_integrations::destroy_mail_ingest,
-        );
-        route.post(
-            "/admin/mail-ingest/{mail_ingest_config}/test-connection",
-            enterprise_integrations::test_mail_ingest,
-        );
-        route.post(
-            "/admin/mail-ingest/{mail_ingest_config}/poll",
-            enterprise_integrations::poll_mail_ingest,
-        );
+            route.post("/admin/mail-ingest", enterprise_integrations::store_mail_ingest);
+            route.patch(
+                "/admin/mail-ingest/{mail_ingest_config}",
+                enterprise_integrations::update_mail_ingest,
+            );
+            route.delete(
+                "/admin/mail-ingest/{mail_ingest_config}",
+                enterprise_integrations::destroy_mail_ingest,
+            );
+            route.post(
+                "/admin/mail-ingest/{mail_ingest_config}/test-connection",
+                enterprise_integrations::test_mail_ingest,
+            );
+            route.post(
+                "/admin/mail-ingest/{mail_ingest_config}/poll",
+                enterprise_integrations::poll_mail_ingest,
+            );
 
-        route.post(
-            "/admin/ci-alert-receivers",
-            enterprise_integrations::store_ci_alert_receiver,
-        );
-        route.patch(
-            "/admin/ci-alert-receivers/{ci_alert_receiver}",
-            enterprise_integrations::update_ci_alert_receiver,
-        );
-        route.delete(
-            "/admin/ci-alert-receivers/{ci_alert_receiver}",
-            enterprise_integrations::destroy_ci_alert_receiver,
-        );
+            route.post(
+                "/admin/ci-alert-receivers",
+                enterprise_integrations::store_ci_alert_receiver,
+            );
+            route.patch(
+                "/admin/ci-alert-receivers/{ci_alert_receiver}",
+                enterprise_integrations::update_ci_alert_receiver,
+            );
+            route.delete(
+                "/admin/ci-alert-receivers/{ci_alert_receiver}",
+                enterprise_integrations::destroy_ci_alert_receiver,
+            );
 
-        route.get(
-            "/projects/{project}/confluence",
-            enterprise_integrations::project_confluence,
-        );
-        route.get(
-            "/projects/{project}/confluence/imports/{batch_id}/assets/{filename}",
-            enterprise_integrations::confluence_import_asset,
-        );
-        route.post(
-            "/projects/{project}/confluence/space-mappings",
-            enterprise_integrations::store_confluence_space_mapping,
-        );
-        route.delete(
-            "/projects/{project}/confluence/space-mappings/{mapping}",
-            enterprise_integrations::destroy_confluence_space_mapping,
-        );
-        route.get(
-            "/projects/{project}/confluence/search",
-            enterprise_integrations::search_confluence_pages,
-        );
-        route.post(
-            "/projects/{project}/confluence/import",
-            enterprise_integrations::import_confluence_pages,
-        );
-        route
-            .post(
-                "/projects/{project}/confluence/import-archive",
-                enterprise_integrations::import_confluence_archive,
-            )
-            .middleware(laravel::http::middleware::LimitBody::bytes(105 * 1024 * 1024));
+            route.get(
+                "/projects/{project}/confluence",
+                enterprise_integrations::project_confluence,
+            );
+            route.get(
+                "/projects/{project}/confluence/imports/{batch_id}/assets/{filename}",
+                enterprise_integrations::confluence_import_asset,
+            );
+            route.post(
+                "/projects/{project}/confluence/space-mappings",
+                enterprise_integrations::store_confluence_space_mapping,
+            );
+            route.delete(
+                "/projects/{project}/confluence/space-mappings/{mapping}",
+                enterprise_integrations::destroy_confluence_space_mapping,
+            );
+            route.get(
+                "/projects/{project}/confluence/search",
+                enterprise_integrations::search_confluence_pages,
+            );
+            route.post(
+                "/projects/{project}/confluence/import",
+                enterprise_integrations::import_confluence_pages,
+            );
+            route
+                .post(
+                    "/projects/{project}/confluence/import-archive",
+                    enterprise_integrations::import_confluence_archive,
+                )
+                .middleware(laravel::http::middleware::LimitBody::bytes(105 * 1024 * 1024));
 
-        route.get(
-            "/projects/{project}/deployments",
-            enterprise_integrations::project_deployments,
-        );
+            route.get(
+                "/projects/{project}/deployments",
+                enterprise_integrations::project_deployments,
+            );
 
-        route.post(
-            "/projects/{project}/gitlab/repo-mappings",
-            enterprise_integrations::store_gitlab_repo_mapping,
-        );
-        route.patch(
-            "/projects/{project}/gitlab/repo-mappings/{mapping}",
-            enterprise_integrations::update_gitlab_repo_mapping,
-        );
-        route.delete(
-            "/projects/{project}/gitlab/repo-mappings/{mapping}",
-            enterprise_integrations::destroy_gitlab_repo_mapping,
-        );
-        route.post(
-            "/projects/{project}/gitlab/repo-mappings/{mapping}/webhook",
-            enterprise_integrations::register_gitlab_repo_webhook,
-        );
-        route.delete(
-            "/projects/{project}/gitlab/repo-mappings/{mapping}/webhook",
-            enterprise_integrations::remove_gitlab_repo_webhook,
-        );
+            route.post(
+                "/projects/{project}/gitlab/repo-mappings",
+                enterprise_integrations::store_gitlab_repo_mapping,
+            );
+            route.patch(
+                "/projects/{project}/gitlab/repo-mappings/{mapping}",
+                enterprise_integrations::update_gitlab_repo_mapping,
+            );
+            route.delete(
+                "/projects/{project}/gitlab/repo-mappings/{mapping}",
+                enterprise_integrations::destroy_gitlab_repo_mapping,
+            );
+            route.post(
+                "/projects/{project}/gitlab/repo-mappings/{mapping}/webhook",
+                enterprise_integrations::register_gitlab_repo_webhook,
+            );
+            route.delete(
+                "/projects/{project}/gitlab/repo-mappings/{mapping}/webhook",
+                enterprise_integrations::remove_gitlab_repo_webhook,
+            );
 
-        route.post(
-            "/projects/{project}/chat-channels",
-            enterprise_integrations::store_chat_project_channel,
-        );
-        route.delete(
-            "/projects/{project}/chat-channels/{channel}",
-            enterprise_integrations::destroy_chat_project_channel,
-        );
-        route.post(
-            "/projects/{project}/ci-alert-receivers",
-            enterprise_integrations::store_project_ci_alert_receiver,
-        );
-        route.delete(
-            "/projects/{project}/ci-alert-receivers/{receiver}",
-            enterprise_integrations::destroy_project_ci_alert_receiver,
-        );
+            route.post(
+                "/projects/{project}/chat-channels",
+                enterprise_integrations::store_chat_project_channel,
+            );
+            route.delete(
+                "/projects/{project}/chat-channels/{channel}",
+                enterprise_integrations::destroy_chat_project_channel,
+            );
+            route.post(
+                "/projects/{project}/ci-alert-receivers",
+                enterprise_integrations::store_project_ci_alert_receiver,
+            );
+            route.delete(
+                "/projects/{project}/ci-alert-receivers/{receiver}",
+                enterprise_integrations::destroy_project_ci_alert_receiver,
+            );
 
-        route.post(
-            "/sprints/{sprint}/confluence/retro-page",
-            sprints::create_confluence_retro_page,
-        );
-        route.post(
-            "/projects/{project}/releases/{version}/confluence/release-notes",
-            releases::publish_confluence_release_notes,
-        );
+            route.post(
+                "/sprints/{sprint}/confluence/retro-page",
+                sprints::create_confluence_retro_page,
+            );
+            route.post(
+                "/projects/{project}/releases/{version}/confluence/release-notes",
+                releases::publish_confluence_release_notes,
+            );
 
-        route.post(
-            "/issues/{issue}/confluence-links",
-            enterprise_integrations::store_issue_confluence_link,
-        );
-        route.delete(
-            "/issues/{issue}/confluence-links/{link}",
-            enterprise_integrations::destroy_issue_confluence_link,
-        );
-        route.get(
-            "/issues/{issue}/confluence-links/{link}/preview",
-            enterprise_integrations::preview_issue_confluence_link,
-        );
-        route.post(
-            "/issues/{issue}/confluence-pages",
-            enterprise_integrations::create_issue_confluence_page,
-        );
-        route.post(
-            "/issues/{issue}/gitlab/branches",
-            enterprise_integrations::create_issue_gitlab_branch,
-        );
-        route.post(
-            "/issues/{issue}/gitlab/merge-requests",
-            enterprise_integrations::create_issue_gitlab_mr,
-        );
+            route.post(
+                "/issues/{issue}/confluence-links",
+                enterprise_integrations::store_issue_confluence_link,
+            );
+            route.delete(
+                "/issues/{issue}/confluence-links/{link}",
+                enterprise_integrations::destroy_issue_confluence_link,
+            );
+            route.get(
+                "/issues/{issue}/confluence-links/{link}/preview",
+                enterprise_integrations::preview_issue_confluence_link,
+            );
+            route.post(
+                "/issues/{issue}/confluence-pages",
+                enterprise_integrations::create_issue_confluence_page,
+            );
+            route.post(
+                "/issues/{issue}/gitlab/branches",
+                enterprise_integrations::create_issue_gitlab_branch,
+            );
+            route.post(
+                "/issues/{issue}/gitlab/merge-requests",
+                enterprise_integrations::create_issue_gitlab_mr,
+            );
 
-        route.get("/smart-links/resolve", enterprise_integrations::resolve_smart_link);
-        route.get("/profile/chat-link", enterprise_integrations::profile_chat_link_show);
-        route.post("/profile/chat-link", enterprise_integrations::profile_chat_link_store);
-        route.delete(
-            "/profile/chat-link/{id}",
-            enterprise_integrations::profile_chat_link_destroy,
-        );
+            route.get("/smart-links/resolve", enterprise_integrations::resolve_smart_link);
+            route.get("/profile/chat-link", enterprise_integrations::profile_chat_link_show);
+            route.post("/profile/chat-link", enterprise_integrations::profile_chat_link_store);
+            route.delete(
+                "/profile/chat-link/{id}",
+                enterprise_integrations::profile_chat_link_destroy,
+            );
+        });
 
         route.get("/docs", pages::workspace_index);
         route.post("/docs", pages::store_workspace);
-        route.get("/docs/templates", pages::templates_index);
-        route.delete("/docs/templates/{page_template}", pages::destroy_template);
-        route.get("/docs/issue-search", page_issue_links::search_issues);
+        route.get("/docs/spaces", page_spaces::index);
+        route.post("/docs/spaces", page_spaces::store);
+        route.get("/docs/spaces/{space}", page_spaces::show);
+        route.patch("/docs/spaces/{space}", page_spaces::update);
+        route.delete("/docs/spaces/{space}", page_spaces::destroy);
+        route.get("/docs/spaces/{space}/blog", page_spaces::blog_index);
+        route.get("/docs/spaces/{space}/permissions", page_spaces::permissions_index);
+        route.put("/docs/spaces/{space}/permissions", page_spaces::permissions_update);
+        route.get("/docs/spaces/{space}/guests", space_guests::index);
+        route.post("/docs/spaces/{space}/guests", space_guests::store);
+        route.delete(
+            "/docs/spaces/{space}/guests/{space_guest_membership}",
+            space_guests::destroy,
+        );
+        route.get("/docs/spaces/{space}/retention", page_analytics::show_retention);
+        route.put("/docs/spaces/{space}/retention", page_analytics::update_retention);
         route.get("/docs/page-search", pages::search_pages);
-        route
-            .post("/docs/import/preview", page_imports::preview_workspace)
-            .middleware(laravel::http::middleware::LimitBody::bytes(105 * 1024 * 1024));
-        route
-            .post("/docs/import", page_imports::store_workspace)
-            .middleware(laravel::http::middleware::LimitBody::bytes(105 * 1024 * 1024));
-        route.get("/docs/import/{page_import_batch}", page_imports::show);
         route.post(
             "/docs/comments/{page_comment}/reactions",
             page_comments::toggle_reaction,
         );
+        route.get("/docs/macros/excerpt", page_macros::excerpt);
+        route.get("/docs/macros/content-by-label", page_macros::content_by_label);
+        route.get("/docs/macros/properties-report", page_macros::properties_report);
+        route.middleware(block_guest_workspace_routes).group(|route| {
+            route.get("/docs/templates", pages::templates_index);
+            route.delete("/docs/templates/{page_template}", pages::destroy_template);
+            route.get("/docs/issue-search", page_issue_links::search_issues);
+            route
+                .post("/docs/import/preview", page_imports::preview_workspace)
+                .middleware(laravel::http::middleware::LimitBody::bytes(105 * 1024 * 1024));
+            route
+                .post("/docs/import", page_imports::store_workspace)
+                .middleware(laravel::http::middleware::LimitBody::bytes(105 * 1024 * 1024));
+            route.get("/docs/import/{page_import_batch}", page_imports::show);
+            route.get("/docs/trash", workspace_trash::index);
+            route.post("/docs/trash/restore", workspace_trash::restore);
+            route.delete("/docs/trash/purge", workspace_trash::purge);
+            route.post("/docs/bulk/archive", page_tree::bulk_archive);
+            route.post("/docs/bulk/move", page_tree::bulk_move);
+            route.post("/docs/bulk/delete", page_tree::bulk_delete);
+            route.get("/docs/macros/inline-tasks", page_macros::inline_tasks);
+            route.get("/docs/labels", page_labels::index);
+            route.get("/docs/labels/{page_label}", page_labels::show);
+            route.get("/docs/analytics", page_analytics::index);
+            route.get("/docs/spaces/{space}/analytics", page_analytics::space_index);
+        });
         route.get("/docs/{page}", pages::show);
         route.patch("/docs/{page}", pages::update_meta);
         route.delete("/docs/{page}", pages::destroy);
@@ -913,16 +968,6 @@ pub fn routes(route: &mut Router) {
         route.post("/docs/{page}/favorite", pages::favorite);
         route.delete("/docs/{page}/favorite", pages::unfavorite);
         route.patch("/docs/{page}/move", pages::move_page);
-        route.get("/docs/trash", workspace_trash::index);
-        route.post("/docs/trash/restore", workspace_trash::restore);
-        route.delete("/docs/trash/purge", workspace_trash::purge);
-        route.post("/docs/bulk/archive", page_tree::bulk_archive);
-        route.post("/docs/bulk/move", page_tree::bulk_move);
-        route.post("/docs/bulk/delete", page_tree::bulk_delete);
-        route.get("/docs/macros/excerpt", page_macros::excerpt);
-        route.get("/docs/macros/content-by-label", page_macros::content_by_label);
-        route.get("/docs/macros/properties-report", page_macros::properties_report);
-        route.get("/docs/macros/inline-tasks", page_macros::inline_tasks);
         route.post("/docs/{page}/redirect", pages::redirect_page);
         route.patch("/docs/{page}/access", pages::update_access);
         route.post("/docs/{page}/shares", pages::store_share);
@@ -931,17 +976,6 @@ pub fn routes(route: &mut Router) {
         route.delete("/docs/{page}/labels/{page_label}", pages::detach_label);
         route.post("/docs/{page}/save-as-template", pages::save_as_template);
         route.post("/docs/{page}/convert-to-issue", page_issue_links::convert_to_issue);
-        route.get("/docs/{page}/versions", page_versions::index);
-        route.post("/docs/{page}/versions", page_versions::store);
-        route.get("/docs/{page}/versions/{page_version}", page_versions::show);
-        route.post("/docs/{page}/versions/{page_version}/restore", page_versions::restore);
-        route.get("/docs/{page}/comments", page_comments::index);
-        route.post("/docs/{page}/comments", page_comments::store);
-        route.patch("/docs/{page}/comments/{page_comment}", page_comments::update);
-        route.delete("/docs/{page}/comments/{page_comment}", page_comments::destroy);
-        route.post("/docs/{page}/comments/{page_comment}/resolve", page_comments::resolve);
-        route.delete("/docs/{page}/comments/{page_comment}/resolve", page_comments::reopen);
-        route.get("/docs/{page}/assets", page_assets::index);
         route.post("/docs/{page}/duplicate", page_tree::duplicate);
         route.get("/docs/{page}/watchers", page_watchers::index);
         route.post("/docs/{page}/watchers", page_watchers::store);
@@ -952,128 +986,153 @@ pub fn routes(route: &mut Router) {
             "/docs/{page}/inline-tasks/{task_key}/toggle",
             page_macros::toggle_inline_task,
         );
+        route.get("/docs/{page}/versions", page_versions::index);
+        route.post("/docs/{page}/versions", page_versions::store);
+        route.get("/docs/{page}/versions/diff", page_versions::diff);
+        route.get("/docs/{page}/versions/{page_version}", page_versions::show);
+        route.patch("/docs/{page}/versions/{page_version}", page_versions::update);
+        route.post("/docs/{page}/versions/{page_version}/restore", page_versions::restore);
+        route.get("/docs/{page}/comments", page_comments::index);
+        route.post("/docs/{page}/comments", page_comments::store);
+        route.patch("/docs/{page}/comments/{page_comment}", page_comments::update);
+        route.delete("/docs/{page}/comments/{page_comment}", page_comments::destroy);
+        route.post("/docs/{page}/comments/{page_comment}/resolve", page_comments::resolve);
+        route.delete("/docs/{page}/comments/{page_comment}/resolve", page_comments::reopen);
+        route.get("/docs/{page}/assets", page_assets::index);
         route.post("/docs/{page}/assets", page_assets::store);
         route.get("/docs/{page}/assets/{page_asset}", page_assets::show);
-        route.get("/docs/{page}/versions/diff", page_versions::diff);
         route.delete("/docs/{page}/assets/{page_asset}", page_assets::destroy);
-        route.patch("/docs/{page}/versions/{page_version}", page_versions::update);
         route.get("/docs/{page}/export", page_exports::export);
         route.get("/docs/{page}/print", page_exports::print_view);
-        route.get("/projects/{project}/docs", pages::project_index);
-        route.get("/projects/{project}/memory", project_memories::index);
-        route.get(
-            "/projects/{project}/memory/issues/{issue}",
-            project_memories::show_source_issue,
-        );
-        route.post("/projects/{project}/memory", project_memories::store_decision);
-        route
-            .post(
-                "/projects/{project}/memory/issue-draft",
-                project_memories::assistant::draft,
-            )
-            .middleware(Throttle::per_minute(10).bucket("project-issue-draft"));
-        route.get(
-            "/projects/{project}/memory/sprints/{sprint}",
-            project_memories::assistant::sprint_summary,
-        );
-        #[cfg(feature = "agent-runtime")]
-        {
-            use crate::http::handlers::agent_approvals;
-            route.get("/projects/{project}/agent-runs", agent_approvals::index);
-            route.post(
-                "/projects/{project}/agent-runs/dead-letters/{delivery_id}/redrive",
-                agent_approvals::redrive,
-            );
-            route.patch("/projects/{project}/agent-runs/policy", agent_approvals::policy);
-            route.post(
-                "/projects/{project}/agent-runs/approvals/{approval_id}",
-                agent_approvals::decide,
-            );
-            route.post(
-                "/projects/{project}/agent-runs/{run_id}/control",
-                agent_approvals::control,
-            );
-            route.post(
-                "/projects/{project}/agent-runs/{run_id}/rollback-summary",
-                agent_approvals::rollback,
-            );
-        }
-        route.get("/projects/{project}/agents", agent_accounts::index);
-        route.post("/projects/{project}/agents", agent_accounts::store);
-        route.delete("/projects/{project}/agents/{agent_account}", agent_accounts::destroy);
-        route.patch("/projects/{project}/memory", project_memories::update);
-        route.post("/projects/{project}/docs", pages::store_project);
-        route.get("/projects/{project}/docs/{page}", pages::project_show);
-        route.post(
-            "/projects/{project}/confluence/drafts/{imported_doc_draft}/promote",
-            pages::promote_confluence_draft,
-        );
-        route.post(
-            "/projects/{project}/confluence/batches/{confluence_import_batch}/promote",
-            pages::promote_confluence_batch,
-        );
-
-        // M9: Dynamic Table Lens, Calendar, My Tasks, Goals / OKRs & Project Forms
-        route.get("/projects/{project}/issues/table-data", issues::table_data);
-        route.get("/projects/{project}/table-views", table_views::index);
-        route.post("/projects/{project}/table-views", table_views::store);
-        route.patch("/projects/{project}/table-views/{table_view}", table_views::update);
-        route
-            .post("/projects/{project}/docs/import/preview", page_imports::preview_project)
-            .middleware(laravel::http::middleware::LimitBody::bytes(105 * 1024 * 1024));
-        route
-            .post("/projects/{project}/docs/import", page_imports::store_project)
-            .middleware(laravel::http::middleware::LimitBody::bytes(105 * 1024 * 1024));
-        route.delete("/projects/{project}/table-views/{table_view}", table_views::destroy);
-
-        route.get("/projects/{project}/calendar", project_calendar::show);
-        route.get("/projects/{project}/timeline", planning::show);
-        route
-            .post("/projects/{project}/schedule-preview", planning::preview::store)
-            .middleware(Throttle::per_minute(90).bucket("schedule-preview"));
-        route
-            .post("/projects/{project}/schedule-exchange", planning::exchange::store)
-            .middleware(Throttle::per_minute(15).bucket("schedule-exchange"));
-        route.post("/projects/{project}/baselines", planning::baselines::store);
-        route.get("/projects/{project}/capacity", planning::capacity::show);
-        route.post("/projects/{project}/capacity/rates", planning::capacity::store);
-        route.get("/projects/{project}/plans", planning::plans::index);
-        route.post("/projects/{project}/plans", planning::plans::store);
-        route.get("/projects/{project}/plans/{portfolio_plan}", planning::plans::show);
-        route.patch("/projects/{project}/plans/{portfolio_plan}", planning::plans::update);
-        route.delete("/projects/{project}/plans/{portfolio_plan}", planning::plans::destroy);
+        route.get("/docs/{page}/public-links", page_public_links::index);
+        route.post("/docs/{page}/public-links", page_public_links::store);
         route.delete(
-            "/projects/{project}/plans/{portfolio_plan}/unavailable-sources",
-            planning::plans::unavailable_sources::destroy,
+            "/docs/{page}/public-links/{page_public_link}",
+            page_public_links::destroy,
         );
-        route.get("/my-tasks", my_tasks::index);
+        route.get("/docs/{page}/approvals", page_approvals::index);
+        route.post("/docs/{page}/approvals", page_approvals::store);
+        route.post("/docs/{page}/approvals/decide", page_approvals::decide);
+        route.post("/docs/{page}/verify", page_approvals::verify);
+        route.delete("/docs/{page}/verify", page_approvals::unverify);
 
-        route.get("/goals", goals::workspace_index);
-        route.post("/goals", goals::store);
-        route.get("/goals/{goal}", goals::show);
-        route.patch("/goals/{goal}", goals::update);
-        route.delete("/goals/{goal}", goals::destroy);
-        route.post("/goals/{goal}/recalculate", goals::recalculate);
-        route.get("/projects/{project}/goals", goals::project_index);
-        route.post("/projects/{project}/goals", goals::store_for_project);
-        route.post("/goals/{goal}/key-results", goal_key_results::store);
-        route.patch("/goals/{goal}/key-results/{key_result}", goal_key_results::update);
-        route.delete("/goals/{goal}/key-results/{key_result}", goal_key_results::destroy);
-        route.post("/goals/{goal}/links", goal_links::store);
-        route.delete("/goals/{goal}/links/{goal_link}", goal_links::destroy);
+        route.middleware(block_guest_workspace_routes).group(|route| {
+            route.get("/projects/{project}/docs", pages::project_index);
+            route.get("/projects/{project}/memory", project_memories::index);
+            route.get(
+                "/projects/{project}/memory/issues/{issue}",
+                project_memories::show_source_issue,
+            );
+            route.post("/projects/{project}/memory", project_memories::store_decision);
+            route
+                .post(
+                    "/projects/{project}/memory/issue-draft",
+                    project_memories::assistant::draft,
+                )
+                .middleware(Throttle::per_minute(10).bucket("project-issue-draft"));
+            route.get(
+                "/projects/{project}/memory/sprints/{sprint}",
+                project_memories::assistant::sprint_summary,
+            );
+            #[cfg(feature = "agent-runtime")]
+            {
+                use crate::http::handlers::agent_approvals;
+                route.get("/projects/{project}/agent-runs", agent_approvals::index);
+                route.post(
+                    "/projects/{project}/agent-runs/dead-letters/{delivery_id}/redrive",
+                    agent_approvals::redrive,
+                );
+                route.patch("/projects/{project}/agent-runs/policy", agent_approvals::policy);
+                route.post(
+                    "/projects/{project}/agent-runs/approvals/{approval_id}",
+                    agent_approvals::decide,
+                );
+                route.post(
+                    "/projects/{project}/agent-runs/{run_id}/control",
+                    agent_approvals::control,
+                );
+                route.post(
+                    "/projects/{project}/agent-runs/{run_id}/rollback-summary",
+                    agent_approvals::rollback,
+                );
+            }
+            route.get("/projects/{project}/agents", agent_accounts::index);
+            route.post("/projects/{project}/agents", agent_accounts::store);
+            route.delete("/projects/{project}/agents/{agent_account}", agent_accounts::destroy);
+            route.patch("/projects/{project}/memory", project_memories::update);
+            route.post("/projects/{project}/docs", pages::store_project);
+            route
+                .post("/projects/{project}/docs/import/preview", page_imports::preview_project)
+                .middleware(laravel::http::middleware::LimitBody::bytes(105 * 1024 * 1024));
+            route
+                .post("/projects/{project}/docs/import", page_imports::store_project)
+                .middleware(laravel::http::middleware::LimitBody::bytes(105 * 1024 * 1024));
+            route.get("/projects/{project}/docs/{page}", pages::project_show);
+            route.post(
+                "/projects/{project}/confluence/drafts/{imported_doc_draft}/promote",
+                pages::promote_confluence_draft,
+            );
+            route.post(
+                "/projects/{project}/confluence/batches/{confluence_import_batch}/promote",
+                pages::promote_confluence_batch,
+            );
 
-        route.get("/projects/{project}/forms", project_forms::index);
-        route.post("/projects/{project}/forms", project_forms::store);
-        route.patch("/projects/{project}/forms/{project_form}", project_forms::update);
-        route.delete("/projects/{project}/forms/{project_form}", project_forms::destroy);
-        route.get(
-            "/projects/{project}/forms/{project_form}/submit",
-            project_forms::show_internal,
-        );
-        route.post(
-            "/projects/{project}/forms/{project_form}/submit",
-            project_forms::submit_internal,
-        );
+            // M9: Dynamic Table Lens, Calendar, My Tasks, Goals / OKRs & Project Forms
+            route.get("/projects/{project}/issues/table-data", issues::table_data);
+            route.get("/projects/{project}/table-views", table_views::index);
+            route.post("/projects/{project}/table-views", table_views::store);
+            route.patch("/projects/{project}/table-views/{table_view}", table_views::update);
+            route.delete("/projects/{project}/table-views/{table_view}", table_views::destroy);
+
+            route.get("/projects/{project}/calendar", project_calendar::show);
+            route.get("/projects/{project}/timeline", planning::show);
+            route
+                .post("/projects/{project}/schedule-preview", planning::preview::store)
+                .middleware(Throttle::per_minute(90).bucket("schedule-preview"));
+            route
+                .post("/projects/{project}/schedule-exchange", planning::exchange::store)
+                .middleware(Throttle::per_minute(15).bucket("schedule-exchange"));
+            route.post("/projects/{project}/baselines", planning::baselines::store);
+            route.get("/projects/{project}/capacity", planning::capacity::show);
+            route.post("/projects/{project}/capacity/rates", planning::capacity::store);
+            route.get("/projects/{project}/plans", planning::plans::index);
+            route.post("/projects/{project}/plans", planning::plans::store);
+            route.get("/projects/{project}/plans/{portfolio_plan}", planning::plans::show);
+            route.patch("/projects/{project}/plans/{portfolio_plan}", planning::plans::update);
+            route.delete("/projects/{project}/plans/{portfolio_plan}", planning::plans::destroy);
+            route.delete(
+                "/projects/{project}/plans/{portfolio_plan}/unavailable-sources",
+                planning::plans::unavailable_sources::destroy,
+            );
+            route.get("/my-tasks", my_tasks::index);
+
+            route.get("/goals", goals::workspace_index);
+            route.post("/goals", goals::store);
+            route.get("/goals/{goal}", goals::show);
+            route.patch("/goals/{goal}", goals::update);
+            route.delete("/goals/{goal}", goals::destroy);
+            route.post("/goals/{goal}/recalculate", goals::recalculate);
+            route.get("/projects/{project}/goals", goals::project_index);
+            route.post("/projects/{project}/goals", goals::store_for_project);
+            route.post("/goals/{goal}/key-results", goal_key_results::store);
+            route.patch("/goals/{goal}/key-results/{key_result}", goal_key_results::update);
+            route.delete("/goals/{goal}/key-results/{key_result}", goal_key_results::destroy);
+            route.post("/goals/{goal}/links", goal_links::store);
+            route.delete("/goals/{goal}/links/{goal_link}", goal_links::destroy);
+
+            route.get("/projects/{project}/forms", project_forms::index);
+            route.post("/projects/{project}/forms", project_forms::store);
+            route.patch("/projects/{project}/forms/{project_form}", project_forms::update);
+            route.delete("/projects/{project}/forms/{project_form}", project_forms::destroy);
+            route.get(
+                "/projects/{project}/forms/{project_form}/submit",
+                project_forms::show_internal,
+            );
+            route.post(
+                "/projects/{project}/forms/{project_form}/submit",
+                project_forms::submit_internal,
+            );
+        });
     });
 
     route.fallback(async || laravel::abort(404));

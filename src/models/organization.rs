@@ -52,6 +52,7 @@ pub enum OrgRole {
     Owner,
     Admin,
     Member,
+    Guest,
 }
 
 impl OrgRole {
@@ -59,11 +60,16 @@ impl OrgRole {
         matches!(self, Self::Owner | Self::Admin)
     }
 
+    pub fn is_guest(&self) -> bool {
+        matches!(self, Self::Guest)
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Owner => "owner",
             Self::Admin => "admin",
             Self::Member => "member",
+            Self::Guest => "guest",
         }
     }
 }
@@ -201,6 +207,10 @@ impl OrganizationPolicy {
             return Ok(Access::deny_as_not_found());
         };
 
+        if member.role.is_guest() {
+            return Ok(Access::deny("External guests cannot create projects."));
+        }
+
         if member.role.is_admin() {
             return Ok(Access::allow());
         }
@@ -216,9 +226,7 @@ impl OrganizationPolicy {
 
         if !perms.create_project_group_ids.is_empty() {
             let valid_org_group_ids: Vec<u64> = Group::query()
-                .filter(
-                    Group::organization_id.eq(organization.id) & Group::id.is_in(perms.create_project_group_ids),
-                )
+                .filter(Group::organization_id.eq(organization.id) & Group::id.is_in(perms.create_project_group_ids))
                 .pluck(Group::id)
                 .await?;
             if !valid_org_group_ids.is_empty()

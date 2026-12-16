@@ -22,6 +22,7 @@ fn parse_opt_u64(val: Option<&Value>, field: &str) -> laravel::Result<Option<u64
             Some(v) => Ok(Some(v)),
             None => match field {
                 "batch_id" => invalid!(batch_id => "batch_id must be a positive integer."),
+                "space_id" => invalid!(space_id => "space_id must be a positive integer."),
                 _ => invalid!(parent_id => "parent_id must be a positive integer."),
             },
         },
@@ -34,12 +35,14 @@ fn parse_opt_u64(val: Option<&Value>, field: &str) -> laravel::Result<Option<u64
             } else {
                 match field {
                     "batch_id" => invalid!(batch_id => "batch_id must be a positive integer."),
+                    "space_id" => invalid!(space_id => "space_id must be a positive integer."),
                     _ => invalid!(parent_id => "parent_id must be a positive integer."),
                 }
             }
         }
         _ => match field {
             "batch_id" => invalid!(batch_id => "batch_id must be a positive integer."),
+            "space_id" => invalid!(space_id => "space_id must be a positive integer."),
             _ => invalid!(parent_id => "parent_id must be a positive integer."),
         },
     }
@@ -64,6 +67,8 @@ fn parse_opt_bool(val: Option<&Value>) -> laravel::Result<bool> {
 pub struct PreviewDocsImportInput {
     #[validate(required, file)]
     pub file: UploadedFile,
+    pub space_id: Option<Value>,
+    pub space_key: Option<String>,
     pub parent_id: Option<Value>,
     pub mirror_remote_images: Option<Value>,
 }
@@ -73,6 +78,8 @@ pub struct PreviewDocsImportInput {
 pub struct StoreDocsImportInput {
     pub batch_id: Option<Value>,
     pub file: Option<UploadedFile>,
+    pub space_id: Option<Value>,
+    pub space_key: Option<String>,
     pub parent_id: Option<Value>,
     pub conflict_strategy: Option<String>,
     pub mirror_remote_images: Option<Value>,
@@ -192,6 +199,7 @@ async fn handle_preview(
         invalid!(file => "Import file exceeds the 105 MB upload limit.");
     }
 
+    let space_id = parse_opt_u64(form.space_id.as_ref(), "space_id")?;
     let parent_id = parse_opt_u64(form.parent_id.as_ref(), "parent_id")?;
     let mirror_remote_images = parse_opt_bool(form.mirror_remote_images.as_ref())?;
 
@@ -199,6 +207,8 @@ async fn handle_preview(
         user,
         organization_id,
         project,
+        space_id,
+        form.space_key.as_deref(),
         parent_id,
         mirror_remote_images,
         &filename,
@@ -217,6 +227,7 @@ async fn execute_from_input(
 ) -> laravel::Result<ImportExecutionOutcome> {
     let strategy = ConflictStrategy::parse(form.conflict_strategy.as_deref())?;
     let batch_id = parse_opt_u64(form.batch_id.as_ref(), "batch_id")?;
+    let space_id = parse_opt_u64(form.space_id.as_ref(), "space_id")?;
     let parent_id = parse_opt_u64(form.parent_id.as_ref(), "parent_id")?;
     let mirror_remote_images = parse_opt_bool(form.mirror_remote_images.as_ref())?;
 
@@ -226,6 +237,8 @@ async fn execute_from_input(
             organization_id,
             project,
             batch_id,
+            space_id,
+            form.space_key.as_deref(),
             parent_id,
             strategy,
             mirror_remote_images,
@@ -250,6 +263,8 @@ async fn execute_from_input(
             actor: user,
             organization_id,
             project,
+            space_id,
+            space_key: form.space_key,
             parent_id,
             conflict_strategy: strategy,
             mirror_remote_images,
@@ -279,6 +294,12 @@ async fn handle_store(
     form: StoreDocsImportInput,
     request: &Request,
 ) -> laravel::Result<Response> {
+    let requested_space_key = form
+        .space_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
     let outcome = execute_from_input(user, organization_id, project, form).await?;
     if wants_json(request) {
         return Ok(match outcome {
@@ -287,9 +308,10 @@ async fn handle_store(
         });
     }
 
-    let fallback_url = match project {
-        Some(p) => format!("/projects/{}/docs", p.id),
-        None => "/docs".to_owned(),
+    let fallback_url = match (project, requested_space_key) {
+        (Some(p), _) => format!("/projects/{}/docs", p.id),
+        (None, Some(key)) => format!("/docs/spaces/{key}"),
+        (None, None) => "/docs".to_owned(),
     };
     match outcome {
         ImportExecutionOutcome::Sync(summary) => {

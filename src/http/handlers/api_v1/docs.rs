@@ -1,9 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use laravel::auth::Access;
 use laravel::broadcast;
 use laravel::db;
-use laravel::http::Created;
+use laravel::http::{Created, Response};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::{Sometimes, Valid, ValidRequest, Validate, invalid};
@@ -14,29 +14,48 @@ use crate::actions::issues::create::{CreateIssueParams, create_user_issue, resol
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::events::{PageCommentChanged, PageMetadataUpdated};
 use crate::http::guards;
+use crate::http::handlers::page_approvals::{self, DecideApprovalInput, StoreApprovalInput, VerifyPageInput};
+use crate::http::handlers::page_exports::{self, ExportQuery};
 use crate::http::handlers::page_imports::{self, PreviewDocsImportInput, StoreDocsImportInput};
+use crate::http::handlers::page_labels::{self, LabelsQuery};
+use crate::http::handlers::page_public_links::{self, StorePublicLinkInput};
+use crate::http::handlers::page_spaces::{SpaceIndexQuery, StoreSpaceInput, UpdateSpaceInput};
 use crate::http::handlers::pages::{
-    build_import_link_context, comment_dto, comments_for, version_summary, versions_for, watchers_for,
+    self, build_import_link_context, comment_dto, comments_for, version_summary, versions_for, watchers_for,
 };
 use crate::models::{
     IssueType, OrganizationMember, Page, PageAccess, PageComment, PageCommentPolicy, PageCommentReaction,
-    PageImportBatch, PageLog, PageLogEntityType, PageMute, PagePolicy, PageVersion, PageVersionReason, PageWatcher,
+    PageContentType, PageImportBatch, PageLog, PageLogEntityType, PageMute, PagePolicy, PagePublicLink, PageSpace,
+    PageSpacePolicy, PageTemplate, PageTemplatePolicy, PageVersion, PageVersionReason, PageViewSource, PageWatcher,
     Project, ProjectPolicy, User,
 };
-use crate::services::docs::{self, DuplicatePageOptions};
+use crate::services::docs::{self, DuplicatePageOptions, NewSpacePage};
+use crate::services::docs_spaces::{CreateSpaceParams, UpdateSpaceParams};
 use crate::services::page_search::PageSearchService;
-use crate::services::{docs_diff, docs_notifications, tiptap};
+use crate::services::{
+    docs_analytics, docs_cql, docs_diff, docs_governance, docs_notifications, docs_permissions, docs_spaces,
+    docs_templates, tiptap,
+};
 
 #[laravel::query]
 pub struct ApiDocsIndexQuery {
     #[default]
     pub archived: bool,
+    pub space: Option<String>,
 }
 
 #[laravel::query]
 pub struct ApiDocsSearchQuery {
     #[default]
     pub q: String,
+    pub cql: Option<String>,
+    pub space: Option<String>,
+    pub label: Option<String>,
+    pub status: Option<String>,
+    pub verified: Option<String>,
+    pub access: Option<String>,
+    #[serde(rename = "type")]
+    pub content_type: Option<String>,
     #[default = 10]
     #[validate(min_value(1), max_value(50))]
     pub limit: usize,
@@ -45,12 +64,24 @@ pub struct ApiDocsSearchQuery {
     pub project_id: Option<u64>,
 }
 
+#[laravel::query]
+pub struct ApiTemplatesQuery {
+    pub space: Option<String>,
+}
+
 #[laravel::input]
 #[validate(authenticated)]
 pub struct ApiStorePageInput {
     #[validate(max_length(500))]
     pub title: Option<String>,
     pub parent_id: Option<u64>,
+    pub space_id: Option<u64>,
+    #[validate(max_length(32))]
+    pub space_key: Option<String>,
+    #[validate(max_length(16))]
+    pub content_type: Option<String>,
+    pub template_id: Option<u64>,
+    pub template_inputs: Option<HashMap<String, String>>,
     #[validate(max_length(64))]
     pub icon_emoji: Option<String>,
     #[validate(max_length(32))]
@@ -141,6 +172,50 @@ fn normalize_comment_body(body_json: Option<Value>, body_text: Option<String>) -
     }
 }
 
+fn parse_content_type(raw: Option<&str>) -> laravel::Result<PageContentType> {
+    match raw.unwrap_or("page").trim() {
+        "page" => Ok(PageContentType::Page),
+        "blog_post" => Ok(PageContentType::BlogPost),
+        _ => invalid!(content_type => "Content type must be page or blog_post."),
+    }
+}
+
+fn sometimes_opt<T>(val: Sometimes<T>) -> Option<T> {
+    match val {
+        Sometimes::Present(v) => Some(v),
+        Sometimes::Missing => None,
+    }
+}
+
+async fn ensure_api_page_token_scope(page: &Page, request: &Request) -> laravel::Result<()> {
+    if let Some(allowed) = guards::token_allowed_project_ids(request) {
+        let project_id = page.project_id().await?;
+        if project_id.is_none_or(|pid| !allowed.contains(&pid)) {
+            return Err(laravel::abort_with(403, "API token is not authorized for this page."));
+        }
+    }
+    Ok(())
+}
+
+fn redact_guest_email_fields(dto: &mut Value) {
+    for key in ["owner", "verified_by"] {
+        if let Some(obj) = dto.get_mut(key).and_then(Value::as_object_mut) {
+            obj.remove("email");
+        }
+    }
+}
+
+async fn build_redacted_page_dto(page: &Page, user: &User, project: Option<&Project>) -> laravel::Result<Value> {
+    let mut dto = docs::page_dto(page, user, project).await?;
+    let is_guest = PagePolicy::membership(user, page.organization_id)
+        .await?
+        .is_some_and(|m| m.role.is_guest());
+    if is_guest {
+        redact_guest_email_fields(&mut dto);
+    }
+    Ok(dto)
+}
+
 pub async fn workspace_index(
     Authenticated(mut user): Authenticated<User>,
     Query(query): Query<ApiDocsIndexQuery>,
@@ -153,9 +228,35 @@ pub async fn workspace_index(
         ));
     }
     let org = ensure_user_has_organization(&mut user).await?;
-    user.authorize(PagePolicy::create_in_org, &org).await?;
-    let pages = docs::tree_items(&user, org.id, None, query.archived).await?;
-    Ok(Json(json!({ "scope": "workspace", "pages": pages })))
+    let is_guest = PagePolicy::membership(&user, org.id)
+        .await?
+        .is_some_and(|m| m.role.is_guest());
+
+    let space = if let Some(sp_param) = query.space.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        docs_spaces::resolve_space(org.id, sp_param).await?.or_abort(404)?
+    } else if is_guest {
+        let visible = docs_spaces::list_visible_spaces(&user, org.id, false).await?;
+        match visible.into_iter().next() {
+            Some(sp) => sp,
+            None => {
+                return Err(laravel::abort_with(403, "You do not have access to any docs spaces."));
+            }
+        }
+    } else {
+        docs_spaces::ensure_default_workspace_space(org.id, user.id).await?
+    };
+
+    user.authorize(PageSpacePolicy::view, &space).await?;
+    let project = match space.project_id {
+        Some(pid) => Project::find(pid).await?,
+        None => None,
+    };
+    let pages = docs::tree_items_in_space(&user, &space, query.archived).await?;
+    Ok(Json(json!({
+        "scope": "workspace",
+        "space": docs_spaces::space_dto(&space, project.as_ref()),
+        "pages": pages,
+    })))
 }
 
 pub async fn workspace_store(
@@ -170,9 +271,34 @@ pub async fn workspace_store(
     }
     let form: ApiStorePageInput = request.validate().await?;
     let org = ensure_user_has_organization(&mut user).await?;
-    user.authorize(PagePolicy::create_in_org, &org).await?;
-    let page = create_page_from_api(&user, org.id, None, form).await?;
-    let dto = docs::page_dto(&page, &user, None).await?;
+
+    let space = if let Some(space_id) = form.space_id {
+        let Some(sp) =
+            PageSpace::first_where(PageSpace::id.eq(space_id) & PageSpace::organization_id.eq(org.id)).await?
+        else {
+            return Err(laravel::abort(404));
+        };
+        sp
+    } else if let Some(space_key) = form.space_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        docs_spaces::resolve_space(org.id, space_key).await?.or_abort(404)?
+    } else {
+        docs_spaces::ensure_default_workspace_space(org.id, user.id).await?
+    };
+
+    user.authorize(PageSpacePolicy::view, &space).await?;
+    if !docs_permissions::can_create_in_space(&user, &space, form.parent_id).await? {
+        return Err(laravel::abort_with(
+            403,
+            "You do not have permission to create pages in this space.",
+        ));
+    }
+
+    let project = match space.project_id {
+        Some(pid) => Project::find(pid).await?,
+        None => None,
+    };
+    let page = create_page_from_api(&user, org.id, &space, project.as_ref(), form).await?;
+    let dto = build_redacted_page_dto(&page, &user, project.as_ref()).await?;
     Ok(Created(dto))
 }
 
@@ -181,13 +307,13 @@ pub async fn project_index(
     project: Project,
     Query(query): Query<ApiDocsIndexQuery>,
 ) -> laravel::Result<Json<Value>> {
-    if !user.can(ProjectPolicy::browse, &project).await? {
-        return Err(laravel::abort(404));
-    }
-    let pages = docs::tree_items(&user, project.organization_id, Some(&project), query.archived).await?;
+    let space = docs_spaces::ensure_project_space(&project, user.id).await?;
+    user.authorize(PageSpacePolicy::view, &space).await?;
+    let pages = docs::tree_items_in_space(&user, &space, query.archived).await?;
     Ok(Json(json!({
         "scope": "project",
         "project_id": project.id,
+        "space": docs_spaces::space_dto(&space, Some(&project)),
         "pages": pages,
     })))
 }
@@ -197,15 +323,23 @@ pub async fn project_store(
     project: Project,
     Valid(form): Valid<ApiStorePageInput>,
 ) -> laravel::Result<Created<Value>> {
-    user.authorize(PagePolicy::create_in_project, &project).await?;
-    let page = create_page_from_api(&user, project.organization_id, Some(&project), form).await?;
-    let dto = docs::page_dto(&page, &user, Some(&project)).await?;
+    let space = docs_spaces::ensure_project_space(&project, user.id).await?;
+    user.authorize(PageSpacePolicy::view, &space).await?;
+    if !docs_permissions::can_create_in_space(&user, &space, form.parent_id).await? {
+        return Err(laravel::abort_with(
+            403,
+            "You do not have permission to create docs in this project.",
+        ));
+    }
+    let page = create_page_from_api(&user, project.organization_id, &space, Some(&project), form).await?;
+    let dto = build_redacted_page_dto(&page, &user, Some(&project)).await?;
     Ok(Created(dto))
 }
 
 async fn create_page_from_api(
     user: &User,
     organization_id: u64,
+    space: &PageSpace,
     project: Option<&Project>,
     form: ApiStorePageInput,
 ) -> laravel::Result<Page> {
@@ -222,6 +356,7 @@ async fn create_page_from_api(
         invalid!(content_json => "Provide only one of content_json, content_markdown, content_html, or content_text.");
     }
 
+    let content_type = parse_content_type(form.content_type.as_deref())?;
     let access = parse_access(form.access.as_deref().unwrap_or("public"))?;
     if let Some(parent_id) = form.parent_id {
         let parent = Page::find(parent_id).await?.or_abort(422)?;
@@ -239,8 +374,10 @@ async fn create_page_from_api(
     };
 
     let mut title = form.title.filter(|t| !t.trim().is_empty());
+    let mut icon_emoji = form.icon_emoji.filter(|s| !s.trim().is_empty());
+    let mut cover_color = form.cover_color.filter(|s| !s.trim().is_empty());
     let mut frontmatter_properties: Option<Value> = None;
-    let content_json = if let Some(doc) = form.content_json {
+    let mut content_json = if let Some(doc) = form.content_json {
         Some(doc)
     } else if let Some(markdown) = form.content_markdown {
         let ctx = build_import_link_context(organization_id).await?;
@@ -266,16 +403,32 @@ async fn create_page_from_api(
         None
     };
 
-    let mut page = docs::create_page(
+    if let Some(template_id) = form.template_id {
+        let template = PageTemplate::find(template_id).await?.or_abort(404)?;
+        user.authorize(PageTemplatePolicy::view, &template).await?;
+        if template.organization_id.is_some_and(|oid| oid != organization_id) {
+            return Err(laravel::abort(404));
+        }
+        let resolver = docs_templates::TemplateVariableResolver::new(user, Some(space), project, form.template_inputs);
+        let resolved_tpl_title = resolver.resolve_title(&template.name);
+        title = title.map(|t| resolver.resolve_title(&t)).or(Some(resolved_tpl_title));
+        icon_emoji = icon_emoji.or(template.icon_emoji.clone());
+        cover_color = cover_color.or(template.cover_color.clone());
+        content_json = content_json.or_else(|| Some(resolver.resolve_doc(&template.content_json)));
+    }
+
+    let mut page = docs::create_page_in_space(
         user,
-        docs::NewPage {
+        NewSpacePage {
             organization_id,
+            space,
             project,
             parent_id: form.parent_id,
             title: title.unwrap_or_default(),
-            icon_emoji: form.icon_emoji.filter(|s| !s.trim().is_empty()),
-            cover_color: form.cover_color.filter(|s| !s.trim().is_empty()),
+            icon_emoji,
+            cover_color,
             access,
+            content_type,
             content_json,
             external: None,
         },
@@ -293,10 +446,56 @@ pub async fn search(
     Authenticated(mut user): Authenticated<User>,
     Query(query): Query<ApiDocsSearchQuery>,
     request: Request,
-) -> laravel::Result<Json<Value>> {
+) -> laravel::Result<Response> {
     let org = ensure_user_has_organization(&mut user).await?;
     let allowed_projects = guards::token_allowed_project_ids(&request).map(|ids| ids.to_vec());
-    let mut hits = PageSearchService::search(&user, org.id, &query.q, query.limit * 2, query.archived).await?;
+
+    let mut hits = if let Some(raw_cql) = query.cql.as_deref() {
+        let trimmed = raw_cql.trim();
+        if trimmed.is_empty() {
+            return Ok((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({
+                    "cql_error": {
+                        "message": "CQL query cannot be empty.",
+                        "position": 0,
+                    }
+                })),
+            )
+                .into_response());
+        }
+        match docs_cql::search(&user, org.id, trimmed, query.limit * 2, query.archived).await {
+            Ok(results) => results,
+            Err(docs_cql::CqlExecError::Cql(err)) => {
+                return Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "cql_error": err }))).into_response());
+            }
+            Err(docs_cql::CqlExecError::Framework(err)) => return Err(err),
+        }
+    } else {
+        let structured = docs_cql::StructuredSearchFilter {
+            q: Some(query.q.clone()),
+            space: query.space,
+            label: query.label,
+            author: None,
+            updated_after: None,
+            status: query.status,
+            verified: query.verified,
+            access: query.access,
+            content_type: query.content_type,
+        };
+        if structured.has_filters() {
+            match docs_cql::search_structured(&user, org.id, &structured, query.limit * 2, query.archived).await {
+                Ok(results) => results,
+                Err(docs_cql::CqlExecError::Cql(err)) => {
+                    return Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "cql_error": err }))).into_response());
+                }
+                Err(docs_cql::CqlExecError::Framework(err)) => return Err(err),
+            }
+        } else {
+            PageSearchService::search(&user, org.id, &query.q, query.limit * 2, query.archived).await?
+        }
+    };
+
     if let Some(allowed) = allowed_projects {
         hits.retain(|hit| hit.project_id.is_some_and(|pid| allowed.contains(&pid)));
     }
@@ -304,7 +503,7 @@ pub async fn search(
         hits.retain(|hit| hit.project_id == Some(pid));
     }
     hits.truncate(query.limit);
-    Ok(Json(json!({ "pages": hits })))
+    Ok(Json(json!({ "pages": hits })).into_response())
 }
 
 pub async fn import_preview_workspace(auth: Authenticated<User>, request: Request) -> laravel::Result<Response> {
@@ -347,11 +546,16 @@ pub async fn import_show(
     page_imports::api_show(Authenticated(user), page_import_batch).await
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Json<Value>> {
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
     if page.is_deleted() {
         return Err(laravel::abort(404));
     }
     user.authorize(PagePolicy::view, &page).await?;
+    ensure_api_page_token_scope(&page, &request).await?;
     let project = page.project().await?;
     if user.is_agent() {
         // A document scope must not expand linked issues or workspace backlinks.
@@ -362,7 +566,20 @@ pub async fn show(Authenticated(user): Authenticated<User>, page: Page) -> larav
             "content_version": page.content_version, "updated_at": page.updated_at,
         })));
     }
+
+    let viewer_key = docs_analytics::viewer_key_for_request(Some(&user), &request);
+    if let Err(err) = docs_analytics::record_page_view(&page, Some(&user), PageViewSource::Api, &viewer_key).await {
+        tracing::warn!("Failed to record API page view for page {}: {err}", page.id);
+    }
+
+    let is_guest = PagePolicy::membership(&user, page.organization_id)
+        .await?
+        .is_some_and(|m| m.role.is_guest());
+
     let mut dto = docs::page_dto(&page, &user, project.as_ref()).await?;
+    if is_guest {
+        redact_guest_email_fields(&mut dto);
+    }
     dto["issue_previews"] = json!(docs::issue_previews(&user, &page).await?);
     dto["links"] = docs::page_links(&user, &page).await?;
     Ok(Json(dto))
@@ -459,6 +676,7 @@ pub async fn update_page(
             }
         }
     } else if let Sometimes::Present(title) = form.title {
+        let prev_title = page.title.clone();
         let title = docs::normalize_title(&title);
         let slug = docs::slugify(&title);
         update!(page {
@@ -467,6 +685,9 @@ pub async fn update_page(
             updated_by_id: Some(user.id),
         })
         .await?;
+        if prev_title != page.title {
+            docs::on_page_content_or_title_changed(&mut page, user.id).await?;
+        }
     }
 
     if let Some(properties) = explicit_properties.or(frontmatter_properties) {
@@ -486,7 +707,7 @@ pub async fn update_page(
     .await;
 
     let project = page.project().await?;
-    let dto = docs::page_dto(&page, &user, project.as_ref()).await?;
+    let dto = build_redacted_page_dto(&page, &user, project.as_ref()).await?;
     Ok(Json(dto).into_response())
 }
 
@@ -940,13 +1161,21 @@ pub async fn duplicate(
     )
     .await?;
     let project = duplicated.project().await?;
-    Ok(Created(docs::page_dto(&duplicated, &user, project.as_ref()).await?))
+    Ok(Created(
+        build_redacted_page_dto(&duplicated, &user, project.as_ref()).await?,
+    ))
 }
 
 pub async fn watchers_index(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Json<Value>> {
     if page.is_deleted() {
         return Err(laravel::abort(404));
     }
+    page_approvals::reject_guest(
+        &user,
+        page.organization_id,
+        "External guests cannot view page watchers.",
+    )
+    .await?;
     user.authorize(PagePolicy::view, &page).await?;
     Ok(Json(json!({
         "watchers": watchers_for(&page).await?,
@@ -963,6 +1192,12 @@ pub async fn watchers_store(
     if page.is_deleted() {
         return Err(laravel::abort(404));
     }
+    page_approvals::reject_guest(
+        &user,
+        page.organization_id,
+        "External guests cannot manage page watchers.",
+    )
+    .await?;
     let body = request.json::<ApiWatcherStoreInput>().unwrap_or_default();
     let target_id = body.user_id.unwrap_or(user.id);
     let include_subpages = body.include_subpages.unwrap_or(false);
@@ -1007,6 +1242,12 @@ pub async fn watchers_destroy(
     if page.is_deleted() {
         return Err(laravel::abort(404));
     }
+    page_approvals::reject_guest(
+        &user,
+        page.organization_id,
+        "External guests cannot manage page watchers.",
+    )
+    .await?;
     let body_uid = request.json::<ApiWatcherDestroyBody>().ok().and_then(|v| v.user_id);
     let target_id = body_uid.or(query.user_id).unwrap_or(user.id);
 
@@ -1022,4 +1263,353 @@ pub async fn watchers_destroy(
         "watching": false,
         "watchers": watchers_for(&page).await?,
     })))
+}
+
+pub async fn export(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    Query(query): Query<ExportQuery>,
+    request: Request,
+) -> laravel::Result<Response> {
+    if page.is_deleted() {
+        return Err(laravel::abort(404));
+    }
+    ensure_api_page_token_scope(&page, &request).await?;
+    page_exports::export(Authenticated(user), page, Query(query), request).await
+}
+
+pub async fn spaces_index(
+    Authenticated(mut user): Authenticated<User>,
+    Query(query): Query<SpaceIndexQuery>,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    let allowed_projects = guards::token_allowed_project_ids(&request).map(|ids| ids.to_vec());
+    let is_guest = PagePolicy::membership(&user, org.id)
+        .await?
+        .is_some_and(|m| m.role.is_guest());
+    if !is_guest && allowed_projects.is_none() {
+        docs_spaces::ensure_default_workspace_space(org.id, user.id).await?;
+    }
+
+    let mut spaces = docs_spaces::list_visible_spaces(&user, org.id, query.archived).await?;
+    if let Some(allowed) = allowed_projects {
+        spaces.retain(|s| s.project_id.is_some_and(|pid| allowed.contains(&pid)));
+    }
+    let project_ids: Vec<u64> = spaces
+        .iter()
+        .filter_map(|s| s.project_id)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let projects: HashMap<u64, Project> = if project_ids.is_empty() {
+        HashMap::new()
+    } else {
+        Project::find_many(project_ids)
+            .await?
+            .into_iter()
+            .map(|p| (p.id, p))
+            .collect()
+    };
+
+    let dtos: Vec<Value> = spaces
+        .iter()
+        .map(|s| {
+            let proj = s.project_id.and_then(|pid| projects.get(&pid));
+            docs_spaces::space_dto(s, proj)
+        })
+        .collect();
+
+    Ok(Json(json!({ "spaces": dtos })))
+}
+
+pub async fn spaces_show(
+    Authenticated(mut user): Authenticated<User>,
+    Params(space_param): Params<String>,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    let space = docs_spaces::resolve_space(org.id, &space_param).await?.or_abort(404)?;
+    user.authorize(PageSpacePolicy::view, &space).await?;
+    if let Some(allowed) = guards::token_allowed_project_ids(&request)
+        && space.project_id.is_none_or(|pid| !allowed.contains(&pid))
+    {
+        return Err(laravel::abort_with(403, "API token is not authorized for this space."));
+    }
+    let project = match space.project_id {
+        Some(pid) => Project::find(pid).await?,
+        None => None,
+    };
+    Ok(Json(json!({
+        "space": docs_spaces::space_dto(&space, project.as_ref()),
+    })))
+}
+
+pub async fn spaces_store(
+    Authenticated(mut user): Authenticated<User>,
+    input: ValidRequest<StoreSpaceInput>,
+) -> laravel::Result<Created<Value>> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    let (form, request) = input.into_parts();
+    if guards::token_allowed_project_ids(&request).is_some() {
+        return Err(laravel::abort_with(
+            403,
+            "Project-scoped API tokens cannot create workspace spaces.",
+        ));
+    }
+
+    let space = docs_spaces::create_space(
+        &user,
+        &org,
+        CreateSpaceParams {
+            key: form.key,
+            name: form.name,
+            description: form.description,
+            kind: form.kind,
+            icon_emoji: form.icon_emoji,
+            cover_color: form.cover_color,
+            sidebar_links: form.sidebar_links,
+            settings: form.settings,
+            create_home_page: form.create_home_page,
+        },
+        Some(&request),
+    )
+    .await?;
+    Ok(Created(json!({ "space": docs_spaces::space_dto(&space, None) })))
+}
+
+pub async fn spaces_update(
+    Authenticated(mut user): Authenticated<User>,
+    Params(space_param): Params<String>,
+    input: ValidRequest<UpdateSpaceInput>,
+) -> laravel::Result<Json<Value>> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    let mut space = docs_spaces::resolve_space(org.id, &space_param).await?.or_abort(404)?;
+    let (form, request) = input.into_parts();
+    if let Some(allowed) = guards::token_allowed_project_ids(&request)
+        && space.project_id.is_none_or(|pid| !allowed.contains(&pid))
+    {
+        return Err(laravel::abort_with(403, "API token is not authorized for this space."));
+    }
+
+    let updated = docs_spaces::update_space(
+        &user,
+        &mut space,
+        UpdateSpaceParams {
+            name: sometimes_opt(form.name),
+            description: sometimes_opt(form.description),
+            icon_emoji: sometimes_opt(form.icon_emoji),
+            cover_color: sometimes_opt(form.cover_color),
+            home_page_id: sometimes_opt(form.home_page_id),
+            sidebar_links: sometimes_opt(form.sidebar_links),
+            settings: sometimes_opt(form.settings),
+        },
+        Some(&request),
+    )
+    .await?;
+
+    let project = match updated.project_id {
+        Some(pid) => Project::find(pid).await?,
+        None => None,
+    };
+    Ok(Json(json!({
+        "space": docs_spaces::space_dto(&updated, project.as_ref()),
+    })))
+}
+
+pub async fn spaces_destroy(
+    Authenticated(mut user): Authenticated<User>,
+    Params(space_param): Params<String>,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    let mut space = docs_spaces::resolve_space(org.id, &space_param).await?.or_abort(404)?;
+    if let Some(allowed) = guards::token_allowed_project_ids(&request)
+        && space.project_id.is_none_or(|pid| !allowed.contains(&pid))
+    {
+        return Err(laravel::abort_with(403, "API token is not authorized for this space."));
+    }
+    docs_spaces::archive_space(&user, &mut space, Some(&request)).await?;
+    Ok(Json(json!({ "archived": true, "id": space.id })))
+}
+
+pub async fn labels_index(
+    Authenticated(mut user): Authenticated<User>,
+    Query(query): Query<LabelsQuery>,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    let Some(member) = PagePolicy::membership(&user, org.id).await? else {
+        return Err(laravel::abort(404));
+    };
+    if member.role.is_guest() {
+        return Err(laravel::abort_with(
+            403,
+            "External guests cannot access the labels directory.",
+        ));
+    }
+
+    let scoped_space = if let Some(sp_param) = query.space.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let sp = docs_spaces::resolve_space(org.id, sp_param).await?.or_abort(404)?;
+        user.authorize(PageSpacePolicy::view, &sp).await?;
+        if let Some(allowed) = guards::token_allowed_project_ids(&request)
+            && sp.project_id.is_none_or(|pid| !allowed.contains(&pid))
+        {
+            return Err(laravel::abort_with(403, "API token is not authorized for this space."));
+        }
+        Some(sp)
+    } else {
+        None
+    };
+
+    let labels = page_labels::list_labels_with_counts(&user, org.id, scoped_space.as_ref(), query.q.as_deref()).await?;
+    Ok(Json(json!({ "labels": labels })))
+}
+
+pub async fn templates_index(
+    Authenticated(mut user): Authenticated<User>,
+    Query(query): Query<ApiTemplatesQuery>,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    let Some(member) = PagePolicy::membership(&user, org.id).await? else {
+        return Err(laravel::abort(404));
+    };
+    if member.role.is_guest() {
+        return Err(laravel::abort_with(403, "External guests cannot access templates."));
+    }
+    docs::ensure_system_templates().await?;
+
+    let scoped_space = if let Some(sp_param) = query.space.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let sp = docs_spaces::resolve_space(org.id, sp_param).await?.or_abort(404)?;
+        user.authorize(PageSpacePolicy::view, &sp).await?;
+        if let Some(allowed) = guards::token_allowed_project_ids(&request)
+            && sp.project_id.is_none_or(|pid| !allowed.contains(&pid))
+        {
+            return Err(laravel::abort_with(403, "API token is not authorized for this space."));
+        }
+        Some(sp)
+    } else {
+        None
+    };
+
+    let templates = pages::templates_for_scope(
+        &user,
+        org.id,
+        scoped_space.as_ref().map(|s| s.id),
+        scoped_space.as_ref().and_then(|s| s.project_id),
+    )
+    .await?;
+    Ok(Json(json!({ "templates": templates })))
+}
+
+pub async fn approvals_index(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    if page.is_deleted() {
+        return Err(laravel::abort(404));
+    }
+    page_approvals::reject_guest(
+        &user,
+        page.organization_id,
+        "External guests cannot view page approvals.",
+    )
+    .await?;
+    ensure_api_page_token_scope(&page, &request).await?;
+    user.authorize(PagePolicy::view, &page).await?;
+    Ok(Json(page_approvals::approvals_payload(&page).await?))
+}
+
+pub async fn approvals_store(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    input: ValidRequest<StoreApprovalInput>,
+) -> laravel::Result<Created<Value>> {
+    let (form, request) = input.into_parts();
+    ensure_api_page_token_scope(&page, &request).await?;
+    let payload = page_approvals::store_inner(&user, &page, form, &request).await?;
+    Ok(Created(payload))
+}
+
+pub async fn approvals_decide(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    input: ValidRequest<DecideApprovalInput>,
+) -> laravel::Result<Json<Value>> {
+    let (form, request) = input.into_parts();
+    ensure_api_page_token_scope(&page, &request).await?;
+    let payload = page_approvals::decide_inner(&user, &page, form, &request).await?;
+    Ok(Json(payload))
+}
+
+pub async fn verify(
+    Authenticated(user): Authenticated<User>,
+    mut page: Page,
+    input: ValidRequest<VerifyPageInput>,
+) -> laravel::Result<Json<Value>> {
+    if page.is_deleted() {
+        return Err(laravel::abort(404));
+    }
+    page_approvals::reject_guest(&user, page.organization_id, "External guests cannot verify pages.").await?;
+    user.authorize(PagePolicy::manage_access, &page).await?;
+    let (form, request) = input.into_parts();
+    ensure_api_page_token_scope(&page, &request).await?;
+
+    let updated = docs_governance::verify_page(&user, &mut page, form.ttl_days, Some(&request)).await?;
+    let project = updated.project().await?;
+    Ok(Json(build_redacted_page_dto(&updated, &user, project.as_ref()).await?))
+}
+
+pub async fn unverify(
+    Authenticated(user): Authenticated<User>,
+    mut page: Page,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    if page.is_deleted() {
+        return Err(laravel::abort(404));
+    }
+    page_approvals::reject_guest(&user, page.organization_id, "External guests cannot unverify pages.").await?;
+    user.authorize(PagePolicy::manage_access, &page).await?;
+    ensure_api_page_token_scope(&page, &request).await?;
+
+    let updated = docs_governance::unverify_page(&user, &mut page, Some(&request)).await?;
+    let project = updated.project().await?;
+    Ok(Json(build_redacted_page_dto(&updated, &user, project.as_ref()).await?))
+}
+
+pub async fn public_links_index(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    request: Request,
+) -> laravel::Result<Response> {
+    if page.is_deleted() {
+        return Err(laravel::abort(404));
+    }
+    ensure_api_page_token_scope(&page, &request).await?;
+    page_public_links::index(Authenticated(user), page).await
+}
+
+pub async fn public_links_store(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    input: ValidRequest<StorePublicLinkInput>,
+) -> laravel::Result<Created<Value>> {
+    let (form, request) = input.into_parts();
+    ensure_api_page_token_scope(&page, &request).await?;
+    let payload = page_public_links::store_inner(&user, &page, form, &request).await?;
+    Ok(Created(payload))
+}
+
+pub async fn public_links_destroy(
+    Authenticated(user): Authenticated<User>,
+    Params((page_id, link_id)): Params<(u64, u64)>,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    let page = Page::find(page_id).await?.or_abort(404)?;
+    ensure_api_page_token_scope(&page, &request).await?;
+    let link = PagePublicLink::find(link_id).await?.or_abort(404)?;
+    let payload = page_public_links::revoke_inner(&user, &page, link, &request).await?;
+    Ok(Json(payload))
 }

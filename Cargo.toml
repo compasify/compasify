@@ -69,6 +69,7 @@ jql = { path = "crates/jql" }
 jsonwebtoken = { version = "12", features = ["rust_crypto"] }
 krilla = "0.8.2"
 laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
+lopdf = "0.35"
 mimalloc = "0.1"
 compasify-format = { path = "crates/compasify-format" }
 compasify-sched = { path = "crates/compasify-sched" }

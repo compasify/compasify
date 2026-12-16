@@ -303,10 +303,8 @@ pub async fn roles_store(
     }
 
     let source_role = if let Some(source_id) = input.copy_from_role_id {
-        let candidate = ProjectRole::first_where(
-            ProjectRole::id.eq(source_id) & ProjectRole::organization_id.eq(org.id),
-        )
-        .await?;
+        let candidate =
+            ProjectRole::first_where(ProjectRole::id.eq(source_id) & ProjectRole::organization_id.eq(org.id)).await?;
         if candidate.is_none() {
             invalid!(copy_from_role_id => "Selected template role was not found in this organization.");
         }

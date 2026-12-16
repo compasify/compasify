@@ -1,4 +1,5 @@
-use laravel::model::{BelongsTo, create, model};
+use laravel::db;
+use laravel::model::{BelongsTo, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -52,14 +53,22 @@ impl NotificationPreference {
             return Ok(existing);
         }
 
-        create!(Self {
-            user_id,
-            organization_id,
-            channel_in_app: true,
-            email_mode: NotificationEmailMode::Instant,
-            digest_hour_utc: 9,
-        })
-        .await
+        let uid = user_id as i64;
+        let oid = organization_id as i64;
+        let now: Timestamp = laravel::now().into();
+        let mode = NotificationEmailMode::Instant.as_str();
+        db::query!(
+            "INSERT INTO notification_preferences
+                (user_id, organization_id, channel_in_app, email_mode, digest_hour_utc, created_at, updated_at)
+             VALUES ({uid}, {oid}, TRUE, {mode}, 9, {now}, {now})
+             ON CONFLICT (user_id, organization_id) DO NOTHING"
+        )
+        .insert()
+        .await?;
+
+        Self::first_where(Self::user_id.eq(user_id) & Self::organization_id.eq(organization_id))
+            .await?
+            .or_abort(500)
     }
 }
 

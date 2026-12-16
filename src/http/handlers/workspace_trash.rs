@@ -11,12 +11,15 @@ use serde_json::json;
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::http::handlers::pages::wants_json;
-use crate::models::{Page, PageAsset, PagePolicy, PageScope, User, UserSummary};
-use crate::services::file_storage;
+use crate::models::{
+    DocsPermission, Page, PageAccess, PageAsset, PagePolicy, PageScope, PageSpacePolicy, User, UserSummary,
+};
+use crate::services::{docs_permissions, docs_spaces, file_storage};
 
 #[laravel::query]
 pub struct WorkspaceTrashIndexQuery {
     pub q: Option<String>,
+    pub space: Option<String>,
 }
 
 #[laravel::input]
@@ -47,11 +50,16 @@ pub async fn index(
     request: Request,
 ) -> laravel::Result<Response> {
     let org = ensure_user_has_organization(&mut user).await?;
-    user.authorize(PagePolicy::create_in_org, &org).await?;
+    let space = if let Some(ref key_or_id) = query.space {
+        docs_spaces::resolve_space(org.id, key_or_id).await?.or_abort(404)?
+    } else {
+        docs_spaces::ensure_default_workspace_space(org.id, user.id).await?
+    };
+    user.authorize(PageSpacePolicy::view, &space).await?;
 
     let search_raw = query.q.unwrap_or_default();
     let search_lower = search_raw.trim().to_ascii_lowercase();
-    let can_purge_org = PagePolicy::is_org_admin(&user, org.id).await?;
+    let can_purge_org = PageSpacePolicy::has_permission(&user, &space, DocsPermission::AdminSpace).await?;
 
     let raw_docs = Page::query()
         .filter(
@@ -64,7 +72,8 @@ pub async fn index(
 
     let mut visible_docs = Vec::new();
     for doc in raw_docs {
-        if PagePolicy::view_trashed(&user, &doc).await? == Access::allow() {
+        let in_space = doc.space_id == Some(space.id) || (doc.space_id.is_none() && space.is_default);
+        if in_space && PagePolicy::view_trashed(&user, &doc).await? == Access::allow() {
             visible_docs.push(doc);
         }
     }
@@ -91,18 +100,24 @@ pub async fn index(
             .collect()
     };
 
-    let parent_titles: HashMap<u64, String> = if parent_ids.is_empty() {
-        HashMap::new()
-    } else {
+    let mut parent_titles: HashMap<u64, String> = HashMap::new();
+    if !parent_ids.is_empty() {
         let ids: Vec<u64> = parent_ids.into_iter().collect();
-        Page::query()
+        let parents = Page::query()
             .filter(Page::id.is_in(&ids) & Page::organization_id.eq(org.id))
             .get()
-            .await?
-            .into_iter()
-            .map(|p| (p.id, p.title))
-            .collect()
-    };
+            .await?;
+        for parent in parents {
+            let visible = if parent.is_deleted() {
+                PagePolicy::view_trashed(&user, &parent).await? == Access::allow()
+            } else {
+                PagePolicy::view(&user, &parent).await? == Access::allow()
+            };
+            if visible {
+                parent_titles.insert(parent.id, parent.title);
+            }
+        }
+    }
 
     let mut rows = Vec::new();
     for doc in visible_docs {
@@ -151,12 +166,14 @@ pub async fn restore(
     input: ValidRequest<WorkspaceTrashRestoreInput>,
 ) -> laravel::Result<Response> {
     let org = ensure_user_has_organization(&mut user).await?;
-    user.authorize(PagePolicy::create_in_org, &org).await?;
     let (form, request) = input.into_parts();
 
     let page = Page::find(form.id).await?.or_abort(404)?;
     if page.organization_id != org.id || page.scope != PageScope::Workspace || !page.is_deleted() {
         return Err(laravel::abort(404));
+    }
+    if let Some(space) = page.resolve_space().await? {
+        user.authorize(PageSpacePolicy::view, &space).await?;
     }
     if PagePolicy::view_trashed(&user, &page).await? != Access::allow() {
         return Err(laravel::abort(404));
@@ -173,9 +190,16 @@ pub async fn restore(
         let clear_parent = match current.parent_id {
             Some(pid) => match Page::find(pid).await? {
                 Some(parent) => {
+                    if parent.is_deleted()
+                        && (parent.access == PageAccess::Private
+                            || docs_permissions::has_private_ancestor(parent.id).await?)
+                    {
+                        invalid!(id => "Restore the restricted parent page first.");
+                    }
                     parent.is_deleted()
                         || parent.organization_id != current.organization_id
                         || parent.scope != PageScope::Workspace
+                        || parent.space_id != current.space_id
                 }
                 None => true,
             },
@@ -227,7 +251,6 @@ pub async fn purge(
     request: Request,
 ) -> laravel::Result<Response> {
     let org = ensure_user_has_organization(&mut user).await?;
-    user.authorize(PagePolicy::create_in_org, &org).await?;
 
     let is_json = wants_json(&request);
     let body_input = if request.content().is_some_and(|b| !b.trim_ascii().is_empty()) {
@@ -243,6 +266,9 @@ pub async fn purge(
     let page = Page::find(page_id).await?.or_abort(404)?;
     if page.organization_id != org.id || page.scope != PageScope::Workspace || !page.is_deleted() {
         return Err(laravel::abort(404));
+    }
+    if let Some(space) = page.resolve_space().await? {
+        user.authorize(PageSpacePolicy::view, &space).await?;
     }
     if PagePolicy::view_trashed(&user, &page).await? != Access::allow() {
         return Err(laravel::abort(404));
@@ -274,6 +300,12 @@ pub async fn purge(
         for node in &nodes {
             if node.organization_id != org.id || node.scope != PageScope::Workspace || !node.is_deleted() {
                 return Err(laravel::abort(404));
+            }
+            if node.id != page.id && node.access == PageAccess::Private && node.owned_by_id != user.id {
+                return Err(laravel::abort_with(
+                    403,
+                    "Only the owner of a private page can permanently delete it.",
+                ));
             }
             user.authorize(PagePolicy::purge_trashed, node).await?;
         }

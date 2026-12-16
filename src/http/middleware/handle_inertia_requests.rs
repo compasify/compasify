@@ -200,57 +200,74 @@ impl inertia::Middleware for HandleInertiaRequests {
                 })
             });
 
-            let can_access_admin = active_org_prop.as_ref().is_some_and(|o| o.role.is_admin());
-            can_create_project = if let Some(ref org) = active_org {
-                u.can(OrganizationPolicy::create_project, org).await?
-            } else {
-                false
-            };
+            let is_guest = active_org_prop.as_ref().is_some_and(|o| o.role.is_guest());
 
-            let projects = if let Some(ref ao) = active_org {
-                PermissionService::browsable_projects(u, ao.id).await?
-            } else {
-                Vec::new()
-            };
+            let (nav_projects, starred_project_ids, project_context, can_access_admin, onboarding, plugin_sidebar_tabs) =
+                if is_guest {
+                    can_create_project = false;
+                    (Vec::new(), Vec::new(), None, false, None, Vec::new())
+                } else {
+                    let can_access_admin = active_org_prop.as_ref().is_some_and(|o| o.role.is_admin());
+                    can_create_project = if let Some(ref org) = active_org {
+                        u.can(OrganizationPolicy::create_project, org).await?
+                    } else {
+                        false
+                    };
 
-            let starred_project_ids = ProjectFavorite::user_starred_project_ids(u.id).await?;
-            let starred_set: HashSet<u64> = starred_project_ids.iter().copied().collect();
+                    let projects = if let Some(ref ao) = active_org {
+                        PermissionService::browsable_projects(u, ao.id).await?
+                    } else {
+                        Vec::new()
+                    };
 
-            let request_project = resolve_project_for_request(request, active_org.as_ref()).await?;
-            let plugin_sidebar_tabs = if let Some(ref proj) = request_project {
-                PluginService::resolve_project_sidebar_tabs(u, proj).await?
-            } else {
-                Vec::new()
-            };
-            let project_context = if let Some(ref proj) = request_project {
-                build_project_context(u, proj, &starred_set).await?
-            } else {
-                None
-            };
+                    let starred_project_ids = ProjectFavorite::user_starred_project_ids(u.id).await?;
+                    let starred_set: HashSet<u64> = starred_project_ids.iter().copied().collect();
 
-            let onboarding = if let Some(ref ao) = active_org {
-                Some(build_onboarding_prop(u, ao, &projects, can_create_project).await?)
-            } else {
-                None
-            };
+                    let request_project = resolve_project_for_request(request, active_org.as_ref()).await?;
+                    let plugin_sidebar_tabs = if let Some(ref proj) = request_project {
+                        PluginService::resolve_project_sidebar_tabs(u, proj).await?
+                    } else {
+                        Vec::new()
+                    };
+                    let project_context = if let Some(ref proj) = request_project {
+                        build_project_context(u, proj, &starred_set).await?
+                    } else {
+                        None
+                    };
 
-            let nav_projects: Vec<NavProjectProp> = projects
-                .into_iter()
-                .map(|p| {
-                    let avatar_url = p.avatar_url();
-                    NavProjectProp {
-                        is_starred: starred_set.contains(&p.id),
-                        id: p.id,
-                        key: p.key,
-                        name: p.name,
-                        template: p.template,
-                        avatar_url,
-                        avatar_color: p.avatar_color,
-                        blueprint_key: p.blueprint_key,
-                        enabled_views: p.enabled_views,
-                    }
-                })
-                .collect();
+                    let onboarding = if let Some(ref ao) = active_org {
+                        Some(build_onboarding_prop(u, ao, &projects, can_create_project).await?)
+                    } else {
+                        None
+                    };
+
+                    let nav_projects: Vec<NavProjectProp> = projects
+                        .into_iter()
+                        .map(|p| {
+                            let avatar_url = p.avatar_url();
+                            NavProjectProp {
+                                is_starred: starred_set.contains(&p.id),
+                                id: p.id,
+                                key: p.key,
+                                name: p.name,
+                                template: p.template,
+                                avatar_url,
+                                avatar_color: p.avatar_color,
+                                blueprint_key: p.blueprint_key,
+                                enabled_views: p.enabled_views,
+                            }
+                        })
+                        .collect();
+
+                    (
+                        nav_projects,
+                        starred_project_ids,
+                        project_context,
+                        can_access_admin,
+                        onboarding,
+                        plugin_sidebar_tabs,
+                    )
+                };
 
             let unread_notifications_count = Notification::query()
                 .filter(Notification::user_id.eq(u.id) & Notification::read_at.is_null())
@@ -263,6 +280,7 @@ impl inertia::Middleware for HandleInertiaRequests {
                     "activeOrganization": active_org_prop,
                     "organizations": orgs,
                     "unreadNotificationsCount": unread_notifications_count,
+                    "isGuest": is_guest,
                 }),
                 nav_projects,
                 starred_project_ids,
@@ -279,6 +297,7 @@ impl inertia::Middleware for HandleInertiaRequests {
                     "activeOrganization": serde_json::Value::Null,
                     "organizations": [],
                     "unreadNotificationsCount": 0,
+                    "isGuest": false,
                 }),
                 Vec::new(),
                 Vec::new(),

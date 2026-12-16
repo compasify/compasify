@@ -104,6 +104,8 @@ export interface PageImportModalProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     space: DocsSpace;
+    spaceId?: number | null;
+    spaceKey?: string | null;
     tree?: PageTreeItem[];
     initialParentId?: number | null;
     initialFile?: File | null;
@@ -115,6 +117,8 @@ export function PageImportModal({
     open,
     onOpenChange,
     space,
+    spaceId,
+    spaceKey,
     tree = [],
     initialParentId = null,
     initialFile = null,
@@ -123,6 +127,8 @@ export function PageImportModal({
 }: PageImportModalProps) {
     const { t } = useTranslation();
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const effectiveSpaceId = spaceId ?? space.id ?? null;
+    const effectiveSpaceKey = spaceKey ?? space.key ?? null;
 
     const isConfluenceArchive = mode === 'confluence_archive';
     const [file, setFile] = useState<File | null>(initialFile);
@@ -198,6 +204,12 @@ export function PageImportModal({
         const form = new FormData();
         form.append('file', file);
         form.append('scope', space.scope);
+        if (effectiveSpaceId) {
+            form.append('space_id', String(effectiveSpaceId));
+        }
+        if (effectiveSpaceKey) {
+            form.append('space_key', effectiveSpaceKey);
+        }
         if (space.scope === 'project' && space.project) {
             form.append('project_id', String(space.project.id));
         }
@@ -252,6 +264,8 @@ export function PageImportModal({
                     conflict_strategy: conflictStrategy,
                     parent_id: parentId === ROOT_PARENT_VALUE ? null : Number(parentId),
                     mirror_remote_images: mirrorRemoteImages,
+                    ...(effectiveSpaceId ? { space_id: effectiveSpaceId } : {}),
+                    ...(effectiveSpaceKey ? { space_key: effectiveSpaceKey } : {}),
                 }),
             });
             const body = (await res.json().catch(() => null)) as

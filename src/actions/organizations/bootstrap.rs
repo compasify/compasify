@@ -545,6 +545,7 @@ async fn create_organization_with_defaults_inner(
         .await?;
 
         ensure_organization_metadata_defaults(org.id).await?;
+        crate::services::docs_spaces::ensure_default_workspace_space(org.id, owner_id).await?;
         Box::pin(crate::actions::apps::catalog::apply_new_organization(org.id)).await?;
 
         Ok(org)

@@ -47,6 +47,24 @@ fn schedule(schedule: &mut Schedule) {
         .call(process_mail_ingest_polls)
         .name("process-mail-ingest-polls")
         .every_minute();
+    schedule
+        .call(process_docs_verification_expiry)
+        .name("expire-due-docs-verifications")
+        .hourly();
+    schedule
+        .call(process_docs_retention_policies)
+        .name("run-docs-retention-policies")
+        .daily();
+}
+
+pub async fn process_docs_verification_expiry() -> laravel::Result<()> {
+    let _ = crate::services::docs_governance::expire_due_verifications().await?;
+    Ok(())
+}
+
+pub async fn process_docs_retention_policies() -> laravel::Result<()> {
+    let _ = crate::services::docs_governance::run_retention_policies().await?;
+    Ok(())
 }
 
 async fn prune_agent_deliveries() -> laravel::Result<()> {

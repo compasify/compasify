@@ -68,6 +68,15 @@ pub async fn store(
     })
     .await?;
 
+    if let Err(err) = (crate::jobs::ExtractPageAssetTextJob {
+        page_asset_id: asset.id,
+    })
+    .dispatch()
+    .await
+    {
+        tracing::warn!(page_asset_id = asset.id, error = %err, "Failed to dispatch asset text extraction job");
+    }
+
     if wants_json(&request) {
         return Ok(Created(asset_dto(&asset)).into_response());
     }

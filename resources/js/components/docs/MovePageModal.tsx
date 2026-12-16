@@ -1,14 +1,14 @@
 import { router, usePage } from '@inertiajs/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Combobox } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { useTranslation } from '@/i18n';
-import { docsIndexUrl, docsRequest } from '@/lib/docsApi';
+import { docsIndexUrl, docsRequest, docsSpaceUrl } from '@/lib/docsApi';
 import type { SharedPageProps } from '@/types/auth';
-import type { DocsIndexPayload, PageDto, PageTreeItem } from '@/types/docs';
+import type { DocsIndexPayload, PageDto, PageSpaceDto, PageTreeItem } from '@/types/docs';
 
 const WORKSPACE = 'workspace';
 const ROOT = 'root';
@@ -18,16 +18,23 @@ export function MovePageModal({
     onOpenChange,
     page,
     currentTree,
+    spaces = [],
 }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     page: PageDto;
     currentTree: PageTreeItem[];
+    spaces?: PageSpaceDto[];
 }) {
     const { t } = useTranslation();
     const { props } = usePage<SharedPageProps>();
     const navProjects = props.navProjects ?? [];
-    const currentDestination = page.scope === 'project' && page.project_id ? String(page.project_id) : WORKSPACE;
+
+    const currentDestination = useMemo(() => {
+        if (spaces.length > 0 && page.space_id) return `space:${page.space_id}`;
+        return page.scope === 'project' && page.project_id ? String(page.project_id) : WORKSPACE;
+    }, [page.project_id, page.scope, page.space_id, spaces.length]);
+
     const [destination, setDestination] = useState(currentDestination);
     const [parentId, setParentId] = useState<string>(page.parent_id ? String(page.parent_id) : ROOT);
     const [tree, setTree] = useState<PageTreeItem[]>(currentTree);
@@ -48,7 +55,19 @@ export function MovePageModal({
             return;
         }
         setTree([]);
-        const url = docsIndexUrl(destination === WORKSPACE ? 'workspace' : 'project', Number(destination) || null);
+        let url = docsIndexUrl(destination === WORKSPACE ? 'workspace' : 'project', Number(destination) || null);
+        if (destination.startsWith('space:')) {
+            const spaceId = Number(destination.slice(6));
+            const target = spaces.find((s) => s.id === spaceId);
+            if (target) {
+                url = docsSpaceUrl({
+                    key: target.key,
+                    scope: target.project_id ? 'project' : 'workspace',
+                    project_id: target.project_id,
+                    is_default: target.is_default,
+                });
+            }
+        }
         void docsRequest<DocsIndexPayload>('GET', url).then((res) => {
             if (res.ok && res.data) setTree(res.data.tree);
         });
@@ -71,9 +90,22 @@ export function MovePageModal({
         setMoving(true);
         const body: Record<string, unknown> = {
             parent_id: parentId === ROOT ? null : Number(parentId),
-            scope: destination === WORKSPACE ? 'workspace' : 'project',
         };
-        if (destination !== WORKSPACE) body.project_id = Number(destination);
+        if (destination.startsWith('space:')) {
+            const spaceId = Number(destination.slice(6));
+            const target = spaces.find((s) => s.id === spaceId);
+            body.space_id = spaceId;
+            if (target?.project_id) {
+                body.scope = 'project';
+                body.project_id = target.project_id;
+            } else {
+                body.scope = 'workspace';
+            }
+        } else {
+            body.scope = destination === WORKSPACE ? 'workspace' : 'project';
+            if (destination !== WORKSPACE) body.project_id = Number(destination);
+        }
+
         const res = await docsRequest<{ url: string }>('PATCH', `/docs/${page.id}/move`, body);
         setMoving(false);
         if (res.ok && res.data) {
@@ -84,6 +116,22 @@ export function MovePageModal({
             toast.error(res.message ?? t('docs.errors.moveFailed'));
         }
     };
+
+    const destinationOptions =
+        spaces.length > 0
+            ? spaces.map((s) => ({
+                  value: `space:${s.id}`,
+                  label: `${s.icon_emoji ?? '📚'} ${s.name} (${s.key})`,
+                  keywords: s.key,
+              }))
+            : [
+                  { value: WORKSPACE, label: t('docs.workspaceDocs') },
+                  ...navProjects.map((p) => ({
+                      value: String(p.id),
+                      label: `${p.name} (${p.key})`,
+                      keywords: p.key,
+                  })),
+              ];
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -96,14 +144,7 @@ export function MovePageModal({
                     <div className="space-y-1">
                         <Label>{t('docs.move.destination')}</Label>
                         <Combobox
-                            options={[
-                                { value: WORKSPACE, label: t('docs.workspaceDocs') },
-                                ...navProjects.map((p) => ({
-                                    value: String(p.id),
-                                    label: `${p.name} (${p.key})`,
-                                    keywords: p.key,
-                                })),
-                            ]}
+                            options={destinationOptions}
                             value={destination}
                             onValueChange={(v) => {
                                 setDestination(v);
@@ -120,7 +161,9 @@ export function MovePageModal({
                             options={[
                                 { value: ROOT, label: t('docs.move.topLevel') },
                                 ...tree
-                                    .filter((p) => !excluded.has(p.id) && !p.archived_at)
+                                    .filter(
+                                        (p) => !excluded.has(p.id) && !p.archived_at && p.content_type !== 'blog_post',
+                                    )
                                     .map((p) => ({
                                         value: String(p.id),
                                         label: `${p.icon_emoji ?? '📄'} ${p.title || t('docs.untitled')}`,

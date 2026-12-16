@@ -53,6 +53,10 @@ impl PermissionService {
             return Ok(Access::deny_as_not_found());
         };
 
+        if member.role.is_guest() {
+            return Ok(Access::deny_as_not_found());
+        }
+
         if member.role.is_admin() {
             return Ok(Access::allow());
         }
@@ -177,6 +181,10 @@ impl PermissionService {
         else {
             return Ok(Vec::new());
         };
+
+        if member.role.is_guest() {
+            return Ok(Vec::new());
+        }
 
         let projects = Project::query()
             .filter(Project::organization_id.eq(organization_id) & Project::archived_at.is_null())

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
-use laravel::validation::Sometimes;
+use laravel::validation::{Sometimes, invalid};
 use serde::Serialize;
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
@@ -73,6 +73,13 @@ fn default_member_role() -> OrgRole {
 pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Page> {
     let org = ensure_user_has_organization(&mut user).await?;
     user.authorize(OrganizationPolicy::view, &org).await?;
+    let caller_member = OrganizationMember::first_where(
+        OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(user.id),
+    )
+    .await?;
+    if caller_member.is_some_and(|m| m.role.is_guest()) {
+        return Err(laravel::abort(403));
+    }
     let can_manage = user.can(OrganizationPolicy::manage_members, &org).await?;
 
     let memberships = OrganizationMember::query()
@@ -117,12 +124,10 @@ pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Res
     let members: Vec<MemberRow> = memberships
         .into_iter()
         .map(|m| {
-            let direct = global_perms.create_project_user_ids.contains(&m.user.id);
-            let via_group = group_granted_user_ids.contains(&m.user.id);
-            let can_create = m.role.is_admin()
-                || global_perms.create_project_mode == "all_members"
-                || direct
-                || via_group;
+            let direct = !m.role.is_guest() && global_perms.create_project_user_ids.contains(&m.user.id);
+            let via_group = !m.role.is_guest() && group_granted_user_ids.contains(&m.user.id);
+            let can_create = !m.role.is_guest()
+                && (m.role.is_admin() || global_perms.create_project_mode == "all_members" || direct || via_group);
             MemberRow {
                 id: m.id,
                 user_id: m.user.id,
@@ -168,6 +173,13 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     let org = ensure_user_has_organization(&mut user).await?;
     user.authorize(OrganizationPolicy::manage_members, &org).await?;
+
+    if input.role == OrgRole::Owner {
+        return Err(laravel::abort(403));
+    }
+    if input.role.is_guest() {
+        invalid!(role => "Invite external guests from Space Settings instead of organization invitations.");
+    }
 
     let result = create_invitation(CreateInvitationParams {
         organization: &org,
@@ -217,14 +229,37 @@ pub async fn update_member(
     let mut target = OrganizationMember::find_or_fail(member_id).await?;
     laravel::abort_unless(target.organization_id == org.id, 404)?;
 
+    let effective_role = match input.role {
+        Sometimes::Present(new_role) => new_role,
+        Sometimes::Missing => target.role,
+    };
+
+    if matches!(input.can_create_projects, Sometimes::Present(true)) && effective_role.is_guest() {
+        return Err(laravel::abort(403));
+    }
+
     if let Sometimes::Present(new_role) = input.role {
         if target.role == OrgRole::Owner || new_role == OrgRole::Owner {
+            return Err(laravel::abort(403));
+        }
+        if target.role.is_guest() && !new_role.is_guest() {
             return Err(laravel::abort(403));
         }
         if target.user_id == user.id && !new_role.is_admin() {
             return Err(laravel::abort(403));
         }
         update!(target { role: new_role }).await?;
+        if new_role.is_guest() {
+            let mut perms = org.global_permissions();
+            if perms.create_project_user_ids.contains(&target.user_id) {
+                perms.create_project_user_ids.retain(|id| *id != target.user_id);
+                let next_settings = org.with_global_permissions_settings(&perms);
+                update!(org {
+                    settings: next_settings,
+                })
+                .await?;
+            }
+        }
     }
 
     if let Sometimes::Present(allow_create) = input.can_create_projects {

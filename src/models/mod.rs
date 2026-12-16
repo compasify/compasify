@@ -27,7 +27,9 @@ mod notification_preference;
 mod oauth_app;
 mod organization;
 mod page;
+mod page_governance;
 mod page_import;
+mod page_space;
 mod permission_scheme;
 mod personal_api_token;
 mod planning;
@@ -114,7 +116,17 @@ pub use page::{
     PageNotificationCooldown, PagePolicy, PageScope, PageShare, PageShareRole, PageShareSubjectType, PageTemplate,
     PageTemplatePolicy, PageVersion, PageVersionReason, PageWatcher, ProjectPage,
 };
+pub use page_governance::{
+    AssetExtractionStatus, PageAnalyticsDaily, PageApproval, PageApprovalFactory, PageApprovalReviewer,
+    PageApprovalStatus, PageAssetSearchText, PageVerificationStatus, PageViewEvent, PageViewSource, ReviewerDecision,
+    SearchZeroResult, SpaceRetentionPolicy, SpaceRetentionPolicyFactory,
+};
 pub use page_import::{PageImportBatch, PageImportBatchPolicy, PageRedirect};
+pub use page_space::{
+    DocsPermission, PageContentType, PagePublicLink, PagePublicLinkFactory, PageSpace, PageSpaceFactory, PageSpaceKind,
+    PageSpacePolicy, PublicLinkRateLimit, SpaceGuestMembership, SpaceGuestMembershipFactory, SpaceGuestRole,
+    SpacePermission, SpacePermissionFactory, SpacePermissionSubjectType,
+};
 pub use permission_scheme::{
     GranteeType, PermissionScheme, PermissionSchemeFactory, PermissionSchemeGrant, PermissionSchemeGrantFactory,
     ProjectPermission, ProjectRole, ProjectRoleFactory,

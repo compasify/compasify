@@ -79,6 +79,22 @@ pub async fn index(
     let org = ensure_user_has_organization(&mut user).await?;
     let term = q.trim().to_lowercase();
 
+    let caller_member = OrganizationMember::first_where(
+        OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(user.id),
+    )
+    .await?;
+    if caller_member.is_some_and(|m| m.role.is_guest()) {
+        let pages = PageSearchService::search(&user, org.id, &term, 8, false).await?;
+        return Ok(Json(QuickSearchResponse {
+            query: q,
+            projects: Vec::new(),
+            teams: Vec::new(),
+            people: Vec::new(),
+            issues: Vec::new(),
+            pages,
+        }));
+    }
+
     let browsable = PermissionService::browsable_projects(&user, org.id).await?;
     let issues = search_issues(&user, org.id, &browsable, &term).await?;
     let projects: Vec<QuickSearchProjectItem> = browsable

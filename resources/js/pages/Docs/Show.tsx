@@ -1,7 +1,7 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { useEcho } from '@laravel/echo-react';
 import type { Editor } from '@tiptap/react';
-import { AlertTriangle, Archive, Lock, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Archive, BadgeCheck, Lock, Newspaper, RefreshCw, ShieldAlert } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AssetsTab } from '@/components/docs/AssetsTab';
@@ -11,6 +11,7 @@ import { DocumentInfoTab } from '@/components/docs/DocumentInfoTab';
 import { ExportPageModal } from '@/components/docs/ExportPageModal';
 import { MovePageModal } from '@/components/docs/MovePageModal';
 import { OutlineTab } from '@/components/docs/OutlineTab';
+import { PageApprovalPanel } from '@/components/docs/PageApprovalPanel';
 import { PageBannerTitle } from '@/components/docs/PageBannerTitle';
 import { PageCommentsDrawer, type PendingAnchor } from '@/components/docs/PageCommentsDrawer';
 import { PageHeader } from '@/components/docs/PageHeader';
@@ -18,6 +19,7 @@ import { PageImportModal } from '@/components/docs/PageImportModal';
 import type { SyncStatus } from '@/components/docs/PresenceSyncBar';
 import { PANE_TABS, type PaneTab, RightNavigationPane } from '@/components/docs/RightNavigationPane';
 import { SharePageModal } from '@/components/docs/SharePageModal';
+import { SpaceSettingsModal } from '@/components/docs/SpaceSettingsModal';
 import { useCreatePage } from '@/components/docs/useCreatePage';
 import { VersionHistoryTab, type RestoredVersion } from '@/components/docs/VersionHistoryTab';
 import { DocumentEditor, type DocumentEditorSelection } from '@/components/editor/DocumentEditor';
@@ -40,7 +42,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useTranslation } from '@/i18n';
-import { docsIndexUrl, docsRequest, extractHeadings } from '@/lib/docsApi';
+import { docsSpaceUrl, docsRequest, extractHeadings, isGuestUser } from '@/lib/docsApi';
 import { markdownToTipTap, normalizeDocContent, tipTapToMarkdown } from '@/lib/markdownAst';
 import type { SharedPageProps } from '@/types/auth';
 import {
@@ -94,12 +96,13 @@ export default function DocsShow({ docs }: { docs: DocsShowPayload }) {
 }
 
 function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
     const { props } = usePage<SharedPageProps>();
     const currentUserId = props.auth?.user?.id ?? null;
+    const isGuest = isGuestUser(props.auth);
     const permissions = docs.permissions;
     const space = docs.space;
-    const indexUrl = docsIndexUrl(space.scope, space.project?.id ?? null);
+    const indexUrl = docsSpaceUrl(space);
     const { createPage } = useCreatePage(space);
     const createPageRef = useRef(createPage);
     createPageRef.current = createPage;
@@ -146,6 +149,11 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
     const [pendingAnchor, setPendingAnchor] = useState<PendingAnchor | null>(null);
     const [activeAnchorId, setActiveAnchorId] = useState<string | null>(null);
     const [shareOpen, setShareOpen] = useState(false);
+    const [approvalsOpen, setApprovalsOpen] = useState(false);
+    const [spaceModalState, setSpaceModalState] = useState<{ open: boolean; mode: 'create' | 'manage' }>({
+        open: false,
+        mode: 'manage',
+    });
     const [moveOpen, setMoveOpen] = useState(false);
     const [duplicateOpen, setDuplicateOpen] = useState(false);
     const [duplicateTitle, setDuplicateTitle] = useState('');
@@ -315,6 +323,10 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
             title: saved.title,
             updated_at: saved.updated_at,
             content_version: saved.content_version,
+            ...(saved.edited_after_approval !== undefined
+                ? { edited_after_approval: saved.edited_after_approval }
+                : {}),
+            ...(saved.approval_status !== undefined ? { approval_status: saved.approval_status } : {}),
         }));
         setTree((prev) => prev.map((item) => (item.id === page.id ? { ...item, title: saved.title } : item)));
 
@@ -913,12 +925,16 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                       },
                   ]
                 : []),
-            {
-                id: 'docs-export',
-                label: t('commandPalette.docsExport'),
-                icon: 'download',
-                onSelect: () => setExportOpen(true),
-            },
+            ...(permissions.canExport !== false
+                ? [
+                      {
+                          id: 'docs-export',
+                          label: t('commandPalette.docsExport'),
+                          icon: 'download' as const,
+                          onSelect: () => setExportOpen(true),
+                      },
+                  ]
+                : []),
             {
                 id: 'docs-share',
                 label: t('commandPalette.docsShare'),
@@ -947,14 +963,20 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
         };
     }, [canEdit, fullWidth, page.id, page.view_props, permissions.canCreate, t]);
 
+    const restrictedAncestor = docs.restrictedAncestor ?? page.restricted_ancestor ?? null;
+
     return (
         <DocsLayout
             space={space}
+            spaces={docs.spaces ?? []}
             project={docs.project ?? null}
             tree={tree}
             activePageId={page.id}
             canCreate={permissions.canCreate}
+            canAdminSpace={permissions.canAdminSpace}
             onCreatePage={(parentId) => void createPage({ parentId })}
+            onOpenSpaceSettings={() => setSpaceModalState({ open: true, mode: 'manage' })}
+            onCreateSpace={() => setSpaceModalState({ open: true, mode: 'create' })}
         >
             <Head title={title || t('docs.untitled')} />
             <DocEditorContext.Provider value={editorContext}>
@@ -984,6 +1006,8 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                             onToggleFavorite={() => void toggleFavorite()}
                             onToggleLock={() => void toggleLock()}
                             onShare={() => setShareOpen(true)}
+                            onOpenApprovals={() => setApprovalsOpen(true)}
+                            isGuest={isGuest}
                             onOpenComments={() => setCommentsOpen(true)}
                             onMove={() => setMoveOpen(true)}
                             onDuplicate={() => {
@@ -1146,6 +1170,90 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                     {t('docs.header.lockedNotice')}
                                 </div>
                             )}
+                            {(restrictedAncestor || page.has_restricted_ancestor) && (
+                                <div
+                                    className="flex items-center gap-2 rounded-lg border border-[var(--warning-fg)]/30 bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-fg)]"
+                                    data-testid="page-inherited-restriction-banner"
+                                >
+                                    <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                                    <span>
+                                        {t('docs.restrictions.inheritedNotice', {
+                                            title:
+                                                restrictedAncestor?.title ??
+                                                t('docs.restrictions.inheritedParentLabel'),
+                                        })}
+                                    </span>
+                                </div>
+                            )}
+                            {page.verification_status === 'needs_review' && (
+                                <div
+                                    className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--warning-fg)]/40 bg-[var(--warning-bg)] px-3 py-2 text-xs text-[var(--warning-fg)]"
+                                    data-testid="page-verification-expired-banner"
+                                >
+                                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                    <span className="flex-1">{t('docs.verification.needsReviewBanner')}</span>
+                                    {!isGuest && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            className="h-7 text-xs"
+                                            onClick={() => setApprovalsOpen(true)}
+                                        >
+                                            {t('docs.verification.reverifyButton')}
+                                        </Button>
+                                    )}
+                                </div>
+                            )}
+                            {page.verification_status === 'verified' && page.verified_until && (
+                                <div
+                                    className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--status-done-fg)]/30 bg-[var(--status-done-bg)] px-3 py-1.5 text-xs text-[var(--status-done-fg)]"
+                                    data-testid="page-verified-banner"
+                                >
+                                    <BadgeCheck className="h-3.5 w-3.5 shrink-0" />
+                                    <span>
+                                        {t('docs.verification.verifiedBanner', {
+                                            date: new Date(page.verified_until).toLocaleDateString(
+                                                locale === 'vi' ? 'vi-VN' : 'en-US',
+                                                { dateStyle: 'medium' },
+                                            ),
+                                        })}
+                                    </span>
+                                </div>
+                            )}
+                            {page.edited_after_approval && (
+                                <div
+                                    className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--warning-fg)]/30 bg-[var(--warning-bg)] px-3 py-1.5 text-xs text-[var(--warning-fg)]"
+                                    data-testid="page-edited-after-approval-banner"
+                                >
+                                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                    <span className="flex-1">{t('docs.approvals.editedAfterApprovalBanner')}</span>
+                                    {!isGuest && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            className="h-7 text-xs"
+                                            onClick={() => setApprovalsOpen(true)}
+                                        >
+                                            {t('docs.approvals.buttonLabel')}
+                                        </Button>
+                                    )}
+                                </div>
+                            )}
+                            {page.content_type === 'blog_post' && (
+                                <div className="flex items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">
+                                    <Newspaper className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
+                                    <span>
+                                        {t('docs.blog.publishedAt', {
+                                            date: new Date(page.published_at ?? page.created_at).toLocaleDateString(
+                                                locale === 'vi' ? 'vi-VN' : 'en-US',
+                                                { dateStyle: 'medium' },
+                                            ),
+                                        })}
+                                    </span>
+                                </div>
+                            )}
                         </div>
 
                         <div className={`${contentWidth} pb-24`}>
@@ -1271,7 +1379,12 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                 page={page}
                 shares={shares}
                 projectRoles={docs.projectRoles}
+                groups={docs.groups ?? []}
+                restrictedAncestor={restrictedAncestor}
+                initialPublicLinks={docs.publicLinks ?? []}
+                allowPublicLinks={space.settings?.allow_public_links !== false}
                 canManage={permissions.canManage}
+                isGuest={isGuest}
                 onAccessChange={(updated) => {
                     setPage((prev) => ({ ...prev, access: updated.access }));
                     setTree((prev) =>
@@ -1281,7 +1394,50 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                 onSharesChange={setShares}
             />
 
-            <MovePageModal open={moveOpen} onOpenChange={setMoveOpen} page={page} currentTree={tree} />
+            <PageApprovalPanel
+                open={approvalsOpen}
+                onOpenChange={setApprovalsOpen}
+                page={page}
+                currentUserId={currentUserId}
+                canEdit={canEdit}
+                canManage={permissions.canManage}
+                canAdminSpace={permissions.canAdminSpace}
+                isGuest={isGuest}
+                defaultVerifyDays={space.settings?.default_verify_days ?? 90}
+                initialApproval={docs.approval ?? null}
+                onPageGovernanceUpdated={(patch) => {
+                    setPage((prev) => ({ ...prev, ...patch }));
+                    setTree((prev) =>
+                        prev.map((item) =>
+                            item.id === page.id
+                                ? {
+                                      ...item,
+                                      ...(patch.approval_status ? { approval_status: patch.approval_status } : {}),
+                                      ...(patch.verification_status
+                                          ? { verification_status: patch.verification_status }
+                                          : {}),
+                                  }
+                                : item,
+                        ),
+                    );
+                }}
+            />
+
+            <SpaceSettingsModal
+                open={spaceModalState.open}
+                onOpenChange={(open) => setSpaceModalState((prev) => ({ ...prev, open }))}
+                mode={spaceModalState.mode}
+                space={space}
+                tree={tree}
+            />
+
+            <MovePageModal
+                open={moveOpen}
+                onOpenChange={setMoveOpen}
+                page={page}
+                currentTree={tree}
+                spaces={docs.spaces ?? []}
+            />
 
             <Dialog open={duplicateOpen} onOpenChange={setDuplicateOpen}>
                 <DialogContent className="max-w-md" data-testid="header-duplicate-page-modal">
@@ -1329,6 +1485,8 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                 open={importOpen}
                 onOpenChange={setImportOpen}
                 space={space}
+                spaceId={space.id}
+                spaceKey={space.key}
                 tree={tree}
                 initialParentId={page.id}
             />

@@ -40,6 +40,14 @@ pub async fn index(
     Query(MentionSearchQuery { q }): Query<MentionSearchQuery>,
 ) -> laravel::Result<Json<MentionSearchResponse>> {
     let org = ensure_user_has_organization(&mut user).await?;
+    let caller_member = OrganizationMember::first_where(
+        OrganizationMember::organization_id.eq(org.id) & OrganizationMember::user_id.eq(user.id),
+    )
+    .await?;
+    if caller_member.is_some_and(|m| m.role.is_guest()) {
+        return Err(laravel::abort(403));
+    }
+
     let term = q.trim().trim_start_matches('@').to_lowercase();
 
     let org_members = OrganizationMember::query()
