@@ -1,0 +1,28 @@
+[package]
+name = "compasify-docs"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[dependencies]
+async-trait = "0.1"
+base64 = "0.22"
+compasify-core = { path = "../compasify-core" }
+compasify-docs-export = { path = "../compasify-docs-export" }
+compasify-richtext = { path = "../compasify-richtext" }
+hex = "0.4"
+hmac = "0.13"
+integration-sdk = { path = "../integration-sdk" }
+laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
+quick-xml = "0.42"
+rand = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yml = "0.0.12"
+sha2 = "0.11"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "sync", "time"] }
+tracing = "0.1"
+url = "2.5"
+yrs = "0.21"
+zip = { version = "2", default-features = false, features = ["deflate"] }

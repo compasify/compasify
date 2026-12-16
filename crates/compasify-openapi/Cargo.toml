@@ -1,0 +1,13 @@
+[package]
+name = "compasify-openapi"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[features]
+default = ["agent-runtime"]
+agent-runtime = []
+
+[dependencies]
+serde_json = "1"

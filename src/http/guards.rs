@@ -1,9 +1,6 @@
-use std::sync::{Arc, OnceLock};
-
 use integration_sdk::hash_secret_sha256;
 use laravel::auth::RequestGuard;
 use laravel::container::singleton;
-use laravel::db;
 use laravel::http::{Method, Next, Request, Response, middleware};
 use laravel::model::update;
 use laravel::prelude::*;
@@ -19,41 +16,12 @@ use crate::services::docs_spaces;
 #[singleton]
 pub struct ApiTokens;
 
-/// Per-request proof for the outer audit middleware, even if authorization aborts.
-#[derive(Clone, Default)]
-pub(crate) struct VerifiedAgent {
-    account: Arc<OnceLock<AgentAccount>>,
-    guard_result: Arc<OnceLock<Option<&'static str>>>,
-}
+pub use compasify_agents::http::guards::VerifiedAgent;
 
-impl VerifiedAgent {
-    pub(crate) fn account(&self) -> Option<&AgentAccount> {
-        self.account.get()
-    }
-
-    pub(crate) fn guard_denial(&self) -> Option<&'static str> {
-        // A new early exit after authentication must also be sampled.
-        self.guard_result.get().copied().unwrap_or(Some("guard"))
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct TokenScopeContext {
-    pub token_id: Option<u64>,
-    pub scopes: Vec<String>,
-    pub project_ids: Option<Vec<u64>>,
-}
-
-pub fn token_allowed_project_ids(request: &Request) -> Option<&[u64]> {
-    request
-        .extension::<TokenScopeContext>()
-        .and_then(|ctx| ctx.project_ids.as_deref())
-        .filter(|ids| !ids.is_empty())
-}
-
-tokio::task_local! {
-    static ISSUE_HIERARCHY_PROJECT_IDS: Vec<u64>;
-}
+pub use compasify_work_core::http::guards::{
+    TokenScopeContext, check_token_epic_project, check_token_inherited_epic, scope_issue_hierarchy_projects,
+    token_allowed_project_ids,
+};
 
 fn writes_issue_hierarchy(request: &Request) -> bool {
     let Some(route) = request.current_route() else {
@@ -67,42 +35,6 @@ fn writes_issue_hierarchy(request: &Request) -> bool {
             "/issues" | "/issues/{key}/subtasks" | "/issues/{key}/transitions"
         ) | (&Method::PATCH, "/issues/{key}")
     )
-}
-
-pub(crate) fn check_token_epic_project(project_id: u64) -> laravel::Result<()> {
-    let allowed = ISSUE_HIERARCHY_PROJECT_IDS.try_with(|projects| projects.contains(&project_id));
-    laravel::abort_unless(allowed.unwrap_or(true), 404)
-}
-
-pub(crate) async fn check_token_inherited_epic(organization_id: u64, epic_id: Option<u64>) -> laravel::Result<()> {
-    let Some(epic_id) = epic_id else {
-        return Ok(());
-    };
-    if ISSUE_HIERARCHY_PROJECT_IDS.try_with(|_| ()).is_err() {
-        return Ok(());
-    }
-    let eid = epic_id as i64;
-    let oid = organization_id as i64;
-    // The parent is already locked; keep the inherited Epic's project stable until the write commits.
-    let project = db::query!(
-        "SELECT project_id FROM issues WHERE id = {eid} AND organization_id = {oid} AND deleted_at IS NULL FOR SHARE SKIP LOCKED"
-    )
-    .scalar::<i64>()
-    .await?;
-    if let Some(project_id) = project {
-        return check_token_epic_project(project_id as u64);
-    }
-
-    let epic = Issue::first_where(
-        Issue::id.eq(epic_id) & Issue::organization_id.eq(organization_id) & Issue::deleted_at.is_null(),
-    )
-    .await?
-    .or_abort(404)?;
-    check_token_epic_project(epic.project_id)?;
-    Err(laravel::abort_with(
-        409,
-        "Epic changed or is being edited. Refresh and retry.",
-    ))
 }
 
 pub fn required_oauth_scope_for_route(method: &Method, uri: &str) -> Option<&'static str> {
@@ -543,9 +475,7 @@ pub async fn require_oauth_scope(mut request: Request, next: Next, scope: &'stat
                 project_ids: project_ids.map(<[u64]>::to_vec),
             });
             if let Some(project_ids) = hierarchy_scope {
-                return Ok(ISSUE_HIERARCHY_PROJECT_IDS
-                    .scope(project_ids.to_vec(), next.run(request))
-                    .await);
+                return Ok(scope_issue_hierarchy_projects(project_ids.to_vec(), next.run(request)).await);
             }
         }
     }
@@ -702,17 +632,17 @@ impl RequestGuard for ApiTokens {
                 return Ok(None);
             }
             let verified = request.extension::<VerifiedAgent>().or_abort(403)?;
-            verified.account.get_or_init(|| account);
+            verified.set_account(account);
             // Broad PAT write scopes never grant arbitrary mutations to an agent.
             if !agent_route_allowed(request) {
-                verified.guard_result.get_or_init(|| Some("route"));
+                verified.set_guard_result(Some("route"));
                 return Err(laravel::abort(403));
             }
             // PAT scope implications (e.g. read:projects -> read:docs) do not apply to agents.
             let route = request.current_route().or_abort(403)?;
             let scope = required_scope_for_route(request.method(), route.uri()).or_abort(403)?;
             if !record.scopes.0.iter().any(|s| s == scope) {
-                verified.guard_result.get_or_init(|| Some("scope"));
+                verified.set_guard_result(Some("scope"));
                 return Err(laravel::abort(403));
             }
         }
@@ -730,9 +660,7 @@ impl RequestGuard for ApiTokens {
         let project_check = check_project_scope_from_route(request, &record, &user).await;
         if user.is_agent() {
             let verified = request.extension::<VerifiedAgent>().or_abort(403)?;
-            verified
-                .guard_result
-                .get_or_init(|| project_check.is_err().then_some("project"));
+            verified.set_guard_result(project_check.is_err().then_some("project"));
         }
         project_check?;
 

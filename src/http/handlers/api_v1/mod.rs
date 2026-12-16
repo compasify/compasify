@@ -1,15 +1,7 @@
 #[cfg(feature = "agent-runtime")]
-pub mod agent_docs;
-pub mod agent_events;
-#[cfg(feature = "agent-runtime")]
-pub mod agent_runs;
-pub mod agile;
-pub mod docs;
-pub mod docs_parity;
-pub mod forms;
-pub mod goals;
+pub use compasify_agents::http::handlers::api_v1::{agent_docs, agent_runs};
+pub use compasify_agents::http::handlers::api_v1::{agent_events, work_leases};
+pub use compasify_docs::http::handlers::api_v1::{docs, docs_parity};
+pub use compasify_work::http::handlers::api_v1::{agile, forms, goals, planning, projects};
 pub mod issues;
-pub mod planning;
-pub mod projects;
-pub mod work_leases;
 pub mod workspace;

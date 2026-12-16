@@ -1,3 +1,5 @@
+#[path = "integrations/automation_run_replay.rs"]
+mod automation_run_replay;
 #[path = "integrations/m4_automation.rs"]
 mod m4_automation;
 #[path = "integrations/m4_dev_panel_and_smart_transitions.rs"]

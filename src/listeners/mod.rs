@@ -1,6 +1,5 @@
-pub mod agent_events;
-pub mod automation_triggers;
-pub mod chatops_notifications;
+pub use compasify_agents::listeners::agent_events;
+pub use compasify_automation::listeners::{automation_triggers, chatops_notifications};
 pub mod issue_notifications;
 
 use laravel::event::{Event, listener};

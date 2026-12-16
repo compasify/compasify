@@ -652,22 +652,5 @@ pub(super) async fn development_issues(
     project: &Project,
     key: Option<&str>,
 ) -> laravel::Result<(Option<String>, Vec<Issue>)> {
-    let key = key
-        .map(str::trim)
-        .filter(|key| !key.is_empty())
-        .map(str::to_ascii_uppercase);
-    let mut query = Issue::query().filter(
-        Issue::organization_id.eq(project.organization_id)
-            & Issue::project_id.eq(project.id)
-            & Issue::archived_at.is_null()
-            & Issue::deleted_at.is_null(),
-    );
-    if let Some(key) = &key {
-        query = query.filter(Issue::key.eq(key));
-    }
-    let issues = IssueSecurityService::filter_visible_issues(user, project.organization_id, query.get().await?).await?;
-    if key.is_some() && issues.is_empty() {
-        return Err(laravel::abort(404));
-    }
-    Ok((key, issues))
+    IssueSecurityService::visible_project_issues_by_key(user, project, key).await
 }

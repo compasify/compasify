@@ -1,19 +1,9 @@
 #[cfg(feature = "agent-runtime")]
-pub(crate) mod agent_approvals;
-#[cfg(feature = "agent-runtime")]
-pub(crate) mod agent_continuations;
-#[cfg(feature = "agent-runtime")]
-pub(crate) mod agent_dead_letters;
-#[cfg(feature = "agent-runtime")]
-pub(crate) mod agent_runs;
-pub mod agent_webhooks;
-pub mod apps;
-pub mod directory;
-pub mod forms;
-pub mod goals;
-pub mod importer;
-pub mod issues;
+pub use compasify_agents::actions::{agent_approvals, agent_continuations, agent_dead_letters, agent_runs};
+pub use compasify_agents::actions::agent_webhooks;
+pub use compasify_apps::actions::apps;
+pub use compasify_enterprise::actions::{directory, importer, sync};
+pub use compasify_work::actions::{forms, goals, sprints};
+pub use compasify_work_core::actions::issues;
 pub mod organizations;
 pub mod projects;
-pub mod sprints;
-pub mod sync;

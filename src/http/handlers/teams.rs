@@ -2,33 +2,11 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::{Sometimes, invalid};
-use serde::Serialize;
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{OrganizationMember, Team, TeamMember, TeamPolicy, TeamRole, User};
 
-#[derive(Serialize)]
-pub struct TeamMemberDto {
-    pub id: u64,
-    pub user_id: u64,
-    pub name: String,
-    pub email: String,
-    pub avatar_url: Option<String>,
-    pub job_title: Option<String>,
-    pub role: TeamRole,
-}
-
-#[derive(Serialize)]
-pub struct TeamSummaryDto {
-    pub id: u64,
-    pub organization_id: u64,
-    pub name: String,
-    pub handle: String,
-    pub description: Option<String>,
-    pub avatar_color: String,
-    pub member_count: usize,
-    pub members: Vec<TeamMemberDto>,
-}
+pub use compasify_core::models::{TeamMemberDto, TeamSummaryDto};
 
 #[laravel::input]
 #[validate(authenticated)]

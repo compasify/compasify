@@ -56,3 +56,6 @@ mod social_login;
 mod sso_discovery;
 #[path = "core/welcome.rs"]
 mod welcome;
+
+#[path = "core/bulk_authorization.rs"]
+mod bulk_authorization;

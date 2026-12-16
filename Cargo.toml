@@ -26,6 +26,17 @@ members = [
     "crates/compasify-wasm",
     "crates/compasify-mcp",
     "crates/compasify-agent-runtime",
+    "crates/compasify-core",
+    "crates/compasify-richtext",
+    "crates/compasify-docs-export",
+    "crates/compasify-docs",
+    "crates/compasify-apps",
+    "crates/compasify-openapi",
+    "crates/compasify-work-core",
+    "crates/compasify-work",
+    "crates/compasify-enterprise",
+    "crates/compasify-automation",
+    "crates/compasify-agents",
     "apps/compasify-cli",
 ]
 
@@ -41,57 +52,57 @@ publish = false
 name = "app"
 
 [features]
-wasm-apps = ["dep:app-runtime-wasm"]
+wasm-apps = ["compasify-apps/wasm-apps"]
 default = ["agent-runtime"]
-agent-runtime = ["dep:compasify-agent-runtime", "dep:reqwest", "dep:rustls"]
+agent-runtime = [
+    "dep:compasify-agent-runtime",
+    "compasify-agents/agent-runtime",
+    "compasify-openapi/agent-runtime",
+]
 
 [dependencies]
-compasify-app-sdk = "=0.1.0"
-native-apps = { path = "crates/native-apps" }
-app-runtime-wasm = { path = "crates/app-runtime-wasm", optional = true }
+compasify-agents = { path = "crates/compasify-agents", default-features = false }
+compasify-apps = { path = "crates/compasify-apps" }
+compasify-automation = { path = "crates/compasify-automation" }
+compasify-core = { path = "crates/compasify-core" }
+compasify-docs = { path = "crates/compasify-docs" }
+compasify-docs-export = { path = "crates/compasify-docs-export" }
+compasify-enterprise = { path = "crates/compasify-enterprise" }
+compasify-openapi = { path = "crates/compasify-openapi", default-features = false }
+compasify-richtext = { path = "crates/compasify-richtext" }
+compasify-work = { path = "crates/compasify-work" }
+compasify-work-core = { path = "crates/compasify-work-core" }
 compasify-agent-runtime = { path = "crates/compasify-agent-runtime", optional = true }
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"], optional = true }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 async-trait = "0.1"
-base64 = "0.22"
-cronexpr = "1"
 csv = "1"
 hex = "0.4"
 hmac = "0.13"
-integration-chat = { path = "crates/integration-chat" }
-integration-confluence = { path = "crates/integration-confluence" }
-integration-gitlab = { path = "crates/integration-gitlab" }
-integration-ldap = { path = "crates/integration-ldap" }
-integration-mail-ingest = { path = "crates/integration-mail-ingest" }
 integration-sdk = { path = "crates/integration-sdk" }
-integration-sync = { path = "crates/integration-sync" }
 jql = { path = "crates/jql" }
-jsonwebtoken = { version = "12", features = ["rust_crypto"] }
-krilla = "0.8.2"
 laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
-lopdf = "0.35"
 mimalloc = "0.1"
-compasify-format = { path = "crates/compasify-format" }
-compasify-sched = { path = "crates/compasify-sched" }
-ego-tree = "0.10"
-pulldown-cmark = "0.13"
-quick-xml = "0.42"
 rand = "0.10"
-scraper = "0.22"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yml = "0.0.12"
 sha2 = "0.11"
-sync-catalog = { path = "crates/sync-catalog" }
-sync-github = { path = "crates/sync-github" }
-sync-gitlab = { path = "crates/sync-gitlab" }
-sync-jira = { path = "crates/sync-jira" }
-sync-linear = { path = "crates/sync-linear" }
-sync-redmine = { path = "crates/sync-redmine" }
 thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "sync", "time"] }
 tracing = "0.1"
 url = "2.5"
+
+[dev-dependencies]
+base64 = "0.22"
+compasify-sched = { path = "crates/compasify-sched" }
+integration-confluence = { path = "crates/integration-confluence" }
+integration-gitlab = { path = "crates/integration-gitlab" }
+integration-ldap = { path = "crates/integration-ldap" }
+integration-sync = { path = "crates/integration-sync" }
+jsonwebtoken = { version = "12", features = ["rust_crypto"] }
+lopdf = "0.35"
+quick-xml = "0.42"
+sync-jira = { path = "crates/sync-jira" }
+sync-redmine = { path = "crates/sync-redmine" }
 yrs = "0.21"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 

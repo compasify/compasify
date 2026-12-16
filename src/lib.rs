@@ -4,6 +4,7 @@
 
 pub mod actions;
 mod app;
+pub mod bridges;
 pub mod config;
 pub mod console;
 pub mod events;

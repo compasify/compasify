@@ -47,15 +47,7 @@ pub struct ProjectListItem {
     pub archived_at: Option<laravel::time::Timestamp>,
 }
 
-#[derive(Serialize)]
-pub struct RoleAssignmentDto {
-    pub id: u64,
-    pub project_role_id: u64,
-    pub role_name: String,
-    pub subject_type: SubjectType,
-    pub subject_id: u64,
-    pub subject_label: String,
-}
+pub use compasify_core::models::RoleAssignmentDto;
 
 #[laravel::input]
 #[validate(authenticated)]

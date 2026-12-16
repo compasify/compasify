@@ -1,50 +1,24 @@
-pub mod agent_limits;
+pub use compasify_agents::services::{agent_limits, agent_runtime_settings, project_memory_sources};
 #[cfg(feature = "agent-runtime")]
-pub mod agent_runner;
-pub(crate) mod agent_runtime_settings;
-pub mod agile_reports;
-pub mod audit_logger;
-pub mod board_filters;
-pub mod custom_fields;
-pub mod dev_mailbox;
-pub mod dev_webhooks;
-pub mod directory_auth;
+pub use compasify_agents::services::agent_runner;
+pub use compasify_automation::services::docs_automation;
+pub use compasify_core::services::{audit_logger, dev_mailbox, url_safety};
+pub use compasify_docs::services::{
+    docs_analytics, docs_archive_export, docs_asset_text, docs_change_requests, docs_collab, docs_cql, docs_git_sync,
+    docs_governance, docs_import, docs_macros, docs_markdown, docs_notifications, docs_permissions, docs_spaces,
+    docs_templates, page_ai, page_redirects, page_search,
+};
+pub use compasify_docs_export::{docx as docx_export, openapi as docs_openapi, pdf as docs_export};
+pub use compasify_enterprise::services::{
+    dev_webhooks, directory_auth, enterprise_integrations, oauth, oidc, plugin_registry,
+};
+pub use compasify_openapi as openapi;
+pub use compasify_richtext::{diff as docs_diff, tiptap};
+pub use compasify_work_core::services::{
+    agile_reports, board_filters, custom_fields, issue_security, jql_executor, workflow_engine,
+};
 pub mod docs;
-pub mod docs_analytics;
-pub mod docs_archive_export;
-pub mod docs_asset_text;
-pub mod docs_automation;
-pub mod docs_change_requests;
-pub mod docs_collab;
-pub mod docs_cql;
-pub mod docs_diff;
-pub mod docs_export;
-pub mod docs_git_sync;
-pub mod docs_governance;
-pub mod docs_import;
 pub mod docs_jql;
-pub mod docs_macros;
-pub mod docs_markdown;
-pub mod docs_notifications;
-pub mod docs_openapi;
-pub mod docs_permissions;
-pub mod docs_spaces;
-pub mod docs_templates;
-pub mod docx_export;
-pub mod enterprise_integrations;
 pub mod file_storage;
-pub mod issue_security;
-pub mod jql_executor;
-pub mod oauth;
-pub mod oidc;
-pub mod openapi;
-pub mod page_ai;
-pub mod page_redirects;
-pub mod page_search;
 pub mod permissions;
-pub mod plugin_registry;
-pub(crate) mod project_memory_sources;
-pub mod tiptap;
 pub mod two_factor;
-pub mod url_safety;
-pub mod workflow_engine;

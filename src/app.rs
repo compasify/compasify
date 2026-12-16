@@ -1,5 +1,7 @@
+use laravel::config::{Config, Env};
+use laravel::container::Registrar;
 use laravel::cookie::EncryptCookies;
-use laravel::foundation::ApplicationBuilder;
+use laravel::foundation::{ApplicationBuilder, ServiceProvider};
 use laravel::{Application, inertia, model};
 
 use crate::http::middleware::{HandleInertiaRequests, ensure_active_user, example_middleware};
@@ -8,8 +10,49 @@ use crate::routes;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
+const DOMAIN_CRATES: &[&str] = &[
+    "compasify_core",
+    "compasify_work_core",
+    "compasify_docs",
+    "compasify_apps",
+    "compasify_work",
+    "compasify_enterprise",
+    "compasify_automation",
+    "compasify_agents",
+];
+
+/// Registers config sections, services, event listeners, console commands, and
+/// scheduled tasks defined inside Compasify's core workspace domain crates.
+struct DomainCratesProvider;
+
+impl ServiceProvider for DomainCratesProvider {
+    fn config(&self, config: &mut Config, env: &Env) {
+        for crate_name in DOMAIN_CRATES {
+            config.discover(crate_name, env);
+        }
+    }
+
+    fn register(&self, app: &mut Registrar) {
+        for crate_name in DOMAIN_CRATES {
+            app.discover(crate_name);
+        }
+    }
+}
+
 pub fn configure() -> ApplicationBuilder {
+    crate::bridges::docs::register_docs_host();
+    crate::bridges::apps::register_apps_host();
+    crate::bridges::work::register_work_host();
+    crate::bridges::automation::register_automation_host();
+    crate::bridges::agents::register_agents_host();
+    compasify_apps::register_legacy_plugin_check(|id| {
+        crate::services::plugin_registry::global_registry().get(id).is_some()
+    });
+
     Application::configure()
+        .with_providers(|providers| {
+            providers.add(DomainCratesProvider);
+        })
         .with_migrations(migrations())
         .booted(|_| async {
             if laravel::foundation::host().is_some_and(|host| host.is_server() || host.is_worker()) {

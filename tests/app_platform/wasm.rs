@@ -11,26 +11,26 @@ fn package(version: u32, component: &[u8], key: &str) -> Vec<u8> {
     fs::create_dir(root.join("ui")).unwrap();
     fs::create_dir(root.join("migrations")).unwrap();
     let manifest = if version == 1 {
-        include_bytes!("../../src/actions/apps/host/profiles/v1.json").as_slice()
+        include_bytes!("../../crates/compasify-apps/src/actions/apps/host/profiles/v1.json").as_slice()
     } else {
-        include_bytes!("../../src/actions/apps/host/profiles/v2.json").as_slice()
+        include_bytes!("../../crates/compasify-apps/src/actions/apps/host/profiles/v2.json").as_slice()
     };
     fs::write(root.join("compasify-app.json"), manifest).unwrap();
     fs::write(
         root.join("migrations/1.json"),
-        include_bytes!("../../src/actions/apps/host/profiles/1.json"),
+        include_bytes!("../../crates/compasify-apps/src/actions/apps/host/profiles/1.json"),
     )
     .unwrap();
     if version == 2 {
         fs::write(
             root.join("migrations/2.json"),
-            include_bytes!("../../src/actions/apps/host/profiles/2.json"),
+            include_bytes!("../../crates/compasify-apps/src/actions/apps/host/profiles/2.json"),
         )
         .unwrap();
     }
     fs::write(
         root.join(cpk::PANEL),
-        include_bytes!("../../src/actions/apps/host/profiles/panel.js"),
+        include_bytes!("../../crates/compasify-apps/src/actions/apps/host/profiles/panel.js"),
     )
     .unwrap();
     fs::write(root.join(cpk::COMPONENT), component).unwrap();
@@ -52,7 +52,7 @@ fn wasm_profile_packages_preserve_signed_snapshots_and_ui_bytes() {
         assert_eq!(artifact.component, cpk::EMPTY_COMPONENT);
         assert_eq!(
             artifact.panel.as_deref(),
-            Some(include_bytes!("../../src/actions/apps/host/profiles/panel.js").as_slice())
+            Some(include_bytes!("../../crates/compasify-apps/src/actions/apps/host/profiles/panel.js").as_slice())
         );
         assert!(artifact.migrations.starts_with(&history));
         assert_eq!(artifact.migrations.len(), v as usize);
@@ -703,7 +703,7 @@ async fn unavailable_policy(revoked: bool) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
     let actor = admin.id as i64;
     // A saved policy can outlive the signer or the installed native binary.
-    let manifest = include_str!("../../src/actions/apps/host/profiles/v1.json");
+    let manifest = include_str!("../../crates/compasify-apps/src/actions/apps/host/profiles/v1.json");
     let absent = "0".repeat(64);
     db::query!("INSERT INTO app_products(app,publisher) VALUES('test-cases','compasify') ON CONFLICT DO NOTHING")
         .statement()

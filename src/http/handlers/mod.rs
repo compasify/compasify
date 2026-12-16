@@ -1,146 +1,67 @@
-pub mod admin_apps;
-pub mod admin_directories;
-pub mod admin_oauth_apps;
-pub mod admin_oidc_providers;
-pub mod admin_org_domains;
 pub mod admin_overview;
 pub mod admin_user_suspensions;
-pub mod agent_accounts;
-#[cfg(feature = "agent-runtime")]
-pub mod agent_approvals;
-pub mod agent_runtime_settings;
 pub mod api_tokens;
 pub mod api_v1;
 pub mod audit_logs;
 pub mod auth;
-pub mod automation_rules;
-pub mod automation_webhooks;
 pub mod backlog;
-pub mod board_columns;
-pub mod board_settings;
 pub mod boards;
-pub mod bulk_issues;
-pub mod collaboration_sync;
-pub mod comment_reactions;
-pub mod components;
-pub mod custom_fields;
-pub mod dashboard_gadgets;
-pub mod dashboards;
-pub mod dev_integrations;
+pub use compasify_agents::http::handlers::{agent_accounts, agent_runtime_settings, project_memories};
+#[cfg(feature = "agent-runtime")]
+pub use compasify_agents::http::handlers::agent_approvals;
+pub use compasify_apps::http::handlers::{managed_apps, system_apps, wasm_apps};
+pub use compasify_automation::http::handlers::{automation_rules, automation_webhooks};
+pub use compasify_docs::http::handlers::{
+    page_ai, page_analytics, page_approvals, page_assets, page_change_requests, page_collab, page_comments,
+    page_databases, page_exports, page_imports, page_labels, page_macros, page_openapi, page_public_links, page_spaces,
+    page_synced_blocks, page_tree, page_versions, page_watchers, space_git_sync, space_guests, workspace_trash,
+};
+pub use compasify_enterprise::http::handlers::{
+    admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_org_domains, collaboration_sync,
+    dev_integrations, dev_webhooks, enterprise_integrations, enterprise_webhooks, importer, jira_sync, oauth_server,
+    project_apps, redmine_sync, sync_wizard, webhooks,
+};
+pub use compasify_work::http::handlers::{
+    board_columns, board_settings, bulk_issues, comment_reactions, components, custom_fields, dashboard_gadgets,
+    dashboards, editor_uploads, field_screens, filter_subscriptions, goal_key_results, goal_links, goals,
+    issue_archives, issue_checklists, issue_comments, issue_descriptions, issue_flags, issue_links, issue_moves,
+    issue_navigator, issue_security_schemes, issue_templates, issue_transitions, issue_votes, issue_watchers,
+    issue_worklogs, jql_autocomplete, my_tasks, notification_preferences, notification_schemes, notifications,
+    planning, project_archived_issues, project_archives, project_calendar, project_favorites, project_feedback,
+    project_forms, project_preferences, project_roles, project_settings, project_shares, project_shortcuts,
+    project_teams, project_view_configs, public_forms, reports, saved_filters, sprint_completions, sprint_starts,
+    table_views, workflow_schemes, workflows, your_work,
+};
 pub mod dev_mailbox;
-pub mod dev_webhooks;
-pub mod editor_uploads;
-pub mod enterprise_integrations;
-pub mod enterprise_webhooks;
-pub mod field_screens;
-pub mod filter_subscriptions;
-pub mod goal_key_results;
-pub mod goal_links;
-pub mod goals;
 pub mod groups;
-pub mod importer;
 pub mod invitation_accepts;
 pub mod invitations;
-pub mod issue_archives;
 pub mod issue_attachments;
-pub mod issue_checklists;
-pub mod issue_comments;
-pub mod issue_descriptions;
-pub mod issue_flags;
-pub mod issue_links;
-pub mod issue_moves;
-pub mod issue_navigator;
 pub mod issue_previews;
-pub mod issue_security_schemes;
-pub mod issue_templates;
-pub mod issue_transitions;
-pub mod issue_votes;
-pub mod issue_watchers;
-pub mod issue_worklogs;
 pub mod issues;
-pub mod jira_sync;
-pub mod jql_autocomplete;
-pub mod managed_apps;
 pub mod mentions;
-pub mod my_tasks;
-pub mod notification_preferences;
-pub mod notification_schemes;
-pub mod notifications;
-pub mod oauth_server;
 pub mod onboarding_checklists;
 pub mod openapi;
 pub mod organization_logos;
 pub mod organization_switches;
 pub mod organizations;
-pub mod page_ai;
-pub mod page_analytics;
-pub mod page_approvals;
-pub mod page_assets;
-pub mod page_change_requests;
-pub mod page_collab;
-pub mod page_comments;
-pub mod page_databases;
-pub mod page_exports;
-pub mod page_imports;
 pub mod page_issue_links;
-pub mod page_labels;
-pub mod page_macros;
-pub mod page_openapi;
-pub mod page_public_links;
-pub mod page_spaces;
-pub mod page_synced_blocks;
-pub mod page_tree;
-pub mod page_versions;
-pub mod page_watchers;
 pub mod pages;
 pub mod permission_schemes;
-pub mod planning;
 pub mod profile;
 pub mod profile_locales;
-pub mod project_apps;
-pub mod project_archived_issues;
-pub mod project_archives;
-pub mod project_calendar;
-pub mod project_favorites;
-pub mod project_feedback;
-pub mod project_forms;
 pub mod project_issue_previews;
-pub mod project_memories;
-pub mod project_preferences;
-pub mod project_roles;
-pub mod project_settings;
-pub mod project_shares;
-pub mod project_shortcuts;
-pub mod project_teams;
 pub mod project_templates;
-pub mod project_view_configs;
 pub mod project_views;
 pub mod projects;
-pub mod public_forms;
 pub mod quick_search;
-pub mod redmine_sync;
 pub mod releases;
-pub mod reports;
-pub mod saved_filters;
 pub mod setup;
-pub mod space_git_sync;
-pub mod space_guests;
-pub mod sprint_completions;
-pub mod sprint_starts;
 pub mod sprints;
-pub mod system_apps;
 pub mod system_settings;
-pub mod table_views;
 pub mod teams;
 pub mod trash;
-pub mod wasm_apps;
-pub mod webhooks;
 pub mod welcome;
-pub mod workflow_schemes;
-pub mod workflows;
-pub mod workspace_trash;
-pub mod your_work;
 
 #[cfg(feature = "agent-runtime")]
 pub(crate) mod mcp;
-pub mod sync_wizard;

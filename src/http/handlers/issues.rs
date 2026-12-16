@@ -650,7 +650,7 @@ async fn visible_related(user: &User, org: u64, candidates: Vec<Issue>) -> larav
     Ok(visible)
 }
 
-pub(super) async fn render_issue_show(user: &User, issue: Issue) -> laravel::Result<Page> {
+pub(crate) async fn render_issue_show(user: &User, issue: Issue) -> laravel::Result<Page> {
     Box::pin(render_issue_show_inner(user, issue)).await
 }
 

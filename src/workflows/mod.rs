@@ -1,3 +1,1 @@
-pub mod automation_run;
-
-pub use automation_run::AutomationRunWorkflow;
+pub use compasify_automation::workflows::{AutomationRunWorkflow, automation_run};

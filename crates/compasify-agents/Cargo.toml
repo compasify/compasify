@@ -1,0 +1,30 @@
+[package]
+name = "compasify-agents"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[features]
+default = ["agent-runtime"]
+agent-runtime = ["dep:compasify-agent-runtime", "dep:reqwest", "dep:rustls"]
+
+[dependencies]
+async-trait = "0.1"
+compasify-agent-runtime = { path = "../compasify-agent-runtime", optional = true }
+compasify-core = { path = "../compasify-core" }
+compasify-docs = { path = "../compasify-docs" }
+compasify-richtext = { path = "../compasify-richtext" }
+compasify-work-core = { path = "../compasify-work-core" }
+hex = "0.4"
+hmac = "0.13"
+integration-sdk = { path = "../integration-sdk" }
+laravel-rust = { version = "0.3", features = ["database-postgres", "redis", "sqs", "reverb", "s3"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+tracing = "0.1"
+url = "2.5"

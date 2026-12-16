@@ -1,6 +1,5 @@
-pub mod board_events;
-pub mod issue_events;
-pub mod page_events;
+pub use compasify_docs::events::page_events;
+pub use compasify_work_core::events::{board_events, issue_events};
 
 use laravel::event::Event;
 
