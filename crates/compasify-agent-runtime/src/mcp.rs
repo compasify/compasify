@@ -25,10 +25,14 @@ pub enum Kind {
     DocsUpdateSection,
     DocsComment,
     DocsProposeChangeRequest,
+    ProjectWorkflows,
+    IssueDevLinks,
+    ProjectAppTools,
+    ScheduleEvm,
 }
 
 impl Kind {
-    const ALL: [Self; 17] = [
+    const ALL: [Self; 21] = [
         Self::Start,
         Self::Status,
         Self::Doc,
@@ -46,6 +50,10 @@ impl Kind {
         Self::DocsUpdateSection,
         Self::DocsComment,
         Self::DocsProposeChangeRequest,
+        Self::ProjectWorkflows,
+        Self::IssueDevLinks,
+        Self::ProjectAppTools,
+        Self::ScheduleEvm,
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -71,6 +79,10 @@ impl Kind {
             Self::DocsUpdateSection => "docs_update_section",
             Self::DocsComment => "docs_comment",
             Self::DocsProposeChangeRequest => "docs_propose_change_request",
+            Self::ProjectWorkflows => "project_workflows",
+            Self::IssueDevLinks => "issue_dev_links",
+            Self::ProjectAppTools => "project_app_tools",
+            Self::ScheduleEvm => "schedule_evm",
         }
     }
 
@@ -93,7 +105,9 @@ impl Kind {
             && has("read:issues")
             && match self {
                 Self::Doc => has("read:projects") && has("read:docs"),
-                Self::Memory => has("read:projects"),
+                Self::Memory | Self::ProjectWorkflows | Self::ProjectAppTools | Self::ScheduleEvm => {
+                    has("read:projects")
+                }
                 Self::Command => has("write:issues"),
                 Self::DocsSearch
                 | Self::DocsTree
@@ -267,6 +281,16 @@ struct PageIdArg {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Empty {}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectIdArg {
+    project_id: i64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IssueKeyArg {
+    key: String,
+}
 
 pub enum Call {
     Start(StartInput),
@@ -286,6 +310,10 @@ pub enum Call {
     DocsUpdateSection(DocsUpdateSectionInput),
     DocsComment(DocsCommentInput),
     DocsProposeChangeRequest(DocsProposeChangeRequestInput),
+    ProjectWorkflows(i64),
+    IssueDevLinks(String),
+    ProjectAppTools(i64),
+    ScheduleEvm(i64),
 }
 
 fn decode<T: DeserializeOwned>(v: Value) -> Result<T, &'static str> {
@@ -507,6 +535,34 @@ impl Call {
                 }
                 Ok(Self::DocsProposeChangeRequest(v))
             }
+            Kind::ProjectWorkflows => {
+                let v: ProjectIdArg = decode(args)?;
+                positive(&[v.project_id])?;
+                Ok(Self::ProjectWorkflows(v.project_id))
+            }
+            Kind::IssueDevLinks => {
+                let v: IssueKeyArg = decode(args)?;
+                let key = v.key.trim();
+                if key.is_empty()
+                    || key.len() > 64
+                    || !key
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                {
+                    return Err("Invalid issue key");
+                }
+                Ok(Self::IssueDevLinks(key.to_owned()))
+            }
+            Kind::ProjectAppTools => {
+                let v: ProjectIdArg = decode(args)?;
+                positive(&[v.project_id])?;
+                Ok(Self::ProjectAppTools(v.project_id))
+            }
+            Kind::ScheduleEvm => {
+                let v: ProjectIdArg = decode(args)?;
+                positive(&[v.project_id])?;
+                Ok(Self::ScheduleEvm(v.project_id))
+            }
         }
     }
 
@@ -606,6 +662,10 @@ impl Call {
                 }
                 (format!("docs/{}/change-requests", v.page_id), Some(body))
             }
+            Self::ProjectWorkflows(id) => (format!("projects/{id}/workflows"), None),
+            Self::IssueDevLinks(key) => (format!("issues/{key}/dev-links"), None),
+            Self::ProjectAppTools(id) => (format!("projects/{id}/apps/tools"), None),
+            Self::ScheduleEvm(id) => (format!("projects/{id}/schedule/evm"), None),
         }
     }
 }
@@ -702,6 +762,26 @@ pub fn tools(scopes: Option<&[String]>, local_preview: bool) -> Vec<Value> {
                 "agent_run_id":id,
                 "correlation_id":{"type":"string","minLength":1,"maxLength":128}
             })),
+            Kind::ProjectWorkflows => (
+                "Inspect active project workflows, statuses, transitions, and handoff schemas",
+                json!(["project_id"]),
+                json!({"project_id":id}),
+            ),
+            Kind::IssueDevLinks => (
+                "Inspect verified Git branches/PRs/commits, CI pipelines/deployments, Confluence links, GitLab sync links, and visible linked Native Docs for an issue",
+                json!(["key"]),
+                json!({"key":{"type":"string","minLength":1,"maxLength":64}}),
+            ),
+            Kind::ProjectAppTools => (
+                "Discover active managed apps, slots, capabilities, contracts, and integration plugins installed in a project",
+                json!(["project_id"]),
+                json!({"project_id":id}),
+            ),
+            Kind::ScheduleEvm => (
+                "Compute project ANSI/EIA-748 Earned Value Management metrics (PV, EV, AC, SPI, CPI, EAC, VAC)",
+                json!(["project_id"]),
+                json!({"project_id":id}),
+            ),
         };
         if local_preview { props["dry_run"]=json!({"type":"boolean","description":"Show a local request preview without sending it"}); }
         json!({"name":kind.name(),"description":description,

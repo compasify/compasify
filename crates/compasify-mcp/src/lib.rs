@@ -1,4 +1,5 @@
 mod docs_tools;
+mod work_tools;
 
 use integration_sdk::{SelfHostedHttpClient, SelfHostedTlsConfig};
 use reqwest::{Client, Method, Response, Url};
@@ -120,7 +121,15 @@ pub fn tools() -> Value {
                 "page" | "project" | "lease_id" | "delivery_id" => json!({"type":"integer","minimum":1}),
                 "attempts" => json!({"type":"integer","minimum":0,"maximum":2147483647}),
                 "enabled" => json!({"type":"boolean"}),
-                "event_kind" => json!({"type":"string","enum":["issue.assigned","issue.transitioned"]}),
+                "event_kind" => json!({"type":"string","enum":[
+                    "issue.assigned",
+                    "issue.transitioned",
+                    "comment.mentioned",
+                    "doc.updated",
+                    "approval.resolved",
+                    "schedule.triggered",
+                    "deal.won"
+                ]}),
                 "outcome" => json!({"type":"string","enum":["ack","retry"]}),
                 "receipt" => json!({"type":"string","minLength":52,"maxLength":52}),
                 "lease_ttl" => json!({"type":"integer","minimum":if name == "heartbeat" {0} else {1},"maximum":3600}),
@@ -178,6 +187,7 @@ pub fn tools() -> Value {
     }
 
     list.extend(docs_tools::tool_definitions());
+    list.extend(work_tools::tool_definitions());
     Value::Array(list)
 }
 
@@ -278,6 +288,38 @@ impl Server {
                 request = request.header("Idempotency-Key", idem);
             }
             if req.method != Method::GET
+                && let Some(body) = req.body
+            {
+                request = request.json(&body);
+            }
+            let response = request.send().await.map_err(|_| "API request failed")?;
+            return parse_response(response, name).await;
+        }
+
+        if work_tools::is_work_tool(name) {
+            validate(name, &args)?;
+            let args = args.as_object_mut().ok_or("Expected arguments object")?;
+            let dry_run = args.remove("dry_run") == Some(Value::Bool(true));
+            let mut req = work_tools::build_request(name, &self.base, args)?;
+            if dry_run {
+                if let Some(secret) = req.body.as_mut().and_then(|b| b.get_mut("secret")) {
+                    *secret = json!("[redacted]");
+                }
+                return Ok(json!({
+                    "method": req.method.as_str(),
+                    "url": req.url.as_str(),
+                    "body": req.body.unwrap_or_else(|| json!({})),
+                }));
+            }
+            let mut request = self
+                .client
+                .request(req.method.clone(), req.url)
+                .bearer_auth(&self.token)
+                .header("Accept", "application/json");
+            if let Some(idem) = req.idempotency_key {
+                request = request.header("Idempotency-Key", idem);
+            }
+            if !matches!(req.method, Method::GET | Method::DELETE)
                 && let Some(body) = req.body
             {
                 request = request.json(&body);
@@ -403,6 +445,58 @@ impl Server {
         }
         let response = req.send().await.map_err(|_| "API request failed")?;
         parse_response(response, name).await
+    }
+
+    pub async fn stream_events(
+        &self,
+        once: bool,
+        last_event_id: Option<i64>,
+        mut on_line: impl FnMut(&str) -> std::io::Result<()>,
+    ) -> Result<()> {
+        let mut url = self.base.clone();
+        url.set_path("/api/v1/agent-events/stream");
+        if once {
+            url.query_pairs_mut().append_pair("once", "true");
+        }
+        let mut req = self
+            .client
+            .get(url)
+            .bearer_auth(&self.token)
+            .header("Accept", "text/event-stream");
+        if let Some(id) = last_event_id {
+            req = req.header("Last-Event-ID", id.to_string());
+        }
+        let mut response = req.send().await.map_err(|_| "API request failed")?;
+        if !response.status().is_success() {
+            return Err(match response.status().as_u16() {
+                401 => "Unauthenticated",
+                403 => "Access denied",
+                404 => "Not found",
+                429 => "Rate limited",
+                _ => "API error",
+            });
+        }
+        let mut buf = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| "Stream read failed")? {
+            buf.extend_from_slice(&chunk);
+            while let Some(pos) = buf.iter().position(|b| *b == b'\n') {
+                let mut line = buf.drain(..=pos).collect::<Vec<u8>>();
+                line.pop();
+                if line.last() == Some(&b'\r') {
+                    line.pop();
+                }
+                let text = String::from_utf8_lossy(&line);
+                on_line(&text).map_err(|_| "Stream output write failed")?;
+            }
+        }
+        if !buf.is_empty() {
+            if buf.last() == Some(&b'\r') {
+                buf.pop();
+            }
+            let text = String::from_utf8_lossy(&buf);
+            on_line(&text).map_err(|_| "Stream output write failed")?;
+        }
+        Ok(())
     }
 
     pub async fn rpc(&mut self, message: Value) -> Option<Value> {
@@ -843,4 +937,186 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn work_protocol_parity_tools_and_sse_stream_work() {
+        use std::io::{BufRead, BufReader, Write};
+        let server = Server::new("https://example.org", "test-token".into()).unwrap();
+
+        for (tool, method, url, mut args) in [
+            (
+                "project_docs",
+                "GET",
+                "https://example.org/api/v1/projects/3/docs",
+                json!({"project":3}),
+            ),
+            (
+                "project_workflows",
+                "GET",
+                "https://example.org/api/v1/projects/3/workflows",
+                json!({"project_id":3}),
+            ),
+            (
+                "issue_dev_links",
+                "GET",
+                "https://example.org/api/v1/issues/QA-9/dev-links",
+                json!({"key":"QA-9"}),
+            ),
+            (
+                "project_app_tools",
+                "GET",
+                "https://example.org/api/v1/projects/3/apps/tools",
+                json!({"project_id":3}),
+            ),
+            (
+                "schedule_evm",
+                "GET",
+                "https://example.org/api/v1/projects/3/schedule/evm",
+                json!({"project_id":3}),
+            ),
+            (
+                "schedule_what_if",
+                "POST",
+                "https://example.org/api/v1/projects/3/schedule/what-if",
+                json!({"project":3,"document":{},"candidate":{}}),
+            ),
+            (
+                "schedule_explain_date",
+                "POST",
+                "https://example.org/api/v1/projects/3/schedule/explain-date",
+                json!({"project":3,"document":{},"task":1}),
+            ),
+            (
+                "agent_webhook",
+                "GET",
+                "https://example.org/api/v1/agent-events/webhook",
+                json!({}),
+            ),
+        ] {
+            args["dry_run"] = json!(true);
+            let res = server.call(tool, args).await.unwrap();
+            assert_eq!(res["method"], method, "tool {tool}");
+            assert_eq!(res["url"], url, "tool {tool}");
+        }
+
+        #[cfg(feature = "agent-runtime")]
+        {
+            for kind in [
+                "issue.assigned",
+                "issue.transitioned",
+                "comment.mentioned",
+                "doc.updated",
+                "approval.resolved",
+                "schedule.triggered",
+                "deal.won",
+            ] {
+                let preview = server
+                    .call(
+                        "set_event_subscription",
+                        json!({"event_kind": kind, "enabled": true, "dry_run": true}),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(preview["url"], "https://example.org/api/v1/agent-events/subscriptions");
+            }
+
+            let webhook_preview = server
+                .call(
+                    "set_agent_webhook",
+                    json!({"url":"https://agent.example.org/hook","secret":"super-secret-signing-key-12345","dry_run":true}),
+                )
+                .await
+                .unwrap();
+            assert_eq!(webhook_preview["method"], "PUT");
+            assert_eq!(webhook_preview["body"]["secret"], "[redacted]");
+            assert!(!webhook_preview.to_string().contains("super-secret-signing-key-12345"));
+
+            for (tool, method, url, mut args) in [
+                (
+                    "create_issue",
+                    "POST",
+                    "https://example.org/api/v1/issues",
+                    json!({"project_id":3,"summary":"Ship work protocol","issue_type_id":1}),
+                ),
+                (
+                    "create_subtask",
+                    "POST",
+                    "https://example.org/api/v1/issues/QA-9/subtasks",
+                    json!({"key":"QA-9","summary":"Subtask"}),
+                ),
+                (
+                    "comment_issue",
+                    "POST",
+                    "https://example.org/api/v1/issues/QA-9/comments",
+                    json!({"key":"QA-9","body":"@agent please review"}),
+                ),
+                (
+                    "transition_issue",
+                    "POST",
+                    "https://example.org/api/v1/issues/QA-9/transitions",
+                    json!({"key":"QA-9","transition_id":7,"fields":{"handoff":{"spec":11,"pr_link":22}}}),
+                ),
+                (
+                    "update_doc",
+                    "PATCH",
+                    "https://example.org/api/v1/docs/44",
+                    json!({"page":44,"title":"Updated Spec"}),
+                ),
+                (
+                    "delete_agent_webhook",
+                    "DELETE",
+                    "https://example.org/api/v1/agent-events/webhook",
+                    json!({}),
+                ),
+                (
+                    "test_agent_webhook",
+                    "POST",
+                    "https://example.org/api/v1/agent-events/webhook/test",
+                    json!({}),
+                ),
+            ] {
+                args["dry_run"] = json!(true);
+                let res = server.call(tool, args).await.unwrap();
+                assert_eq!(res["method"], method, "tool {tool}");
+                assert_eq!(res["url"], url, "tool {tool}");
+            }
+        }
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let sse_server = Server::new(
+            &format!("http://{}", listener.local_addr().unwrap()),
+            "sse-token".into(),
+        )
+        .unwrap();
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert_ne!(reader.read_line(&mut headers).unwrap(), 0);
+            }
+            assert!(headers.starts_with("GET /api/v1/agent-events/stream?once=true HTTP/1.1"));
+            assert!(headers.to_lowercase().contains("authorization: bearer sse-token\r\n"));
+            assert!(headers.to_lowercase().contains("last-event-id: 42\r\n"));
+            assert!(headers.to_lowercase().contains("accept: text/event-stream\r\n"));
+            let body = "id: 43\nevent: doc.updated\ndata: {\"delivery_id\":43}\n\n";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        });
+        let mut lines = Vec::new();
+        sse_server
+            .stream_events(true, Some(42), |line| {
+                lines.push(line.to_owned());
+                Ok(())
+            })
+            .await
+            .unwrap();
+        worker.join().unwrap();
+        assert_eq!(
+            lines,
+            vec!["id: 43", "event: doc.updated", "data: {\"delivery_id\":43}", ""]
+        );
+    }
 }

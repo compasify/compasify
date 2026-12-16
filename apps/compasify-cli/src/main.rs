@@ -18,6 +18,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &std::env::var("COMPASIFY_URL").map_err(|_| "Set COMPASIFY_URL")?,
         std::env::var("COMPASIFY_TOKEN").map_err(|_| "Set COMPASIFY_TOKEN")?,
     )?;
+    if command == "stream" {
+        let mut once = false;
+        let mut last_event_id: Option<i64> = None;
+        while let Some(flag) = args.next() {
+            match flag.as_str() {
+                "--once" => once = true,
+                "--last-event-id" => {
+                    let raw = args.next().ok_or("Missing value for --last-event-id")?;
+                    last_event_id = Some(raw.parse::<i64>().map_err(|_| "Invalid --last-event-id")?);
+                }
+                _ => return Err(format!("Unknown stream flag: {flag}").into()),
+            }
+        }
+        server
+            .stream_events(once, last_event_id, |line| {
+                println!("{line}");
+                io::stdout().flush()
+            })
+            .await?;
+        return Ok(());
+    }
     if command == "stdio" {
         for line in io::stdin().lock().lines() {
             let response = match serde_json::from_str(&line?) {

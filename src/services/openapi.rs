@@ -13,10 +13,22 @@ fn agent_event_paths() -> Value {
         "/agent-events/subscriptions": {
             "get":{"summary":"List own subscriptions (verified agent with work:events and read:issues)","responses":{"200":{"description":"Subscribed event kinds"}}},
             "post":{"summary":"Set own subscription", "description":"Disabling immediately deletes the entire backlog for this event kind, including active claims and acknowledged deliveries. Re-enabling starts empty. No backfill: imports, direct database edits and writes bypassing the issue activity hooks may not emit events.",
-                "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["event_kind","enabled"],"properties":{"event_kind":{"type":"string","enum":["issue.assigned","issue.transitioned"]},"enabled":{"type":"boolean"}}}}}},
+                "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["event_kind","enabled"],"properties":{"event_kind":{"type":"string","enum":["issue.assigned","issue.transitioned","comment.mentioned","doc.updated","approval.resolved","schedule.triggered","deal.won"]},"enabled":{"type":"boolean"}}}}}},
                 "responses":{"200":{"description":"Subscription state"}}}
         },
-        "/agent-events/ready":{"get":{"summary":"Pull up to 25 visible assigned events below their attempt cap; parked and dead rows are excluded", "responses":{"200":{"description":"data: delivery_id, event_kind, issue_key and attempts"}}}},
+        "/agent-events/ready":{"get":{"summary":"Pull up to 25 visible ready events below their attempt cap; parked and dead rows are excluded", "responses":{"200":{"description":"data: delivery_id, event_kind, optional issue_key/page_id/payload, and attempts"}}}},
+        "/agent-events/stream":{"get":{"summary":"Authenticated Server-Sent Events stream of visible ready agent events",
+            "parameters":[
+                {"name":"once","in":"query","required":false,"schema":{"type":"boolean"}},
+                {"name":"last_event_id","in":"query","required":false,"schema":{"type":"integer"}}
+            ],
+            "responses":{"200":{"description":"text/event-stream frames with id, event, and JSON data"}}}},
+        "/agent-events/webhook":{
+            "get":{"summary":"Get the agent's signed push webhook configuration (secret redacted)","responses":{"200":{"description":"Webhook configuration or null"}}},
+            "put":{"summary":"Create or update the agent's signed push webhook endpoint (requires write:projects)","responses":{"200":{"description":"Saved webhook configuration (signing_secret returned once on creation)"},"422":{"description":"Validation or SSRF policy error"}}},
+            "delete":{"summary":"Remove the agent's signed push webhook endpoint (requires write:projects)","responses":{"200":{"description":"Deleted"}}}
+        },
+        "/agent-events/webhook/test":{"post":{"summary":"Send a signed ping delivery to the agent's push webhook (requires write:projects)","responses":{"200":{"description":"Delivery outcome"},"404":{"description":"No enabled webhook configured"}}}},
         "/agent-events/claim":{"post":{"summary":"Claim one delivery for 120 seconds using observed attempts; five claims by default",
             "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["delivery_id","attempts"],"properties":{"delivery_id":{"type":"integer"},"attempts":{"type":"integer","minimum":0}}}}}},
             "responses":{"200":{"description":"Receipt and expiry; does not acquire an issue lease"},"404":{"description":"Unavailable delivery"},"409":{"description":"Already claimed, settled, stale, parked, or attempts exhausted"}}}},
@@ -316,6 +328,14 @@ fn issue_extras_paths() -> Value {
                     { "name": "attachment", "in": "path", "required": true, "schema": { "type": "integer" } }
                 ],
                 "responses": { "200": { "description": "Attachment deleted" } }
+            }
+        },
+        "/issues/{key}/dev-links": {
+            "get": {
+                "summary": "List verified DevPanel Git links, pipelines, deployments, Confluence links, GitLab sync links, and visible Native Docs linked to an issue",
+                "tags": ["Issues"],
+                "parameters": [{ "name": "key", "in": "path", "required": true, "schema": { "type": "string" } }],
+                "responses": { "200": { "description": "Linked development and documentation artifacts" } }
             }
         },
         "/issues/{key}/links": {
@@ -671,6 +691,22 @@ fn docs_paths() -> Value {
                 "tags": ["Docs"],
                 "parameters": [{ "name": "page_import_batch", "in": "path", "required": true, "schema": { "type": "integer" } }],
                 "responses": { "200": { "description": "Import batch status" }, "403": { "description": "Forbidden" }, "404": { "description": "Not found" } }
+            }
+        },
+        "/projects/{project}/workflows": {
+            "get": {
+                "summary": "List active workflows, statuses, transitions, and handoff schemas configured for a project",
+                "tags": ["Projects"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Project workflow definitions and handoff contracts" } }
+            }
+        },
+        "/projects/{project}/apps/tools": {
+            "get": {
+                "summary": "Discover active managed apps and integration plugins available in a project",
+                "tags": ["Projects"],
+                "parameters": [{ "name": "project", "in": "path", "required": true, "schema": { "type": "integer" } }],
+                "responses": { "200": { "description": "Enabled app capabilities, slots, contracts, and integrations" } }
             }
         },
         "/projects/{project}/docs": {

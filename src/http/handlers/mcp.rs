@@ -873,7 +873,71 @@ async fn dispatch(user: &User, who: agent_runs::Principal, digest: &str, call: C
             detail["correlation_id"] = json!(correlation_id);
             Ok(detail)
         }
+        Call::ProjectWorkflows(project_id) => {
+            let (account, project) = resolve_scoped_agent_project(user, who).await?;
+            laravel::abort_unless(
+                project_id as u64 == account.project_id && project.archived_at.is_none(),
+                404,
+            )?;
+            crate::http::handlers::api_v1::projects::project_workflows_payload(user, &project).await
+        }
+        Call::ProjectAppTools(project_id) => {
+            let (account, project) = resolve_scoped_agent_project(user, who).await?;
+            laravel::abort_unless(
+                project_id as u64 == account.project_id && project.archived_at.is_none(),
+                404,
+            )?;
+            crate::http::handlers::api_v1::projects::project_app_tools_payload(user, &project).await
+        }
+        Call::ScheduleEvm(project_id) => {
+            let (account, project) = resolve_scoped_agent_project(user, who).await?;
+            laravel::abort_unless(
+                project_id as u64 == account.project_id && project.archived_at.is_none(),
+                404,
+            )?;
+            crate::http::handlers::api_v1::planning::project_schedule_evm_payload(user, &project).await
+        }
+        Call::IssueDevLinks(raw_key) => {
+            let (account, _) = resolve_scoped_agent_project(user, who).await?;
+            let trimmed = raw_key.trim();
+            let issue = if let Ok(id) = trimmed.parse::<u64>() {
+                crate::models::Issue::find(id)
+                    .await?
+                    .filter(|i| {
+                        i.deleted_at.is_none()
+                            && i.organization_id == account.organization_id
+                            && i.project_id == account.project_id
+                    })
+                    .or_abort(404)?
+            } else {
+                let upper = trimmed.to_ascii_uppercase();
+                crate::models::Issue::first_where(
+                    crate::models::Issue::organization_id.eq(account.organization_id)
+                        & crate::models::Issue::project_id.eq(account.project_id)
+                        & crate::models::Issue::key.eq(&upper)
+                        & crate::models::Issue::deleted_at.is_null(),
+                )
+                .await?
+                .or_abort(404)?
+            };
+            crate::http::handlers::api_v1::issues::issue_dev_links_payload(user, &issue).await
+        }
     }
+}
+
+async fn resolve_scoped_agent_project(
+    user: &User,
+    who: agent_runs::Principal,
+) -> laravel::Result<(crate::models::AgentAccount, crate::models::Project)> {
+    let account = crate::models::AgentAccount::find(who.account_id)
+        .await?
+        .filter(|a| a.user_id == user.id && a.revoked_at.is_none())
+        .or_abort(403)?;
+    let project = crate::models::Project::find(account.project_id)
+        .await?
+        .filter(|p| p.organization_id == account.organization_id)
+        .or_abort(404)?;
+    Ok((account, project))
 }
 
 #[cfg(test)]

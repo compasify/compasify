@@ -51,8 +51,13 @@ pub fn routes(route: &mut Router) {
                 route.get("/agent-events/subscriptions", api_v1::agent_events::subscriptions);
                 route.post("/agent-events/subscriptions", api_v1::agent_events::subscribe);
                 route.get("/agent-events/ready", api_v1::agent_events::index);
+                route.get("/agent-events/stream", api_v1::agent_events::stream);
                 route.post("/agent-events/claim", api_v1::agent_events::claim);
                 route.post("/agent-events/settle", api_v1::agent_events::settle);
+                route.get("/agent-events/webhook", api_v1::agent_events::webhook_show);
+                route.put("/agent-events/webhook", api_v1::agent_events::webhook_upsert);
+                route.delete("/agent-events/webhook", api_v1::agent_events::webhook_destroy);
+                route.post("/agent-events/webhook/test", api_v1::agent_events::webhook_test);
             });
             // Revalidate execution authority and operation receipts inside the transaction.
             // The generic idempotency middleware must not short-circuit these requests.
@@ -121,6 +126,8 @@ pub fn routes(route: &mut Router) {
                     route.get("/webhooks", api_v1::workspace::webhooks_index);
 
                     route.get("/projects/{project}/docs", api_v1::docs::project_index);
+                    route.get("/projects/{project}/workflows", api_v1::projects::workflows_index);
+                    route.get("/projects/{project}/apps/tools", api_v1::projects::app_tools_index);
                     route.get("/projects/{project}/memories", project_memories::published);
                     route.get("/projects/{project}/context", project_memories::context);
                     route.get("/projects/{project}/forms", api_v1::forms::index);
@@ -201,6 +208,7 @@ pub fn routes(route: &mut Router) {
                         api_v1::issues::attachments_show,
                     );
                     route.get("/issues/{key}/links", api_v1::issues::links_index);
+                    route.get("/issues/{key}/dev-links", api_v1::issues::dev_links_index);
                     route.get("/issues/{key}/watchers", api_v1::issues::watchers_index);
                     route.get("/issues/{key}/subtasks", api_v1::issues::subtasks_index);
                     route.get("/filters", api_v1::workspace::filters_index);

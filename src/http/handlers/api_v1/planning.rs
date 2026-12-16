@@ -856,6 +856,12 @@ async fn run_schedule_evm(
     }
 }
 
+#[cfg(feature = "agent-runtime")]
+pub(crate) async fn project_schedule_evm_payload(user: &User, project: &Project) -> laravel::Result<Value> {
+    let Json(value) = run_schedule_evm(user, project, ApiScheduleEvmParams::default()).await?;
+    Ok(value)
+}
+
 pub async fn schedule_evm_show(
     Authenticated(user): Authenticated<User>,
     project: Project,

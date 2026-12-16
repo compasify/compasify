@@ -1205,6 +1205,90 @@ pub async fn subtasks_store(
     Ok(Created(subtask))
 }
 
+pub(crate) async fn issue_dev_links_payload(user: &User, issue: &Issue) -> laravel::Result<Value> {
+    user.authorize(IssuePolicy::view, issue).await?;
+
+    let dev_links = crate::models::IssueDevLink::query()
+        .filter(
+            crate::models::IssueDevLink::issue_id.eq(issue.id)
+                & crate::models::IssueDevLink::verified_source_association(),
+        )
+        .order_by(crate::models::IssueDevLink::occurred_at.desc())
+        .limit(50)
+        .get()
+        .await?;
+
+    let pipelines = crate::models::DevPipeline::query()
+        .filter(
+            crate::models::DevPipeline::issue_id.eq(issue.id)
+                & crate::models::DevPipeline::project_id.eq(issue.project_id)
+                & crate::models::DevPipeline::organization_id.eq(issue.organization_id)
+                & crate::services::enterprise_integrations::verified_ci_association("dev_pipelines"),
+        )
+        .order_by(crate::models::DevPipeline::occurred_at.desc())
+        .limit(20)
+        .get()
+        .await?;
+
+    let deployments = crate::models::DevDeployment::query()
+        .filter(
+            crate::models::DevDeployment::issue_id.eq(issue.id)
+                & crate::models::DevDeployment::project_id.eq(issue.project_id)
+                & crate::models::DevDeployment::organization_id.eq(issue.organization_id)
+                & crate::services::enterprise_integrations::verified_ci_association("dev_deployments"),
+        )
+        .order_by(crate::models::DevDeployment::occurred_at.desc())
+        .limit(20)
+        .get()
+        .await?;
+
+    let confluence_links = crate::models::IssueConfluenceLink::query()
+        .filter(
+            crate::models::IssueConfluenceLink::organization_id.eq(issue.organization_id)
+                & crate::models::IssueConfluenceLink::issue_id.eq(issue.id),
+        )
+        .order_by(crate::models::IssueConfluenceLink::id.desc())
+        .limit(50)
+        .get()
+        .await?;
+
+    let gitlab_links = crate::models::GitLabIssueSyncLink::query()
+        .filter(
+            crate::models::GitLabIssueSyncLink::organization_id.eq(issue.organization_id)
+                & crate::models::GitLabIssueSyncLink::issue_id.eq(issue.id),
+        )
+        .order_by(crate::models::GitLabIssueSyncLink::id.desc())
+        .limit(50)
+        .get()
+        .await?;
+
+    let doc_links = crate::services::docs::linked_docs_for_issue(user, issue).await?;
+
+    Ok(json!({
+        "issue_id": issue.id,
+        "issue_key": issue.key,
+        "dev_links": dev_links,
+        "pipelines": pipelines,
+        "deployments": deployments,
+        "confluence_links": confluence_links,
+        "gitlab_links": gitlab_links,
+        "doc_links": doc_links,
+    }))
+}
+
+pub async fn dev_links_index(
+    Authenticated(mut user): Authenticated<User>,
+    Params(key): Params<String>,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    let issue = resolve_issue_param(&mut user, &key).await?;
+    laravel::abort_unless(
+        guards::token_allowed_project_ids(&request).is_none_or(|allowed| allowed.contains(&issue.project_id)),
+        404,
+    )?;
+    Ok(Json(issue_dev_links_payload(&user, &issue).await?))
+}
+
 pub(super) async fn resolve_issue_param(user: &mut User, raw_key: &str) -> laravel::Result<Issue> {
     let trimmed = raw_key.trim();
     if let Ok(id) = trimmed.parse::<u64>() {

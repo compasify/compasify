@@ -563,7 +563,9 @@ fn agent_route_allowed(request: &Request) -> bool {
             path,
             "/me"
                 | "/agent-events/ready"
+                | "/agent-events/stream"
                 | "/agent-events/subscriptions"
+                | "/agent-events/webhook"
                 | "/agent-runs/continuations"
                 | "/agent-runs/{run_id}"
                 | "/agent-runs/{run_id}/docs/{doc_id}"
@@ -572,6 +574,9 @@ fn agent_route_allowed(request: &Request) -> bool {
                 | "/projects/{project}"
                 | "/projects/{project}/context"
                 | "/projects/{project}/memories"
+                | "/projects/{project}/workflows"
+                | "/projects/{project}/apps/tools"
+                | "/projects/{project}/schedule/evm"
                 | "/projects/{project}/docs"
                 | "/projects/{project}/docs/tree"
                 | "/docs/search"
@@ -582,6 +587,7 @@ fn agent_route_allowed(request: &Request) -> bool {
                 | "/issues/search"
                 | "/issues/work-queue"
                 | "/issues/{key}"
+                | "/issues/{key}/dev-links"
                 | "/issues/{key}/subtasks"
                 | "/issues/{key}/transitions"
         ),
@@ -591,9 +597,13 @@ fn agent_route_allowed(request: &Request) -> bool {
                 "/issues/{key}/lease"
                     | "/mcp"
                     | "/projects/{project}/memories"
+                    | "/projects/{project}/schedule/what-if"
+                    | "/projects/{project}/schedule/explain-date"
+                    | "/projects/{project}/schedule/evm"
                     | "/agent-events/subscriptions"
                     | "/agent-events/claim"
                     | "/agent-events/settle"
+                    | "/agent-events/webhook/test"
                     | "/agent-runs"
                     | "/agent-runs/{run_id}/commands"
                     | "/agent-runs/{run_id}/continuation"
@@ -606,7 +616,9 @@ fn agent_route_allowed(request: &Request) -> bool {
                         | "/docs/{page}/change-requests"
                 ))
         }
+        Method::PUT => path == "/agent-events/webhook",
         Method::PATCH => path == "/issues/{key}/lease" || (cfg!(feature = "agent-runtime") && path == "/docs/{page}"),
+        Method::DELETE => path == "/agent-events/webhook",
         _ => false,
     }
 }
