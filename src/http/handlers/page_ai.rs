@@ -1,6 +1,6 @@
 use laravel::http::{Created, Response};
 use laravel::prelude::*;
-use laravel::validation::{Sometimes, ValidRequest};
+use laravel::validation::Sometimes;
 use serde_json::json;
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;

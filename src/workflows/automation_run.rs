@@ -329,8 +329,8 @@ struct PlannedAction {
 enum AutomationSubject {
     Issue(Issue),
     Page(Page),
-    Sprint(Sprint),
-    Release(Version),
+    Sprint,
+    Release,
     None,
 }
 
@@ -1023,7 +1023,7 @@ impl AutomationRunWorkflow {
                     && actor.can(ProjectPolicy::browse, &project).await?,
                 404,
             )?;
-            return Ok(AutomationSubject::Release(version));
+            return Ok(AutomationSubject::Release);
         }
 
         if let Some(sprint_id) = self
@@ -1040,7 +1040,7 @@ impl AutomationRunWorkflow {
                     && actor.can(ProjectPolicy::browse, &project).await?,
                 404,
             )?;
-            return Ok(AutomationSubject::Sprint(sprint));
+            return Ok(AutomationSubject::Sprint);
         }
 
         Ok(AutomationSubject::None)

@@ -7,7 +7,6 @@ use laravel::auth::Access;
 use laravel::db;
 use laravel::db::Json as DbJson;
 use laravel::model::{create, update};
-use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::validation::invalid;
 use serde::{Deserialize, Serialize};
@@ -17,9 +16,9 @@ use url::Url;
 
 use crate::config::services::app_secret_cipher;
 use crate::models::{
-    AiConfigScope, AiProviderConfig, AiProviderConfigSummary, AiProviderKind, MemoryRevision, Page, PageEmbedding,
-    PagePolicy, PageScope, PageSpace, PageSpacePolicy, PageVerificationStatus, PageVersion, Project, ProjectMemory,
-    ProjectPage, ProjectPolicy, User,
+    AiConfigScope, AiProviderConfig, AiProviderConfigSummary, AiProviderKind, MemoryRevision, Page, PagePolicy,
+    PageScope, PageSpace, PageSpacePolicy, PageVerificationStatus, PageVersion, Project, ProjectMemory, ProjectPage,
+    ProjectPolicy, User,
 };
 use crate::services::page_search::{
     DocsVisibility, escape_like, fold_vietnamese_ascii, join_i64_csv, project_ids_for_pages,
@@ -252,7 +251,6 @@ pub fn chunk_page(title: &str, doc: &Value) -> Vec<PageChunk> {
     let mut heading_used: HashMap<String, usize> = HashMap::new();
     let mut h1: Option<String> = None;
     let mut h2: Option<String> = None;
-    let mut h3: Option<String> = None;
     let mut current_anchor: Option<String> = None;
     let mut current_path = String::new();
     let mut current_blocks: Vec<String> = Vec::new();
@@ -278,20 +276,18 @@ pub fn chunk_page(title: &str, doc: &Value) -> Vec<PageChunk> {
                         ));
                         current_blocks.clear();
                     }
-                    match level {
+                    let h3 = match level {
                         1 => {
                             h1 = Some(heading_text.clone());
                             h2 = None;
-                            h3 = None;
+                            None
                         }
                         2 => {
                             h2 = Some(heading_text.clone());
-                            h3 = None;
+                            None
                         }
-                        _ => {
-                            h3 = Some(heading_text.clone());
-                        }
-                    }
+                        _ => Some(heading_text.clone()),
+                    };
                     let base = tiptap::heading_slug(&heading_text);
                     let count = heading_used.entry(base.clone()).or_insert(0);
                     *count += 1;
@@ -1630,7 +1626,6 @@ pub async fn hybrid_search(
     #[derive(Clone)]
     struct RrfEntry {
         page_id: u64,
-        chunk_index: i32,
         heading_anchor: Option<String>,
         heading_path: String,
         chunk_text: String,
@@ -1648,7 +1643,6 @@ pub async fn hybrid_search(
                 .and_modify(|e| e.rrf_score += contrib)
                 .or_insert_with(|| RrfEntry {
                     page_id: row.page_id as u64,
-                    chunk_index: row.chunk_index,
                     heading_anchor: row.heading_anchor,
                     heading_path: row.heading_path,
                     chunk_text: row.chunk_text,
