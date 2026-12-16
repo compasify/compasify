@@ -931,8 +931,20 @@ async fn oidc_sso_discovery_login_group_mapping_and_break_glass_guard(app: Appli
     assert_eq!(disc_res["ok"], true);
     assert_eq!(disc_res["jwks_key_count"], 1);
 
-    // Guest login page exposes sanitized OIDC provider (zero secrets)
-    let login_page = app.get("/login").await;
+    // Default guest login page uses sso_button mode (no cross-tenant OIDC enumeration)
+    let default_login = app.get("/login").await;
+    default_login.assert_ok();
+    let default_props = default_login.assert_inertia().page().props.clone();
+    assert_eq!(default_props["hasSsoProviders"], true);
+    assert_eq!(default_props["oidcProviders"], json!([]));
+    assert!(
+        !serde_json::to_string(&default_props)
+            .unwrap()
+            .contains("mock-oidc-secret")
+    );
+
+    // Org-scoped login page exposes sanitized OIDC provider for that org (zero secrets)
+    let login_page = app.get(format!("/login/org/{}", org.slug)).await;
     login_page.assert_ok();
     let login_props = login_page.assert_inertia().page().props.clone();
     assert_eq!(login_props["oidcProviders"][0]["slug"], "corp-oidc");
