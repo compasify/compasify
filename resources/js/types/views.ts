@@ -139,7 +139,10 @@ export interface TableIssueRowDto {
     due_date: string | null;
     labels: LabelDto[];
     custom_fields: Record<string, unknown>;
+    rank?: string;
     is_flagged: boolean;
+    is_watching?: boolean;
+    has_voted?: boolean;
     archived_at: string | null;
     created_at: string;
     updated_at: string;
@@ -163,6 +166,9 @@ export interface ProjectIssuesTablePageProps extends SharedPageProps {
     canAssign: boolean;
     canTransition: boolean;
     canDelete?: boolean;
+    canLink?: boolean;
+    canComment?: boolean;
+    canWork?: boolean;
     activeFilterLabel?: string | null;
     issueTypes: IssueTypeDto[];
     statuses: StatusDto[];

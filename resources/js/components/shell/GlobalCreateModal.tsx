@@ -171,8 +171,20 @@ export function GlobalCreateModal({
         lockProject && (!lockedProjectId || issueProjectId !== lockedProjectId || !selectedProject);
     const isSubtask = Boolean(selectedType?.is_subtask || selectedType?.hierarchy_level === 0);
     const isEpic = Boolean(selectedType && selectedType.hierarchy_level >= 2);
-    const projectEpics = (meta?.epics ?? []).filter((e) => String(e.project_id) === issueProjectId);
-    const projectParents = (meta?.parentCandidates ?? []).filter((p) => String(p.project_id) === issueProjectId);
+    const rawProjectEpics = (meta?.epics ?? []).filter((e) => String(e.project_id) === issueProjectId);
+    const projectEpics =
+        draft.epic_option &&
+        String(draft.projectId ?? '') === issueProjectId &&
+        !rawProjectEpics.some((e) => e.id === draft.epic_option?.id)
+            ? [{ ...draft.epic_option, project_id: Number(issueProjectId) }, ...rawProjectEpics]
+            : rawProjectEpics;
+    const rawProjectParents = (meta?.parentCandidates ?? []).filter((p) => String(p.project_id) === issueProjectId);
+    const projectParents =
+        draft.parent_option &&
+        String(draft.projectId ?? '') === issueProjectId &&
+        !rawProjectParents.some((p) => p.id === draft.parent_option?.id)
+            ? [{ ...draft.parent_option, project_id: Number(issueProjectId) }, ...rawProjectParents]
+            : rawProjectParents;
 
     const projectSecurityLevels = (meta?.securityLevels ?? []).filter(
         (lv) =>

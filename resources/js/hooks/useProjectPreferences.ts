@@ -18,12 +18,16 @@ import {
     type SettingsWrite,
 } from '@/lib/views/preferenceWrites';
 
+export type IssueOpenMode = 'sidebar' | 'modal' | 'page';
+
+export const DEFAULT_ISSUE_MODE: IssueOpenMode = 'modal';
+
 export interface ProjectPreferences {
     _revision?: number;
     pinnedLists?: { id: number; name: string }[];
     pinnedViews?: PinnedProjectView[];
     viewSettings?: Record<string, ProjectViewSettings>;
-    issueMode?: 'sidebar' | 'modal' | 'page';
+    issueMode?: IssueOpenMode;
     weekends?: boolean;
     showKey?: boolean;
     showSprints?: boolean;

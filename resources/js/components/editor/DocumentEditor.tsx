@@ -81,6 +81,7 @@ import { docsUpload } from '@/lib/docsApi';
 import { looksLikeMarkdown, markdownToTipTap, normalizeDocContent, tipTapSliceToMarkdown } from '@/lib/markdownAst';
 import type { IssueSearchItem, PageAssetDto, PageTreeItem, TipTapDoc } from '@/types/docs';
 import { AnchorNode } from './extensions/AnchorNode';
+import { EditorAiMenu, EditorVoiceButton } from './EditorAssistControls';
 import { BlockDragHandleExtension } from './extensions/BlockDragHandleExtension';
 import { CALLOUT_DEFAULT_ICONS, CalloutNode } from './extensions/CalloutNode';
 import { CodeBlockEnhancedNode } from './extensions/CodeBlockEnhancedNode';
@@ -417,6 +418,9 @@ export function DocumentEditor({
     canCreateIssue,
     focusMode = false,
     editorMode = 'editing',
+    aiEnabled = false,
+    spaceId,
+    pageTitle,
     currentUser = null,
     collabPlugins = null,
     onChange,
@@ -434,6 +438,9 @@ export function DocumentEditor({
     canCreateIssue: boolean;
     focusMode?: boolean;
     editorMode?: EditorCollabMode;
+    aiEnabled?: boolean;
+    spaceId?: number;
+    pageTitle?: string;
     currentUser?: { id: number; name: string } | null;
     collabPlugins?: Plugin[] | null;
     onChange: (doc: TipTapDoc) => void;
@@ -1250,6 +1257,9 @@ export function DocumentEditor({
                     className="sticky top-[6.75rem] z-20 -mx-1 mb-4 flex flex-wrap items-center gap-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/95 px-1.5 py-1 shadow-xs backdrop-blur-xs print:hidden"
                     data-testid="doc-editor-toolbar"
                 >
+                    <EditorAiMenu editor={editor} aiEnabled={aiEnabled} spaceId={spaceId} contextTitle={pageTitle} />
+                    <EditorVoiceButton editor={editor} />
+                    <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-[var(--border-default)]" />
                     <ToolbarButton
                         active={state.h1}
                         label={t('ui.cmdHeading1')}

@@ -17,6 +17,9 @@ export default function ProjectIssues({
     canAssign,
     canTransition,
     canDelete = false,
+    canLink = false,
+    canComment = false,
+    canWork = false,
     activeFilterLabel,
     issueTypes,
     statuses,
@@ -41,12 +44,14 @@ export default function ProjectIssues({
     const hasLinkedFilter = tableQuery.has('component_id') || tableQuery.has('fix_version_id');
     const handleOpenCreate = () => openIssueCreate({ projectId: project.id, redirect_back: true });
 
+    const hasRows = totalCount > 0 || issues.length > 0;
+
     return (
-        <ProjectLayout project={project} tabs wide activeTab="issues">
+        <ProjectLayout project={project} tabs wide fitViewport={hasRows} activeTab="issues">
             <Head title={`${project.key} · ${t('projects.issuesListTitle')}`} />
-            <div className="space-y-4">
+            <div className={hasRows ? 'flex min-h-0 flex-1 flex-col gap-3' : 'space-y-4'}>
                 {hasLinkedFilter && (
-                    <div className="flex items-center justify-between gap-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-secondary)]">
+                    <div className="flex shrink-0 items-center justify-between gap-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--text-secondary)]">
                         <span>
                             {t(tableQuery.has('component_id') ? 'agile.components.title' : 'agile.releases.title')}
                             {activeFilterLabel ? `: ${activeFilterLabel}` : ''}
@@ -75,6 +80,9 @@ export default function ProjectIssues({
                         canAssign={canAssign}
                         canTransition={canTransition}
                         canDelete={canDelete}
+                        canLink={canLink}
+                        canComment={canComment}
+                        canWork={canWork}
                         issueTypes={issueTypes}
                         statuses={statuses}
                         priorities={priorities}

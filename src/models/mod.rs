@@ -8,7 +8,7 @@ pub use compasify_enterprise::models::*;
 pub use compasify_work::models::{
     Dashboard, DashboardFactory, DashboardGadget, DashboardGadgetFactory, DashboardLayout, DashboardPolicy,
     DashboardShareScope, FormChannel, FormSubmission, FormSubmissionFactory, FormSubmissionRoute, GadgetType, Goal,
-    GoalEntityType, GoalFactory, GoalLevel, GoalLink, GoalLinkFactory, GoalPolicy, GoalStatus, KeyResult,
+    GoalEntityType, GoalFactory, GoalLevel, GoalLink, GoalLinkFactory, GoalPolicy, GoalStatus, IssueWebLink, KeyResult,
     KeyResultFactory, KeyResultMetricType, OrganizationProjectTemplate, OrganizationProjectTemplateFactory,
     OrganizationProjectTemplatePolicy, ProjectFavorite, ProjectFeedback, ProjectForm, ProjectFormFactory,
     ProjectFormPolicy, ProjectShortcut, ProjectShortcutPolicy, ProjectTeam, ProjectTeamPolicy, TableView,

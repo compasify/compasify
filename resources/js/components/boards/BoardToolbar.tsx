@@ -4,7 +4,7 @@ import { SavedFiltersPicker } from '@/components/projects/SavedFiltersPicker';
 import { TableGrouping } from '@/components/issues/TableGrouping';
 import { PanelRight, PanelsTopLeft, Maximize2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { useProjectFilterPreferences, useProjectPreferences } from '@/hooks/useProjectPreferences';
+import { DEFAULT_ISSUE_MODE, useProjectFilterPreferences, useProjectPreferences } from '@/hooks/useProjectPreferences';
 import { usePublishBoardFilterSnapshot, usePublishFilters } from '@/hooks/useSharedFilters';
 import {
     hasUnappliedBoardJql,
@@ -97,6 +97,11 @@ export function BoardToolbar({
     onClearAll,
     currentUserId,
     trailing,
+    singleLine = false,
+    compactSearch = false,
+    hideAssignees = false,
+    hideSecondary = false,
+    hideGrouping = false,
 }: {
     projectId: number;
     scope?: Scope;
@@ -121,6 +126,11 @@ export function BoardToolbar({
     onClearAll: () => void;
     currentUserId?: number | null;
     trailing?: ReactNode;
+    singleLine?: boolean;
+    compactSearch?: boolean;
+    hideAssignees?: boolean;
+    hideSecondary?: boolean;
+    hideGrouping?: boolean;
 }) {
     const { t } = useTranslation();
 
@@ -174,9 +184,20 @@ export function BoardToolbar({
         onFiltersChange({ ...filters, assigneeIds: toggleValue(filters.assigneeIds, id) });
 
     return (
-        <div className="flex flex-wrap items-center gap-1.5" data-testid={`${scope}-toolbar`}>
+        <div
+            className={`flex items-center gap-1.5 ${singleLine ? 'min-w-0 flex-1 flex-nowrap' : 'flex-wrap'}`}
+            data-testid={`${scope}-toolbar`}
+        >
             {scope !== 'summary' && (
-                <div className="relative w-48">
+                <div
+                    className={
+                        singleLine
+                            ? compactSearch
+                                ? 'relative min-w-[96px] flex-1 max-w-[176px]'
+                                : 'relative w-40 shrink-0 sm:w-44'
+                            : 'relative w-48'
+                    }
+                >
                     <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
                     <input
                         value={filters.text}
@@ -199,8 +220,11 @@ export function BoardToolbar({
                 </div>
             )}
 
-            {(assignees.length > 0 || hasUnassigned) && (
-                <fieldset className="flex items-center pl-1.5" aria-label={t('agile.board.filterByAssignee')}>
+            {!hideAssignees && (assignees.length > 0 || hasUnassigned) && (
+                <fieldset
+                    className={`flex items-center pl-1.5 ${singleLine ? 'shrink-0' : ''}`}
+                    aria-label={t('agile.board.filterByAssignee')}
+                >
                     {visibleAssignees.map((u) => (
                         <AssigneeToggle
                             key={u.id}
@@ -277,7 +301,7 @@ export function BoardToolbar({
                 <button
                     type="button"
                     data-testid={`${scope}-filter-btn`}
-                    className={`${toolbarButton} ${activeCount > 0 ? activeButton : idleButton}`}
+                    className={`${toolbarButton} shrink-0 whitespace-nowrap ${activeCount > 0 ? activeButton : idleButton}`}
                 >
                     <ListFilter className="h-3.5 w-3.5" />
                     {t('agile.board.filter')}
@@ -288,25 +312,30 @@ export function BoardToolbar({
                     )}
                 </button>
             </FilterPopover>
-            <SavedFiltersPicker
-                currentJql={
-                    jqlQuery.trim() || sharedFilterJql(projectId, filters, hasAdditionalConditions) || undefined
-                }
-                onApplyJql={onApplyJql}
-            />
-            <IssueModePicker projectId={projectId} />
-
-            {grouping ??
-                (groupOptions && groupBy && onGroupByChange && (
-                    <TableGrouping
-                        key={projectId}
-                        scope="board"
-                        projectId={projectId}
-                        value={groupBy}
-                        options={groupOptions.map((value) => ({ value, label: t(GROUP_LABELS[value]) }))}
-                        onChange={(key) => onGroupByChange(key as BoardGroupBy)}
+            {!hideSecondary && (
+                <>
+                    <SavedFiltersPicker
+                        currentJql={
+                            jqlQuery.trim() || sharedFilterJql(projectId, filters, hasAdditionalConditions) || undefined
+                        }
+                        onApplyJql={onApplyJql}
                     />
-                ))}
+                    <IssueModePicker projectId={projectId} />
+                </>
+            )}
+
+            {!hideGrouping &&
+                (grouping ??
+                    (groupOptions && groupBy && onGroupByChange && (
+                        <TableGrouping
+                            key={projectId}
+                            scope="board"
+                            projectId={projectId}
+                            value={groupBy}
+                            options={groupOptions.map((value) => ({ value, label: t(GROUP_LABELS[value]) }))}
+                            onChange={(key) => onGroupByChange(key as BoardGroupBy)}
+                        />
+                    )))}
 
             {quickFilters.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5" data-testid="board-quick-filters">
@@ -337,7 +366,7 @@ export function BoardToolbar({
                 <button
                     type="button"
                     onClick={onClearAll}
-                    className="h-7 rounded-md px-2 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="h-7 shrink-0 whitespace-nowrap rounded-md px-2 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                     data-testid={`${scope}-clear-filters`}
                 >
                     {t('agile.board.clearFilters')}
@@ -423,13 +452,13 @@ function FilterSection({ title, children, empty }: { title: string; children: Re
 
 type FilterMode = 'basic' | 'advanced' | 'jql';
 
-function IssueModePicker({ projectId }: { projectId: number }) {
+export function IssueModePicker({ projectId, showLabel = false }: { projectId: number; showLabel?: boolean }) {
     const { t } = useTranslation();
     const { preferences, save } = useProjectPreferences(projectId);
     const [open, setOpen] = useState(false);
     const [busy, setBusy] = useState(false);
-    const mode = preferences.issueMode ?? 'sidebar';
-    const icons = { sidebar: PanelRight, modal: PanelsTopLeft, page: Maximize2 };
+    const mode = preferences.issueMode ?? DEFAULT_ISSUE_MODE;
+    const icons = { modal: PanelsTopLeft, sidebar: PanelRight, page: Maximize2 };
     const Icon = icons[mode];
     const label = `${t('projectUi.openIssue')}: ${t(`projectUi.${mode}`)}`;
     return (
@@ -437,8 +466,14 @@ function IssueModePicker({ projectId }: { projectId: number }) {
             <Tooltip delayDuration={200}>
                 <TooltipTrigger asChild>
                     <PopoverTrigger asChild>
-                        <Button variant="outline" size="icon" className="size-8" aria-label={label}>
+                        <Button
+                            variant="outline"
+                            size={showLabel ? 'sm' : 'icon'}
+                            className={showLabel ? 'h-8 shrink-0 gap-1.5 whitespace-nowrap text-xs' : 'size-8 shrink-0'}
+                            aria-label={label}
+                        >
                             <Icon className="size-4" />
+                            {showLabel && <span>{t(`projectUi.${mode}`)}</span>}
                         </Button>
                     </PopoverTrigger>
                 </TooltipTrigger>
@@ -446,7 +481,7 @@ function IssueModePicker({ projectId }: { projectId: number }) {
             </Tooltip>
             <PopoverContent align="start" className="w-56 p-1.5">
                 <p className="p-2 text-xs font-medium">{t('projectUi.openIssue')}</p>
-                {(['sidebar', 'modal', 'page'] as const).map((key) => {
+                {(['modal', 'sidebar', 'page'] as const).map((key) => {
                     const ItemIcon = icons[key];
                     return (
                         <Button

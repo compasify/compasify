@@ -13,6 +13,7 @@ import type {
     IssueMetadata,
     IssuePermissions,
     IssueSummaryDto,
+    IssueWebLinkDto,
     LinkedDocDto,
     WorklogDto,
 } from '@/types/issue';
@@ -33,6 +34,7 @@ export default function IssuesShow({
     activities,
     attachments,
     links,
+    webLinks = [],
     worklogs,
     watchers,
     voters,
@@ -49,6 +51,7 @@ export default function IssuesShow({
     availableTransitions = [],
     linkedDocs = [],
     checklistItems,
+    aiEnabled = false,
 }: {
     issue: IssueDetailDto;
     subtasks: IssueSummaryDto[];
@@ -57,6 +60,7 @@ export default function IssuesShow({
     activities: ActivityDto[];
     attachments: AttachmentDto[];
     links: IssueLinkDto[];
+    webLinks?: IssueWebLinkDto[];
     worklogs: WorklogDto[];
     watchers: UserSummary[];
     voters: UserSummary[];
@@ -73,6 +77,7 @@ export default function IssuesShow({
     availableTransitions?: AvailableTransitionDto[];
     linkedDocs?: LinkedDocDto[];
     checklistItems?: ChecklistItemDto[];
+    aiEnabled?: boolean;
 }) {
     return (
         <ProjectLayout project={issue.project}>
@@ -86,6 +91,7 @@ export default function IssuesShow({
                 activities={activities}
                 attachments={attachments}
                 links={links}
+                webLinks={webLinks}
                 worklogs={worklogs}
                 watchers={watchers}
                 voters={voters}
@@ -102,6 +108,7 @@ export default function IssuesShow({
                 availableTransitions={availableTransitions}
                 linkedDocs={linkedDocs}
                 checklistItems={checklistItems}
+                aiEnabled={aiEnabled}
             />
         </ProjectLayout>
     );

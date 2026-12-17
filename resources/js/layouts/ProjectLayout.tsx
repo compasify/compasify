@@ -29,6 +29,7 @@ export function useProjectFullscreen(): ProjectFullscreenContextValue {
 export function ProjectLayout({
     project,
     wide = false,
+    fitViewport = false,
     tabs = false,
     activeTab,
     calendarViewMode,
@@ -36,6 +37,7 @@ export function ProjectLayout({
 }: {
     project: Project;
     wide?: boolean;
+    fitViewport?: boolean;
     tabs?: boolean;
     activeTab?: string;
     calendarViewMode?: CalendarViewMode;
@@ -112,8 +114,8 @@ export function ProjectLayout({
                         data-project-background={project.background || undefined}
                         className={
                             isFullscreen
-                                ? 'fixed inset-0 z-50 flex min-w-0 flex-1 flex-col bg-[var(--bg-canvas)]'
-                                : 'flex min-w-0 flex-1 flex-col'
+                                ? 'fixed inset-0 z-50 flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg-canvas)]'
+                                : 'flex min-h-0 min-w-0 flex-1 flex-col'
                         }
                     >
                         <main style={backdropStyle} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -141,10 +143,18 @@ export function ProjectLayout({
                             )}
                             <div
                                 scroll-region=""
-                                className={`relative min-h-0 flex-1 overflow-auto px-4 pb-5 sm:px-6 sm:pb-6 ${tabs ? 'pt-4' : 'pt-5 sm:pt-6'}`}
+                                className={`relative min-h-0 flex-1 px-4 sm:px-6 ${
+                                    fitViewport
+                                        ? 'flex flex-col overflow-hidden pb-3 sm:pb-4'
+                                        : 'overflow-auto pb-5 sm:pb-6'
+                                } ${tabs ? 'pt-3 sm:pt-4' : 'pt-5 sm:pt-6'}`}
                             >
                                 {activeTab && ['issues', 'calendar', 'summary', 'timeline'].includes(activeTab) ? (
-                                    <ProjectIssuePreview key={project.id} projectId={project.id}>
+                                    <ProjectIssuePreview
+                                        key={project.id}
+                                        projectId={project.id}
+                                        className={fitViewport ? 'flex min-h-0 w-full flex-1 flex-col' : undefined}
+                                    >
                                         {children}
                                     </ProjectIssuePreview>
                                 ) : (

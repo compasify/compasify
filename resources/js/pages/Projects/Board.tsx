@@ -188,7 +188,13 @@ function BoardView({
     const [standupActive, setStandupActive] = useState(false);
     const [standupSpeaker, setStandupSpeaker] = useState<StandupSpeakerId>('all');
     const isLargeScreen = useIsLargeScreen();
-    const { mode: issueMode, selectedIssue, setSelectedIssue, selectIssue } = useIssueSelection(project.id);
+    const {
+        mode: issueMode,
+        selectedIssue,
+        setSelectedIssue,
+        selectIssue,
+        setModeOverride,
+    } = useIssueSelection(project.id);
     const [completeOpen, setCompleteOpen] = useState(false);
     const [targetSprintId, setTargetSprintId] = useState<string>(
         futureSprints[0]?.id ? String(futureSprints[0].id) : 'backlog',
@@ -350,6 +356,22 @@ function BoardView({
         () => issues.filter((i) => matchesFilters(i, effectiveFilters) && matchesVersion(i, version)).length,
         [issues, effectiveFilters, version],
     );
+    const boardPreviewItems = useMemo(() => {
+        const columnOrderByStatus = new Map<number, number>();
+        columns.forEach((col, idx) => {
+            for (const sid of col.status_ids) {
+                if (!columnOrderByStatus.has(sid)) columnOrderByStatus.set(sid, idx);
+            }
+        });
+        return issues
+            .filter((i) => matchesFilters(i, effectiveFilters) && matchesVersion(i, version))
+            .sort(
+                (a, b) =>
+                    (columnOrderByStatus.get(a.status_id) ?? Number.MAX_SAFE_INTEGER) -
+                    (columnOrderByStatus.get(b.status_id) ?? Number.MAX_SAFE_INTEGER),
+            )
+            .map((i) => ({ id: i.id, fullUrl: `/browse/${i.key}` }));
+    }, [columns, issues, effectiveFilters, version]);
     const filtering =
         hasAnyFilter(effectiveFilters) ||
         version !== 'all' ||
@@ -679,12 +701,25 @@ function BoardView({
 
             {issueMode !== 'page' && selectedIssue && (
                 <IssuePreview
-                    key={selectedIssue.id}
+                    key={selectedIssue.fullUrl}
                     projectId={project.id}
                     issueId={selectedIssue.id}
                     fullUrl={selectedIssue.fullUrl}
                     mode={issueMode}
-                    onClose={() => setSelectedIssue(null)}
+                    items={boardPreviewItems}
+                    onModeChange={(next) => {
+                        if (next === 'page') {
+                            setModeOverride(null);
+                            setSelectedIssue(null);
+                        } else {
+                            setModeOverride(next);
+                        }
+                    }}
+                    onClose={() => {
+                        setModeOverride(null);
+                        setSelectedIssue(null);
+                    }}
+                    onSelectIssue={setSelectedIssue}
                     onRefresh={() =>
                         router.reload({
                             only: ['issues', 'querySwimlanes', 'activeSprintCounts', 'statusTimeStats', 'statusTotals'],

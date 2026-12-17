@@ -1650,6 +1650,9 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
                                         canCreateIssue={effectiveCanEdit}
                                         focusMode={focusMode}
                                         editorMode={editorMode}
+                                        aiEnabled={!isGuest && Boolean(docs.aiEnabled)}
+                                        spaceId={page.space_id ?? undefined}
+                                        pageTitle={docs.page.title}
                                         currentUser={
                                             props.auth?.user
                                                 ? { id: props.auth.user.id, name: props.auth.user.name }

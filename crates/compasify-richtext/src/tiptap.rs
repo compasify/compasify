@@ -4616,10 +4616,26 @@ fn extract_colon_toggle_block(lines: &[&str], start: usize) -> Option<(String, b
     None
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MarkdownImportOptions {
+    pub allow_frontmatter: bool,
+    pub hard_breaks: bool,
+}
+
+impl Default for MarkdownImportOptions {
+    fn default() -> Self {
+        Self {
+            allow_frontmatter: true,
+            hard_breaks: false,
+        }
+    }
+}
+
 struct ParseState<'a> {
     ctx: &'a ImportLinkContext,
     unresolved_links: Vec<UnresolvedDocLink>,
     inferred_title: Option<String>,
+    hard_breaks: bool,
 }
 
 impl<'a> ParseState<'a> {
@@ -4628,6 +4644,7 @@ impl<'a> ParseState<'a> {
             ctx,
             unresolved_links: Vec::new(),
             inferred_title: None,
+            hard_breaks: false,
         }
     }
 
@@ -4657,9 +4674,22 @@ impl<'a> ParseState<'a> {
 }
 
 pub fn markdown_to_doc(markdown: &str, ctx: &ImportLinkContext) -> MarkdownImportResult {
+    markdown_to_doc_with_options(markdown, ctx, MarkdownImportOptions::default())
+}
+
+pub fn markdown_to_doc_with_options(
+    markdown: &str,
+    ctx: &ImportLinkContext,
+    options: MarkdownImportOptions,
+) -> MarkdownImportResult {
     let normalized = markdown.replace("\r\n", "\n").replace('\r', "\n");
-    let (frontmatter, body) = split_yaml_frontmatter(&normalized);
+    let (frontmatter, body) = if options.allow_frontmatter {
+        split_yaml_frontmatter(&normalized)
+    } else {
+        (PageFrontmatter::default(), normalized.as_str())
+    };
     let mut state = ParseState::new(ctx);
+    state.hard_breaks = options.hard_breaks;
     state.inferred_title = frontmatter.title.clone();
 
     let blocks = parse_markdown_blocks(body, 0, &mut state);
@@ -5405,6 +5435,8 @@ fn parse_pulldown_markdown(md: &str, state: &mut ParseState<'_>) -> Vec<Value> {
                     code_buf.push('\n');
                 } else if let Some(MdContainer::Image { alt, .. }) = stack.last_mut() {
                     alt.push(' ');
+                } else if state.hard_breaks {
+                    push_inline(&mut stack, json!({ "type": "hardBreak" }));
                 } else {
                     push_inline(&mut stack, make_text_node(" ", &active_marks));
                 }
@@ -5873,9 +5905,10 @@ fn parse_inline_tokens(text: &str, marks: &[Value], state: &mut ParseState<'_>) 
         }
 
         // Advance to next potential special start (`[` or `#`) or end of text.
-        let next_special = rest[1..]
+        let first_len = rest.chars().next().map_or(0, char::len_utf8);
+        let next_special = rest[first_len..]
             .find(['[', '#'])
-            .map(|offset| 1 + offset)
+            .map(|offset| first_len + offset)
             .unwrap_or(rest.len());
         nodes.push(make_text_node(&rest[..next_special], marks));
         pos += next_special;

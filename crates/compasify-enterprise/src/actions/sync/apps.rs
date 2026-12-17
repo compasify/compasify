@@ -342,6 +342,46 @@ pub(super) async fn redmine_targets(
     Ok((epoch, requested))
 }
 
+/// Authorize local target projects for staged Redmine import.
+/// Organization-scoped installations retain previously pinned targets and monotonically
+/// merge newly verified targets so operators can import Redmine projects incrementally.
+/// Project-scoped installations remain locked to their single target project.
+pub(super) async fn redmine_import_targets(
+    actor: Actor,
+    id: i64,
+    ids: &[i64],
+    bind: bool,
+) -> laravel::Result<(i64, BTreeMap<i64, i64>)> {
+    let epoch = current(actor, id, "redmine").await?;
+    let prior = db::query!("SELECT scope,targets,epoch FROM sync_app_links WHERE connection_id={id} FOR UPDATE")
+        .select_one_as::<Link>()
+        .await?
+        .or_abort(409)?;
+    let pin = effective(actor, "redmine", prior.scope).await?;
+    let requested = verify(actor, "redmine", pin, ids).await?;
+    abort_unless(!requested.is_empty(), 403)?;
+    let old = targets(prior.targets)?;
+    abort_unless(pin.scope == 0 || old.is_empty() || old == requested, 403)?;
+    let mut merged = old.clone();
+    for (&pid, &rev) in &requested {
+        if let Some(&prev_rev) = merged.get(&pid) {
+            abort_unless(prev_rev == rev, 403)?;
+        } else {
+            merged.insert(pid, rev);
+        }
+    }
+    if bind && merged != old {
+        let data = json!(merged).to_string();
+        let n = db::query!(
+            "UPDATE sync_app_links SET targets={data}::text::jsonb WHERE connection_id={id} AND epoch={epoch}"
+        )
+        .update()
+        .await?;
+        abort_unless(n == 1, 409)?;
+    }
+    Ok((epoch, merged))
+}
+
 pub(super) async fn check_target(id: i64, pin: Pin, target: i64) -> laravel::Result<()> {
     let installation = pin.installation;
     let revision = pin.revision;

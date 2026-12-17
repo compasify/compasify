@@ -5,15 +5,32 @@ import {
     ArchiveRestore,
     ArrowRightLeft,
     Check,
+    ChevronDown,
+    ChevronRight,
     Clock,
     Copy,
+    CopyPlus,
+    Download,
+    Ellipsis,
+    ExternalLink,
+    Eye,
+    EyeOff,
     FileText,
+    Flag,
+    FlagOff,
     GitBranch,
+    Globe,
     Layers,
+    Link2,
+    ListChecks,
+    Lock,
+    Paperclip,
     Plus,
+    Printer,
+    ThumbsUp,
     Trash2,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { TransitionScreenModal, type TransitionSubmitPayload } from '@/components/boards/TransitionScreenModal';
 import { TipTapEditor, TipTapRenderer } from '@/components/editor/TipTapEditor';
@@ -32,7 +49,18 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuSub,
+    DropdownMenuSubContent,
+    DropdownMenuSubTrigger,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -51,6 +79,7 @@ import type {
     IssueMetadata,
     IssuePermissions,
     IssueSummaryDto,
+    IssueWebLinkDto,
     WorklogDto,
 } from '@/types/issue';
 import type { LinkedDocDto } from '@/types/issue';
@@ -88,32 +117,21 @@ function formatMinutes(minutes: number | null): string {
     return parts.join(' ');
 }
 
-export function IssueDetailView({
-    issue,
-    subtasks,
-    epicChildren,
-    comments,
-    activities,
-    attachments,
-    links,
-    worklogs,
-    watchers,
-    voters,
-    devLinks = [],
-    confluenceLinks = [],
-    confluenceInstances = [],
-    gitlabMappings = [],
-    devPipelines = [],
-    devDeployments = [],
-    pluginSlots,
-    isWatching,
-    hasVoted,
-    permissions,
-    metadata,
-    availableTransitions = [],
-    linkedDocs = [],
-    checklistItems,
-}: {
+function hasNonEmptyRichContent(node: unknown): boolean {
+    if (!node || typeof node !== 'object') return false;
+    const rec = node as { type?: unknown; text?: unknown; content?: unknown[] };
+    if (typeof rec.text === 'string' && rec.text.trim().length > 0) return true;
+    if (
+        typeof rec.type === 'string' &&
+        !['doc', 'paragraph', 'hardBreak', 'text'].includes(rec.type) &&
+        (rec.type !== 'heading' || (Array.isArray(rec.content) && rec.content.length > 0))
+    ) {
+        return true;
+    }
+    return Array.isArray(rec.content) && rec.content.some(hasNonEmptyRichContent);
+}
+
+export interface IssueDetailData {
     issue: IssueDetailDto;
     subtasks: IssueSummaryDto[];
     epicChildren: IssueSummaryDto[];
@@ -121,6 +139,7 @@ export function IssueDetailView({
     activities: ActivityDto[];
     attachments: AttachmentDto[];
     links: IssueLinkDto[];
+    webLinks?: IssueWebLinkDto[];
     worklogs: WorklogDto[];
     watchers: UserSummary[];
     voters: UserSummary[];
@@ -138,7 +157,60 @@ export function IssueDetailView({
     availableTransitions?: AvailableTransitionDto[];
     linkedDocs?: LinkedDocDto[];
     checklistItems?: ChecklistItemDto[];
-}) {
+    aiEnabled?: boolean;
+}
+
+const INITIAL_VISIBLE_CHILDREN = 5;
+
+export type IssueDetailLayout = 'page' | 'modal' | 'sidebar';
+export type IssueDetailAction = 'comment' | 'worklog' | 'attachment' | 'link' | 'web-link' | 'move';
+
+export interface IssueDetailViewProps extends IssueDetailData {
+    layout?: IssueDetailLayout;
+    initialAction?: IssueDetailAction | null;
+    headerControls?: ReactNode;
+    onMutated?: (pageRefreshed?: boolean) => void;
+    onClose?: () => void;
+    onSelectIssue?: (target: { id: number; fullUrl: string }) => void;
+    refreshFailed?: boolean;
+}
+
+export function IssueDetailView({
+    issue,
+    subtasks,
+    epicChildren,
+    comments,
+    activities,
+    attachments,
+    links,
+    webLinks = [],
+    worklogs,
+    watchers,
+    voters,
+    devLinks = [],
+    confluenceLinks = [],
+    confluenceInstances = [],
+    gitlabMappings = [],
+    devPipelines = [],
+    devDeployments = [],
+    pluginSlots,
+    isWatching,
+    hasVoted,
+    permissions,
+    metadata,
+    availableTransitions = [],
+    linkedDocs = [],
+    checklistItems,
+    aiEnabled = false,
+    layout = 'page',
+    initialAction = null,
+    headerControls,
+    onMutated,
+    onClose,
+    onSelectIssue,
+    refreshFailed,
+}: IssueDetailViewProps) {
+    const isOverlay = layout !== 'page';
     const { t } = useTranslation();
     const pageProps = usePage<SharedPageProps>().props;
     const resolvedPluginSlots = pluginSlots ?? (pageProps.pluginSlots as UiSlotPayload[] | undefined) ?? [];
@@ -148,6 +220,7 @@ export function IssueDetailView({
     const [summaryDraft, setSummaryDraft] = useState(issue.summary);
 
     const [editingDescription, setEditingDescription] = useState(false);
+    const [descriptionExpanded, setDescriptionExpanded] = useState(true);
     const [descriptionDraft, setDescriptionDraft] = useState<Record<string, unknown> | null>(issue.description_json);
     const [expectedVersion, setExpectedVersion] = useState(issue.description_version);
     const [savingDesc, setSavingDesc] = useState(false);
@@ -155,10 +228,25 @@ export function IssueDetailView({
 
     const [addingSubtask, setAddingSubtask] = useState(false);
     const [subtaskSummary, setSubtaskSummary] = useState('');
+    const [showAllChildren, setShowAllChildren] = useState(false);
+    const [linkAddRequest, setLinkAddRequest] = useState<{ mode: 'issue' | 'web' | null; nonce: number }>(() => ({
+        mode: initialAction === 'link' ? 'issue' : initialAction === 'web-link' ? 'web' : null,
+        nonce: initialAction === 'link' || initialAction === 'web-link' ? 1 : 0,
+    }));
+    const skipQuickAddFocusRef = useRef(false);
 
-    const [worklogOpen, setWorklogOpen] = useState(false);
-    const [moveOpen, setMoveOpen] = useState(false);
+    const [worklogOpen, setWorklogOpen] = useState(initialAction === 'worklog' && permissions.canWork);
+    const [moveOpen, setMoveOpen] = useState(
+        initialAction === 'move' && permissions.canEdit && metadata.projects.some((p) => p.id !== issue.project_id),
+    );
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+    const [cloneOpen, setCloneOpen] = useState(false);
+    const [cloneSummary, setCloneSummary] = useState('');
+    const [cloneLinkToSource, setCloneLinkToSource] = useState(true);
+    const [cloneIncludeSubtasks, setCloneIncludeSubtasks] = useState(false);
+    const [cloneIncludeLinks, setCloneIncludeLinks] = useState(false);
+    const [cloneSubmitting, setCloneSubmitting] = useState(false);
+    const [cloneError, setCloneError] = useState('');
     const [moveTargetProjectId, setMoveTargetProjectId] = useState(
         String(metadata.projects.find((p) => p.id !== issue.project_id)?.id ?? issue.project_id),
     );
@@ -175,6 +263,11 @@ export function IssueDetailView({
 
     const editingDescRef = useRef(editingDescription);
     editingDescRef.current = editingDescription;
+
+    useEffect(() => {
+        setShowAllChildren(false);
+        setDescriptionExpanded(true);
+    }, [issue.id]);
 
     useEffect(() => {
         setSummaryDraft(issue.summary);
@@ -195,6 +288,23 @@ export function IssueDetailView({
     }, [issue.due_date]);
 
     useEffect(() => {
+        if (!initialAction || typeof document === 'undefined') return;
+        const targetId =
+            initialAction === 'attachment'
+                ? 'issue-attachments-section'
+                : initialAction === 'link' || initialAction === 'web-link'
+                  ? 'issue-links-section'
+                  : initialAction === 'comment'
+                    ? 'issue-activity-section'
+                    : null;
+        if (!targetId) return;
+        const frame = requestAnimationFrame(() => {
+            document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [initialAction, issue.id]);
+
+    useEffect(() => {
         if (!editingDescription) {
             setDescriptionDraft(issue.description_json);
             setExpectedVersion(issue.description_version);
@@ -202,6 +312,10 @@ export function IssueDetailView({
     }, [issue.description_json, issue.description_version, editingDescription]);
 
     useEcho<{ updated_fields?: string[] }>(`issues.${issue.id}`, ['IssueUpdated', 'IssueCommented'], () => {
+        if (onMutated) {
+            onMutated(true);
+            return;
+        }
         if (editingDescRef.current) {
             router.reload({
                 only: ['comments', 'activities', 'attachments', 'links', 'worklogs', 'watchers', 'voters', 'devLinks'],
@@ -226,7 +340,19 @@ export function IssueDetailView({
     });
 
     const patchIssue = (payload: Record<string, unknown>) => {
-        router.patch(`/issues/${issue.id}`, payload as never, { preserveScroll: true });
+        router.patch(`/issues/${issue.id}`, payload as never, {
+            preserveState: true,
+            preserveScroll: true,
+            onSuccess: onMutated ? () => onMutated(true) : undefined,
+        });
+    };
+
+    const handleRelatedIssueClick = (event: React.MouseEvent<Element>, target: { id: number; key: string }) => {
+        if (!onSelectIssue || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+            return;
+        }
+        event.preventDefault();
+        onSelectIssue({ id: target.id, fullUrl: `/browse/${target.key}` });
     };
 
     const saveSummary = () => {
@@ -262,7 +388,8 @@ export function IssueDetailView({
                 const data = (await res.json()) as { description_version: number };
                 setExpectedVersion(data.description_version);
                 setEditingDescription(false);
-                router.reload({ only: ['issue', 'activities'] });
+                if (onMutated) onMutated(false);
+                else router.reload({ only: ['issue', 'activities'] });
             }
         } finally {
             setSavingDesc(false);
@@ -274,7 +401,8 @@ export function IssueDetailView({
         setDescriptionDraft(conflict.current_description_json);
         setExpectedVersion(conflict.current_description_version);
         setConflict(null);
-        router.reload({ only: ['issue', 'activities'] });
+        if (onMutated) onMutated(false);
+        else router.reload({ only: ['issue', 'activities'] });
     };
 
     const createSubtask = (e: React.FormEvent) => {
@@ -287,12 +415,16 @@ export function IssueDetailView({
                 issue_type_id: subtaskType.id,
                 summary: subtaskSummary.trim(),
                 parent_id: issue.id,
+                ...(isOverlay ? { redirect_back: true } : {}),
             } as never,
             {
+                preserveState: true,
                 preserveScroll: true,
                 onSuccess: () => {
                     setSubtaskSummary('');
                     setAddingSubtask(false);
+                    setShowAllChildren(true);
+                    onMutated?.(true);
                 },
             },
         );
@@ -323,7 +455,8 @@ export function IssueDetailView({
             if (res.ok) {
                 setTransitionModalOpen(false);
                 setPendingTransition(null);
-                router.reload();
+                if (onMutated) onMutated(false);
+                else router.reload();
                 return;
             }
             const body = (await res.json().catch(() => ({}))) as {
@@ -375,8 +508,31 @@ export function IssueDetailView({
         patchIssue({ [field]: next });
     };
 
-    const submitMove = (e: React.FormEvent) => {
+    const submitMove = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (isOverlay) {
+            try {
+                const res = await fetch(`/issues/${issue.id}/move`, {
+                    method: 'POST',
+                    headers: buildJsonHeaders(),
+                    body: JSON.stringify({ target_project_id: Number(moveTargetProjectId) }),
+                });
+                if (res.ok) {
+                    const moved = (await res.json().catch(() => null)) as { key?: string } | null;
+                    setMoveOpen(false);
+                    if (moved?.key) {
+                        toast.success(`${t('issues.moveIssue')}: ${moved.key}`);
+                    }
+                    onClose?.();
+                    onMutated?.(false);
+                } else {
+                    toast.error(t('agile.board.requestFailed'));
+                }
+            } catch {
+                toast.error(t('agile.board.requestFailed'));
+            }
+            return;
+        }
         router.post(
             `/issues/${issue.id}/move`,
             { target_project_id: Number(moveTargetProjectId) },
@@ -385,7 +541,12 @@ export function IssueDetailView({
     };
 
     const confirmDeleteIssue = () => {
-        router.delete(`/issues/${issue.id}`, {
+        router.delete(isOverlay ? `/issues/${issue.id}?redirect_back=1` : `/issues/${issue.id}`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setDeleteConfirmOpen(false);
+                if (isOverlay) onClose?.();
+            },
             onFinish: () => setDeleteConfirmOpen(false),
         });
     };
@@ -395,16 +556,24 @@ export function IssueDetailView({
             `/issues/${issue.id}/archive`,
             {},
             {
+                preserveState: true,
                 preserveScroll: true,
-                onSuccess: () => toast.success(t('issues.archivedSuccess', { key: issue.key })),
+                onSuccess: () => {
+                    toast.success(t('issues.archivedSuccess', { key: issue.key }));
+                    onMutated?.(true);
+                },
             },
         );
     };
 
     const restoreIssue = () => {
         router.delete(`/issues/${issue.id}/archive`, {
+            preserveState: true,
             preserveScroll: true,
-            onSuccess: () => toast.success(t('issues.restoredSuccess', { key: issue.key })),
+            onSuccess: () => {
+                toast.success(t('issues.restoredSuccess', { key: issue.key }));
+                onMutated?.(true);
+            },
         });
     };
 
@@ -420,16 +589,442 @@ export function IssueDetailView({
     const isEpic = issue.issue_type.hierarchy_level >= 2;
     const otherProjects = metadata.projects.filter((p) => p.id !== issue.project_id);
 
+    const notifyInertiaMutated = onMutated ? () => onMutated(true) : undefined;
+    const containerClass = isOverlay ? 'flex h-full min-h-0 flex-col' : 'space-y-5';
+    const headerClass =
+        layout === 'modal'
+            ? 'flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--bg-surface)]/50 py-3 pr-14 pl-6'
+            : layout === 'sidebar'
+              ? 'flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-default)] bg-[var(--bg-surface)]/50 py-3 pr-14 pl-5'
+              : 'flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] pb-3';
+    const bodyGridClass =
+        layout === 'modal'
+            ? 'min-h-0 flex-1 overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1.65fr)_minmax(330px,1fr)] lg:overflow-hidden'
+            : layout === 'sidebar'
+              ? 'min-h-0 flex-1 overflow-y-auto px-5 py-5 space-y-6'
+              : 'grid gap-6 lg:grid-cols-3';
+    const mainColumnClass =
+        layout === 'modal'
+            ? 'space-y-6 px-6 py-5 lg:h-full lg:overflow-y-auto lg:border-r lg:border-[var(--border-default)]'
+            : layout === 'sidebar'
+              ? 'space-y-6'
+              : 'space-y-6 lg:col-span-2';
+    const detailsColumnClass =
+        layout === 'modal'
+            ? 'space-y-4 border-t border-[var(--border-default)] bg-[var(--bg-surface)]/30 px-5 py-5 lg:h-full lg:overflow-y-auto lg:border-t-0'
+            : 'space-y-4';
+    const childItems = isEpic ? epicChildren : subtasks;
+    const hasMoreChildren = childItems.length > INITIAL_VISIBLE_CHILDREN;
+    const visibleChildren =
+        hasMoreChildren && !showAllChildren ? childItems.slice(0, INITIAL_VISIBLE_CHILDREN) : childItems;
+    const canAddSubtask = !isSubtask && !isEpic && permissions.canEdit;
+    const canQuickAdd = permissions.canEdit || permissions.canLink || permissions.canWork;
+    const hasDescription = Boolean(issue.description_text?.trim()) || hasNonEmptyRichContent(issue.description_json);
+
+    const scrollToSection = (sectionId: string, focusSelector?: string) => {
+        if (typeof document === 'undefined') return;
+        requestAnimationFrame(() => {
+            const section = document.getElementById(sectionId);
+            section?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            if (focusSelector) {
+                section?.querySelector<HTMLElement>(focusSelector)?.focus();
+            }
+        });
+    };
+
+    const toggleWatch = () => {
+        if (isWatching) {
+            router.delete(`/issues/${issue.id}/watchers`, {
+                preserveState: true,
+                preserveScroll: true,
+                onSuccess: notifyInertiaMutated,
+            });
+        } else {
+            router.post(
+                `/issues/${issue.id}/watchers`,
+                {},
+                { preserveState: true, preserveScroll: true, onSuccess: notifyInertiaMutated },
+            );
+        }
+    };
+
+    const toggleVote = () => {
+        if (hasVoted) {
+            router.delete(`/issues/${issue.id}/votes`, {
+                preserveState: true,
+                preserveScroll: true,
+                onSuccess: notifyInertiaMutated,
+            });
+        } else {
+            router.post(
+                `/issues/${issue.id}/votes`,
+                {},
+                { preserveState: true, preserveScroll: true, onSuccess: notifyInertiaMutated },
+            );
+        }
+    };
+
+    const toggleFlag = async () => {
+        try {
+            const res = await fetch(`/issues/${issue.id}/flag`, {
+                method: issue.is_flagged ? 'DELETE' : 'POST',
+                headers: buildJsonHeaders(),
+            });
+            if (!res.ok) {
+                toast.error(t('agile.board.requestFailed'));
+                return;
+            }
+            toast.success(t(issue.is_flagged ? 'agile.board.removeFlag' : 'agile.board.addFlag'));
+            if (onMutated) onMutated(false);
+            else router.reload();
+        } catch {
+            toast.error(t('agile.board.requestFailed'));
+        }
+    };
+
+    const copyIssueLink = async () => {
+        if (typeof window === 'undefined') return;
+        const url = `${window.location.origin}/browse/${issue.key}`;
+        try {
+            await navigator.clipboard.writeText(url);
+            toast.success(t('docs.share.linkCopied'));
+        } catch {
+            toast.error(t('projectUi.copyFailed'));
+        }
+    };
+
+    const openCloneDialog = () => {
+        setCloneSummary(`CLONE - ${issue.summary}`.slice(0, 500));
+        setCloneLinkToSource(true);
+        setCloneIncludeSubtasks(false);
+        setCloneIncludeLinks(false);
+        setCloneError('');
+        setCloneOpen(true);
+    };
+
+    const submitClone = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (cloneSubmitting) return;
+        const trimmed = cloneSummary.trim();
+        if (!trimmed) {
+            setCloneError(t('issues.cloneFailed'));
+            return;
+        }
+        setCloneSubmitting(true);
+        setCloneError('');
+        try {
+            const res = await fetch(`/issues/${issue.id}/clone`, {
+                method: 'POST',
+                headers: buildJsonHeaders(),
+                body: JSON.stringify({
+                    summary: trimmed,
+                    link_to_source: cloneLinkToSource,
+                    include_subtasks: cloneIncludeSubtasks,
+                    include_links: cloneIncludeLinks,
+                }),
+            });
+            const body = (await res.json().catch(() => ({}))) as {
+                id?: number;
+                key?: string;
+                url?: string;
+                message?: string;
+                error?: string;
+            };
+            if (!res.ok || !body.key) {
+                setCloneError(body.message || body.error || t('issues.cloneFailed'));
+                return;
+            }
+            toast.success(t('issues.clonedToast', { key: body.key }));
+            setCloneOpen(false);
+            onMutated?.(false);
+            const nextUrl = body.url || `/browse/${body.key}`;
+            if (isOverlay && body.id && onSelectIssue) {
+                onSelectIssue({ id: body.id, fullUrl: nextUrl });
+            } else if (!isOverlay) {
+                router.visit(nextUrl);
+            }
+        } catch {
+            setCloneError(t('issues.cloneFailed'));
+        } finally {
+            setCloneSubmitting(false);
+        }
+    };
+
+    const canClone = permissions.canCreate ?? permissions.canEdit;
+    const canAddRestriction =
+        permissions.canEdit && Boolean(metadata.securityLevels && metadata.securityLevels.length > 0);
+    const canAddParent = permissions.canEdit && !isEpic && !isSubtask && metadata.epics.length > 0;
+    const canMove = permissions.canEdit && otherProjects.length > 0;
+    const hasLifecycleActions = canAddParent || canClone || canMove || permissions.canEdit || permissions.canDelete;
+    const statusDotClass =
+        issue.status.category === 'done'
+            ? 'bg-[#1F845A]'
+            : issue.status.category === 'in_progress'
+              ? 'bg-[#0C66E4]'
+              : 'border border-dashed border-[var(--text-muted)] bg-transparent';
+    const exportHref = (format: 'csv' | 'json') =>
+        `/issues/export?${new URLSearchParams({ jql: `key = "${issue.key}"`, format }).toString()}`;
+
+    const statusActionBar = (
+        <div
+            className={
+                layout === 'modal'
+                    ? 'sticky top-0 z-10 -mx-5 -mt-5 space-y-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 px-5 py-3 backdrop-blur-xs'
+                    : 'space-y-1.5'
+            }
+            data-testid="issue-status-bar"
+        >
+            <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                    {availableTransitions.length > 0 ? (
+                        <Select disabled={!permissions.canTransition} value="" onValueChange={handleTransitionSelect}>
+                            <SelectTrigger
+                                className="h-8 w-auto min-w-[104px] max-w-full gap-1.5 px-2.5 text-xs font-semibold"
+                                data-testid="issue-status-select"
+                            >
+                                <span className={`size-2.5 shrink-0 rounded-full ${statusDotClass}`} />
+                                <SelectValue placeholder={issue.status.name} />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {availableTransitions.map((tr) => (
+                                    <SelectItem key={tr.id} value={String(tr.id)} disabled={!tr.allowed}>
+                                        {tr.name} → {tr.to_status.name}
+                                        {!tr.allowed && tr.denial_reason ? ` (${tr.denial_reason})` : ''}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    ) : (
+                        <Select
+                            disabled={!permissions.canTransition}
+                            value={String(issue.status_id)}
+                            onValueChange={(val) => patchIssue({ status_id: Number(val) })}
+                        >
+                            <SelectTrigger
+                                className="h-8 w-auto min-w-[104px] max-w-full gap-1.5 px-2.5 text-xs font-semibold"
+                                data-testid="issue-status-select"
+                            >
+                                <span className={`size-2.5 shrink-0 rounded-full ${statusDotClass}`} />
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {metadata.statuses.map((st) => (
+                                    <SelectItem key={st.id} value={String(st.id)}>
+                                        {st.name}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    )}
+                    {issue.is_flagged && (
+                        <span
+                            title={t('issues.flaggedBadge')}
+                            aria-label={t('issues.flaggedBadge')}
+                            data-testid="issue-flagged-indicator"
+                            className="inline-flex size-6 shrink-0 items-center justify-center rounded bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                        >
+                            <Flag className="size-3.5 fill-current" />
+                        </span>
+                    )}
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                    <WatchersVotersBar
+                        issueId={issue.id}
+                        watchers={watchers}
+                        voters={voters}
+                        isWatching={isWatching}
+                        hasVoted={hasVoted}
+                        canManageWatchers={permissions.canManageWatchers}
+                        orgUsers={metadata.users}
+                        showVote={false}
+                        onUpdated={notifyInertiaMutated}
+                    />
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="icon"
+                                aria-label={t('listCells.actions')}
+                                title={t('listCells.actions')}
+                                data-testid="issue-more-btn"
+                                className="size-8 shrink-0 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            >
+                                <Ellipsis className="size-4" />
+                            </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                            align="end"
+                            className="w-56 text-xs"
+                            data-testid="issue-more-menu"
+                            onCloseAutoFocus={(event) => {
+                                if (skipQuickAddFocusRef.current) {
+                                    event.preventDefault();
+                                    skipQuickAddFocusRef.current = false;
+                                }
+                            }}
+                        >
+                            <DropdownMenuItem onSelect={toggleWatch}>
+                                {isWatching ? (
+                                    <EyeOff className="size-3.5 text-[var(--text-muted)]" />
+                                ) : (
+                                    <Eye className="size-3.5 text-[var(--text-muted)]" />
+                                )}
+                                {t(isWatching ? 'issues.unwatch' : 'issues.watch')}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={toggleVote} data-testid="vote-btn">
+                                <ThumbsUp className="size-3.5 text-[var(--text-muted)]" />
+                                {t(hasVoted ? 'issues.unvote' : 'issues.vote')} ({voters.length})
+                            </DropdownMenuItem>
+                            {permissions.canEdit && (
+                                <DropdownMenuItem onSelect={() => void toggleFlag()} data-testid="issue-flag-btn">
+                                    {issue.is_flagged ? (
+                                        <FlagOff className="size-3.5 text-[var(--text-muted)]" />
+                                    ) : (
+                                        <Flag className="size-3.5 text-[var(--text-muted)]" />
+                                    )}
+                                    {t(issue.is_flagged ? 'agile.board.removeFlag' : 'agile.board.addFlag')}
+                                </DropdownMenuItem>
+                            )}
+
+                            {permissions.canWork && (
+                                <>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                        onSelect={() => {
+                                            skipQuickAddFocusRef.current = true;
+                                            setWorklogOpen(true);
+                                        }}
+                                    >
+                                        <Clock className="size-3.5 text-[var(--text-muted)]" />
+                                        {t('issues.logWorkTitle')}
+                                    </DropdownMenuItem>
+                                </>
+                            )}
+
+                            {canAddRestriction && (
+                                <>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                        onSelect={() => {
+                                            skipQuickAddFocusRef.current = true;
+                                            scrollToSection('issue-security-level-section', 'button');
+                                        }}
+                                    >
+                                        <Lock className="size-3.5 text-[var(--text-muted)]" />
+                                        {t('issues.addRestriction')}
+                                    </DropdownMenuItem>
+                                </>
+                            )}
+
+                            {hasLifecycleActions && <DropdownMenuSeparator />}
+                            {canAddParent && (
+                                <DropdownMenuItem
+                                    onSelect={() => {
+                                        skipQuickAddFocusRef.current = true;
+                                        scrollToSection('issue-epic-section', 'button');
+                                    }}
+                                >
+                                    <Layers className="size-3.5 text-[var(--text-muted)]" />
+                                    {t('issues.addParent')}
+                                </DropdownMenuItem>
+                            )}
+                            {canClone && (
+                                <DropdownMenuItem
+                                    data-testid="clone-issue-btn"
+                                    onSelect={() => {
+                                        skipQuickAddFocusRef.current = true;
+                                        openCloneDialog();
+                                    }}
+                                >
+                                    <CopyPlus className="size-3.5 text-[var(--text-muted)]" />
+                                    {t('issues.cloneIssue')}
+                                </DropdownMenuItem>
+                            )}
+                            {canMove && (
+                                <DropdownMenuItem
+                                    data-testid="move-issue-btn"
+                                    onSelect={() => {
+                                        skipQuickAddFocusRef.current = true;
+                                        setMoveOpen(true);
+                                    }}
+                                >
+                                    <ArrowRightLeft className="size-3.5 text-[var(--text-muted)]" />
+                                    {t('issues.moveIssue')}
+                                </DropdownMenuItem>
+                            )}
+                            {permissions.canEdit &&
+                                (issue.archived_at ? (
+                                    <DropdownMenuItem onSelect={restoreIssue} data-testid="issue-restore-btn">
+                                        <ArchiveRestore className="size-3.5 text-[var(--text-muted)]" />
+                                        {t('issues.restore')}
+                                    </DropdownMenuItem>
+                                ) : (
+                                    <DropdownMenuItem onSelect={archiveIssue} data-testid="issue-archive-btn">
+                                        <Archive className="size-3.5 text-[var(--text-muted)]" />
+                                        {t('issues.archive')}
+                                    </DropdownMenuItem>
+                                ))}
+                            {permissions.canDelete && (
+                                <DropdownMenuItem
+                                    data-testid="delete-issue-btn"
+                                    className="text-[var(--danger-fg)] focus:text-[var(--danger-fg)]"
+                                    onSelect={() => {
+                                        skipQuickAddFocusRef.current = true;
+                                        setDeleteConfirmOpen(true);
+                                    }}
+                                >
+                                    <Trash2 className="size-3.5" />
+                                    {t('issues.deleteIssue')}
+                                </DropdownMenuItem>
+                            )}
+
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem onSelect={() => void copyIssueLink()}>
+                                <Link2 className="size-3.5 text-[var(--text-muted)]" />
+                                {t('agile.board.copyLink')}
+                            </DropdownMenuItem>
+                            <DropdownMenuSub>
+                                <DropdownMenuSubTrigger>
+                                    <Download className="size-3.5 text-[var(--text-muted)]" />
+                                    {t('issues.exportTo')}
+                                </DropdownMenuSubTrigger>
+                                <DropdownMenuSubContent className="w-40 text-xs">
+                                    <DropdownMenuItem asChild>
+                                        <a href={exportHref('csv')}>{t('search.navigator.exportCsv')}</a>
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem asChild>
+                                        <a href={exportHref('json')}>{t('search.navigator.exportJson')}</a>
+                                    </DropdownMenuItem>
+                                </DropdownMenuSubContent>
+                            </DropdownMenuSub>
+                            <DropdownMenuItem onSelect={() => window.print()}>
+                                <Printer className="size-3.5 text-[var(--text-muted)]" />
+                                {t('issues.printIssue')}
+                            </DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                </div>
+            </div>
+            {transitionErr && <p className="text-xs text-[var(--danger-fg)]">{transitionErr}</p>}
+        </div>
+    );
+
     return (
-        <div className="space-y-5" data-testid="issue-detail-view">
+        <div className={containerClass} data-testid="issue-detail-view" data-layout={layout}>
             {/* Top breadcrumb + presence + actions */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] pb-3">
+            <div className={headerClass}>
                 <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
-                    <Link href="/projects" className="hover:underline">
+                    <Link href="/projects" onClick={isOverlay ? onClose : undefined} className="hover:underline">
                         {t('nav.projects')}
                     </Link>
                     <span>/</span>
-                    <Link href={`/projects/${issue.project_id}/issues`} className="hover:underline font-medium">
+                    <Link
+                        href={`/projects/${issue.project_id}/issues`}
+                        onClick={isOverlay ? onClose : undefined}
+                        className="hover:underline font-medium"
+                    >
                         {issue.project.name}
                     </Link>
                     {issue.epic && (
@@ -437,6 +1032,7 @@ export function IssueDetailView({
                             <span>/</span>
                             <Link
                                 href={`/browse/${issue.epic.key}`}
+                                onClick={(event) => handleRelatedIssueClick(event, issue.epic!)}
                                 className="rounded bg-[#EAE6FF] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#403294] dark:bg-[#2E254D] dark:text-[#C0B6F2]"
                             >
                                 {issue.epic.key}
@@ -446,22 +1042,45 @@ export function IssueDetailView({
                     {issue.parent && issue.parent.id !== issue.epic_id && (
                         <>
                             <span>/</span>
-                            <Link href={`/browse/${issue.parent.key}`} className="font-mono hover:underline">
+                            <Link
+                                href={`/browse/${issue.parent.key}`}
+                                onClick={(event) => handleRelatedIssueClick(event, issue.parent!)}
+                                className="font-mono hover:underline"
+                            >
                                 {issue.parent.key}
                             </Link>
                         </>
                     )}
                     <span>/</span>
-                    <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-[var(--text-primary)]">
-                        <IssueTypeIcon
-                            slug={issue.issue_type.slug}
-                            icon={issue.issue_type.icon}
-                            color={issue.issue_type.color}
-                            size={15}
-                            title={issue.issue_type.name}
-                        />
-                        <span data-testid="issue-key-badge">{issue.key}</span>
-                    </span>
+                    {isOverlay ? (
+                        <Link
+                            href={`/browse/${issue.key}`}
+                            onClick={onClose}
+                            title={t('search.navigator.openFullIssue')}
+                            className="inline-flex items-center gap-1.5 font-mono font-semibold text-[var(--accent-fg)] hover:underline"
+                        >
+                            <IssueTypeIcon
+                                slug={issue.issue_type.slug}
+                                icon={issue.issue_type.icon}
+                                color={issue.issue_type.color}
+                                size={15}
+                                title={issue.issue_type.name}
+                            />
+                            <span data-testid="issue-key-badge">{issue.key}</span>
+                            <ExternalLink className="h-3 w-3" />
+                        </Link>
+                    ) : (
+                        <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-[var(--text-primary)]">
+                            <IssueTypeIcon
+                                slug={issue.issue_type.slug}
+                                icon={issue.issue_type.icon}
+                                color={issue.issue_type.color}
+                                size={15}
+                                title={issue.issue_type.name}
+                            />
+                            <span data-testid="issue-key-badge">{issue.key}</span>
+                        </span>
+                    )}
                     <button
                         type="button"
                         onClick={copyKey}
@@ -472,77 +1091,26 @@ export function IssueDetailView({
                     </button>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                     <PresenceBar issueId={issue.id} />
-                    <WatchersVotersBar
-                        issueId={issue.id}
-                        watchers={watchers}
-                        voters={voters}
-                        isWatching={isWatching}
-                        hasVoted={hasVoted}
-                        canManageWatchers={permissions.canManageWatchers}
-                        orgUsers={metadata.users}
-                    />
                     <PluginIssueActionItems slots={resolvedPluginSlots} />
-                    {permissions.canEdit &&
-                        (issue.archived_at ? (
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={restoreIssue}
-                                data-testid="issue-restore-btn"
-                                className="h-8 gap-1.5 text-xs"
-                            >
-                                <ArchiveRestore className="h-3.5 w-3.5" />
-                                <span>{t('issues.restore')}</span>
-                            </Button>
-                        ) : (
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={archiveIssue}
-                                data-testid="issue-archive-btn"
-                                className="h-8 gap-1.5 text-xs"
-                            >
-                                <Archive className="h-3.5 w-3.5" />
-                                <span>{t('issues.archive')}</span>
-                            </Button>
-                        ))}
-                    {permissions.canEdit && otherProjects.length > 0 && (
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setMoveOpen(true)}
-                            data-testid="move-issue-btn"
-                            className="h-8 gap-1.5 text-xs"
-                        >
-                            <ArrowRightLeft className="h-3.5 w-3.5" />
-                            <span>{t('issues.moveIssue')}</span>
-                        </Button>
-                    )}
-                    {permissions.canDelete && (
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => setDeleteConfirmOpen(true)}
-                            data-testid="delete-issue-btn"
-                            aria-label={t('issues.deleteIssue')}
-                            className="h-8 w-8 text-[var(--danger-fg)]"
-                        >
-                            <Trash2 className="h-4 w-4" />
-                        </Button>
-                    )}
+                    {headerControls}
                 </div>
             </div>
+
+            {refreshFailed && (
+                <div
+                    role="alert"
+                    className={`shrink-0 border-b border-[var(--danger-border,var(--border-default))] bg-[var(--danger-bg)] px-6 py-2 text-xs text-[var(--danger-fg)] ${isOverlay ? '' : 'rounded-lg border'}`}
+                >
+                    {t('agile.board.requestFailed')}
+                </div>
+            )}
 
             {issue.archived_at && (
                 <div
                     data-testid="issue-archived-banner"
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs"
+                    className={`flex shrink-0 flex-wrap items-center justify-between gap-3 border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs ${isOverlay ? 'border-b px-6' : 'rounded-lg border'}`}
                 >
                     <div className="flex items-center gap-2.5">
                         <Archive className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
@@ -554,6 +1122,7 @@ export function IssueDetailView({
                     <div className="flex items-center gap-3">
                         <Link
                             href={`/projects/${issue.project_id}/archived`}
+                            onClick={isOverlay ? onClose : undefined}
                             className="font-medium text-[var(--accent-fg)] hover:underline"
                         >
                             {t('projects.archivedPage.title')}
@@ -575,9 +1144,10 @@ export function IssueDetailView({
                 </div>
             )}
 
-            <div className="grid gap-6 lg:grid-cols-3">
+            <div className={bodyGridClass}>
                 {/* Main Left Column */}
-                <div className="space-y-6 lg:col-span-2">
+                <div className={mainColumnClass}>
+                    {layout === 'sidebar' && statusActionBar}
                     {/* Summary */}
                     <div>
                         {editingSummary && permissions.canEdit ? (
@@ -601,127 +1171,300 @@ export function IssueDetailView({
                                 </Button>
                             </div>
                         ) : (
-                            <h1
-                                onClick={() => permissions.canEdit && setEditingSummary(true)}
-                                data-testid="issue-summary-heading"
-                                className={`text-2xl font-bold tracking-tight text-[var(--text-primary)] ${
-                                    permissions.canEdit
-                                        ? 'cursor-pointer rounded px-1 -mx-1 hover:bg-[var(--bg-surface)]'
-                                        : ''
-                                }`}
-                            >
-                                {issue.summary}
-                            </h1>
-                        )}
-                    </div>
-
-                    {/* Description with TipTap & 409 Conflict Banner */}
-                    <div className="space-y-2.5">
-                        <div className="flex items-center justify-between">
-                            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('issues.description')}{' '}
-                                <span className="font-mono text-[10px]">(v{expectedVersion})</span>
-                            </h2>
-                            {permissions.canEdit && !editingDescription && (
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => {
-                                        setDescriptionDraft(issue.description_json);
-                                        setExpectedVersion(issue.description_version);
-                                        setEditingDescription(true);
-                                    }}
-                                    data-testid="edit-description-btn"
-                                    className="h-7 text-xs"
+                            <div className="flex items-start justify-between gap-2">
+                                <h1
+                                    onClick={() => permissions.canEdit && setEditingSummary(true)}
+                                    data-testid="issue-summary-heading"
+                                    className={`min-w-0 flex-1 text-2xl font-bold tracking-tight text-[var(--text-primary)] ${
+                                        permissions.canEdit
+                                            ? 'cursor-pointer rounded px-1 -mx-1 hover:bg-[var(--bg-surface)]'
+                                            : ''
+                                    }`}
                                 >
-                                    {t('common.edit')}
-                                </Button>
-                            )}
-                        </div>
-
-                        {conflict && (
-                            <ConcurrencyBanner
-                                conflict={conflict}
-                                onReloadLatest={reloadLatestDescription}
-                                onOverwrite={() => void saveDescription(conflict.current_description_version)}
-                                saving={savingDesc}
-                            />
-                        )}
-
-                        {editingDescription ? (
-                            <div className="space-y-2.5">
-                                <TipTapEditor
-                                    value={descriptionDraft}
-                                    onChange={setDescriptionDraft}
-                                    placeholder={t('issues.descriptionPlaceholder')}
-                                    minHeight="160px"
-                                    testId="description-tiptap-editor"
-                                />
-                                <div className="flex justify-end gap-2">
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => {
-                                            setEditingDescription(false);
-                                            setConflict(null);
-                                            setDescriptionDraft(issue.description_json);
-                                        }}
-                                    >
-                                        {t('common.cancel')}
-                                    </Button>
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        disabled={savingDesc}
-                                        onClick={() => void saveDescription()}
-                                        data-testid="save-description-btn"
-                                    >
-                                        {savingDesc ? t('common.saving') : t('issues.saveDescription')}
-                                    </Button>
-                                </div>
-                            </div>
-                        ) : (
-                            <div
-                                onClick={() => {
-                                    if (!permissions.canEdit) return;
-                                    setDescriptionDraft(issue.description_json);
-                                    setExpectedVersion(issue.description_version);
-                                    setEditingDescription(true);
-                                }}
-                                data-testid="issue-description-view"
-                                className={`rounded-md border border-transparent p-2 -mx-2 ${
-                                    permissions.canEdit
-                                        ? 'cursor-pointer hover:border-[var(--border-default)] hover:bg-[var(--bg-surface)]'
-                                        : ''
-                                }`}
-                            >
-                                {issue.description_json || issue.description_text ? (
-                                    <TipTapRenderer
-                                        doc={issue.description_json}
-                                        fallbackText={issue.description_text}
-                                    />
-                                ) : (
-                                    <p className="text-sm text-[var(--text-muted)]">{t('issues.addDescription')}</p>
+                                    {issue.summary}
+                                </h1>
+                                {canQuickAdd && (
+                                    <DropdownMenu>
+                                        <DropdownMenuTrigger asChild>
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="icon"
+                                                aria-label={t('issues.addToWorkItem')}
+                                                title={t('issues.addToWorkItem')}
+                                                data-testid="issue-quick-add-btn"
+                                                className="mt-0.5 size-8 shrink-0"
+                                            >
+                                                <Plus className="size-4" />
+                                            </Button>
+                                        </DropdownMenuTrigger>
+                                        <DropdownMenuContent
+                                            align="end"
+                                            className="w-52 text-xs"
+                                            data-testid="issue-quick-add-menu"
+                                            onCloseAutoFocus={(event) => {
+                                                if (skipQuickAddFocusRef.current) {
+                                                    event.preventDefault();
+                                                    skipQuickAddFocusRef.current = false;
+                                                }
+                                            }}
+                                        >
+                                            {permissions.canEdit && (
+                                                <DropdownMenuItem
+                                                    onSelect={() => {
+                                                        if (typeof document === 'undefined') return;
+                                                        skipQuickAddFocusRef.current = true;
+                                                        const section =
+                                                            document.getElementById('issue-attachments-section');
+                                                        section?.scrollIntoView({
+                                                            behavior: 'smooth',
+                                                            block: 'center',
+                                                        });
+                                                        section
+                                                            ?.querySelector<HTMLInputElement>('input[type="file"]')
+                                                            ?.click();
+                                                    }}
+                                                >
+                                                    <Paperclip className="size-3.5 text-[var(--text-muted)]" />
+                                                    {t('issues.uploadFile')}
+                                                </DropdownMenuItem>
+                                            )}
+                                            {permissions.canLink && (
+                                                <DropdownMenuItem
+                                                    onSelect={() => {
+                                                        skipQuickAddFocusRef.current = true;
+                                                        setLinkAddRequest((prev) => ({
+                                                            mode: 'web',
+                                                            nonce: prev.nonce + 1,
+                                                        }));
+                                                        scrollToSection('issue-links-section', 'input');
+                                                    }}
+                                                >
+                                                    <Globe className="size-3.5 text-[var(--text-muted)]" />
+                                                    {t('issues.addWebLink')}
+                                                </DropdownMenuItem>
+                                            )}
+                                            {(permissions.canEdit || permissions.canLink) &&
+                                                (canAddSubtask || permissions.canLink) && <DropdownMenuSeparator />}
+                                            {canAddSubtask && (
+                                                <DropdownMenuItem
+                                                    onSelect={() => {
+                                                        skipQuickAddFocusRef.current = true;
+                                                        setAddingSubtask(true);
+                                                        scrollToSection(
+                                                            'issue-subtasks-section',
+                                                            '[data-testid="subtask-summary-input"]',
+                                                        );
+                                                    }}
+                                                >
+                                                    <GitBranch className="size-3.5 text-[var(--text-muted)]" />
+                                                    {t('issues.addSubtask')}
+                                                </DropdownMenuItem>
+                                            )}
+                                            {permissions.canLink && (
+                                                <DropdownMenuItem
+                                                    onSelect={() => {
+                                                        skipQuickAddFocusRef.current = true;
+                                                        setLinkAddRequest((prev) => ({
+                                                            mode: 'issue',
+                                                            nonce: prev.nonce + 1,
+                                                        }));
+                                                        scrollToSection('issue-links-section', 'input');
+                                                    }}
+                                                >
+                                                    <Link2 className="size-3.5 text-[var(--text-muted)]" />
+                                                    {t('issues.addLink')}
+                                                </DropdownMenuItem>
+                                            )}
+                                            {(canAddSubtask || permissions.canLink) &&
+                                                (permissions.canEdit || permissions.canWork) && (
+                                                    <DropdownMenuSeparator />
+                                                )}
+                                            {permissions.canEdit && (
+                                                <DropdownMenuItem
+                                                    onSelect={() => {
+                                                        skipQuickAddFocusRef.current = true;
+                                                        scrollToSection(
+                                                            'issue-checklist-section',
+                                                            '[data-testid="checklist-add-input"]',
+                                                        );
+                                                    }}
+                                                >
+                                                    <ListChecks className="size-3.5 text-[var(--text-muted)]" />
+                                                    {t('issues.addChecklistItem')}
+                                                </DropdownMenuItem>
+                                            )}
+                                            {permissions.canWork && (
+                                                <DropdownMenuItem
+                                                    onSelect={() => {
+                                                        skipQuickAddFocusRef.current = true;
+                                                        setWorklogOpen(true);
+                                                    }}
+                                                >
+                                                    <Clock className="size-3.5 text-[var(--text-muted)]" />
+                                                    {t('issues.logWorkTitle')}
+                                                </DropdownMenuItem>
+                                            )}
+                                        </DropdownMenuContent>
+                                    </DropdownMenu>
                                 )}
                             </div>
                         )}
                     </div>
 
+                    {/* Description with TipTap & 409 Conflict Banner */}
+                    {(editingDescription || hasDescription || permissions.canEdit) && (
+                        <div className="space-y-2.5">
+                            {(editingDescription || hasDescription) && (
+                                <div className="flex items-center justify-between" data-testid="description-header">
+                                    {editingDescription ? (
+                                        <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                            {t('issues.description')}{' '}
+                                            <span className="font-mono text-[10px]">(v{expectedVersion})</span>
+                                        </h2>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            data-testid="description-toggle-btn"
+                                            aria-expanded={descriptionExpanded}
+                                            onClick={() => setDescriptionExpanded((prev) => !prev)}
+                                            className="inline-flex cursor-pointer items-center gap-1 rounded py-0.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+                                        >
+                                            <span>{t('issues.description')}</span>
+                                            {descriptionExpanded ? (
+                                                <ChevronDown className="size-3.5" />
+                                            ) : (
+                                                <ChevronRight className="size-3.5" />
+                                            )}
+                                            <span className="font-mono text-[10px] font-normal">
+                                                (v{expectedVersion})
+                                            </span>
+                                        </button>
+                                    )}
+                                    {permissions.canEdit && !editingDescription && (
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            onClick={() => {
+                                                setDescriptionDraft(issue.description_json);
+                                                setExpectedVersion(issue.description_version);
+                                                setDescriptionExpanded(true);
+                                                setEditingDescription(true);
+                                            }}
+                                            data-testid="edit-description-btn"
+                                            className="h-7 text-xs"
+                                        >
+                                            {t('common.edit')}
+                                        </Button>
+                                    )}
+                                </div>
+                            )}
+
+                            {conflict && (
+                                <ConcurrencyBanner
+                                    conflict={conflict}
+                                    onReloadLatest={reloadLatestDescription}
+                                    onOverwrite={() => void saveDescription(conflict.current_description_version)}
+                                    saving={savingDesc}
+                                />
+                            )}
+
+                            {editingDescription ? (
+                                <div className="space-y-2.5">
+                                    <TipTapEditor
+                                        value={descriptionDraft}
+                                        onChange={setDescriptionDraft}
+                                        placeholder={t('issues.descriptionPlaceholder')}
+                                        minHeight="160px"
+                                        testId="description-tiptap-editor"
+                                        enableAi
+                                        aiEnabled={aiEnabled}
+                                        aiProjectId={issue.project_id}
+                                        aiContextTitle={issue.summary}
+                                        aiLabel={t('ui.editorAiImproveDescription')}
+                                    />
+                                    <div className="flex justify-end gap-2">
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            onClick={() => {
+                                                setEditingDescription(false);
+                                                setConflict(null);
+                                                setDescriptionDraft(issue.description_json);
+                                            }}
+                                        >
+                                            {t('common.cancel')}
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            disabled={savingDesc}
+                                            onClick={() => void saveDescription()}
+                                            data-testid="save-description-btn"
+                                        >
+                                            {savingDesc ? t('common.saving') : t('issues.saveDescription')}
+                                        </Button>
+                                    </div>
+                                </div>
+                            ) : !hasDescription ? (
+                                <div
+                                    onClick={() => {
+                                        if (!permissions.canEdit) return;
+                                        setDescriptionDraft(issue.description_json);
+                                        setExpectedVersion(issue.description_version);
+                                        setDescriptionExpanded(true);
+                                        setEditingDescription(true);
+                                    }}
+                                    data-testid="issue-description-view"
+                                    className="-mx-2 cursor-pointer rounded-md border border-transparent p-2 hover:border-[var(--border-default)] hover:bg-[var(--bg-surface)]"
+                                >
+                                    <p className="text-sm text-[var(--text-muted)]">{t('issues.addDescription')}</p>
+                                </div>
+                            ) : (
+                                descriptionExpanded && (
+                                    <div
+                                        onClick={() => {
+                                            if (!permissions.canEdit) return;
+                                            setDescriptionDraft(issue.description_json);
+                                            setExpectedVersion(issue.description_version);
+                                            setEditingDescription(true);
+                                        }}
+                                        data-testid="issue-description-view"
+                                        className={`-mx-2 rounded-md border border-transparent p-2 ${
+                                            permissions.canEdit
+                                                ? 'cursor-pointer hover:border-[var(--border-default)] hover:bg-[var(--bg-surface)]'
+                                                : ''
+                                        }`}
+                                    >
+                                        <TipTapRenderer
+                                            doc={issue.description_json}
+                                            fallbackText={issue.description_text}
+                                        />
+                                    </div>
+                                )
+                            )}
+                        </div>
+                    )}
+
                     {/* Checklist */}
-                    <IssueChecklistPanel
-                        issueId={issue.id}
-                        initialItems={checklistItems}
-                        users={metadata.users}
-                        canEdit={permissions.canEdit}
-                        isSubtask={isSubtask}
-                        onSubtaskCreated={() => router.reload({ only: ['subtasks', 'checklistItems'] })}
-                    />
+                    <div id="issue-checklist-section">
+                        <IssueChecklistPanel
+                            issueId={issue.id}
+                            initialItems={checklistItems}
+                            users={metadata.users}
+                            canEdit={permissions.canEdit}
+                            isSubtask={isSubtask}
+                            onSubtaskCreated={() =>
+                                onMutated ? onMutated(false) : router.reload({ only: ['subtasks', 'checklistItems'] })
+                            }
+                        />
+                    </div>
 
                     {/* Hierarchy: Sub-tasks or Epic Child Issues */}
                     {!isSubtask && (
-                        <div className="space-y-2.5">
+                        <div id="issue-subtasks-section" className="space-y-2.5">
                             <div className="flex items-center justify-between">
                                 <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                                     {isEpic ? (
@@ -770,12 +1513,13 @@ export function IssueDetailView({
                                 </form>
                             )}
 
-                            {(isEpic ? epicChildren : subtasks).length > 0 && (
-                                <div className="divide-y divide-[var(--border-subtle)] rounded-md border border-[var(--border-default)]">
-                                    {(isEpic ? epicChildren : subtasks).map((child) => (
+                            {childItems.length > 0 && (
+                                <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-md border border-[var(--border-default)]">
+                                    {visibleChildren.map((child) => (
                                         <Link
                                             key={child.id}
                                             href={`/browse/${child.key}`}
+                                            onClick={(event) => handleRelatedIssueClick(event, child)}
                                             className="flex items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-[var(--bg-surface)]"
                                         >
                                             <div className="flex items-center gap-2 min-w-0">
@@ -800,68 +1544,75 @@ export function IssueDetailView({
                                             />
                                         </Link>
                                     ))}
+                                    {hasMoreChildren && (
+                                        <button
+                                            type="button"
+                                            data-testid="child-issues-show-all-btn"
+                                            aria-expanded={showAllChildren}
+                                            onClick={() => setShowAllChildren((prev) => !prev)}
+                                            className="flex w-full cursor-pointer items-center gap-1.5 bg-[var(--bg-surface)]/50 px-3 py-2 text-left text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+                                        >
+                                            <span className="underline-offset-2 hover:underline">
+                                                {t(
+                                                    showAllChildren
+                                                        ? isEpic
+                                                            ? 'issues.showLessChildIssues'
+                                                            : 'issues.showLessSubtasks'
+                                                        : isEpic
+                                                          ? 'issues.showMoreChildIssues'
+                                                          : 'issues.showMoreSubtasks',
+                                                )}
+                                            </span>
+                                            <span className="font-normal text-[var(--text-muted)]">
+                                                · {visibleChildren.length} / {childItems.length}
+                                            </span>
+                                        </button>
+                                    )}
                                 </div>
                             )}
                         </div>
                     )}
 
                     {/* Attachments with Lightbox */}
-                    <AttachmentLightbox issueId={issue.id} attachments={attachments} canEdit={permissions.canEdit} />
+                    <div id="issue-attachments-section">
+                        <AttachmentLightbox
+                            issueId={issue.id}
+                            attachments={attachments}
+                            canEdit={permissions.canEdit}
+                            onUpdated={notifyInertiaMutated}
+                        />
+                    </div>
 
-                    {/* Linked Issues */}
-                    <IssueLinksPanel issueId={issue.id} links={links} canLink={permissions.canLink} />
+                    {/* Linked Issues & Web Links */}
+                    <div id="issue-links-section">
+                        <IssueLinksPanel
+                            issueId={issue.id}
+                            links={links}
+                            webLinks={webLinks}
+                            canLink={permissions.canLink}
+                            defaultAdding={linkAddRequest.mode}
+                            defaultAddingNonce={linkAddRequest.nonce}
+                            onUpdated={notifyInertiaMutated}
+                            onSelectIssue={onSelectIssue}
+                        />
+                    </div>
 
                     {/* Activity Stream (All / Comments / History / Worklog) */}
-                    <ActivityStream
-                        issueId={issue.id}
-                        comments={comments}
-                        activities={activities}
-                        worklogs={worklogs}
-                        canComment={permissions.canComment}
-                    />
+                    <div id="issue-activity-section">
+                        <ActivityStream
+                            issueId={issue.id}
+                            comments={comments}
+                            activities={activities}
+                            worklogs={worklogs}
+                            canComment={permissions.canComment}
+                            onUpdated={notifyInertiaMutated}
+                        />
+                    </div>
                 </div>
 
                 {/* Right Sidebar Details */}
-                <div className="space-y-4">
-                    <div className="space-y-1.5">
-                        {availableTransitions.length > 0 ? (
-                            <Select
-                                disabled={!permissions.canTransition}
-                                value=""
-                                onValueChange={handleTransitionSelect}
-                            >
-                                <SelectTrigger className="h-9 font-semibold" data-testid="issue-status-select">
-                                    <SelectValue placeholder={issue.status.name} />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {availableTransitions.map((tr) => (
-                                        <SelectItem key={tr.id} value={String(tr.id)} disabled={!tr.allowed}>
-                                            {tr.name} → {tr.to_status.name}
-                                            {!tr.allowed && tr.denial_reason ? ` (${tr.denial_reason})` : ''}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        ) : (
-                            <Select
-                                disabled={!permissions.canTransition}
-                                value={String(issue.status_id)}
-                                onValueChange={(val) => patchIssue({ status_id: Number(val) })}
-                            >
-                                <SelectTrigger className="h-9 font-semibold" data-testid="issue-status-select">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {metadata.statuses.map((st) => (
-                                        <SelectItem key={st.id} value={String(st.id)}>
-                                            {st.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        )}
-                        {transitionErr && <p className="text-xs text-[var(--danger-fg)]">{transitionErr}</p>}
-                    </div>
+                <div className={detailsColumnClass}>
+                    {layout !== 'sidebar' && statusActionBar}
 
                     <Card>
                         <CardHeader className="py-3 px-4">
@@ -953,7 +1704,7 @@ export function IssueDetailView({
                             </div>
 
                             {!isEpic && !isSubtask && (
-                                <div className="grid grid-cols-3 items-center gap-2">
+                                <div id="issue-epic-section" className="grid grid-cols-3 items-center gap-2">
                                     <span className="text-[var(--text-muted)]">{t('issues.epicLink')}</span>
                                     <div className="col-span-2">
                                         <Select
@@ -1173,7 +1924,7 @@ export function IssueDetailView({
                             </div>
 
                             {metadata.securityLevels && metadata.securityLevels.length > 0 && (
-                                <div className="grid grid-cols-3 items-center gap-2">
+                                <div id="issue-security-level-section" className="grid grid-cols-3 items-center gap-2">
                                     <span className="text-[var(--text-muted)]">{t('search.admin.securityLevel')}</span>
                                     <div className="col-span-2">
                                         <Select
@@ -1208,7 +1959,9 @@ export function IssueDetailView({
                                 values={issue.custom_fields}
                                 users={metadata.users}
                                 canEdit={permissions.canEdit}
-                                onSaved={() => router.reload({ only: ['issue', 'activities'] })}
+                                onSaved={() =>
+                                    onMutated ? onMutated(false) : router.reload({ only: ['issue', 'activities'] })
+                                }
                             />
 
                             {/* Development Panel */}
@@ -1222,6 +1975,7 @@ export function IssueDetailView({
                                     gitlabMappings={gitlabMappings}
                                     pipelines={devPipelines}
                                     deployments={devDeployments}
+                                    onUpdated={notifyInertiaMutated}
                                 />
                             </div>
 
@@ -1234,6 +1988,7 @@ export function IssueDetailView({
                                 links={confluenceLinks}
                                 instances={confluenceInstances}
                                 canEdit={permissions.canEdit}
+                                onUpdated={notifyInertiaMutated}
                             />
 
                             {/* Native Docs mentioning this issue */}
@@ -1255,6 +2010,7 @@ export function IssueDetailView({
                                             <li key={doc.id}>
                                                 <Link
                                                     href={doc.url}
+                                                    onClick={isOverlay ? onClose : undefined}
                                                     data-testid={`issue-linked-doc-${doc.id}`}
                                                     className="flex items-center gap-2 rounded-md px-1.5 py-1 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                                                 >
@@ -1343,7 +2099,12 @@ export function IssueDetailView({
                 </div>
             </div>
 
-            <WorklogModal issueId={issue.id} open={worklogOpen} onOpenChange={setWorklogOpen} />
+            <WorklogModal
+                issueId={issue.id}
+                open={worklogOpen}
+                onOpenChange={setWorklogOpen}
+                onUpdated={notifyInertiaMutated}
+            />
 
             <TransitionScreenModal
                 open={transitionModalOpen}
@@ -1383,6 +2144,74 @@ export function IssueDetailView({
                             </Button>
                             <Button type="submit" data-testid="move-issue-submit">
                                 {t('issues.moveIssue')}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={cloneOpen} onOpenChange={(open) => !cloneSubmitting && setCloneOpen(open)}>
+                <DialogContent className="max-w-md" data-testid="clone-issue-dialog">
+                    <DialogHeader>
+                        <DialogTitle>{t('issues.cloneDialogTitle', { key: issue.key })}</DialogTitle>
+                    </DialogHeader>
+                    <form onSubmit={(e) => void submitClone(e)} className="space-y-4">
+                        <div className="space-y-1.5">
+                            <Label htmlFor="detail-clone-summary">{t('issues.cloneSummaryLabel')}</Label>
+                            <Input
+                                id="detail-clone-summary"
+                                value={cloneSummary}
+                                onChange={(e) => setCloneSummary(e.target.value)}
+                                maxLength={500}
+                                required
+                                autoFocus
+                            />
+                        </div>
+                        <div className="space-y-2 text-xs">
+                            {permissions.canLink && (
+                                <label className="flex cursor-pointer items-center gap-2">
+                                    <Checkbox
+                                        checked={cloneLinkToSource}
+                                        onCheckedChange={(checked) => setCloneLinkToSource(Boolean(checked))}
+                                    />
+                                    <span>{t('issues.cloneLinkToSource')}</span>
+                                </label>
+                            )}
+                            {!isSubtask && subtasks.length > 0 && (
+                                <label className="flex cursor-pointer items-center gap-2">
+                                    <Checkbox
+                                        checked={cloneIncludeSubtasks}
+                                        onCheckedChange={(checked) => setCloneIncludeSubtasks(Boolean(checked))}
+                                    />
+                                    <span>{t('issues.cloneIncludeSubtasks')}</span>
+                                </label>
+                            )}
+                            {permissions.canLink && (
+                                <label className="flex cursor-pointer items-center gap-2">
+                                    <Checkbox
+                                        checked={cloneIncludeLinks}
+                                        onCheckedChange={(checked) => setCloneIncludeLinks(Boolean(checked))}
+                                    />
+                                    <span>{t('issues.cloneIncludeLinks')}</span>
+                                </label>
+                            )}
+                        </div>
+                        {cloneError && (
+                            <p role="alert" className="text-xs text-[var(--danger-fg)]">
+                                {cloneError}
+                            </p>
+                        )}
+                        <div className="flex justify-end gap-2">
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                disabled={cloneSubmitting}
+                                onClick={() => setCloneOpen(false)}
+                            >
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit" disabled={cloneSubmitting} data-testid="clone-issue-submit">
+                                {cloneSubmitting ? t('issues.cloning') : t('issues.cloneButton')}
                             </Button>
                         </div>
                     </form>

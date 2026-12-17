@@ -32,7 +32,9 @@ export interface IssueCreateDraft {
     sprint_id?: number | null;
     status_id?: number;
     epic_id?: number | null;
+    epic_option?: { id: number; key: string; summary: string };
     parent_id?: number | null;
+    parent_option?: { id: number; key: string; summary: string };
     start_date?: string | null;
     due_date?: string | null;
     priority_id?: number | null;

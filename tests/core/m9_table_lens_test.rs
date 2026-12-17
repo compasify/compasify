@@ -2,10 +2,10 @@ use std::collections::HashSet;
 
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{
-    Board, BoardQuickFilter, CustomField, CustomFieldContext, CustomFieldType, Issue, IssueCustomFieldValue,
-    IssueSecurityLevel, IssueSecurityLevelMember, IssueSecurityScheme, IssueType, OrgRole, Organization,
-    OrganizationMember, Priority, Project, ProjectRole, ProjectRoleAssignment, SecurityMemberType, Sprint, SprintState,
-    Status, StatusCategory, SubjectType, TableView, Team, User, Workflow, WorkflowTransition,
+    Board, BoardQuickFilter, CustomField, CustomFieldContext, CustomFieldType, Issue, IssueCustomFieldValue, IssueLink,
+    IssueLinkType, IssueSecurityLevel, IssueSecurityLevelMember, IssueSecurityScheme, IssueType, IssueWebLink, OrgRole,
+    Organization, OrganizationMember, Priority, Project, ProjectRole, ProjectRoleAssignment, SecurityMemberType, Sprint,
+    SprintState, Status, StatusCategory, SubjectType, TableView, Team, User, Workflow, WorkflowTransition,
 };
 use laravel::db::{self, AssertSqlSafe, Value as DbValue};
 use laravel::model::{create, update};
@@ -1353,6 +1353,376 @@ async fn p0_p1_filter_shares_view_settings_preview_and_release_notes(app: Applic
         .assert_ok()
         .json();
     assert_eq!(updated_release["release_notes"], "## Highlights\n- Shipped v2.0");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn issue_row_actions_clone_web_links_rank_and_flags(app: Application) -> laravel::Result<()> {
+    let f = setup_fixture(&app).await?;
+    let issues_url = format!("/projects/{}/issues", f.project.id);
+
+    let alpha = app
+        .post(&issues_url)
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({
+            "issue_type_id": f.task_type.id,
+            "summary": "Alpha",
+            "priority_id": f.high_priority.id,
+        }))
+        .await
+        .assert_created()
+        .json();
+    let beta = app
+        .post(&issues_url)
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "issue_type_id": f.task_type.id, "summary": "Beta" }))
+        .await
+        .assert_created()
+        .json();
+    let gamma = app
+        .post(&issues_url)
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "issue_type_id": f.task_type.id, "summary": "Gamma" }))
+        .await
+        .assert_created()
+        .json();
+    let alpha_id = alpha["id"].as_u64().unwrap();
+    let alpha_key = alpha["key"].as_str().unwrap().to_owned();
+    let beta_id = beta["id"].as_u64().unwrap();
+    let gamma_id = gamma["id"].as_u64().unwrap();
+
+    // Direct subtask under Alpha
+    app.post(&issues_url)
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({
+            "issue_type_id": f.subtask_type.id,
+            "parent_id": alpha_id,
+            "summary": "Alpha Subtask",
+        }))
+        .await
+        .assert_created();
+
+    // Move Alpha away from initial status so we verify clone resets to default initial status
+    let mut alpha_model = Issue::find_or_fail(alpha_id).await?;
+    update!(alpha_model { status_id: f.done_status.id }).await?;
+
+    // 1. Web links: validation, authorization, Inertia show props, and scoped delete
+    for bad_url in ["javascript:alert(1)", "data:text/html,hi", "https://exa mple.com", "ftp://example.com"] {
+        app.post(format!("/issues/{alpha_id}/web-links"))
+            .acting_as(&f.dev)
+            .header("Accept", "application/json")
+            .json(json!({ "url": bad_url }))
+            .await
+            .assert_unprocessable();
+    }
+    app.post(format!("/issues/{alpha_id}/web-links"))
+        .acting_as(&f.viewer)
+        .header("Accept", "application/json")
+        .json(json!({ "url": "https://example.com/denied" }))
+        .await
+        .assert_forbidden();
+
+    let wl1 = app
+        .post(format!("/issues/{alpha_id}/web-links"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "url": "https://example.com/spec" }))
+        .await
+        .assert_created()
+        .json();
+    assert_eq!(wl1["title"], "https://example.com/spec");
+    let wl1_id = wl1["id"].as_u64().unwrap();
+
+    let wl2 = app
+        .post(format!("/issues/{alpha_id}/web-links"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "url": "http://docs.example.com/a", "title": "Spec Doc" }))
+        .await
+        .assert_created()
+        .json();
+    assert_eq!(wl2["title"], "Spec Doc");
+
+    let show_page = app
+        .get(format!("/browse/{alpha_key}"))
+        .acting_as(&f.dev)
+        .await
+        .assert_inertia();
+    let web_links_prop = show_page.page().props["webLinks"].as_array().unwrap();
+    assert_eq!(web_links_prop.len(), 2);
+
+    // Cross-issue delete must return 404
+    app.delete(format!("/issues/{beta_id}/web-links/{wl1_id}"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .await
+        .assert_not_found();
+
+    let deleted_wl = app
+        .delete(format!("/issues/{alpha_id}/web-links/{wl1_id}"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(deleted_wl["deleted"], true);
+
+    // 2. Clone: authorization, validation, default vs full options, non-Epic parent_id
+    app.post(format!("/issues/{alpha_id}/links"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "target_issue_id": beta_id, "link_type": "blocks" }))
+        .await
+        .assert_created();
+
+    app.post(format!("/issues/{alpha_id}/clone"))
+        .acting_as(&f.viewer)
+        .header("Accept", "application/json")
+        .json(json!({}))
+        .await
+        .assert_forbidden();
+
+    app.post(format!("/issues/{alpha_id}/clone"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "summary": "x".repeat(501) }))
+        .await
+        .assert_unprocessable();
+
+    // Whitespace-only summary is normalized to None by input trimming and falls back to default prefix
+    let clone_blank = app
+        .post(format!("/issues/{alpha_id}/clone"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "summary": "   ", "link_to_source": false }))
+        .await
+        .assert_created()
+        .json();
+    assert_eq!(clone_blank["summary"], "CLONE - Alpha");
+
+    let clone_default = app
+        .post(format!("/issues/{alpha_id}/clone"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({}))
+        .await
+        .assert_created()
+        .json();
+    let clone1_id = clone_default["id"].as_u64().unwrap();
+    assert_eq!(clone_default["summary"], "CLONE - Alpha");
+    assert_eq!(clone_default["subtasks_cloned"], 0);
+    let clone1 = Issue::find_or_fail(clone1_id).await?;
+    assert_eq!(clone1.status_id, f.todo_status.id);
+    assert_eq!(clone1.priority_id, f.high_priority.id);
+    assert!(
+        IssueLink::query()
+            .filter(
+                IssueLink::source_issue_id.eq(clone1_id)
+                    & IssueLink::target_issue_id.eq(alpha_id)
+                    & IssueLink::link_type.eq(IssueLinkType::Clones)
+            )
+            .exists()
+            .await?
+    );
+    assert_eq!(
+        IssueWebLink::query().filter(IssueWebLink::issue_id.eq(clone1_id)).count().await?,
+        0
+    );
+
+    let clone_full = app
+        .post(format!("/issues/{alpha_id}/clone"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({
+            "summary": "Alpha Copy",
+            "include_links": true,
+            "include_subtasks": true,
+            "link_to_source": true,
+        }))
+        .await
+        .assert_created()
+        .json();
+    let clone2_id = clone_full["id"].as_u64().unwrap();
+    assert_eq!(clone_full["summary"], "Alpha Copy");
+    assert_eq!(clone_full["subtasks_cloned"], 1);
+    assert!(
+        IssueLink::query()
+            .filter(
+                IssueLink::source_issue_id.eq(clone2_id)
+                    & IssueLink::target_issue_id.eq(beta_id)
+                    & IssueLink::link_type.eq(IssueLinkType::Blocks)
+            )
+            .exists()
+            .await?
+    );
+    let clone2_web_links = IssueWebLink::query()
+        .filter(IssueWebLink::issue_id.eq(clone2_id))
+        .get()
+        .await?;
+    assert_eq!(clone2_web_links.len(), 1);
+    assert_eq!(clone2_web_links[0].title, "Spec Doc");
+    let clone2_subtasks = Issue::query()
+        .filter(Issue::parent_id.eq(clone2_id))
+        .get()
+        .await?;
+    assert_eq!(clone2_subtasks.len(), 1);
+    assert_eq!(clone2_subtasks[0].summary, "Alpha Subtask");
+
+    // Standard issue with non-Epic parent_id (e.g., imported from Redmine) clones cleanly without parent_id
+    let imported_child = app
+        .post(&issues_url)
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "issue_type_id": f.task_type.id, "summary": "Imported Child" }))
+        .await
+        .assert_created()
+        .json();
+    let imported_child_id = imported_child["id"].as_u64().unwrap();
+    let mut imported_child_model = Issue::find_or_fail(imported_child_id).await?;
+    update!(imported_child_model { parent_id: Some(beta_id) }).await?;
+    let cloned_imported = app
+        .post(format!("/issues/{imported_child_id}/clone"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({}))
+        .await
+        .assert_created()
+        .json();
+    let cloned_imported_model = Issue::find_or_fail(cloned_imported["id"].as_u64().unwrap()).await?;
+    assert_eq!(cloned_imported_model.parent_id, None);
+
+    // 3. Rank position top / bottom
+    app.patch(format!("/issues/{gamma_id}/rank"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "position": "middle" }))
+        .await
+        .assert_unprocessable();
+    app.patch(format!("/issues/{gamma_id}/rank"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "position": "top", "prev_issue_id": alpha_id }))
+        .await
+        .assert_unprocessable();
+
+    app.patch(format!("/issues/{gamma_id}/rank"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "position": "top" }))
+        .await
+        .assert_ok();
+    let gamma_top = Issue::find_or_fail(gamma_id).await?.rank;
+    let others = Issue::query()
+        .filter(Issue::project_id.eq(f.project.id) & Issue::id.ne(gamma_id) & Issue::deleted_at.is_null())
+        .get()
+        .await?;
+    assert!(others.iter().all(|o| gamma_top < o.rank), "gamma_top={gamma_top}");
+
+    app.patch(format!("/issues/{gamma_id}/rank"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "position": "bottom" }))
+        .await
+        .assert_ok();
+    let gamma_bottom = Issue::find_or_fail(gamma_id).await?.rank;
+    let others_after = Issue::query()
+        .filter(Issue::project_id.eq(f.project.id) & Issue::id.ne(gamma_id) & Issue::deleted_at.is_null())
+        .get()
+        .await?;
+    assert!(others_after.iter().all(|o| gamma_bottom > o.rank), "gamma_bottom={gamma_bottom}");
+
+    // 4. Table rows & index permissions (is_watching, has_voted, rank, canLink/canComment/canWork)
+    app.post(format!("/issues/{alpha_id}/watchers"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({}))
+        .await;
+    app.delete(format!("/issues/{beta_id}/watchers"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .await;
+    app.delete(format!("/issues/{alpha_id}/votes"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .await;
+    app.post(format!("/issues/{beta_id}/votes"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({}))
+        .await;
+
+    let dev_index = app.get(&issues_url).acting_as(&f.dev).await.assert_inertia();
+    assert_eq!(dev_index.page().props["canLink"], true);
+    assert_eq!(dev_index.page().props["canComment"], true);
+    assert_eq!(dev_index.page().props["canWork"], true);
+
+    let viewer_index = app.get(&issues_url).acting_as(&f.viewer).await.assert_inertia();
+    assert_eq!(viewer_index.page().props["canLink"], false);
+    assert_eq!(viewer_index.page().props["canWork"], false);
+
+    let td = app
+        .get(format!("{issues_url}/table-data"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .await
+        .assert_ok()
+        .json();
+    let rows = td["rows"].as_array().unwrap();
+    let alpha_row = rows.iter().find(|r| r["id"] == alpha_id).unwrap();
+    let beta_row = rows.iter().find(|r| r["id"] == beta_id).unwrap();
+    assert_eq!(alpha_row["is_watching"], true);
+    assert_eq!(alpha_row["has_voted"], false);
+    assert!(!alpha_row["rank"].as_str().unwrap().is_empty());
+    assert_eq!(beta_row["is_watching"], false);
+    assert_eq!(beta_row["has_voted"], true);
+    assert!(!beta_row["rank"].as_str().unwrap().is_empty());
+
+    // 5. AI rewrite validation, project authorization, disabled 503, and issue show props
+    assert_eq!(show_page.page().props["aiEnabled"], false);
+    assert_eq!(show_page.page().props["issue"]["is_flagged"], false);
+    assert_eq!(show_page.page().props["permissions"]["canCreate"], true);
+
+    app.post("/docs/ai/rewrite")
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "text": "   ", "action": "improve_formatting", "project_id": f.project.id }))
+        .await
+        .assert_unprocessable();
+    app.post("/docs/ai/rewrite")
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "text": "Hello", "action": "bogus", "project_id": f.project.id }))
+        .await
+        .assert_unprocessable();
+    app.post("/docs/ai/rewrite")
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "text": "Hello", "action": "change_tone", "tone": "sarcastic", "project_id": f.project.id }))
+        .await
+        .assert_unprocessable();
+    app.post("/docs/ai/rewrite")
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "text": "Hello", "action": "translate", "language": "klingon", "project_id": f.project.id }))
+        .await
+        .assert_unprocessable();
+    app.post("/docs/ai/rewrite")
+        .acting_as(&f.stranger)
+        .header("Accept", "application/json")
+        .json(json!({ "text": "Hello", "action": "fix_spelling", "project_id": f.project.id }))
+        .await
+        .assert_not_found();
+    app.post("/docs/ai/rewrite")
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({ "text": "Hello world", "action": "improve_formatting", "project_id": f.project.id }))
+        .await
+        .assert_status(503);
 
     Ok(())
 }

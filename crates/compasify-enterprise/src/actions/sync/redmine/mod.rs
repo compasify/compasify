@@ -1,13 +1,17 @@
 //! Read-only inventory. Unlike file imports, no request body is ever queued,
 //! and the application does not trust a remotely supplied list as approval.
 mod import;
+mod markup;
 mod scan;
 pub use import::{
     ImportMapping, create_target_issue_type, create_target_project, create_target_status, import_apply, import_extras,
-    import_options, import_preview,
+    import_options, import_preview, import_reformat,
 };
+pub use markup::TextFormatting;
 pub use scan::execute_pinned;
 pub use scan::{dispatch_due, execute, request_scan};
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use integration_sdk::SecretCipher;
 use integration_sync::Capabilities;
@@ -19,7 +23,8 @@ use sync_redmine::{Client, Discovery, Failure, Operator, Settings};
 
 use super::wizard::Actor;
 use crate::config::services::{RedmineOrigins, app_secret_cipher};
-use crate::models::SyncPolicy;
+use crate::models::{Project, ProjectPolicy, SyncPolicy, User};
+use crate::services::audit_logger::AuditLogger;
 
 fn operator() -> Operator {
     let config = laravel::config();
@@ -190,6 +195,38 @@ async fn ids(id: i64) -> laravel::Result<Vec<i64>> {
             .map(|r| r.project_id)
             .collect(),
     )
+}
+
+async fn active_ids(id: i64) -> laravel::Result<Vec<i64>> {
+    #[derive(db::FromRow)]
+    struct Key {
+        project_id: i64,
+    }
+    Ok(db::query!(
+        "SELECT project_id FROM sync_redmine_projects
+         WHERE connection_id={id} AND enabled ORDER BY project_id"
+    )
+    .select_as::<Key>()
+    .await?
+    .into_iter()
+    .map(|r| r.project_id)
+    .collect())
+}
+
+async fn disabled_ids(id: i64) -> laravel::Result<Vec<i64>> {
+    #[derive(db::FromRow)]
+    struct Key {
+        project_id: i64,
+    }
+    Ok(db::query!(
+        "SELECT project_id FROM sync_redmine_projects
+         WHERE connection_id={id} AND NOT enabled ORDER BY project_id"
+    )
+    .select_as::<Key>()
+    .await?
+    .into_iter()
+    .map(|r| r.project_id)
+    .collect())
 }
 
 pub async fn list(actor: Actor) -> laravel::Result<Value> {
@@ -683,10 +720,11 @@ pub async fn update_projects(actor: Actor, id: i64, project_ids: &[i64], schedul
             .statement()
             .await?;
         }
+        let next_scheduled = scheduled && !active_ids(id).await?.is_empty();
         if !to_add.is_empty() || !to_remove.is_empty() {
             db::query!(
                 "UPDATE sync_redmine_connections
-                 SET scheduled = {scheduled},
+                 SET scheduled = {next_scheduled},
                      state = 'ready',
                      generation = generation + 1,
                      upper_bound = NULL,
@@ -701,7 +739,7 @@ pub async fn update_projects(actor: Actor, id: i64, project_ids: &[i64], schedul
         } else {
             db::query!(
                 "UPDATE sync_redmine_connections
-                 SET scheduled = {scheduled}
+                 SET scheduled = {next_scheduled}
                  WHERE connection_id = {id}"
             )
             .update()
@@ -711,6 +749,251 @@ pub async fn update_projects(actor: Actor, id: i64, project_ids: &[i64], schedul
     })
     .await?;
     status(actor, id).await
+}
+
+pub async fn set_project_enabled(actor: Actor, id: i64, project_id: i64, enabled: bool) -> laravel::Result<Value> {
+    abort_unless(project_id > 0, 422)?;
+    db::transaction(async |_| {
+        let conn = lock(actor, id).await?;
+        super::snapshot::available(id).await?;
+        super::exchange::inactive(id).await?;
+        abort_unless(!conn.live && !conn.reauth_required && conn.discovery_cipher.is_some(), 409)?;
+        let prev = db::query!(
+            "SELECT enabled FROM sync_redmine_projects
+             WHERE connection_id = {id} AND project_id = {project_id}"
+        )
+        .scalar::<bool>()
+        .await?
+        .or_abort(404)?;
+        if prev != enabled {
+            db::query!(
+                "UPDATE sync_redmine_projects
+                 SET enabled = {enabled}
+                 WHERE connection_id = {id} AND project_id = {project_id}"
+            )
+            .update()
+            .await?;
+            let has_active = !active_ids(id).await?.is_empty();
+            let keep_scheduled = conn.scheduled && has_active;
+            if enabled {
+                let next_state = if matches!(conn.state.as_str(), "complete" | "failed") {
+                    "ready"
+                } else {
+                    conn.state.as_str()
+                };
+                db::query!(
+                    "UPDATE sync_redmine_connections
+                     SET scheduled = {keep_scheduled},
+                         state = {next_state},
+                         generation = generation + 1,
+                         upper_bound = NULL,
+                         last_full_at = NULL,
+                         graph_generation = NULL,
+                         graph_checked_at = NULL,
+                         error_code = NULL
+                     WHERE connection_id = {id}"
+                )
+                .update()
+                .await?;
+            } else {
+                db::query!(
+                    "UPDATE sync_redmine_connections
+                     SET scheduled = {keep_scheduled},
+                         generation = generation + 1,
+                         upper_bound = NULL,
+                         graph_generation = NULL,
+                         graph_checked_at = NULL
+                     WHERE connection_id = {id}"
+                )
+                .update()
+                .await?;
+            }
+        }
+        Ok(())
+    })
+    .await?;
+    status(actor, id).await
+}
+
+pub async fn remove_project(actor: Actor, id: i64, project_id: i64, purge_imported: bool) -> laravel::Result<Value> {
+    abort_unless(project_id > 0, 422)?;
+    let org = actor.org;
+    let starter = if purge_imported {
+        Some(User::find_or_fail(actor.user as u64).await?)
+    } else {
+        None
+    };
+
+    let (purged_issues, affected_goal_ids, touched_project_ids) = db::transaction(async |_| {
+        let conn = lock(actor, id).await?;
+        super::snapshot::available(id).await?;
+        super::exchange::inactive(id).await?;
+        abort_unless(!conn.live && !conn.reauth_required && conn.discovery_cipher.is_some(), 409)?;
+        db::query!(
+            "SELECT project_id FROM sync_redmine_projects
+             WHERE connection_id = {id} AND project_id = {project_id}"
+        )
+        .scalar::<i64>()
+        .await?
+        .or_abort(404)?;
+
+        let mut purged: u64 = 0;
+        let mut goal_ids: Vec<u64> = Vec::new();
+        let mut touched_projects: Vec<u64> = Vec::new();
+
+        if purge_imported {
+            #[derive(db::FromRow)]
+            struct ImportedIssueRow {
+                issue_id: i64,
+                project_id: i64,
+            }
+            let imported_rows = db::query!(
+                "SELECT DISTINCT o.issue_id, i.project_id
+                 FROM sync_issue_origins o
+                 JOIN sync_redmine_inventory inv
+                   ON inv.connection_id = o.connection_id
+                  AND inv.source_id::text = o.source_id
+                 JOIN issues i ON i.id = o.issue_id
+                 WHERE o.connection_id = {id}
+                   AND inv.project_id = {project_id}"
+            )
+            .select_as::<ImportedIssueRow>()
+            .await?;
+
+            if !imported_rows.is_empty() {
+                let user = starter.as_ref().or_abort(403)?;
+                let target_pids: BTreeSet<i64> = imported_rows.iter().map(|r| r.project_id).collect();
+                for &pid in &target_pids {
+                    let project = Project::find_or_fail(pid as u64).await?;
+                    abort_unless(project.organization_id == org as u64, 403)?;
+                    user.authorize(ProjectPolicy::delete_issues, &project).await?;
+                    touched_projects.push(project.id);
+                }
+                let issue_ids_u64: Vec<u64> = imported_rows.iter().map(|r| r.issue_id as u64).collect();
+                goal_ids = compasify_work_core::host::current()
+                    .cleanup_goal_links_for_issues(&issue_ids_u64)
+                    .await?;
+                db::query!(
+                    "DELETE FROM sync_relation_effects
+                     WHERE connection_id = {id}
+                       AND (issue_id IN (
+                               SELECT source_id FROM sync_redmine_inventory
+                               WHERE connection_id = {id} AND project_id = {project_id}
+                           )
+                         OR issue_to_id IN (
+                               SELECT source_id FROM sync_redmine_inventory
+                               WHERE connection_id = {id} AND project_id = {project_id}
+                           ))"
+                )
+                .statement()
+                .await?;
+                db::query!(
+                    "DELETE FROM sync_relation_reports
+                     WHERE connection_id = {id}
+                       AND (issue_id IN (
+                               SELECT source_id FROM sync_redmine_inventory
+                               WHERE connection_id = {id} AND project_id = {project_id}
+                           )
+                         OR issue_to_id IN (
+                               SELECT source_id FROM sync_redmine_inventory
+                               WHERE connection_id = {id} AND project_id = {project_id}
+                           ))"
+                )
+                .statement()
+                .await?;
+                // Deleting issues cascades sync_issue_origins, sync_redmine_issue_redirects, comments, and links.
+                purged = db::query!(
+                    "DELETE FROM issues
+                     WHERE organization_id = {org}
+                       AND id IN (
+                           SELECT o.issue_id
+                           FROM sync_issue_origins o
+                           JOIN sync_redmine_inventory inv
+                             ON inv.connection_id = o.connection_id
+                            AND inv.source_id::text = o.source_id
+                           WHERE o.connection_id = {id}
+                             AND inv.project_id = {project_id}
+                       )"
+                )
+                .update()
+                .await?;
+            }
+        }
+
+        // Cascades sync_redmine_streams and sync_redmine_inventory for this project.
+        db::query!(
+            "DELETE FROM sync_redmine_projects
+             WHERE connection_id = {id} AND project_id = {project_id}"
+        )
+        .statement()
+        .await?;
+
+        let remaining_all = ids(id).await?;
+        let remaining_active = active_ids(id).await?;
+        let keep_scheduled = conn.scheduled && !remaining_active.is_empty();
+        let next_state = if remaining_all.is_empty() || conn.state == "failed" {
+            "ready"
+        } else {
+            conn.state.as_str()
+        };
+        db::query!(
+            "UPDATE sync_redmine_connections
+             SET scheduled = {keep_scheduled},
+                 state = {next_state},
+                 generation = generation + 1,
+                 upper_bound = NULL,
+                 last_full_at = NULL,
+                 graph_generation = NULL,
+                 graph_checked_at = NULL,
+                 error_code = NULL
+             WHERE connection_id = {id}"
+        )
+        .update()
+        .await?;
+
+        Ok((purged, goal_ids, touched_projects))
+    })
+    .await?;
+
+    if !affected_goal_ids.is_empty()
+        && let Err(error) = compasify_work_core::host::current()
+            .recalculate_goal_ids(&affected_goal_ids)
+            .await
+    {
+        tracing::warn!(connection_id = id, project_id, %error, "Could not recalculate deleted goal links");
+    }
+    if !touched_project_ids.is_empty()
+        && let Err(error) = compasify_work_core::host::current()
+            .recalculate_goal_rollups(&[], &touched_project_ids)
+            .await
+    {
+        tracing::warn!(connection_id = id, project_id, %error, "Could not recalculate project goals after purge");
+    }
+    if purged_issues > 0 {
+        let _ = AuditLogger::record(
+            org as u64,
+            Some(actor.user as u64),
+            "sync",
+            "redmine_project.purged",
+            Some("SyncConnection"),
+            Some(id as u64),
+            format!("Removed Redmine project #{project_id} and purged {purged_issues} imported issues"),
+            json!({
+                "connection_id": id,
+                "redmine_project_id": project_id,
+                "purged_issues": purged_issues,
+            }),
+            None,
+        )
+        .await;
+    }
+
+    let mut payload = status(actor, id).await?;
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert("removed_project_id".to_owned(), json!(project_id));
+        obj.insert("purged_issues".to_owned(), json!(purged_issues));
+    }
+    Ok(payload)
 }
 
 pub async fn destroy(actor: Actor, id: i64) -> laravel::Result<Value> {
@@ -819,8 +1102,32 @@ pub async fn status(actor: Actor, id: i64) -> laravel::Result<Value> {
         let expired = !conn.live && matches!(conn.state.as_str(),"running"|"queued");
         let state = if expired && conn.reauth_required { "denied" } else if expired { "failed" } else { &conn.state };
         let projects=ids(id).await?;
+        let disabled_project_ids=disabled_ids(id).await?;
+        #[derive(db::FromRow)]
+        struct ImportedCount {
+            project_id: i64,
+            count: i64,
+        }
+        let imported_by_project: BTreeMap<String, i64> = db::query!(
+            "SELECT inv.project_id, count(DISTINCT o.issue_id) AS count
+             FROM sync_redmine_inventory inv
+             JOIN sync_issue_origins o
+               ON o.connection_id = inv.connection_id
+              AND o.source_id = inv.source_id::text
+             JOIN issues i
+               ON i.id = o.issue_id
+              AND i.deleted_at IS NULL
+             WHERE inv.connection_id = {id}
+             GROUP BY inv.project_id"
+        )
+        .select_as::<ImportedCount>()
+        .await?
+        .into_iter()
+        .map(|r| (r.project_id.to_string(), r.count))
+        .collect();
         let schedule_seal=schedule_preview(actor,&conn,&projects).await?;
-        Ok(json!({"connection_id":id,"project_ids":projects,"scheduled":conn.scheduled,"schedule_seal":schedule_seal,
+        Ok(json!({"connection_id":id,"project_ids":projects,"disabled_project_ids":disabled_project_ids,
+            "imported_by_project":imported_by_project,"scheduled":conn.scheduled,"schedule_seal":schedule_seal,
             "state":state,"error":if expired {Some("lease_expired")} else {conn.error_code.as_deref()},
             "streams":streams}))
     }).await

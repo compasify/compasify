@@ -4,15 +4,18 @@ import {
     CheckCircle2,
     ChevronDown,
     ExternalLink,
+    FileText,
     FolderInput,
     FolderPlus,
     Info,
     Loader2,
+    Paperclip,
     Plus,
     RefreshCw,
     ShieldAlert,
     Sparkles,
     Users,
+    X,
 } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -25,14 +28,21 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { request } from '@/lib/sync';
 
 type StatusCategory = 'to_do' | 'in_progress' | 'done';
+type TextFormatting = 'markdown' | 'textile' | 'plain_text';
 type NamedId = { id: number; name: string };
+type SourceProjectOption = NamedId & {
+    total_issues?: number;
+    detailed_issues?: number;
+    already_imported?: number;
+    attachments?: number;
+};
 type TargetOption = { id: number; name: string; key?: string; category?: StatusCategory };
 type TargetUserOption = { id: number; name: string; email: string; username?: string };
 
 type ImportOptions = {
     connection_id: number;
     source: {
-        projects: NamedId[];
+        projects: SourceProjectOption[];
         trackers: NamedId[];
         statuses: NamedId[];
         priorities: NamedId[];
@@ -40,6 +50,7 @@ type ImportOptions = {
         total_issues: number;
         detailed_issues: number;
         already_imported: number;
+        attachments_available?: number;
     };
     targets: {
         projects: TargetOption[];
@@ -54,6 +65,7 @@ type ImportOptions = {
         statuses: Record<string, number>;
         priorities: Record<string, number>;
         users?: Record<string, number>;
+        text_formatting?: TextFormatting;
     };
 };
 
@@ -66,6 +78,24 @@ type ImportPreview = {
     pending_details: number;
     comments_available: number;
     relations_available: number;
+    attachments_available?: number;
+};
+
+type ReformatResult = {
+    text_formatting: TextFormatting;
+    descriptions_updated: number;
+    descriptions_skipped_edited: number;
+    comments_updated: number;
+};
+
+type ExtrasResult = {
+    wiki_pages_imported: number;
+    time_entries_imported: number;
+    attachments_imported: number;
+    attachments_failed?: number;
+    descriptions_updated?: number;
+    descriptions_skipped_edited?: number;
+    comments_updated?: number;
 };
 
 type ImportResult = {
@@ -117,12 +147,47 @@ function formatUserOption(user: TargetUserOption): string {
     return user.email ? `${user.name} · ${user.email}` : user.name;
 }
 
+function suggestProjectKey(name: string): string {
+    const ascii = name
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/gi, 'D')
+        .toUpperCase();
+    const words = ascii.match(/[A-Z0-9]+/g) ?? [];
+    const firstWord = words[0];
+    if (!firstWord) return '';
+    if (words.length === 1) {
+        return firstWord.replace(/^[^A-Z]+/, '').slice(0, 10);
+    }
+    const firstAlpha = words.find((w) => /^[A-Z]/.test(w)) ?? firstWord;
+    if (firstAlpha.length >= 2 && firstAlpha.length <= 6 && words.length <= 2) {
+        return firstAlpha;
+    }
+    const initials = words
+        .map((w) => w[0])
+        .join('')
+        .replace(/^[^A-Z]+/, '');
+    if (initials.length >= 2) {
+        return initials.slice(0, 10);
+    }
+    return words
+        .join('')
+        .replace(/^[^A-Z]+/, '')
+        .slice(0, 6);
+}
+
 export default function RedmineImportPanel({
     connectionId,
     scannedTotal,
+    scopeKey = '',
+    streamCounts,
+    onImported,
 }: {
     connectionId: number;
     scannedTotal: number;
+    scopeKey?: string;
+    streamCounts?: Record<string, { issues: number; details: number }>;
+    onImported?: () => void;
 }) {
     const { t } = useTranslation();
     const [options, setOptions] = useState<ImportOptions>();
@@ -131,15 +196,26 @@ export default function RedmineImportPanel({
     const [error, setError] = useState('');
 
     const [projectMap, setProjectMap] = useState<MapState>({});
+    const [selectedProjects, setSelectedProjects] = useState<Record<string, boolean>>({});
     const [trackerMap, setTrackerMap] = useState<MapState>({});
     const [statusMap, setStatusMap] = useState<MapState>({});
     const [priorityMap, setPriorityMap] = useState<MapState>({});
     const [userMap, setUserMap] = useState<MapState>({});
+    const [textFormatting, setTextFormatting] = useState<TextFormatting>('markdown');
+    const formatTouchedRef = useRef(false);
+    const [reformatting, setReformatting] = useState(false);
+    const [reformatResult, setReformatResult] = useState<ReformatResult | null>(null);
+    const [importingExtras, setImportingExtras] = useState(false);
+    const [extrasResult, setExtrasResult] = useState<ExtrasResult | null>(null);
 
+    const [showNewProject, setShowNewProject] = useState(false);
+    const [creatingForSource, setCreatingForSource] = useState<NamedId | null>(null);
     const [newKey, setNewKey] = useState('');
     const [newName, setNewName] = useState('');
     const [newTemplate, setNewTemplate] = useState<'kanban' | 'scrum'>('scrum');
     const [creatingProject, setCreatingProject] = useState(false);
+    const selectAllRef = useRef<HTMLInputElement>(null);
+    const newProjectKeyRef = useRef<HTMLInputElement>(null);
 
     const [showNewIssueType, setShowNewIssueType] = useState(false);
     const [newIssueTypeName, setNewIssueTypeName] = useState('');
@@ -159,12 +235,23 @@ export default function RedmineImportPanel({
     const [stepError, setStepError] = useState('');
     const resultRef = useRef<HTMLDivElement>(null);
 
+    function getProjectTotal(project: SourceProjectOption): number | undefined {
+        return project.total_issues ?? streamCounts?.[String(project.id)]?.issues;
+    }
+
+    function getProjectDetailed(project: SourceProjectOption): number | undefined {
+        return project.detailed_issues ?? streamCounts?.[String(project.id)]?.details;
+    }
+
     async function loadOptions() {
         setLoading(true);
         setError('');
         setPreview(undefined);
         try {
             const data = await request<ImportOptions>(`redmine/${connectionId}/import/options`);
+            if (!formatTouchedRef.current && data.suggested.text_formatting) {
+                setTextFormatting(data.suggested.text_formatting);
+            }
             setOptions(data);
             setProjectMap((prev) => {
                 const next = { ...prev };
@@ -174,10 +261,19 @@ export default function RedmineImportPanel({
                         const suggested = data.suggested.projects?.[key];
                         if (suggested) {
                             next[key] = String(suggested);
-                        } else if (data.targets.projects.length === 1) {
+                        } else if (data.targets.projects.length === 1 && data.source.projects.length === 1) {
                             next[key] = String(data.targets.projects[0].id);
                         }
                     }
+                }
+                return next;
+            });
+            setSelectedProjects((prev) => {
+                const next: Record<string, boolean> = {};
+                for (const p of data.source.projects) {
+                    if ((getProjectTotal(p) ?? 1) <= 0) continue;
+                    const key = String(p.id);
+                    next[key] = key in prev ? prev[key] : true;
                 }
                 return next;
             });
@@ -226,26 +322,74 @@ export default function RedmineImportPanel({
     }
 
     useEffect(() => {
+        formatTouchedRef.current = false;
+        setReformatResult(null);
+        setExtrasResult(null);
+    }, [connectionId]);
+
+    useEffect(() => {
         if (scannedTotal > 0) {
             void loadOptions();
         }
-    }, [connectionId, scannedTotal]);
+    }, [connectionId, scannedTotal, scopeKey]);
 
-    const mappingPayload = () => ({
-        projects: toNumberRecord(projectMap),
-        trackers: toNumberRecord(trackerMap),
-        statuses: toNumberRecord(statusMap),
-        priorities: toNumberRecord(priorityMap),
-        users: toNumberRecord(userMap),
-    });
+    const selectableProjects = options ? options.source.projects.filter((p) => (getProjectTotal(p) ?? 1) > 0) : [];
+    const selectedSourceProjects = selectableProjects.filter((p) => Boolean(selectedProjects[String(p.id)]));
+    const selectedAlreadyImported = selectedSourceProjects.reduce((sum, p) => sum + (p.already_imported ?? 0), 0);
+    const selectedAttachments = selectedSourceProjects.reduce((sum, p) => sum + (p.attachments ?? 0), 0);
+    const selectedProjectsMapped =
+        selectedSourceProjects.length > 0 && selectedSourceProjects.every((p) => Number(projectMap[String(p.id)]) > 0);
+    const anyBusy = submitting || reformatting || importingExtras;
+    const allSelectableChecked =
+        selectableProjects.length > 0 && selectedSourceProjects.length === selectableProjects.length;
+    const someSelectableChecked =
+        selectedSourceProjects.length > 0 && selectedSourceProjects.length < selectableProjects.length;
+
+    useEffect(() => {
+        if (selectAllRef.current) {
+            selectAllRef.current.indeterminate = someSelectableChecked;
+        }
+    }, [someSelectableChecked]);
+
+    const mappingPayload = () => {
+        const filteredProjects: MapState = {};
+        if (options) {
+            for (const p of options.source.projects) {
+                const key = String(p.id);
+                if ((getProjectTotal(p) ?? 1) > 0 && selectedProjects[key] && projectMap[key]) {
+                    filteredProjects[key] = projectMap[key];
+                }
+            }
+        }
+        return {
+            projects: toNumberRecord(filteredProjects),
+            trackers: toNumberRecord(trackerMap),
+            statuses: toNumberRecord(statusMap),
+            priorities: toNumberRecord(priorityMap),
+            users: toNumberRecord(userMap),
+            text_formatting: textFormatting,
+        };
+    };
 
     const isMappingComplete =
         !!options &&
         options.source.total_issues > 0 &&
-        options.source.projects.every((p) => Number(projectMap[String(p.id)]) > 0) &&
+        selectedSourceProjects.length > 0 &&
+        selectedSourceProjects.every((p) => Number(projectMap[String(p.id)]) > 0) &&
         options.source.trackers.every((item) => Number(trackerMap[String(item.id)]) > 0) &&
         options.source.statuses.every((item) => Number(statusMap[String(item.id)]) > 0) &&
         options.source.priorities.every((item) => Number(priorityMap[String(item.id)]) > 0);
+
+    function openQuickCreateProject(src: SourceProjectOption) {
+        setCreatingForSource({ id: src.id, name: src.name });
+        setNewName(src.name.slice(0, 120));
+        setNewKey(suggestProjectKey(src.name));
+        setShowNewProject(true);
+        requestAnimationFrame(() => {
+            newProjectKeyRef.current?.focus();
+            newProjectKeyRef.current?.select();
+        });
+    }
 
     async function handleCreateProject() {
         if (!newKey.trim() || !newName.trim() || creatingProject) return;
@@ -271,14 +415,23 @@ export default function RedmineImportPanel({
                       }
                     : prev,
             );
-            // Auto-assign to the first unmapped Redmine project (or only project)
+            // Auto-assign to the requested source row, or the first unmapped selected Redmine project
             if (options) {
                 const targetSource =
-                    options.source.projects.find((p) => !projectMap[String(p.id)]) ?? options.source.projects[0];
+                    (creatingForSource && options.source.projects.find((p) => p.id === creatingForSource.id)) ||
+                    selectedSourceProjects.find((p) => !projectMap[String(p.id)]) ||
+                    options.source.projects.find((p) => !projectMap[String(p.id)]) ||
+                    options.source.projects[0];
                 if (targetSource) {
-                    setProjectMap((prev) => ({ ...prev, [String(targetSource.id)]: String(created.id) }));
+                    const targetKey = String(targetSource.id);
+                    setProjectMap((prev) => ({ ...prev, [targetKey]: String(created.id) }));
+                    if ((getProjectTotal(targetSource) ?? 1) > 0) {
+                        setSelectedProjects((prev) => ({ ...prev, [targetKey]: true }));
+                    }
                 }
             }
+            setCreatingForSource(null);
+            setShowNewProject(false);
             setPreview(undefined);
             setNewKey('');
             setNewName('');
@@ -429,6 +582,72 @@ export default function RedmineImportPanel({
         }
     }
 
+    async function handleReformat() {
+        if (selectedSourceProjects.length === 0 || anyBusy) return;
+        setReformatting(true);
+        setError('');
+        setStepError('');
+        setReformatResult(null);
+        try {
+            const data = await request<ReformatResult>(`redmine/${connectionId}/import/reformat`, {
+                project_ids: selectedSourceProjects.map((p) => p.id),
+                text_formatting: textFormatting,
+                users: toNumberRecord(userMap),
+            });
+            setReformatResult(data);
+            toast.success(
+                t('redmine.import.formatting.reformatToast', {
+                    descriptions: data.descriptions_updated,
+                    comments: data.comments_updated,
+                }),
+            );
+        } catch (code) {
+            const message =
+                code === 403
+                    ? t('redmine.import.errors.reformatForbidden')
+                    : code === 408 || code === 503 || code === 504
+                      ? t('redmine.import.errors.applyTimeout')
+                      : t('redmine.import.errors.reformatFailed');
+            setError(message);
+            toast.error(message);
+        } finally {
+            setReformatting(false);
+        }
+    }
+
+    async function handleImportExtras() {
+        if (!selectedProjectsMapped || anyBusy) return;
+        setImportingExtras(true);
+        setError('');
+        setStepError('');
+        setExtrasResult(null);
+        try {
+            const data = await request<ExtrasResult>(`redmine/${connectionId}/import/extras`, {
+                mapping: mappingPayload(),
+            });
+            setExtrasResult(data);
+            toast.success(
+                t('redmine.import.formatting.extrasToast', {
+                    attachments: data.attachments_imported,
+                    wikis: data.wiki_pages_imported,
+                    worklogs: data.time_entries_imported,
+                }),
+            );
+            onImported?.();
+        } catch (code) {
+            const message =
+                code === 403
+                    ? t('redmine.import.errors.extrasForbidden')
+                    : code === 408 || code === 503 || code === 504
+                      ? t('redmine.import.errors.applyTimeout')
+                      : t('redmine.import.errors.extrasFailed');
+            setError(message);
+            toast.error(message);
+        } finally {
+            setImportingExtras(false);
+        }
+    }
+
     async function handlePreview() {
         if (!isMappingComplete || submitting) return;
         setSubmitting(true);
@@ -477,6 +696,7 @@ export default function RedmineImportPanel({
                 resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             });
             void loadOptions();
+            onImported?.();
         } catch (code) {
             const message =
                 code === 409
@@ -600,6 +820,26 @@ export default function RedmineImportPanel({
                                         </a>
                                     </Button>
                                 ))}
+                                {selectedProjectsMapped && (
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={anyBusy}
+                                        onClick={() => void handleImportExtras()}
+                                    >
+                                        {importingExtras ? (
+                                            <Loader2 className="size-3.5 animate-spin" />
+                                        ) : (
+                                            <Paperclip className="size-3.5" />
+                                        )}
+                                        <span>
+                                            {importingExtras
+                                                ? t('redmine.import.formatting.importingExtrasButton')
+                                                : t('redmine.import.formatting.importExtrasButton')}
+                                        </span>
+                                    </Button>
+                                )}
                             </div>
                         )}
                         {result.warnings.length > 0 && (
@@ -633,97 +873,303 @@ export default function RedmineImportPanel({
 
                         {/* Step 1: Target Projects */}
                         <div className="space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-                            <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                {t('redmine.import.stepTargetProject')}
-                            </h4>
-
-                            <div className="space-y-2.5">
-                                {options.source.projects.map((src) => (
-                                    <div
-                                        key={src.id}
-                                        className="grid items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]"
-                                    >
-                                        <div className="truncate rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-medium text-[var(--text-primary)]">
-                                            {src.name}{' '}
-                                            <span className="font-mono text-[var(--text-muted)]">#{src.id}</span>
-                                        </div>
-                                        <ArrowRight className="hidden size-4 text-[var(--text-muted)] sm:block" />
-                                        <Select
-                                            value={projectMap[String(src.id)] ?? ''}
-                                            onValueChange={(val) => {
-                                                setProjectMap((prev) => ({ ...prev, [String(src.id)]: val }));
-                                                setPreview(undefined);
-                                            }}
-                                        >
-                                            <SelectTrigger
-                                                className="w-full"
-                                                data-testid={`redmine-map-proj-${src.id}`}
-                                            >
-                                                <SelectValue
-                                                    placeholder={t('redmine.import.selectProjectPlaceholder')}
-                                                />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                {options.targets.projects.map((dst) => (
-                                                    <SelectItem key={dst.id} value={String(dst.id)}>
-                                                        {dst.key ? `${dst.key} · ` : ''}
-                                                        {dst.name}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-                                ))}
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                        {t('redmine.import.stepTargetProject')}
+                                    </h4>
+                                    {options.source.projects.length > 0 && (
+                                        <Badge variant={selectedSourceProjects.length > 0 ? 'primary' : 'default'}>
+                                            {t('redmine.import.selectedProjectsBadge', {
+                                                selected: selectedSourceProjects.length,
+                                                total: options.source.projects.length,
+                                            })}
+                                        </Badge>
+                                    )}
+                                </div>
                             </div>
 
-                            <details className="group rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)]">
-                                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-[var(--text-primary)] select-none hover:bg-[var(--bg-hover)]/50">
+                            <div className="max-h-96 overflow-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+                                <table className="w-full text-left text-xs" data-testid="redmine-import-projects-table">
+                                    <thead className="sticky top-0 z-10 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] uppercase text-[var(--text-muted)]">
+                                        <tr>
+                                            <th className="w-10 px-3 py-2 text-center font-medium">
+                                                <input
+                                                    ref={selectAllRef}
+                                                    type="checkbox"
+                                                    className="size-3.5 cursor-pointer accent-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                                                    aria-label={t('redmine.import.projectTable.selectAll')}
+                                                    disabled={selectableProjects.length === 0}
+                                                    checked={allSelectableChecked}
+                                                    onChange={(event) => {
+                                                        const checked = event.target.checked;
+                                                        const next: Record<string, boolean> = {};
+                                                        for (const p of selectableProjects) {
+                                                            next[String(p.id)] = checked;
+                                                        }
+                                                        setSelectedProjects(next);
+                                                        setPreview(undefined);
+                                                    }}
+                                                    data-testid="redmine-import-select-all"
+                                                />
+                                            </th>
+                                            <th className="px-3 py-2 font-medium">
+                                                {t('redmine.import.projectTable.sourceProject')}
+                                            </th>
+                                            <th className="px-3 py-2 font-medium">
+                                                {t('redmine.import.projectTable.stagedProgress')}
+                                            </th>
+                                            <th className="w-7 px-1 py-2" aria-hidden="true" />
+                                            <th className="min-w-[240px] px-3 py-2 font-medium">
+                                                {t('redmine.import.projectTable.targetProject')}
+                                            </th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-[var(--border-subtle)]">
+                                        {options.source.projects.map((src) => {
+                                            const key = String(src.id);
+                                            const total = getProjectTotal(src);
+                                            const detailed = getProjectDetailed(src);
+                                            const imported = src.already_imported ?? 0;
+                                            const hasIssues = (total ?? 1) > 0;
+                                            const checked = hasIssues && Boolean(selectedProjects[key]);
+                                            const allImported = total !== undefined && total > 0 && imported >= total;
+                                            const partialDetails =
+                                                total !== undefined && detailed !== undefined && detailed < total;
+                                            return (
+                                                <tr
+                                                    key={src.id}
+                                                    className={`transition-colors ${
+                                                        checked
+                                                            ? 'hover:bg-[var(--bg-hover)]/40'
+                                                            : 'bg-[var(--bg-surface)]/40 opacity-70'
+                                                    }`}
+                                                >
+                                                    <td className="px-3 py-2.5 text-center align-middle">
+                                                        <input
+                                                            type="checkbox"
+                                                            className="size-3.5 cursor-pointer accent-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                                                            aria-label={`${src.name} #${src.id}`}
+                                                            disabled={!hasIssues}
+                                                            checked={checked}
+                                                            onChange={(event) => {
+                                                                const isChecked = event.target.checked;
+                                                                setSelectedProjects((prev) => ({
+                                                                    ...prev,
+                                                                    [key]: isChecked,
+                                                                }));
+                                                                setPreview(undefined);
+                                                            }}
+                                                            data-testid={`redmine-import-select-${src.id}`}
+                                                        />
+                                                    </td>
+                                                    <td className="px-3 py-2.5 align-middle">
+                                                        <div className="min-w-0 font-medium text-[var(--text-primary)]">
+                                                            <bdi>{src.name}</bdi>{' '}
+                                                            <span className="font-mono font-normal text-[var(--text-muted)]">
+                                                                #{src.id}
+                                                            </span>
+                                                        </div>
+                                                    </td>
+                                                    <td className="px-3 py-2.5 align-middle">
+                                                        {!hasIssues ? (
+                                                            <span className="text-[var(--text-muted)]">
+                                                                {t('redmine.import.projectTable.notScanned')}
+                                                            </span>
+                                                        ) : total !== undefined ? (
+                                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                                <span className="tabular-nums text-[var(--text-secondary)]">
+                                                                    {src.already_imported !== undefined
+                                                                        ? t('redmine.import.projectTable.counts', {
+                                                                              total: total.toLocaleString(),
+                                                                              imported: imported.toLocaleString(),
+                                                                          })
+                                                                        : t('redmine.import.issuesCount', {
+                                                                              count: total.toLocaleString(),
+                                                                          })}
+                                                                </span>
+                                                                {allImported && (
+                                                                    <Badge variant="success">
+                                                                        {t('redmine.import.projectTable.allImported')}
+                                                                    </Badge>
+                                                                )}
+                                                                {partialDetails && (
+                                                                    <Badge variant="warning">
+                                                                        {t('redmine.import.detailsCount', {
+                                                                            detailed: detailed.toLocaleString(),
+                                                                            total: total.toLocaleString(),
+                                                                        })}
+                                                                    </Badge>
+                                                                )}
+                                                            </div>
+                                                        ) : (
+                                                            <span className="text-[var(--text-muted)]">—</span>
+                                                        )}
+                                                    </td>
+                                                    <td className="px-1 py-2.5 text-center align-middle">
+                                                        <ArrowRight className="mx-auto size-3.5 text-[var(--text-muted)]" />
+                                                    </td>
+                                                    <td className="px-3 py-2.5 align-middle">
+                                                        <div className="flex min-w-0 items-center gap-1.5">
+                                                            <Select
+                                                                disabled={!checked}
+                                                                value={projectMap[key] ?? ''}
+                                                                onValueChange={(val) => {
+                                                                    setProjectMap((prev) => ({
+                                                                        ...prev,
+                                                                        [key]: val,
+                                                                    }));
+                                                                    setPreview(undefined);
+                                                                }}
+                                                            >
+                                                                <SelectTrigger
+                                                                    className="min-w-0 flex-1"
+                                                                    data-testid={`redmine-map-proj-${src.id}`}
+                                                                >
+                                                                    <SelectValue
+                                                                        placeholder={
+                                                                            checked
+                                                                                ? t(
+                                                                                      'redmine.import.selectProjectPlaceholder',
+                                                                                  )
+                                                                                : t(
+                                                                                      'redmine.import.projectTable.skippedHint',
+                                                                                  )
+                                                                        }
+                                                                    />
+                                                                </SelectTrigger>
+                                                                <SelectContent>
+                                                                    {options.targets.projects.map((dst) => (
+                                                                        <SelectItem key={dst.id} value={String(dst.id)}>
+                                                                            {dst.key ? `${dst.key} · ` : ''}
+                                                                            {dst.name}
+                                                                        </SelectItem>
+                                                                    ))}
+                                                                </SelectContent>
+                                                            </Select>
+                                                            {hasIssues && (
+                                                                <Button
+                                                                    type="button"
+                                                                    size="sm"
+                                                                    variant="outline"
+                                                                    className="shrink-0 px-2"
+                                                                    title={t(
+                                                                        'redmine.import.projectTable.quickCreateTitle',
+                                                                        { name: src.name },
+                                                                    )}
+                                                                    aria-label={t(
+                                                                        'redmine.import.projectTable.quickCreateTitle',
+                                                                        { name: src.name },
+                                                                    )}
+                                                                    data-testid={`redmine-quick-create-proj-${src.id}`}
+                                                                    onClick={() => openQuickCreateProject(src)}
+                                                                >
+                                                                    <Plus className="size-3.5 text-[var(--accent-fg)]" />
+                                                                </Button>
+                                                            )}
+                                                        </div>
+                                                        {hasIssues && !checked && (
+                                                            <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                                                                {t('redmine.import.projectTable.skippedHint')}
+                                                            </p>
+                                                        )}
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)]">
+                                <button
+                                    type="button"
+                                    aria-expanded={showNewProject}
+                                    onClick={() => {
+                                        setShowNewProject((open) => {
+                                            if (open) setCreatingForSource(null);
+                                            return !open;
+                                        });
+                                    }}
+                                    className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left text-xs font-medium text-[var(--text-primary)] select-none hover:bg-[var(--bg-hover)]/50"
+                                >
                                     <span className="flex items-center gap-1.5">
                                         <FolderPlus className="size-3.5 text-[var(--accent-fg)]" />
                                         <span>{t('redmine.import.createProjectToggle')}</span>
                                     </span>
-                                    <ChevronDown className="size-3.5 text-[var(--text-muted)] transition-transform group-open:rotate-180" />
-                                </summary>
-                                <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] p-3">
-                                    <Input
-                                        className="max-w-32"
-                                        placeholder={t('redmine.import.newProjectKeyPlaceholder')}
-                                        value={newKey}
-                                        maxLength={10}
-                                        onChange={(e) => setNewKey(e.target.value.toUpperCase())}
+                                    <ChevronDown
+                                        className={`size-3.5 text-[var(--text-muted)] transition-transform ${
+                                            showNewProject ? 'rotate-180' : ''
+                                        }`}
                                     />
-                                    <Input
-                                        className="min-w-[180px] flex-1"
-                                        placeholder={t('redmine.import.newProjectNamePlaceholder')}
-                                        value={newName}
-                                        maxLength={120}
-                                        onChange={(e) => setNewName(e.target.value)}
-                                    />
-                                    <Select
-                                        value={newTemplate}
-                                        onValueChange={(v) => setNewTemplate(v as 'kanban' | 'scrum')}
-                                    >
-                                        <SelectTrigger className="w-28">
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="scrum">Scrum</SelectItem>
-                                            <SelectItem value="kanban">Kanban</SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        disabled={creatingProject || newKey.trim().length < 2 || !newName.trim()}
-                                        onClick={() => void handleCreateProject()}
-                                    >
-                                        {creatingProject
-                                            ? t('redmine.import.creating')
-                                            : t('redmine.import.createAndSelect')}
-                                    </Button>
-                                </div>
-                            </details>
+                                </button>
+                                {showNewProject && (
+                                    <div className="space-y-2 border-t border-[var(--border-subtle)] p-3">
+                                        {creatingForSource && (
+                                            <div className="flex items-center gap-1.5">
+                                                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                                                    <span className="font-medium text-[var(--text-primary)]">
+                                                        {creatingForSource.name}
+                                                    </span>
+                                                    <span className="font-mono text-[var(--text-muted)]">
+                                                        #{creatingForSource.id}
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setCreatingForSource(null)}
+                                                        aria-label={t('common.close')}
+                                                        className="ml-0.5 rounded-full p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                                                    >
+                                                        <X className="size-3" />
+                                                    </button>
+                                                </span>
+                                            </div>
+                                        )}
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <Input
+                                                ref={newProjectKeyRef}
+                                                className="max-w-32"
+                                                placeholder={t('redmine.import.newProjectKeyPlaceholder')}
+                                                value={newKey}
+                                                maxLength={10}
+                                                onChange={(e) => setNewKey(e.target.value.toUpperCase())}
+                                            />
+                                            <Input
+                                                className="min-w-[180px] flex-1"
+                                                placeholder={t('redmine.import.newProjectNamePlaceholder')}
+                                                value={newName}
+                                                maxLength={120}
+                                                onChange={(e) => setNewName(e.target.value)}
+                                            />
+                                            <Select
+                                                value={newTemplate}
+                                                onValueChange={(v) => setNewTemplate(v as 'kanban' | 'scrum')}
+                                            >
+                                                <SelectTrigger className="w-28">
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="scrum">Scrum</SelectItem>
+                                                    <SelectItem value="kanban">Kanban</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                disabled={
+                                                    creatingProject || newKey.trim().length < 2 || !newName.trim()
+                                                }
+                                                onClick={() => void handleCreateProject()}
+                                            >
+                                                {creatingProject
+                                                    ? t('redmine.import.creating')
+                                                    : t('redmine.import.createAndSelect')}
+                                            </Button>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
                         </div>
 
                         {/* Step 2: Field mappings (Many-to-1 allowed) */}
@@ -990,7 +1436,155 @@ export default function RedmineImportPanel({
                                 );
                             })()}
 
-                        {/* Step 3: Preview & Apply */}
+                        {/* Step 3: Content formatting & existing imported data */}
+                        <div className="space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <h4 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                            <FileText className="size-3.5 text-[var(--accent-fg)]" />
+                                            <span>{t('redmine.import.formatting.title')}</span>
+                                        </h4>
+                                        {options.suggested.text_formatting === textFormatting && (
+                                            <span className="inline-flex items-center gap-0.5 rounded bg-[var(--status-done-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--status-done-fg)]">
+                                                <Sparkles className="size-2.5" />
+                                                {t('redmine.import.formatting.suggestedBadge')}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+                                        {t('redmine.import.formatting.hint')}
+                                    </p>
+                                </div>
+                                <Select
+                                    value={textFormatting}
+                                    disabled={anyBusy}
+                                    onValueChange={(val) => {
+                                        formatTouchedRef.current = true;
+                                        setTextFormatting(val as TextFormatting);
+                                        setPreview(undefined);
+                                        setReformatResult(null);
+                                        setExtrasResult(null);
+                                    }}
+                                >
+                                    <SelectTrigger
+                                        className="h-8 w-full text-xs sm:w-72"
+                                        data-testid="redmine-text-formatting"
+                                        aria-label={t('redmine.import.formatting.title')}
+                                    >
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="markdown">
+                                            {t('redmine.import.formatting.options.markdown')}
+                                        </SelectItem>
+                                        <SelectItem value="textile">
+                                            {t('redmine.import.formatting.options.textile')}
+                                        </SelectItem>
+                                        <SelectItem value="plain_text">
+                                            {t('redmine.import.formatting.options.plain_text')}
+                                        </SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+
+                            {selectedAlreadyImported > 0 && (
+                                <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-3">
+                                    <p className="text-[11px] text-[var(--text-secondary)]">
+                                        {t('redmine.import.formatting.existingHint', {
+                                            count: selectedAlreadyImported.toLocaleString(),
+                                        })}
+                                    </p>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={anyBusy || selectedSourceProjects.length === 0}
+                                            data-testid="redmine-import-reformat"
+                                            onClick={() => void handleReformat()}
+                                        >
+                                            {reformatting ? (
+                                                <Loader2 className="size-3.5 animate-spin" />
+                                            ) : (
+                                                <Sparkles className="size-3.5 text-[var(--accent-fg)]" />
+                                            )}
+                                            <span>
+                                                {reformatting
+                                                    ? t('redmine.import.formatting.reformattingButton')
+                                                    : t('redmine.import.formatting.reformatButton')}
+                                            </span>
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={anyBusy || !selectedProjectsMapped}
+                                            data-testid="redmine-import-extras"
+                                            onClick={() => void handleImportExtras()}
+                                        >
+                                            {importingExtras ? (
+                                                <Loader2 className="size-3.5 animate-spin" />
+                                            ) : (
+                                                <Paperclip className="size-3.5 text-[var(--accent-fg)]" />
+                                            )}
+                                            <span>
+                                                {importingExtras
+                                                    ? t('redmine.import.formatting.importingExtrasButton')
+                                                    : selectedAttachments > 0
+                                                      ? t('redmine.import.formatting.importExtrasWithCount', {
+                                                            count: selectedAttachments.toLocaleString(),
+                                                        })
+                                                      : t('redmine.import.formatting.importExtrasButton')}
+                                            </span>
+                                        </Button>
+                                    </div>
+                                    {reformatResult && (
+                                        <p
+                                            className="flex items-start gap-2 rounded-md border border-[var(--status-done-fg)]/25 bg-[var(--status-done-bg)] px-3 py-2 text-[11px] text-[var(--status-done-fg)]"
+                                            data-testid="redmine-reformat-result"
+                                        >
+                                            <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />
+                                            <span>
+                                                {t('redmine.import.formatting.reformatSummary', {
+                                                    descriptions: reformatResult.descriptions_updated,
+                                                    comments: reformatResult.comments_updated,
+                                                })}
+                                                {reformatResult.descriptions_skipped_edited > 0
+                                                    ? ` ${t('redmine.import.formatting.reformatSkippedEdited', {
+                                                          count: reformatResult.descriptions_skipped_edited,
+                                                      })}`
+                                                    : ''}
+                                            </span>
+                                        </p>
+                                    )}
+                                    {extrasResult && (
+                                        <p
+                                            className="flex items-start gap-2 rounded-md border border-[var(--status-done-fg)]/25 bg-[var(--status-done-bg)] px-3 py-2 text-[11px] text-[var(--status-done-fg)]"
+                                            data-testid="redmine-extras-result"
+                                        >
+                                            <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />
+                                            <span>
+                                                {t('redmine.import.formatting.extrasSummary', {
+                                                    attachments: extrasResult.attachments_imported,
+                                                    wikis: extrasResult.wiki_pages_imported,
+                                                    worklogs: extrasResult.time_entries_imported,
+                                                    descriptions: extrasResult.descriptions_updated ?? 0,
+                                                    comments: extrasResult.comments_updated ?? 0,
+                                                })}
+                                                {(extrasResult.attachments_failed ?? 0) > 0
+                                                    ? ` ${t('redmine.import.formatting.extrasFailedAttachments', {
+                                                          count: extrasResult.attachments_failed ?? 0,
+                                                      })}`
+                                                    : ''}
+                                            </span>
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Step 4: Preview & Apply */}
                         {stepError && !preview && (
                             <p
                                 role="alert"
@@ -1006,7 +1600,7 @@ export default function RedmineImportPanel({
                                 type="button"
                                 size="sm"
                                 variant={preview ? 'outline' : 'default'}
-                                disabled={!isMappingComplete || submitting}
+                                disabled={!isMappingComplete || anyBusy}
                                 data-testid="redmine-import-preview"
                                 onClick={() => void handlePreview()}
                             >
@@ -1044,6 +1638,13 @@ export default function RedmineImportPanel({
                                                 count: preview.relations_available,
                                             })}
                                         </Badge>
+                                        {(preview.attachments_available ?? 0) > 0 && (
+                                            <Badge variant="outline">
+                                                {t('redmine.import.previewAttachmentsBadge', {
+                                                    count: preview.attachments_available ?? 0,
+                                                })}
+                                            </Badge>
+                                        )}
                                     </div>
                                 </div>
                                 {preview.pending_details > 0 && (
@@ -1069,7 +1670,7 @@ export default function RedmineImportPanel({
                                     <Button
                                         type="button"
                                         size="sm"
-                                        disabled={submitting}
+                                        disabled={anyBusy}
                                         data-testid="redmine-import-apply"
                                         onClick={() => void handleApply()}
                                     >

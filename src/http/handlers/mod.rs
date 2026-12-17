@@ -24,9 +24,9 @@ pub use compasify_enterprise::http::handlers::{
 pub use compasify_work::http::handlers::{
     board_columns, board_settings, bulk_issues, comment_reactions, components, custom_fields, dashboard_gadgets,
     dashboards, editor_uploads, field_screens, filter_subscriptions, goal_key_results, goal_links, goals,
-    issue_archives, issue_checklists, issue_comments, issue_descriptions, issue_flags, issue_links, issue_moves,
-    issue_navigator, issue_security_schemes, issue_templates, issue_transitions, issue_votes, issue_watchers,
-    issue_worklogs, jql_autocomplete, my_tasks, notification_preferences, notification_schemes, notifications,
+    issue_archives, issue_checklists, issue_clones, issue_comments, issue_descriptions, issue_flags, issue_links,
+    issue_moves, issue_navigator, issue_security_schemes, issue_templates, issue_transitions, issue_votes,
+    issue_watchers, issue_web_links, issue_worklogs, jql_autocomplete, my_tasks, notification_preferences, notification_schemes, notifications,
     planning, project_archived_issues, project_archives, project_calendar, project_favorites, project_feedback,
     project_forms, project_preferences, project_roles, project_settings, project_shares, project_shortcuts,
     project_teams, project_view_configs, public_forms, reports, saved_filters, sprint_completions, sprint_starts,

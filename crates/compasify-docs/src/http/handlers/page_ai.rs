@@ -13,6 +13,23 @@ use crate::services::page_ai::{self, PageAiError, UpsertAiConfigInput};
 
 #[laravel::input]
 #[validate(authenticated)]
+pub struct RewriteAiInput {
+    #[validate(required, max_length(16000))]
+    pub text: String,
+    #[validate(required, max_length(32))]
+    pub action: String,
+    #[validate(max_length(32))]
+    pub tone: Option<String>,
+    #[validate(max_length(32))]
+    pub language: Option<String>,
+    #[validate(max_length(500))]
+    pub context_title: Option<String>,
+    pub space_id: Option<u64>,
+    pub project_id: Option<u64>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
 pub struct AskAiInput {
     #[validate(required, max_length(2000))]
     pub query: String,
@@ -137,6 +154,27 @@ async fn resolve_scoped_org(
 
     let org = ensure_user_has_organization(user).await?;
     Ok(org.id)
+}
+
+pub async fn rewrite(Authenticated(mut user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
+    let form: RewriteAiInput = request.validate().await?;
+    let org_id = resolve_scoped_org(&mut user, form.space_id, form.project_id, &request).await?;
+
+    match page_ai::rewrite_text(
+        org_id,
+        &form.text,
+        form.action.trim(),
+        form.tone.as_deref().map(str::trim),
+        form.language.as_deref().map(str::trim),
+        form.context_title.as_deref(),
+    )
+    .await
+    {
+        Ok(res) => Ok(Json(res)
+            .into_response()
+            .with_header("cache-control", "private, no-store")),
+        Err(err) => map_ai_error(err),
+    }
 }
 
 pub async fn ask(Authenticated(mut user): Authenticated<User>, request: Request) -> laravel::Result<Response> {

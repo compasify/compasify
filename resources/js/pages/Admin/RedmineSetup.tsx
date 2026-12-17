@@ -1,11 +1,13 @@
-import { ArrowRight, Globe, Loader2, Pencil, RefreshCw, Search, ShieldAlert, Trash2, X } from 'lucide-react';
+import { ArrowRight, Globe, Loader2, Lock, Pencil, RefreshCw, Search, ShieldAlert, Trash2, X } from 'lucide-react';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { useTranslation } from '@/i18n';
+import { Switch } from '@/components/ui/switch';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { addProjectTree, redmineProtocol, type RedmineProject } from '@/lib/redmine';
 import { request } from '@/lib/sync';
 import type { SourceGrant } from '@/lib/syncApps';
@@ -36,11 +38,20 @@ type Discovery = {
 type Scan = {
     connection_id: number;
     project_ids: number[];
+    disabled_project_ids?: number[];
+    imported_by_project?: Record<string, number>;
     scheduled: boolean;
     schedule_seal?: string | null;
     state: 'ready' | 'queued' | 'running' | 'paused' | 'denied' | 'failed' | 'complete';
     error: string | null;
     streams: { project_id: number; resource: Resource; entities: number; watermark: string | null }[];
+};
+type RemoveProjectTarget = {
+    projectId: number;
+    name: string;
+    issues: number;
+    details: number;
+    imported: number;
 };
 type Saved = {
     id: number;
@@ -686,61 +697,232 @@ function ProjectScope({
     );
 }
 
+function formatScanTimestamp(iso: string | null): string {
+    if (!iso) return '—';
+    const parsed = Date.parse(iso);
+    if (Number.isNaN(parsed)) return iso;
+    return new Date(parsed).toLocaleString();
+}
+
 function ScanStatus({
     scan,
     projects,
     command,
     schedule,
     onEditProjects,
+    togglingProjectId,
+    onToggleProject,
+    onRequestRemoveProject,
 }: {
     scan: Scan;
     projects: RedmineProject[];
     command: (action: 'scan' | 'pause') => void;
     schedule: () => void;
     onEditProjects?: () => void;
+    togglingProjectId?: number | null;
+    onToggleProject?: (projectId: number, enabled: boolean, label: string) => void;
+    onRequestRemoveProject?: (target: RemoveProjectTarget) => void;
 }) {
     const { t } = useTranslation();
+    const [filterQuery, setFilterQuery] = useState('');
     const active = scan.state === 'running' || scan.state === 'queued';
     const resume = scan.state === 'paused' || scan.state === 'failed';
     const projectNameById = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects]);
-    const totalIssues = scan.streams.filter((s) => s.resource === 'issues').reduce((sum, s) => sum + s.entities, 0);
-    const totalDetails = scan.streams
-        .filter((s) => s.resource === 'issue_details')
-        .reduce((sum, s) => sum + s.entities, 0);
+    const disabledSet = useMemo(() => new Set(scan.disabled_project_ids ?? []), [scan.disabled_project_ids]);
+
+    const rows = useMemo(() => {
+        const orderedIds: number[] = [];
+        const seen = new Set<number>();
+        for (const id of scan.project_ids) {
+            if (!seen.has(id)) {
+                seen.add(id);
+                orderedIds.push(id);
+            }
+        }
+        for (const stream of scan.streams) {
+            if (!seen.has(stream.project_id)) {
+                seen.add(stream.project_id);
+                orderedIds.push(stream.project_id);
+            }
+        }
+
+        const statsByProject = new Map<number, { issues: number; details: number; watermark: string | null }>();
+        for (const stream of scan.streams) {
+            const entry = statsByProject.get(stream.project_id) ?? {
+                issues: 0,
+                details: 0,
+                watermark: null,
+            };
+            if (stream.resource === 'issues') {
+                entry.issues = stream.entities;
+            } else if (stream.resource === 'issue_details') {
+                entry.details = stream.entities;
+            }
+            if (stream.watermark && (!entry.watermark || stream.watermark > entry.watermark)) {
+                entry.watermark = stream.watermark;
+            }
+            statsByProject.set(stream.project_id, entry);
+        }
+
+        return orderedIds.map((projectId) => {
+            const stats = statsByProject.get(projectId);
+            const issues = stats?.issues ?? 0;
+            const details = stats?.details ?? 0;
+            const watermark = stats?.watermark ?? null;
+            const wasScanned = watermark !== null;
+            const enabled = !disabledSet.has(projectId);
+            const imported = scan.imported_by_project?.[String(projectId)] ?? 0;
+
+            let statusKey: TranslationKey;
+            let badgeVariant: 'success' | 'primary' | 'warning' | 'default';
+            if (!enabled) {
+                statusKey = 'redmine.scanTable.rowStatus.locked';
+                badgeVariant = 'default';
+            } else if (issues > 0 && details >= issues) {
+                statusKey = 'redmine.scanTable.rowStatus.complete';
+                badgeVariant = 'success';
+            } else if (issues > 0 && details < issues) {
+                statusKey = active ? 'redmine.scanTable.rowStatus.scanning' : 'redmine.scanTable.rowStatus.partial';
+                badgeVariant = active ? 'primary' : 'warning';
+            } else if (wasScanned) {
+                statusKey = 'redmine.scanTable.rowStatus.empty';
+                badgeVariant = 'default';
+            } else if (active) {
+                statusKey = 'redmine.scanTable.rowStatus.scanning';
+                badgeVariant = 'primary';
+            } else {
+                statusKey = 'redmine.scanTable.rowStatus.pending';
+                badgeVariant = 'default';
+            }
+
+            return {
+                projectId,
+                name: projectNameById.get(projectId) ?? null,
+                enabled,
+                imported,
+                issues,
+                details,
+                wasScanned,
+                watermark,
+                percent: issues > 0 ? Math.min(100, Math.round((details / issues) * 100)) : 0,
+                statusKey,
+                badgeVariant,
+            };
+        });
+    }, [scan.project_ids, scan.streams, scan.imported_by_project, disabledSet, active, projectNameById]);
+
+    const normalizedFilter = filterQuery.trim().toLowerCase();
+    const filteredRows = useMemo(() => {
+        if (!normalizedFilter) return rows;
+        const needle = normalizedFilter.startsWith('#') ? normalizedFilter.slice(1) : normalizedFilter;
+        return rows.filter(
+            (row) =>
+                String(row.projectId).includes(needle) ||
+                (row.name !== null && row.name.toLowerCase().includes(normalizedFilter)),
+        );
+    }, [rows, normalizedFilter]);
+
+    const activeRows = rows.filter((row) => row.enabled);
+    const activeCount = activeRows.length;
+    const summaryRows = activeCount > 0 ? activeRows : rows;
+    const totalIssues = summaryRows.reduce((sum, row) => sum + row.issues, 0);
+    const totalDetails = summaryRows.reduce((sum, row) => sum + row.details, 0);
     const detailPercent = totalIssues > 0 ? Math.min(100, Math.round((totalDetails / totalIssues) * 100)) : 0;
+
+    const footerIssues = filteredRows.reduce((sum, row) => sum + row.issues, 0);
+    const footerDetails = filteredRows.reduce((sum, row) => sum + row.details, 0);
+    const footerPercent = footerIssues > 0 ? Math.min(100, Math.round((footerDetails / footerIssues) * 100)) : 0;
+    const controlsLocked = active || scan.state === 'denied';
+
     return (
         <div className={panel}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-medium text-[var(--text-primary)]">{t('redmine.frozen')}</h3>
-                {onEditProjects && (
-                    <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={active || scan.state === 'denied'}
-                        data-testid="redmine-edit-projects"
-                        onClick={onEditProjects}
+                <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-medium text-[var(--text-primary)]">{t('redmine.frozen')}</h3>
+                    {activeCount < rows.length ? (
+                        <Badge variant={activeCount > 0 ? 'primary' : 'default'}>
+                            {t('redmine.scanTable.activeCountBadge', { active: activeCount, total: rows.length })}
+                        </Badge>
+                    ) : (
+                        <Badge variant="default">{rows.length}</Badge>
+                    )}
+                    <span
+                        role="status"
+                        data-testid="redmine-status"
+                        className="inline-flex flex-wrap items-center gap-1.5"
                     >
-                        <Pencil className="size-3.5" />
-                        <span>{t('redmine.connections.editProjectsAction')}</span>
-                    </Button>
-                )}
+                        <Badge variant={connectionStateVariant(scan.state)} className="gap-1">
+                            {active && <Loader2 className="size-3 animate-spin" />}
+                            <span>{t(`redmine.state.${scan.state}`)}</span>
+                        </Badge>
+                        <span className="text-xs text-[var(--text-muted)]">
+                            {scan.scheduled ? t('redmine.automatic') : t('redmine.manual')}
+                        </span>
+                    </span>
+                    {(totalIssues > 0 || totalDetails > 0) && (
+                        <span className="text-xs text-[var(--text-muted)]">
+                            ·{' '}
+                            {t('redmine.scanTable.totalsSummary', {
+                                issues: totalIssues.toLocaleString(),
+                                details: totalDetails.toLocaleString(),
+                            })}
+                        </span>
+                    )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                    {!active && scan.state !== 'denied' && (
+                        <Button
+                            type="button"
+                            size="sm"
+                            disabled={activeCount === 0}
+                            data-testid="redmine-scan"
+                            onClick={() => command('scan')}
+                        >
+                            {resume ? t('syncWizard.resume') : t('redmine.scan')}
+                        </Button>
+                    )}
+                    {!scan.scheduled && scan.state === 'complete' && scan.schedule_seal && activeCount > 0 && (
+                        <Button
+                            type="button"
+                            size="sm"
+                            data-testid="redmine-reschedule"
+                            variant="outline"
+                            onClick={schedule}
+                        >
+                            {t('redmine.approveScheduledScans')}
+                        </Button>
+                    )}
+                    {scan.state !== 'denied' && (active || scan.scheduled) && (
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            data-testid="redmine-pause"
+                            onClick={() => command('pause')}
+                        >
+                            {scan.scheduled ? t('redmine.pauseSchedule') : t('syncWizard.pause')}
+                        </Button>
+                    )}
+                    {onEditProjects && (
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={controlsLocked}
+                            data-testid="redmine-edit-projects"
+                            onClick={onEditProjects}
+                        >
+                            <Pencil className="size-3.5" />
+                            <span>{t('redmine.connections.editProjectsAction')}</span>
+                        </Button>
+                    )}
+                </div>
             </div>
-            <p className="text-sm" data-testid="redmine-preview">
-                {scan.project_ids
-                    .map((id) => {
-                        const name = projectNameById.get(id);
-                        return name ? `#${id} · ${name}` : `#${id}`;
-                    })
-                    .join(', ')}
-            </p>
-            <p role="status" data-testid="redmine-status" className="flex items-center gap-2 text-sm">
-                {active && <Loader2 className="size-3.5 animate-spin text-[var(--accent-fg)]" />}
-                <span>
-                    <strong>{t(`redmine.state.${scan.state}`)}</strong> ·{' '}
-                    {scan.scheduled ? t('redmine.automatic') : t('redmine.manual')}
-                </span>
-            </p>
+            {rows.length > 0 && activeCount === 0 && (
+                <p className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-muted)]">
+                    {t('redmine.scanTable.allLockedHint')}
+                </p>
+            )}
             {active && totalIssues > 0 && (
                 <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
@@ -760,77 +942,260 @@ function ScanStatus({
                     </div>
                 </div>
             )}
-            {(scan.error || scan.state === 'denied' || scan.state === 'failed') && (
-                <p className="text-sm text-red-600" role="alert">
-                    {scan.state === 'denied'
-                        ? t('redmine.permission')
-                        : scan.error === 'unverified_ids'
-                          ? t('redmine.unverified')
-                          : scan.error === 'retry_later'
-                            ? t('redmine.retry')
-                            : t('redmine.interrupted')}
-                </p>
+            {(scan.error || scan.state === 'denied' || scan.state === 'failed') &&
+                (() => {
+                    const knownScanErrors: Record<string, TranslationKey> = {
+                        permission: 'redmine.permission',
+                        unverified_ids: 'redmine.unverified',
+                        retry_later: 'redmine.retry',
+                        lease_expired: 'redmine.scanErrors.lease_expired',
+                        transport: 'redmine.scanErrors.transport',
+                        timeout: 'redmine.scanErrors.timeout',
+                        unstable_inventory: 'redmine.scanErrors.unstable_inventory',
+                        missing: 'redmine.scanErrors.missing',
+                        redirect: 'redmine.scanErrors.redirect',
+                        invalid_response: 'redmine.scanErrors.invalid_response',
+                        source_limit: 'redmine.scanErrors.source_limit',
+                        configuration: 'redmine.scanErrors.configuration',
+                        destination: 'redmine.scanErrors.destination',
+                    };
+                    const messageKey: TranslationKey =
+                        scan.state === 'denied'
+                            ? 'redmine.permission'
+                            : (scan.error && knownScanErrors[scan.error]) || 'redmine.interrupted';
+                    return (
+                        <div
+                            role="alert"
+                            className="flex items-start gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]"
+                        >
+                            <ShieldAlert className="mt-0.5 size-4 shrink-0" />
+                            <div className="min-w-0 space-y-0.5">
+                                <p>{t(messageKey)}</p>
+                                {scan.error && <p className="font-mono text-[11px] opacity-80">code: {scan.error}</p>}
+                            </div>
+                        </div>
+                    );
+                })()}
+            {rows.length > 5 && (
+                <div className="relative max-w-sm">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+                    <Input
+                        value={filterQuery}
+                        onChange={(event) => setFilterQuery(event.target.value)}
+                        placeholder={t('redmine.scanTable.filterPlaceholder')}
+                        className="h-8 pr-8 pl-8 text-xs"
+                        data-testid="redmine-scan-filter"
+                    />
+                    {filterQuery && (
+                        <button
+                            type="button"
+                            onClick={() => setFilterQuery('')}
+                            aria-label={t('redmine.clearSearch')}
+                            className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                        >
+                            <X className="size-3.5" />
+                        </button>
+                    )}
+                </div>
             )}
-            <div className="flex flex-wrap gap-2">
-                {!active && scan.state !== 'denied' && (
-                    <Button type="button" data-testid="redmine-scan" onClick={() => command('scan')}>
-                        {resume ? t('syncWizard.resume') : t('redmine.scan')}
-                    </Button>
-                )}
-                {!scan.scheduled && scan.state === 'complete' && scan.schedule_seal && (
-                    <Button type="button" data-testid="redmine-reschedule" variant="outline" onClick={schedule}>
-                        {t('redmine.approveScheduledScans')}
-                    </Button>
-                )}
-                {scan.state !== 'denied' && (active || scan.scheduled) && (
-                    <Button
-                        type="button"
-                        variant="outline"
-                        data-testid="redmine-pause"
-                        onClick={() => command('pause')}
-                    >
-                        {scan.scheduled ? t('redmine.pauseSchedule') : t('syncWizard.pause')}
-                    </Button>
-                )}
-            </div>
-            <div className="max-h-64 overflow-auto">
+            <div
+                className="max-h-80 overflow-auto rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
+                data-testid="redmine-preview"
+            >
                 <table className="w-full text-left text-sm" data-testid="redmine-streams">
-                    <thead>
+                    <thead className="sticky top-0 z-10 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs uppercase text-[var(--text-muted)]">
                         <tr>
-                            <th>{t('redmine.project')}</th>
-                            <th>{t('redmine.resource')}</th>
-                            <th>{t('redmine.entities')}</th>
-                            <th>{t('redmine.watermark')}</th>
+                            <th className="w-16 px-3 py-2 text-center font-medium">
+                                {t('redmine.scanTable.columns.sync')}
+                            </th>
+                            <th className="px-3 py-2 font-medium">{t('redmine.scanTable.columns.project')}</th>
+                            <th className="px-3 py-2 text-right font-medium">
+                                {t('redmine.scanTable.columns.issues')}
+                            </th>
+                            <th className="px-3 py-2 font-medium">{t('redmine.scanTable.columns.details')}</th>
+                            <th className="px-3 py-2 font-medium">{t('redmine.scanTable.columns.status')}</th>
+                            <th className="px-3 py-2 text-right font-medium">
+                                {t('redmine.scanTable.columns.lastSynced')}
+                            </th>
+                            <th className="w-12 px-2 py-2 text-right font-medium">
+                                {t('redmine.scanTable.columns.actions')}
+                            </th>
                         </tr>
                     </thead>
-                    <tbody>
-                        {scan.streams.map(({ project_id, resource, entities, watermark }) => {
-                            const name = projectNameById.get(project_id);
+                    <tbody className="divide-y divide-[var(--border-subtle)]">
+                        {filteredRows.map((row) => {
+                            const displayName = row.name ?? `#${row.projectId}`;
+                            const toggleLabel = row.enabled
+                                ? t('redmine.scanTable.toggleDisableLabel', { name: displayName })
+                                : t('redmine.scanTable.toggleEnableLabel', { name: displayName });
+                            const showCounts = row.issues > 0 || row.wasScanned;
                             return (
                                 <tr
-                                    key={project_id + ':' + resource}
-                                    className="border-t border-[var(--border-default)]"
+                                    key={row.projectId}
+                                    className={`transition-colors ${
+                                        row.enabled
+                                            ? 'hover:bg-[var(--bg-hover)]/40'
+                                            : 'bg-[var(--bg-surface)]/45 opacity-65'
+                                    }`}
                                 >
-                                    <td className="py-2">
-                                        #{project_id}
-                                        {name ? (
-                                            <span className="ml-1.5 text-xs text-[var(--text-muted)]">{name}</span>
-                                        ) : null}
+                                    <td className="px-3 py-2.5 text-center align-middle">
+                                        {onToggleProject && (
+                                            <div
+                                                className="inline-flex items-center justify-center"
+                                                title={toggleLabel}
+                                            >
+                                                <Switch
+                                                    checked={row.enabled}
+                                                    disabled={controlsLocked || togglingProjectId === row.projectId}
+                                                    aria-label={toggleLabel}
+                                                    className="disabled:cursor-not-allowed disabled:opacity-50"
+                                                    data-testid={`redmine-toggle-proj-${row.projectId}`}
+                                                    onCheckedChange={(checked) =>
+                                                        onToggleProject(row.projectId, checked, displayName)
+                                                    }
+                                                />
+                                            </div>
+                                        )}
                                     </td>
-                                    <td>{t(`redmine.resources.${resource}`)}</td>
-                                    <td>{entities}</td>
-                                    <td>{watermark ?? '—'}</td>
+                                    <td className="px-3 py-2.5 align-middle text-xs">
+                                        <div>
+                                            <span className="font-medium text-[var(--text-primary)]">
+                                                <bdi>{displayName}</bdi>
+                                            </span>
+                                            {row.name && (
+                                                <span className="ml-1.5 font-mono text-[var(--text-muted)]">
+                                                    #{row.projectId}
+                                                </span>
+                                            )}
+                                        </div>
+                                        {row.imported > 0 && (
+                                            <p className="text-[11px] tabular-nums text-[var(--text-muted)]">
+                                                {t('redmine.scanTable.importedNote', {
+                                                    count: row.imported.toLocaleString(),
+                                                })}
+                                            </p>
+                                        )}
+                                    </td>
+                                    <td className="whitespace-nowrap px-3 py-2.5 text-right align-middle text-xs tabular-nums text-[var(--text-primary)]">
+                                        {showCounts ? (
+                                            row.issues.toLocaleString()
+                                        ) : (
+                                            <span className="text-[var(--text-muted)]">—</span>
+                                        )}
+                                    </td>
+                                    <td className="whitespace-nowrap px-3 py-2.5 align-middle text-xs">
+                                        {row.issues > 0 ? (
+                                            <div className="flex items-center gap-2">
+                                                <div className="h-1.5 w-20 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                                                    <div
+                                                        className={`h-full rounded-full transition-all duration-300 ${
+                                                            row.details >= row.issues
+                                                                ? 'bg-[var(--status-done-fg)]'
+                                                                : 'bg-[var(--accent-primary)]'
+                                                        }`}
+                                                        style={{ width: `${row.percent}%` }}
+                                                    />
+                                                </div>
+                                                <span className="tabular-nums text-[var(--text-secondary)]">
+                                                    {row.details.toLocaleString()} / {row.issues.toLocaleString()}
+                                                </span>
+                                            </div>
+                                        ) : (
+                                            <span className="tabular-nums text-[var(--text-muted)]">
+                                                {row.wasScanned ? row.details.toLocaleString() : '—'}
+                                            </span>
+                                        )}
+                                    </td>
+                                    <td className="whitespace-nowrap px-3 py-2.5 align-middle">
+                                        <Badge variant={row.badgeVariant} className="gap-1">
+                                            {!row.enabled && <Lock className="size-3" />}
+                                            <span>{t(row.statusKey)}</span>
+                                        </Badge>
+                                    </td>
+                                    <td
+                                        className="whitespace-nowrap px-3 py-2.5 text-right align-middle text-xs tabular-nums text-[var(--text-muted)]"
+                                        title={row.watermark ?? undefined}
+                                    >
+                                        {formatScanTimestamp(row.watermark)}
+                                    </td>
+                                    <td className="whitespace-nowrap px-2 py-2.5 text-right align-middle">
+                                        {onRequestRemoveProject && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="ghost"
+                                                disabled={controlsLocked || togglingProjectId === row.projectId}
+                                                className="h-7 px-1.5 text-[var(--text-muted)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger-fg)]"
+                                                title={t('redmine.scanTable.removeAction', { name: displayName })}
+                                                aria-label={t('redmine.scanTable.removeAction', { name: displayName })}
+                                                data-testid={`redmine-remove-proj-${row.projectId}`}
+                                                onClick={() =>
+                                                    onRequestRemoveProject({
+                                                        projectId: row.projectId,
+                                                        name: displayName,
+                                                        issues: row.issues,
+                                                        details: row.details,
+                                                        imported: row.imported,
+                                                    })
+                                                }
+                                            >
+                                                <Trash2 className="size-3.5" />
+                                            </Button>
+                                        )}
+                                    </td>
                                 </tr>
                             );
                         })}
-                        {!scan.streams.length && (
+                        {rows.length === 0 && (
                             <tr>
-                                <td className={muted} colSpan={4}>
+                                <td className="px-3 py-6 text-center text-xs text-[var(--text-muted)]" colSpan={7}>
                                     {t('redmine.noCheckpoints')}
                                 </td>
                             </tr>
                         )}
+                        {rows.length > 0 && filteredRows.length === 0 && (
+                            <tr>
+                                <td className="px-3 py-6 text-center text-xs text-[var(--text-muted)]" colSpan={7}>
+                                    {t('redmine.noMatchingProjects')}
+                                </td>
+                            </tr>
+                        )}
                     </tbody>
+                    {filteredRows.length > 1 && (
+                        <tfoot className="sticky bottom-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)]">
+                            <tr>
+                                <td className="px-3 py-2" />
+                                <td className="px-3 py-2">
+                                    {t('redmine.scanTable.totalRow', { count: filteredRows.length })}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                                    {footerIssues.toLocaleString()}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2">
+                                    {footerIssues > 0 ? (
+                                        <div className="flex items-center gap-2">
+                                            <div className="h-1.5 w-20 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                                                <div
+                                                    className={`h-full rounded-full ${
+                                                        footerDetails >= footerIssues
+                                                            ? 'bg-[var(--status-done-fg)]'
+                                                            : 'bg-[var(--accent-primary)]'
+                                                    }`}
+                                                    style={{ width: `${footerPercent}%` }}
+                                                />
+                                            </div>
+                                            <span className="tabular-nums text-[var(--text-secondary)]">
+                                                {footerDetails.toLocaleString()} / {footerIssues.toLocaleString()}
+                                            </span>
+                                        </div>
+                                    ) : (
+                                        <span className="text-[var(--text-muted)]">—</span>
+                                    )}
+                                </td>
+                                <td className="px-3 py-2" colSpan={3} />
+                            </tr>
+                        </tfoot>
+                    )}
                 </table>
             </div>
         </div>
@@ -1161,6 +1526,143 @@ function DeleteConnectionDialog({
     );
 }
 
+function RemoveProjectDialog({
+    connectionId,
+    target,
+    onClose,
+    onRemoved,
+}: {
+    connectionId: number | null;
+    target: RemoveProjectTarget | null;
+    onClose: () => void;
+    onRemoved: (updated: Scan, name: string, purgedIssues: number) => void;
+}) {
+    const { t } = useTranslation();
+    const [purgeImported, setPurgeImported] = useState(false);
+    const [removing, setRemoving] = useState(false);
+    const [dialogError, setDialogError] = useState('');
+
+    useEffect(() => {
+        if (target) {
+            setPurgeImported(false);
+            setDialogError('');
+        }
+    }, [target]);
+
+    async function handleRemove() {
+        if (!connectionId || !target || removing) return;
+        setRemoving(true);
+        setDialogError('');
+        try {
+            const query = purgeImported ? '?purge_imported=true' : '';
+            const updated = await request<Scan & { purged_issues?: number }>(
+                `redmine/${connectionId}/projects/${target.projectId}${query}`,
+                undefined,
+                'DELETE',
+            );
+            onRemoved(updated, target.name, updated.purged_issues ?? 0);
+            onClose();
+        } catch (code) {
+            setDialogError(
+                code === 409
+                    ? t('redmine.connections.deleteBusyError')
+                    : code === 403
+                      ? t('redmine.scanTable.removeDialog.forbiddenError')
+                      : t('redmine.failure'),
+            );
+        } finally {
+            setRemoving(false);
+        }
+    }
+
+    const displayName = target ? target.name : '';
+    const importedCount = target?.imported ?? 0;
+
+    return (
+        <Dialog
+            open={target !== null}
+            onOpenChange={(open) => {
+                if (!open && !removing) onClose();
+            }}
+        >
+            <DialogContent className="max-w-md" data-testid="redmine-remove-project-dialog">
+                <DialogHeader>
+                    <DialogTitle>{t('redmine.scanTable.removeDialog.title', { name: displayName })}</DialogTitle>
+                    <DialogDescription>
+                        {t('redmine.scanTable.removeDialog.description', {
+                            issues: (target?.issues ?? 0).toLocaleString(),
+                            details: (target?.details ?? 0).toLocaleString(),
+                        })}
+                    </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-3 text-xs">
+                    {importedCount > 0 ? (
+                        <>
+                            <p className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-[var(--text-secondary)]">
+                                {t('redmine.scanTable.removeDialog.keepImportedNote', {
+                                    count: importedCount.toLocaleString(),
+                                })}
+                            </p>
+                            <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)]/50 px-3 py-2.5 text-[var(--danger-fg)]">
+                                <input
+                                    type="checkbox"
+                                    className="mt-0.5 size-3.5 shrink-0 accent-[var(--danger-fg)]"
+                                    checked={purgeImported}
+                                    disabled={removing}
+                                    data-testid="redmine-remove-project-purge"
+                                    onChange={(event) => setPurgeImported(event.target.checked)}
+                                />
+                                <span className="space-y-1">
+                                    <span className="block font-medium">
+                                        {t('redmine.scanTable.removeDialog.purgeCheckbox', {
+                                            count: importedCount.toLocaleString(),
+                                        })}
+                                    </span>
+                                    <span className="block text-[11px] opacity-90">
+                                        {t('redmine.scanTable.removeDialog.purgeWarning')}
+                                    </span>
+                                </span>
+                            </label>
+                        </>
+                    ) : (
+                        <p className="text-[var(--text-muted)]">{t('redmine.scanTable.removeDialog.noImportedNote')}</p>
+                    )}
+                    {dialogError && (
+                        <p
+                            role="alert"
+                            className="flex items-start gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]"
+                        >
+                            <ShieldAlert className="mt-0.5 size-4 shrink-0" />
+                            <span>{dialogError}</span>
+                        </p>
+                    )}
+                    <div className="flex justify-end gap-2 pt-2">
+                        <Button type="button" variant="outline" disabled={removing} onClick={onClose}>
+                            {t('redmine.cancel')}
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="destructive"
+                            data-testid="redmine-remove-project-confirm"
+                            disabled={removing}
+                            onClick={() => void handleRemove()}
+                        >
+                            {removing && <Loader2 className="mr-1.5 size-3.5 animate-spin" />}
+                            {removing
+                                ? t('redmine.scanTable.removeDialog.removing')
+                                : purgeImported
+                                  ? t('redmine.scanTable.removeDialog.confirmPurge', {
+                                        count: importedCount.toLocaleString(),
+                                    })
+                                  : t('redmine.scanTable.removeDialog.confirm')}
+                        </Button>
+                    </div>
+                </div>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
 function withoutAccess(source: Discovery): Discovery {
     return { ...source, version: null, projects: [], capabilities: {} };
 }
@@ -1183,6 +1685,8 @@ export default function RedmineSetup({
     const [reloadingProjects, setReloadingProjects] = useState(false);
     const [editingTarget, setEditingTarget] = useState<EditTarget | null>(null);
     const [deletingTarget, setDeletingTarget] = useState<{ id: number; base_url?: string | null } | null>(null);
+    const [removingProject, setRemovingProject] = useState<RemoveProjectTarget | null>(null);
+    const [togglingProjectId, setTogglingProjectId] = useState<number | null>(null);
     const [listRefreshKey, setListRefreshKey] = useState(0);
     const [pollTick, setPollTick] = useState(0);
     const path = `redmine/${source?.connection_id}/`;
@@ -1268,6 +1772,36 @@ export default function RedmineSetup({
             setScan(status);
             setEditingProjects(false);
         });
+    }
+
+    async function toggleProject(projectId: number, enabled: boolean, label: string) {
+        if (!source || togglingProjectId !== null || busy) return;
+        setTogglingProjectId(projectId);
+        setError('');
+        try {
+            const updated = await request<Scan>(
+                `redmine/${source.connection_id}/projects/${projectId}`,
+                { enabled },
+                'PATCH',
+            );
+            setScan(updated);
+            toast.success(
+                enabled
+                    ? t('redmine.scanTable.unlockedToast', { name: label })
+                    : t('redmine.scanTable.lockedToast', { name: label }),
+            );
+        } catch (code) {
+            const message =
+                code === 409
+                    ? t('redmine.stale')
+                    : code === 401 || code === 403 || code === 404
+                      ? t('redmine.forbidden')
+                      : t('redmine.failure');
+            setError(message);
+            toast.error(message);
+        } finally {
+            setTogglingProjectId(null);
+        }
     }
 
     async function reloadProjectsFromRedmine() {
@@ -1504,26 +2038,56 @@ export default function RedmineSetup({
                                     approve={saveEditedProjects}
                                 />
                             ) : (
-                                <>
-                                    <ScanStatus
-                                        scan={scan}
-                                        projects={source.projects}
-                                        onEditProjects={() => setEditingProjects(true)}
-                                        command={(action) => updateStatus(action, {})}
-                                        schedule={() =>
-                                            updateStatus('approve', {
-                                                project_ids: scan.project_ids,
-                                                scheduled: true,
-                                                schedule_seal: scan.schedule_seal,
-                                            })
+                                (() => {
+                                    const disabledSet = new Set(scan.disabled_project_ids ?? []);
+                                    const activeProjectIds = scan.project_ids.filter((pid) => !disabledSet.has(pid));
+                                    const streamCounts: Record<string, { issues: number; details: number }> = {};
+                                    let activeScannedTotal = 0;
+                                    for (const stream of scan.streams) {
+                                        const key = String(stream.project_id);
+                                        const entry = (streamCounts[key] ??= { issues: 0, details: 0 });
+                                        if (stream.resource === 'issues') entry.issues = stream.entities;
+                                        if (stream.resource === 'issue_details') entry.details = stream.entities;
+                                        if (!disabledSet.has(stream.project_id)) {
+                                            activeScannedTotal += stream.entities;
                                         }
-                                    />
-                                    <RedmineImportPanel
-                                        key={`import-${source.connection_id}`}
-                                        connectionId={source.connection_id}
-                                        scannedTotal={scan.streams.reduce((sum, s) => sum + s.entities, 0)}
-                                    />
-                                </>
+                                    }
+                                    return (
+                                        <>
+                                            <ScanStatus
+                                                scan={scan}
+                                                projects={source.projects}
+                                                onEditProjects={() => setEditingProjects(true)}
+                                                togglingProjectId={togglingProjectId}
+                                                onToggleProject={(projectId, enabled, label) =>
+                                                    void toggleProject(projectId, enabled, label)
+                                                }
+                                                onRequestRemoveProject={(target) => setRemovingProject(target)}
+                                                command={(action) => updateStatus(action, {})}
+                                                schedule={() =>
+                                                    updateStatus('approve', {
+                                                        project_ids: scan.project_ids,
+                                                        scheduled: true,
+                                                        schedule_seal: scan.schedule_seal,
+                                                    })
+                                                }
+                                            />
+                                            <RedmineImportPanel
+                                                key={`import-${source.connection_id}`}
+                                                connectionId={source.connection_id}
+                                                scannedTotal={activeScannedTotal}
+                                                scopeKey={activeProjectIds.join(',')}
+                                                streamCounts={streamCounts}
+                                                onImported={() => {
+                                                    const connId = source.connection_id;
+                                                    void request<Scan>(`redmine/${connId}/status`)
+                                                        .then((updated) => setScan(updated))
+                                                        .catch(() => {});
+                                                }}
+                                            />
+                                        </>
+                                    );
+                                })()
                             )
                         ) : (
                             <ProjectScope
@@ -1549,6 +2113,23 @@ export default function RedmineSetup({
                 target={deletingTarget}
                 onClose={() => setDeletingTarget(null)}
                 onDeleted={handleConnectionDeleted}
+            />
+            <RemoveProjectDialog
+                connectionId={source?.connection_id ?? null}
+                target={removingProject}
+                onClose={() => setRemovingProject(null)}
+                onRemoved={(updated, name, purgedIssues) => {
+                    setScan(updated);
+                    setListRefreshKey((k) => k + 1);
+                    toast.success(
+                        purgedIssues > 0
+                            ? t('redmine.scanTable.removeDialog.removedPurgedToast', {
+                                  name,
+                                  count: purgedIssues.toLocaleString(),
+                              })
+                            : t('redmine.scanTable.removeDialog.removedToast', { name }),
+                    );
+                }}
             />
         </>
     );

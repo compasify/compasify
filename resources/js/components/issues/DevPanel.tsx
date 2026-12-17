@@ -43,6 +43,7 @@ export function DevPanel({
     gitlabMappings = [],
     pipelines = [],
     deployments = [],
+    onUpdated,
 }: {
     links: IssueDevLinkDto[];
     compact?: boolean;
@@ -53,6 +54,7 @@ export function DevPanel({
     gitlabMappings?: GitLabRepoMappingDto[];
     pipelines?: DevPipelineDto[];
     deployments?: DevDeploymentDto[];
+    onUpdated?: () => void;
 }) {
     const { t } = useTranslation();
 
@@ -93,9 +95,13 @@ export function DevPanel({
                 source_ref: sourceBranch.trim() || 'main',
             },
             {
+                preserveState: true,
                 preserveScroll: true,
                 onFinish: () => setSubmitting(false),
-                onSuccess: () => setBranchModalOpen(false),
+                onSuccess: () => {
+                    setBranchModalOpen(false);
+                    onUpdated?.();
+                },
                 onError: (errors) => {
                     const first = Object.values(errors)[0];
                     const msg = typeof first === 'string' ? first : t('errors.serverErrorTitle');
@@ -121,9 +127,13 @@ export function DevPanel({
                 description: mrDescription.trim() || null,
             },
             {
+                preserveState: true,
                 preserveScroll: true,
                 onFinish: () => setSubmitting(false),
-                onSuccess: () => setMrModalOpen(false),
+                onSuccess: () => {
+                    setMrModalOpen(false);
+                    onUpdated?.();
+                },
                 onError: (errors) => {
                     const first = Object.values(errors)[0];
                     const msg = typeof first === 'string' ? first : t('errors.serverErrorTitle');

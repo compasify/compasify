@@ -1,4 +1,4 @@
-import type { Node as PmNode } from '@tiptap/pm/model';
+import { Fragment, type Node as PmNode } from '@tiptap/pm/model';
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import { type Editor, Extension } from '@tiptap/react';
@@ -14,6 +14,12 @@ export interface BlockDragHandleOptions {
     getTranslate: () => (key: TranslationKey) => string;
     canComment: () => boolean;
     onAddComment?: BlockCommentHandler;
+    gutterPlacement?: 'outside' | 'inside';
+    showAddButton?: boolean;
+    showCopyLink?: boolean;
+    showSyncBlock?: boolean;
+    showOnHoverOnly?: boolean;
+    getPortalContainer?: () => HTMLElement | null;
 }
 
 interface TopLevelBlockInfo {
@@ -38,20 +44,19 @@ function findTopLevelBlockAtPos(doc: PmNode, pos: number): { index: number; pos:
     return { index, pos: $pos.before(1), node: doc.child(index) };
 }
 
-function moveTopLevelBlock(editor: Editor, direction: -1 | 1): boolean {
+function moveTopLevelBlockAtIndex(editor: Editor, currentIndex: number, direction: -1 | 1): boolean {
     const { state, view } = editor;
-    const { doc, selection } = state;
-    const current = findTopLevelBlockAtPos(doc, selection.from);
-    if (!current) return false;
+    const { doc } = state;
+    if (currentIndex < 0 || currentIndex >= doc.childCount) return false;
 
-    const targetIndex = current.index + direction;
+    const targetIndex = currentIndex + direction;
     if (targetIndex < 0 || targetIndex >= doc.childCount) return false;
 
     const nodes: PmNode[] = [];
     for (let i = 0; i < doc.childCount; i++) {
         nodes.push(doc.child(i));
     }
-    const [moved] = nodes.splice(current.index, 1);
+    const [moved] = nodes.splice(currentIndex, 1);
     nodes.splice(targetIndex, 0, moved);
 
     let newBlockPos = 0;
@@ -68,6 +73,70 @@ function moveTopLevelBlock(editor: Editor, direction: -1 | 1): boolean {
     tr.scrollIntoView();
     view.dispatch(tr);
     return true;
+}
+
+function moveTopLevelBlock(editor: Editor, direction: -1 | 1): boolean {
+    const current = findTopLevelBlockAtPos(editor.state.doc, editor.state.selection.from);
+    if (!current) return false;
+    return moveTopLevelBlockAtIndex(editor, current.index, direction);
+}
+
+function hasNestedSyncedBlock(node: PmNode): boolean {
+    let found = node.type.name === 'syncedBlock';
+    if (found) return true;
+    node.descendants((child) => {
+        if (child.type.name === 'syncedBlock') {
+            found = true;
+            return false;
+        }
+        return true;
+    });
+    return found;
+}
+
+function placeFixedAtViewport(el: HTMLElement, viewportLeft: number, viewportTop: number) {
+    el.style.position = 'fixed';
+    el.style.left = `${viewportLeft}px`;
+    el.style.top = `${viewportTop}px`;
+    const actual = el.getBoundingClientRect();
+    const dx = actual.left - viewportLeft;
+    const dy = actual.top - viewportTop;
+    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+        el.style.left = `${viewportLeft - dx}px`;
+        el.style.top = `${viewportTop - dy}px`;
+    }
+}
+
+function getPortalBounds(portal: HTMLElement) {
+    const pad = 8;
+    if (portal === document.body || portal === document.documentElement) {
+        return {
+            left: pad,
+            top: pad,
+            right: window.innerWidth - pad,
+            bottom: window.innerHeight - pad,
+        };
+    }
+    const rect = portal.getBoundingClientRect();
+    return {
+        left: Math.max(pad, rect.left + pad),
+        top: Math.max(pad, rect.top + pad),
+        right: Math.min(window.innerWidth - pad, rect.right - pad),
+        bottom: Math.min(window.innerHeight - pad, rect.bottom - pad),
+    };
+}
+
+function isRectClippedOut(editorDom: HTMLElement, rect: DOMRect): boolean {
+    let cur = editorDom.parentElement;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+        const style = window.getComputedStyle(cur);
+        if (/(auto|scroll|hidden|clip)/.test(style.overflowY)) {
+            const box = cur.getBoundingClientRect();
+            if (rect.top + 16 < box.top || rect.top + 4 > box.bottom) return true;
+        }
+        cur = cur.parentElement;
+    }
+    return false;
 }
 
 function findBlockByClientY(view: EditorView, clientY: number): TopLevelBlockInfo | null {
@@ -139,6 +208,48 @@ function createTurnIntoNode(editor: Editor, block: TopLevelBlockInfo, kind: stri
     }
 }
 
+function supportsTurnIntoKind(editor: Editor, kind: string): boolean {
+    const { nodes } = editor.state.schema;
+    switch (kind) {
+        case 'paragraph':
+            return Boolean(nodes.paragraph);
+        case 'heading1':
+        case 'heading2':
+        case 'heading3':
+            return Boolean(nodes.heading);
+        case 'bulletList':
+            return Boolean(nodes.paragraph && nodes.listItem && nodes.bulletList);
+        case 'orderedList':
+            return Boolean(nodes.paragraph && nodes.listItem && nodes.orderedList);
+        case 'taskList':
+            return Boolean(nodes.paragraph && nodes.taskItem && nodes.taskList);
+        case 'blockquote':
+            return Boolean(nodes.paragraph && nodes.blockquote);
+        case 'callout':
+            return Boolean(nodes.paragraph && nodes.callout);
+        case 'toggleBlock':
+            return Boolean(nodes.paragraph && nodes.toggleBlock);
+        case 'codeBlock':
+            return Boolean(nodes.codeBlock);
+        default:
+            return false;
+    }
+}
+
+const TURN_TARGETS: Array<[string, TranslationKey]> = [
+    ['paragraph', 'docs.editor.blockMenu.paragraph'],
+    ['heading1', 'docs.editor.blockMenu.heading1'],
+    ['heading2', 'docs.editor.blockMenu.heading2'],
+    ['heading3', 'docs.editor.blockMenu.heading3'],
+    ['bulletList', 'docs.editor.blockMenu.bulletList'],
+    ['orderedList', 'docs.editor.blockMenu.orderedList'],
+    ['taskList', 'docs.editor.blockMenu.taskList'],
+    ['blockquote', 'docs.editor.blockMenu.blockquote'],
+    ['callout', 'docs.editor.blockMenu.callout'],
+    ['toggleBlock', 'docs.editor.blockMenu.toggleBlock'],
+    ['codeBlock', 'docs.editor.blockMenu.codeBlock'],
+];
+
 export const BlockDragHandleExtension = Extension.create<BlockDragHandleOptions>({
     name: 'docBlockDragHandle',
 
@@ -147,6 +258,12 @@ export const BlockDragHandleExtension = Extension.create<BlockDragHandleOptions>
             getTranslate: () => (key) => key,
             canComment: () => false,
             onAddComment: undefined,
+            gutterPlacement: 'outside',
+            showAddButton: true,
+            showCopyLink: true,
+            showSyncBlock: true,
+            showOnHoverOnly: true,
+            getPortalContainer: undefined,
         };
     },
 
@@ -185,9 +302,13 @@ export const BlockDragHandleExtension = Extension.create<BlockDragHandleOptions>
                 view(editorView) {
                     if (typeof document === 'undefined') return {};
 
+                    const showAddButton = options.showAddButton !== false;
+                    const showOnHoverOnly = options.showOnHoverOnly !== false;
                     let activeBlock: TopLevelBlockInfo | null = null;
                     let menuOpen = false;
                     let hideTimer: number | null = null;
+                    let submenuHideTimer: number | null = null;
+                    let portal: HTMLElement = document.body;
 
                     const gutter = document.createElement('div');
                     gutter.className = 'doc-block-gutter hidden print:hidden';
@@ -208,14 +329,52 @@ export const BlockDragHandleExtension = Extension.create<BlockDragHandleOptions>
 
                     const menu = document.createElement('div');
                     menu.className =
-                        'doc-block-menu hidden fixed z-50 w-52 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 text-xs text-[var(--text-primary)] shadow-lg';
+                        'doc-block-menu hidden fixed w-48 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 text-xs text-[var(--text-primary)] shadow-lg';
                     menu.setAttribute('data-testid', 'block-action-menu');
+                    menu.style.zIndex = '60';
 
-                    gutter.append(addBtn, dragBtn);
-                    document.body.append(gutter, menu);
+                    const submenu = document.createElement('div');
+                    submenu.className =
+                        'doc-block-menu hidden fixed max-h-72 w-48 overflow-y-auto rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 text-xs text-[var(--text-primary)] shadow-lg';
+                    submenu.setAttribute('data-testid', 'block-turn-into-submenu');
+                    submenu.style.zIndex = '61';
+
+                    if (showAddButton) gutter.append(addBtn, dragBtn);
+                    else gutter.append(dragBtn);
+
+                    const ensureMounted = () => {
+                        const target =
+                            options.getPortalContainer?.() ??
+                            (editorView.dom.closest('[role="dialog"]') as HTMLElement | null) ??
+                            document.body;
+                        if (gutter.parentElement !== target) {
+                            portal = target;
+                            portal.append(gutter, menu, submenu);
+                        }
+                    };
+                    ensureMounted();
+
+                    const cancelSubmenuHide = () => {
+                        if (submenuHideTimer !== null) {
+                            window.clearTimeout(submenuHideTimer);
+                            submenuHideTimer = null;
+                        }
+                    };
+
+                    const closeSubmenu = () => {
+                        cancelSubmenuHide();
+                        submenu.classList.add('hidden');
+                        submenu.innerHTML = '';
+                    };
+
+                    const scheduleSubmenuClose = () => {
+                        cancelSubmenuHide();
+                        submenuHideTimer = window.setTimeout(closeSubmenu, 140);
+                    };
 
                     const closeMenu = () => {
                         menuOpen = false;
+                        closeSubmenu();
                         menu.classList.add('hidden');
                         menu.innerHTML = '';
                     };
@@ -231,89 +390,198 @@ export const BlockDragHandleExtension = Extension.create<BlockDragHandleOptions>
                             hideGutter();
                             return;
                         }
-                        activeBlock = block;
+                        ensureMounted();
                         const rect = block.dom.getBoundingClientRect();
                         const editorRect = editorView.dom.getBoundingClientRect();
-                        const left = Math.max(8, editorRect.left - 52);
-                        const top = rect.top + Math.min(4, Math.max(0, rect.height / 2 - 12));
+                        if (
+                            rect.height === 0 ||
+                            rect.bottom < editorRect.top ||
+                            rect.top > editorRect.bottom ||
+                            isRectClippedOut(editorView.dom, rect)
+                        ) {
+                            hideGutter();
+                            return;
+                        }
+                        activeBlock = block;
+                        const gutterWidth = showAddButton ? 52 : 28;
+                        const viewportLeft =
+                            options.gutterPlacement === 'inside'
+                                ? editorRect.left + 5
+                                : Math.max(8, editorRect.left - gutterWidth);
+                        const viewportTop = rect.top + Math.min(2, Math.max(0, (rect.height - 24) / 2));
 
                         const t = options.getTranslate();
-                        addBtn.title = t('docs.editor.blockMenu.addBlockBelow');
-                        addBtn.setAttribute('aria-label', addBtn.title);
+                        if (showAddButton) {
+                            addBtn.title = t('docs.editor.blockMenu.addBlockBelow');
+                            addBtn.setAttribute('aria-label', addBtn.title);
+                        }
                         dragBtn.title = t('docs.editor.blockMenu.dragToReorder');
                         dragBtn.setAttribute('aria-label', dragBtn.title);
 
-                        gutter.style.position = 'fixed';
-                        gutter.style.left = `${left}px`;
-                        gutter.style.top = `${top}px`;
-                        gutter.style.zIndex = '30';
+                        gutter.style.zIndex = '40';
                         gutter.classList.remove('hidden');
+                        placeFixedAtViewport(gutter, viewportLeft, viewportTop);
                     };
 
                     const buildMenu = (block: TopLevelBlockInfo) => {
                         const t = options.getTranslate();
                         menu.innerHTML = '';
+                        closeSubmenu();
 
-                        const addHeader = (text: string) => {
-                            const h = document.createElement('div');
-                            h.className =
-                                'px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]';
-                            h.textContent = text;
-                            menu.appendChild(h);
-                        };
-
-                        const addItem = (label: string, onSelect: () => void, danger = false, testId?: string) => {
+                        const createButton = (
+                            label: string,
+                            onSelect: () => void,
+                            opts?: { danger?: boolean; disabled?: boolean; testId?: string; hasSubmenu?: boolean },
+                        ) => {
                             const btn = document.createElement('button');
                             btn.type = 'button';
-                            if (testId) btn.setAttribute('data-testid', testId);
-                            btn.className = `flex w-full cursor-pointer items-center rounded px-2 py-1.5 text-left transition-colors ${
-                                danger
-                                    ? 'text-[var(--danger-fg)] hover:bg-[var(--danger-bg)]'
-                                    : 'hover:bg-[var(--bg-hover)]'
+                            btn.disabled = Boolean(opts?.disabled);
+                            if (opts?.testId) btn.setAttribute('data-testid', opts.testId);
+                            btn.className = `flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left transition-colors ${
+                                opts?.disabled
+                                    ? 'cursor-not-allowed text-[var(--text-muted)] opacity-50'
+                                    : opts?.danger
+                                      ? 'cursor-pointer text-[var(--danger-fg)] hover:bg-[var(--danger-bg)]'
+                                      : 'cursor-pointer hover:bg-[var(--bg-hover)]'
                             }`;
-                            btn.textContent = label;
-                            btn.addEventListener('click', (e) => {
-                                e.stopPropagation();
-                                closeMenu();
-                                onSelect();
-                            });
+                            const textSpan = document.createElement('span');
+                            textSpan.textContent = label;
+                            btn.appendChild(textSpan);
+                            if (opts?.hasSubmenu) {
+                                const caret = document.createElement('span');
+                                caret.textContent = '›';
+                                caret.className = 'text-sm leading-none text-[var(--text-muted)]';
+                                btn.appendChild(caret);
+                            }
+                            if (!opts?.disabled) {
+                                btn.addEventListener('click', (e) => {
+                                    e.stopPropagation();
+                                    if (!opts?.hasSubmenu) closeMenu();
+                                    onSelect();
+                                });
+                            }
+                            return btn;
+                        };
+
+                        const addItem = (
+                            label: string,
+                            onSelect: () => void,
+                            opts?: { danger?: boolean; disabled?: boolean; testId?: string },
+                        ) => {
+                            const btn = createButton(label, onSelect, opts);
+                            btn.addEventListener('mouseenter', scheduleSubmenuClose);
                             menu.appendChild(btn);
                         };
 
                         const addSep = () => {
+                            if (!menu.lastElementChild || menu.lastElementChild.getAttribute('data-sep') === '1') {
+                                return;
+                            }
                             const sep = document.createElement('div');
+                            sep.setAttribute('data-sep', '1');
                             sep.className = 'my-1 h-px bg-[var(--border-subtle)]';
                             menu.appendChild(sep);
                         };
 
-                        addHeader(t('docs.editor.blockMenu.turnInto'));
-                        const turnTargets: Array<[string, TranslationKey]> = [
-                            ['paragraph', 'docs.editor.blockMenu.paragraph'],
-                            ['heading1', 'docs.editor.blockMenu.heading1'],
-                            ['heading2', 'docs.editor.blockMenu.heading2'],
-                            ['heading3', 'docs.editor.blockMenu.heading3'],
-                            ['bulletList', 'docs.editor.blockMenu.bulletList'],
-                            ['orderedList', 'docs.editor.blockMenu.orderedList'],
-                            ['taskList', 'docs.editor.blockMenu.taskList'],
-                            ['blockquote', 'docs.editor.blockMenu.blockquote'],
-                            ['callout', 'docs.editor.blockMenu.callout'],
-                            ['toggleBlock', 'docs.editor.blockMenu.toggleBlock'],
-                            ['codeBlock', 'docs.editor.blockMenu.codeBlock'],
-                        ];
-                        for (const [kind, key] of turnTargets) {
-                            addItem(t(key), () => {
-                                const nextNode = createTurnIntoNode(editor, block, kind);
-                                if (!nextNode) return;
-                                const tr = editor.state.tr.replaceWith(block.pos, block.end, nextNode);
-                                tr.setSelection(
-                                    Selection.near(tr.doc.resolve(Math.min(block.pos + 1, tr.doc.content.size))),
+                        const availableTargets =
+                            block.node.type.name === 'syncedBlock'
+                                ? []
+                                : TURN_TARGETS.filter(([kind]) => supportsTurnIntoKind(editor, kind));
+
+                        if (availableTargets.length > 0) {
+                            const openSubmenu = (trigger: HTMLButtonElement) => {
+                                cancelSubmenuHide();
+                                submenu.innerHTML = '';
+                                for (const [kind, key] of availableTargets) {
+                                    const itemBtn = createButton(t(key), () => {
+                                        const nextNode = createTurnIntoNode(editor, block, kind);
+                                        if (!nextNode) return;
+                                        const tr = editor.state.tr.replaceWith(block.pos, block.end, nextNode);
+                                        tr.setSelection(
+                                            Selection.near(
+                                                tr.doc.resolve(Math.min(block.pos + 1, tr.doc.content.size)),
+                                            ),
+                                        );
+                                        editor.view.dispatch(tr);
+                                        editor.commands.focus();
+                                    });
+                                    submenu.appendChild(itemBtn);
+                                }
+                                submenu.classList.remove('hidden');
+                                const bounds = getPortalBounds(portal);
+                                const triggerRect = trigger.getBoundingClientRect();
+                                const subRect = submenu.getBoundingClientRect();
+                                const subWidth = subRect.width || 192;
+                                const subHeight = subRect.height || Math.min(288, availableTargets.length * 30 + 12);
+                                const prefersRight = triggerRect.right + 4 + subWidth <= bounds.right;
+                                const viewportLeft = prefersRight
+                                    ? triggerRect.right + 4
+                                    : Math.max(bounds.left, triggerRect.left - subWidth - 4);
+                                const viewportTop = Math.max(
+                                    bounds.top,
+                                    Math.min(triggerRect.top - 4, bounds.bottom - subHeight),
                                 );
-                                editor.view.dispatch(tr);
-                                editor.commands.focus();
-                            });
+                                placeFixedAtViewport(submenu, viewportLeft, viewportTop);
+                            };
+
+                            const turnBtn = createButton(
+                                t('docs.editor.blockMenu.turnInto'),
+                                () => {
+                                    if (submenu.classList.contains('hidden')) openSubmenu(turnBtn);
+                                    else closeSubmenu();
+                                },
+                                { testId: 'block-menu-turn-into', hasSubmenu: true },
+                            );
+                            turnBtn.addEventListener('mouseenter', () => openSubmenu(turnBtn));
+                            turnBtn.addEventListener('mouseleave', scheduleSubmenuClose);
+                            menu.appendChild(turnBtn);
+                        }
+
+                        const syncedBlockType = editor.state.schema.nodes.syncedBlock;
+                        if (
+                            options.showSyncBlock !== false &&
+                            syncedBlockType &&
+                            !hasNestedSyncedBlock(block.node) &&
+                            syncedBlockType.validContent(Fragment.from(block.node))
+                        ) {
+                            addItem(
+                                t('docs.editor.blockMenu.syncBlock'),
+                                () => {
+                                    const wrapped = syncedBlockType.create(
+                                        { sync_group_id: '', can_edit: true },
+                                        block.node,
+                                    );
+                                    const tr = editor.state.tr.replaceWith(block.pos, block.end, wrapped);
+                                    tr.setSelection(
+                                        Selection.near(tr.doc.resolve(Math.min(block.pos + 2, tr.doc.content.size))),
+                                    );
+                                    editor.view.dispatch(tr);
+                                    editor.commands.focus();
+                                },
+                                { testId: 'block-menu-sync' },
+                            );
                         }
 
                         addSep();
+                        addItem(
+                            t('docs.editor.blockMenu.moveUp'),
+                            () => {
+                                moveTopLevelBlockAtIndex(editor, block.index, -1);
+                                editor.commands.focus();
+                            },
+                            { disabled: block.index === 0, testId: 'block-menu-move-up' },
+                        );
+                        addItem(
+                            t('docs.editor.blockMenu.moveDown'),
+                            () => {
+                                moveTopLevelBlockAtIndex(editor, block.index, 1);
+                                editor.commands.focus();
+                            },
+                            {
+                                disabled: block.index >= editor.state.doc.childCount - 1,
+                                testId: 'block-menu-move-down',
+                            },
+                        );
                         addItem(
                             t('docs.editor.blockMenu.duplicate'),
                             () => {
@@ -321,22 +589,22 @@ export const BlockDragHandleExtension = Extension.create<BlockDragHandleOptions>
                                 const tr = editor.state.tr.insert(block.end, copy);
                                 editor.view.dispatch(tr);
                             },
-                            false,
-                            'block-menu-duplicate',
+                            { testId: 'block-menu-duplicate' },
                         );
-                        addItem(
-                            t('docs.editor.blockMenu.copyLinkToBlock'),
-                            () => {
-                                const headingId = block.dom.getAttribute('id') || `block-${block.index + 1}`;
-                                const url = `${window.location.origin}${window.location.pathname}#${headingId}`;
-                                void navigator.clipboard?.writeText(url).then(
-                                    () => toast.success(t('docs.editor.blockMenu.linkToBlockCopied')),
-                                    () => toast.error(t('docs.editor.copyFailed')),
-                                );
-                            },
-                            false,
-                            'block-menu-copy-link',
-                        );
+                        if (options.showCopyLink !== false) {
+                            addItem(
+                                t('docs.editor.blockMenu.copyLinkToBlock'),
+                                () => {
+                                    const headingId = block.dom.getAttribute('id') || `block-${block.index + 1}`;
+                                    const url = `${window.location.origin}${window.location.pathname}#${headingId}`;
+                                    void navigator.clipboard?.writeText(url).then(
+                                        () => toast.success(t('docs.editor.blockMenu.linkToBlockCopied')),
+                                        () => toast.error(t('docs.editor.copyFailed')),
+                                    );
+                                },
+                                { testId: 'block-menu-copy-link' },
+                            );
+                        }
 
                         if (options.canComment() && options.onAddComment) {
                             const text = block.node.textContent.trim();
@@ -361,10 +629,12 @@ export const BlockDragHandleExtension = Extension.create<BlockDragHandleOptions>
                                 }
                                 editor.view.dispatch(tr);
                             },
-                            true,
-                            'block-menu-delete',
+                            { danger: true, testId: 'block-menu-delete' },
                         );
                     };
+
+                    submenu.addEventListener('mouseenter', cancelSubmenuHide);
+                    submenu.addEventListener('mouseleave', scheduleSubmenuClose);
 
                     addBtn.addEventListener('click', (e) => {
                         e.preventDefault();
@@ -395,11 +665,20 @@ export const BlockDragHandleExtension = Extension.create<BlockDragHandleOptions>
                             closeMenu();
                             return;
                         }
+                        ensureMounted();
                         buildMenu(activeBlock);
-                        const rect = dragBtn.getBoundingClientRect();
-                        menu.style.left = `${Math.min(rect.left, window.innerWidth - 220)}px`;
-                        menu.style.top = `${Math.min(rect.bottom + 4, window.innerHeight - 360)}px`;
                         menu.classList.remove('hidden');
+                        const bounds = getPortalBounds(portal);
+                        const rect = dragBtn.getBoundingClientRect();
+                        const menuRect = menu.getBoundingClientRect();
+                        const menuWidth = menuRect.width || 192;
+                        const menuHeight = menuRect.height || 220;
+                        const viewportLeft = Math.max(bounds.left, Math.min(rect.left, bounds.right - menuWidth));
+                        const fitsBelow = rect.bottom + 4 + menuHeight <= bounds.bottom;
+                        const viewportTop = fitsBelow
+                            ? rect.bottom + 4
+                            : Math.max(bounds.top, rect.top - menuHeight - 4);
+                        placeFixedAtViewport(menu, viewportLeft, viewportTop);
                         menuOpen = true;
                     });
 
@@ -434,12 +713,18 @@ export const BlockDragHandleExtension = Extension.create<BlockDragHandleOptions>
                         }
                         const block = findBlockByClientY(editorView, e.clientY);
                         if (block) positionGutter(block);
+                        else hideGutter();
                     };
 
                     const onMouseLeave = (e: MouseEvent) => {
                         if (menuOpen) return;
                         const related = e.relatedTarget as Node | null;
-                        if (related && (gutter.contains(related) || menu.contains(related))) return;
+                        if (
+                            related &&
+                            (gutter.contains(related) || menu.contains(related) || submenu.contains(related))
+                        ) {
+                            return;
+                        }
                         hideTimer = window.setTimeout(hideGutter, 160);
                     };
 
@@ -451,7 +736,21 @@ export const BlockDragHandleExtension = Extension.create<BlockDragHandleOptions>
                     };
 
                     const onDocClick = (e: MouseEvent) => {
-                        if (menuOpen && !menu.contains(e.target as Node) && !dragBtn.contains(e.target as Node)) {
+                        const target = e.target as Node;
+                        if (
+                            menuOpen &&
+                            !menu.contains(target) &&
+                            !submenu.contains(target) &&
+                            !dragBtn.contains(target)
+                        ) {
+                            closeMenu();
+                        }
+                    };
+
+                    const onKeyDown = (e: KeyboardEvent) => {
+                        if (e.key === 'Escape' && menuOpen) {
+                            e.preventDefault();
+                            e.stopPropagation();
                             closeMenu();
                         }
                     };
@@ -469,6 +768,7 @@ export const BlockDragHandleExtension = Extension.create<BlockDragHandleOptions>
                     gutter.addEventListener('mouseenter', onGutterEnter);
                     gutter.addEventListener('mouseleave', onMouseLeave);
                     document.addEventListener('click', onDocClick);
+                    document.addEventListener('keydown', onKeyDown, true);
                     window.addEventListener('scroll', onScroll, true);
 
                     return {
@@ -478,32 +778,48 @@ export const BlockDragHandleExtension = Extension.create<BlockDragHandleOptions>
                                 closeMenu();
                                 return;
                             }
-                            if (view.hasFocus() && !menuOpen) {
+                            if (menuOpen) return;
+                            if (activeBlock && !gutter.classList.contains('hidden')) {
+                                const refreshed = findTopLevelBlockAtPos(view.state.doc, activeBlock.pos);
+                                const dom = refreshed ? view.nodeDOM(refreshed.pos) : null;
+                                if (refreshed && dom instanceof HTMLElement) {
+                                    positionGutter({
+                                        node: refreshed.node,
+                                        pos: refreshed.pos,
+                                        end: refreshed.pos + refreshed.node.nodeSize,
+                                        index: refreshed.index,
+                                        dom,
+                                    });
+                                } else {
+                                    hideGutter();
+                                }
+                            } else if (!showOnHoverOnly && view.hasFocus()) {
                                 const info = findTopLevelBlockAtPos(view.state.doc, view.state.selection.from);
-                                if (info) {
-                                    const dom = view.nodeDOM(info.pos);
-                                    if (dom instanceof HTMLElement) {
-                                        positionGutter({
-                                            node: info.node,
-                                            pos: info.pos,
-                                            end: info.pos + info.node.nodeSize,
-                                            index: info.index,
-                                            dom,
-                                        });
-                                    }
+                                const dom = info ? view.nodeDOM(info.pos) : null;
+                                if (info && dom instanceof HTMLElement) {
+                                    positionGutter({
+                                        node: info.node,
+                                        pos: info.pos,
+                                        end: info.pos + info.node.nodeSize,
+                                        index: info.index,
+                                        dom,
+                                    });
                                 }
                             }
                         },
                         destroy() {
                             if (hideTimer !== null) window.clearTimeout(hideTimer);
+                            cancelSubmenuHide();
                             editorDom.removeEventListener('mousemove', onMouseMove);
                             editorDom.removeEventListener('mouseleave', onMouseLeave);
                             gutter.removeEventListener('mouseenter', onGutterEnter);
                             gutter.removeEventListener('mouseleave', onMouseLeave);
                             document.removeEventListener('click', onDocClick);
+                            document.removeEventListener('keydown', onKeyDown, true);
                             window.removeEventListener('scroll', onScroll, true);
                             gutter.remove();
                             menu.remove();
+                            submenu.remove();
                         },
                     };
                 },

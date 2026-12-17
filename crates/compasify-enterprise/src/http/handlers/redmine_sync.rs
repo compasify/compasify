@@ -95,6 +95,17 @@ pub struct UpdateProjectsInput {
     pub scheduled: bool,
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateProjectInput {
+    pub enabled: bool,
+}
+
+#[laravel::query]
+pub struct RemoveProjectQuery {
+    pub purge_imported: Option<bool>,
+}
+
 pub async fn list(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Value>> {
     Ok(Json(redmine::list(actor(&user).await?).await?))
 }
@@ -129,6 +140,32 @@ pub async fn update_projects(
 ) -> laravel::Result<Json<Value>> {
     Ok(Json(
         redmine::update_projects(actor(&user).await?, id, &input.project_ids, input.scheduled).await?,
+    ))
+}
+
+pub async fn update_project(
+    Authenticated(user): Authenticated<User>,
+    Params((id, project_id)): Params<(i64, i64)>,
+    input: ValidRequest<UpdateProjectInput>,
+) -> laravel::Result<Json<Value>> {
+    Ok(Json(
+        redmine::set_project_enabled(actor(&user).await?, id, project_id, input.enabled).await?,
+    ))
+}
+
+pub async fn remove_project(
+    Authenticated(user): Authenticated<User>,
+    Params((id, project_id)): Params<(i64, i64)>,
+    Query(query): Query<RemoveProjectQuery>,
+) -> laravel::Result<Json<Value>> {
+    Ok(Json(
+        Box::pin(redmine::remove_project(
+            actor(&user).await?,
+            id,
+            project_id,
+            query.purge_imported.unwrap_or(false),
+        ))
+        .await?,
     ))
 }
 
@@ -284,6 +321,15 @@ pub struct RedmineImportApplyInput {
     pub seal: String,
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub struct RedmineImportReformatInput {
+    #[serde(default)]
+    pub project_ids: Vec<i64>,
+    pub text_formatting: Option<String>,
+    pub users: Option<Value>,
+}
+
 pub async fn import_options(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
@@ -374,5 +420,30 @@ pub async fn import_extras(
         serde_json::from_value(input.mapping.clone()).map_err(|_| laravel::abort(422))?;
     Ok(Json(
         Box::pin(redmine::import_extras(actor(&user).await?, id, mapping)).await?,
+    ))
+}
+
+pub async fn import_reformat(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    input: ValidRequest<RedmineImportReformatInput>,
+) -> laravel::Result<Json<Value>> {
+    let format = match input.text_formatting.as_deref() {
+        Some(raw) => redmine::TextFormatting::parse_str(raw).ok_or_else(|| laravel::abort(422))?,
+        None => redmine::TextFormatting::Markdown,
+    };
+    let users: std::collections::BTreeMap<i64, i64> = match &input.users {
+        Some(val) => serde_json::from_value(val.clone()).map_err(|_| laravel::abort(422))?,
+        None => std::collections::BTreeMap::new(),
+    };
+    Ok(Json(
+        Box::pin(redmine::import_reformat(
+            actor(&user).await?,
+            id,
+            input.project_ids.clone(),
+            format,
+            users,
+        ))
+        .await?,
     ))
 }
