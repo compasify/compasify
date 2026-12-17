@@ -530,10 +530,34 @@ async fn create_issue_with_options_inner(
             .order_by(Issue::rank.desc())
             .first()
             .await?;
-        let initial_rank = match last_issue {
+        let mut initial_rank = match last_issue {
             Some(last) => lexorank::after(&last.rank),
             None => lexorank::INITIAL_RANK.to_owned(),
         };
+        if lexorank::needs_rebalance(&initial_rank) {
+            #[derive(db::FromRow)]
+            struct IdRow {
+                id: i64,
+            }
+            let existing_ids: Vec<i64> = db::query!(
+                "SELECT id FROM issues WHERE project_id = {pid} ORDER BY rank ASC, id ASC FOR UPDATE"
+            )
+            .select_as::<IdRow>()
+            .await?
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+            let ranks = lexorank::rebalance(existing_ids.len() + 1);
+            for (existing_id, new_rank) in existing_ids.into_iter().zip(ranks.iter()) {
+                db::query!("UPDATE issues SET rank = {new_rank} WHERE id = {existing_id}")
+                    .update()
+                    .await?;
+            }
+            initial_rank = ranks
+                .last()
+                .cloned()
+                .unwrap_or_else(|| lexorank::INITIAL_RANK.to_owned());
+        }
 
         let mut issue = create!(Issue {
             organization_id: org_id,

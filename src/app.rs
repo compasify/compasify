@@ -1,12 +1,14 @@
+use laravel::config::mail::MailerConfig;
 use laravel::config::{Config, Env};
 use laravel::container::Registrar;
 use laravel::cookie::EncryptCookies;
 use laravel::foundation::{ApplicationBuilder, ServiceProvider};
 use laravel::{Application, inertia, model};
 
-use crate::http::middleware::{HandleInertiaRequests, ensure_active_user, example_middleware};
+use crate::http::middleware::{HandleInertiaRequests, ensure_active_user, example_middleware, maintenance_mode};
 use crate::models::User;
 use crate::routes;
+use crate::services::system_mail::SystemMailTransport;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -50,6 +52,16 @@ pub fn configure() -> ApplicationBuilder {
     });
 
     Application::configure()
+        .with_config(|config, _env| {
+            config
+                .mail
+                .add_mailer("system", MailerConfig::custom("system"));
+            config.mail.default = "system".to_owned();
+        })
+        .with_services(|app| {
+            app.mail()
+                .extend("system", async |_app, _mailer| Ok(SystemMailTransport::from_env()));
+        })
         .with_providers(|providers| {
             providers.add(DomainCratesProvider);
         })
@@ -89,6 +101,7 @@ pub fn configure() -> ApplicationBuilder {
             middleware.web(|web| {
                 web.append(ensure_active_user::ensure_active_user)
                     .append(inertia::middleware(HandleInertiaRequests))
+                    .append(maintenance_mode::enforce_maintenance_mode)
                     .append(example_middleware);
             });
         })

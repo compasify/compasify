@@ -3,6 +3,7 @@ import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { PageSkeleton } from '@/components/shell/PageSkeleton';
 import { AppNavigation } from '@/components/shell/AppNavigation';
+import { SystemAnnouncementBanner } from '@/components/shell/SystemAnnouncementBanner';
 import { TopNav } from '@/components/shell/TopNav';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -107,6 +108,7 @@ export function AppShell({
             <div
                 className={`flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] ${fullBleed === 'viewport' ? 'h-dvh overflow-hidden' : 'min-h-screen'}`}
             >
+                <SystemAnnouncementBanner />
                 <TopNav
                     project={sidebarProject}
                     sidebarCollapsed={hideSidebar ? undefined : sidebarCollapsed}

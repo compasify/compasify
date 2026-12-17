@@ -9,7 +9,12 @@ import {
     HardDrive,
     KeyRound,
     LayoutDashboard,
+    Mail,
+    Megaphone,
     Package,
+    Palette,
+    Shield,
+    SlidersHorizontal,
     Users,
     UsersRound,
 } from 'lucide-react';
@@ -23,8 +28,13 @@ import type { SharedPageProps } from '@/types/auth';
 export type SystemSettingsSection =
     | 'overview'
     | 'general'
+    | 'branding'
+    | 'defaults'
+    | 'announcements'
+    | 'access'
     | 'authentication'
     | 'social'
+    | 'mail'
     | 'storage'
     | 'development'
     | 'system-apps';
@@ -35,8 +45,13 @@ export type SystemOverviewTab = 'dashboard' | 'organizations' | 'projects' | 'us
 
 export const VALID_SYSTEM_SECTIONS = new Set<SystemSettingsInlineSection>([
     'general',
+    'branding',
+    'defaults',
+    'announcements',
+    'access',
     'authentication',
     'social',
+    'mail',
     'storage',
     'development',
 ]);
@@ -63,6 +78,8 @@ export function SystemSettingsLayout({
     onSelectOverviewTab,
     socialBadge,
     storageDriverLabel,
+    mailDriverLabel,
+    maintenanceActive,
     title,
     subtitle,
     headerActions,
@@ -75,6 +92,8 @@ export function SystemSettingsLayout({
     onSelectOverviewTab?: (tab: SystemOverviewTab) => void;
     socialBadge?: string;
     storageDriverLabel?: string;
+    mailDriverLabel?: string;
+    maintenanceActive?: boolean;
     title: string;
     subtitle?: string;
     headerActions?: ReactNode;
@@ -142,12 +161,37 @@ export function SystemSettingsLayout({
                     href: '/admin/system-settings?section=general',
                     icon: Building2,
                 },
+                {
+                    id: 'branding',
+                    label: tr('systemSettings.nav.branding', 'Branding & Appearance', 'Thương hiệu & Giao diện'),
+                    href: '/admin/system-settings?section=branding',
+                    icon: Palette,
+                },
+                {
+                    id: 'defaults',
+                    label: tr('systemSettings.nav.defaults', 'Defaults & Localization', 'Mặc định & Ngôn ngữ'),
+                    href: '/admin/system-settings?section=defaults',
+                    icon: SlidersHorizontal,
+                },
+                {
+                    id: 'announcements',
+                    label: tr('systemSettings.nav.announcements', 'Announcements & Links', 'Thông báo & Liên kết'),
+                    href: '/admin/system-settings?section=announcements',
+                    icon: Megaphone,
+                },
             ],
         },
         {
             id: 'authentication',
             label: tr('systemSettings.groups.authentication', 'Identity & Access', 'Định danh & Truy cập'),
             items: [
+                {
+                    id: 'access',
+                    label: tr('systemSettings.nav.access', 'Registration & Maintenance', 'Đăng ký & Bảo trì'),
+                    href: '/admin/system-settings?section=access',
+                    icon: Shield,
+                    badge: maintenanceActive ? '503' : undefined,
+                },
                 {
                     id: 'authentication',
                     label: tr('systemSettings.nav.authentication', 'Authentication & SSO', 'Xác thực & SSO'),
@@ -167,6 +211,13 @@ export function SystemSettingsLayout({
             id: 'infrastructure',
             label: tr('systemSettings.groups.infrastructure', 'Infrastructure', 'Hạ tầng'),
             items: [
+                {
+                    id: 'mail',
+                    label: tr('systemSettings.nav.mail', 'Outbound Mail & SMTP', 'Email gửi đi & SMTP'),
+                    href: '/admin/system-settings?section=mail',
+                    icon: Mail,
+                    badge: mailDriverLabel,
+                },
                 {
                     id: 'storage',
                     label: tr('systemSettings.nav.storage', 'Storage & Quotas', 'Lưu trữ & Hạn mức'),

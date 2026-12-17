@@ -9,8 +9,8 @@ use crate::actions::organizations::bootstrap::find_user_active_organization;
 use crate::config::services::{OAuthConfig, SocialPolicyConfig};
 use crate::models::{
     Board, BoardColumn, Issue, Notification, OrgRole, Organization, OrganizationInvitation, OrganizationMember,
-    OrganizationPolicy, Project, ProjectFavorite, ProjectPolicy, ProjectTeam, ProjectTemplate, TeamMember, User,
-    WorkflowScheme,
+    OrganizationPolicy, Project, ProjectFavorite, ProjectPolicy, ProjectTeam, ProjectTemplate, SystemSetting,
+    TeamMember, User, WorkflowScheme,
 };
 use crate::services::oauth;
 use crate::services::permissions::PermissionService;
@@ -90,6 +90,20 @@ impl inertia::Middleware for HandleInertiaRequests {
 
         let user: Option<User> = request.user().await?;
 
+        let system_setting = SystemSetting::find(1).await?;
+        let default_locale = system_setting
+            .as_ref()
+            .map(SystemSetting::normalized_default_locale)
+            .unwrap_or("en");
+        let default_theme = system_setting
+            .as_ref()
+            .map(SystemSetting::normalized_default_theme)
+            .unwrap_or("system");
+        let default_ui_density = system_setting
+            .as_ref()
+            .map(SystemSetting::normalized_default_ui_density)
+            .unwrap_or("comfortable");
+
         let cookie_locale = request.cookie("locale");
         let cookie_theme = request.cookie("theme");
         let cookie_density = request.cookie("density");
@@ -99,7 +113,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             .map(|u| u.locale.as_str())
             .or(cookie_locale.as_deref())
             .filter(|l| *l == "en" || *l == "vi")
-            .unwrap_or("en")
+            .unwrap_or(default_locale)
             .to_owned();
 
         let theme = user
@@ -107,7 +121,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             .map(|u| u.theme.as_str())
             .or(cookie_theme.as_deref())
             .filter(|t| *t == "light" || *t == "dark" || *t == "system")
-            .unwrap_or("system")
+            .unwrap_or(default_theme)
             .to_owned();
 
         let ui_density = user
@@ -115,7 +129,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             .map(|u| u.ui_density.as_str())
             .or(cookie_density.as_deref())
             .filter(|d| *d == "comfortable" || *d == "compact")
-            .unwrap_or("comfortable")
+            .unwrap_or(default_ui_density)
             .to_owned();
 
         let effective_providers = oauth::load_all_effective_providers(oauth_cfg, policy_cfg).await?;
@@ -308,15 +322,91 @@ impl inertia::Middleware for HandleInertiaRequests {
             )
         };
 
-        let guides_url = std::env::var("GUIDES_URL")
-            .ok()
-            .map(|value| value.trim().trim_end_matches('/').to_owned())
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| "https://docs.compasify.com".to_owned());
+        let app_name = system_setting
+            .as_ref()
+            .map(SystemSetting::effective_app_name)
+            .unwrap_or_else(|| config.app.name.clone());
+
+        let guides_url = system_setting
+            .as_ref()
+            .map(SystemSetting::effective_guides_url)
+            .unwrap_or_else(|| {
+                std::env::var("GUIDES_URL")
+                    .ok()
+                    .map(|value| value.trim().trim_end_matches('/').to_owned())
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or_else(|| "https://docs.compasify.com".to_owned())
+            });
+
+        let system_branding = match system_setting.as_ref() {
+            Some(s) => serde_json::json!({
+                "appName": app_name,
+                "tagline": s.app_tagline,
+                "logoLightUrl": s.logo_light_url(),
+                "logoDarkUrl": s.logo_dark_url(),
+                "logoMarkUrl": s.logo_mark_url(),
+                "faviconUrl": s.favicon_url(),
+                "brandAccentColor": s.brand_accent_color,
+                "loginWelcomeMessage": s.login_welcome_message,
+                "showPoweredBy": s.show_powered_by,
+                "supportUrl": s.support_url,
+                "supportEmail": s.support_email,
+                "termsUrl": s.terms_url,
+                "privacyUrl": s.privacy_url,
+                "defaultTimezone": s.normalized_default_timezone(),
+                "defaultWeekStart": s.normalized_default_week_start(),
+                "allowPublicRegistration": s.allow_public_registration,
+                "allowPasswordLogin": s.allow_password_login,
+                "maintenanceMode": s.maintenance_mode,
+                "maintenanceMessage": s.maintenance_message,
+            }),
+            None => serde_json::json!({
+                "appName": app_name,
+                "tagline": Value::Null,
+                "logoLightUrl": Value::Null,
+                "logoDarkUrl": Value::Null,
+                "logoMarkUrl": Value::Null,
+                "faviconUrl": Value::Null,
+                "brandAccentColor": Value::Null,
+                "loginWelcomeMessage": Value::Null,
+                "showPoweredBy": true,
+                "supportUrl": Value::Null,
+                "supportEmail": Value::Null,
+                "termsUrl": Value::Null,
+                "privacyUrl": Value::Null,
+                "defaultTimezone": "UTC",
+                "defaultWeekStart": "monday",
+                "allowPublicRegistration": true,
+                "allowPasswordLogin": true,
+                "maintenanceMode": false,
+                "maintenanceMessage": Value::Null,
+            }),
+        };
+
+        let system_announcement = match system_setting.as_ref() {
+            Some(s) => serde_json::json!({
+                "enabled": s.announcement_enabled && s.announcement_message.as_deref().is_some_and(|m| !m.trim().is_empty()),
+                "level": s.announcement_level,
+                "message": s.announcement_message,
+                "linkUrl": s.announcement_link_url,
+                "linkLabel": s.announcement_link_label,
+                "dismissible": s.announcement_dismissible,
+            }),
+            None => serde_json::json!({
+                "enabled": false,
+                "level": "info",
+                "message": Value::Null,
+                "linkUrl": Value::Null,
+                "linkLabel": Value::Null,
+                "dismissible": true,
+            }),
+        };
 
         Ok(props! {
-            "appName" => config.app.name.clone(),
+            "appName" => app_name,
             "guidesUrl" => guides_url,
+            "systemBranding" => system_branding,
+            "systemAnnouncement" => system_announcement,
             "locale" => locale,
             "theme" => theme,
             "uiDensity" => ui_density,

@@ -5,12 +5,15 @@ import { LocaleToggle } from '@/components/shell/LocaleToggle';
 import { ThemeToggle } from '@/components/shell/ThemeToggle';
 import { Toaster } from '@/components/ui/sonner';
 import { useTheme } from '@/hooks/useTheme';
+import { useTranslation } from '@/i18n';
 import type { SharedPageProps } from '@/types/auth';
 import type { PublicFormPageProps } from '@/types/views';
 
 export default function PublicFormSubmit({ form, project, issueType, metadata, submitUrl }: PublicFormPageProps) {
     useTheme();
+    const { t } = useTranslation();
     const page = usePage<SharedPageProps>();
+    const showPoweredBy = page.props?.systemBranding?.showPoweredBy ?? true;
 
     return (
         <div className="min-h-screen flex flex-col bg-[var(--bg-surface)] text-[var(--text-primary)]">
@@ -43,6 +46,12 @@ export default function PublicFormSubmit({ form, project, issueType, metadata, s
                     />
                 </div>
             </main>
+
+            {showPoweredBy && (
+                <footer className="px-6 py-4 text-center text-xs text-[var(--text-muted)]">
+                    <span data-testid="powered-by-footer">{t('systemBanner.poweredBy')}</span>
+                </footer>
+            )}
 
             <Toaster position="bottom-right" richColors closeButton />
         </div>

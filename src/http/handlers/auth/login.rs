@@ -64,6 +64,11 @@ async fn render_login_page(org_slug: Option<&str>, prefill_email: Option<&str>) 
         .filter(|s| !s.is_empty() && s.len() <= 255)
         .map(str::to_owned);
 
+    let settings = SystemSetting::find(1).await?;
+    let allow_password_login = settings.as_ref().map(|s| s.allow_password_login).unwrap_or(true);
+    let allow_public_registration = settings.as_ref().map(|s| s.allow_public_registration).unwrap_or(true);
+    let login_welcome_message = settings.as_ref().and_then(|s| s.login_welcome_message.clone());
+
     if let Some(slug) = cleaned_org {
         let org = Organization::first_where(Organization::slug.eq(slug))
             .await?
@@ -98,6 +103,9 @@ async fn render_login_page(org_slug: Option<&str>, prefill_email: Option<&str>) 
                 "oidcProviders" => oidc_providers,
                 "hasSsoProviders" => false,
                 "ldapEnabled" => ldap_enabled,
+                "allowPasswordLogin" => allow_password_login,
+                "allowPublicRegistration" => allow_public_registration,
+                "loginWelcomeMessage" => login_welcome_message,
                 "orgContext" => Some(OrgLoginContextDto {
                     slug: org.slug,
                     name: org.name,
@@ -108,10 +116,9 @@ async fn render_login_page(org_slug: Option<&str>, prefill_email: Option<&str>) 
         ));
     }
 
-    let display_mode = SystemSetting::current()
-        .await
+    let display_mode = settings
         .map(|s| s.oidc_login_display_mode)
-        .unwrap_or_else(|_| "sso_button".to_owned());
+        .unwrap_or_else(|| "sso_button".to_owned());
 
     let (oidc_providers, has_sso_providers, ldap_enabled) = if display_mode == "direct_buttons" {
         let providers: Vec<OidcLoginButtonDto> = OidcProvider::query()
@@ -149,6 +156,9 @@ async fn render_login_page(org_slug: Option<&str>, prefill_email: Option<&str>) 
             "oidcProviders" => oidc_providers,
             "hasSsoProviders" => has_sso_providers,
             "ldapEnabled" => ldap_enabled,
+            "allowPasswordLogin" => allow_password_login,
+            "allowPublicRegistration" => allow_public_registration,
+            "loginWelcomeMessage" => login_welcome_message,
             "orgContext" => Option::<OrgLoginContextDto>::None,
             "prefillEmail" => cleaned_email,
         },
@@ -316,12 +326,22 @@ pub async fn store(auth: Auth<User>, session: Session, login: ValidRequest<Login
         }
     }
 
+    // Enforce system-wide password login policy (super-admins retain break-glass password access).
+    let allow_password_login = SystemSetting::find(1)
+        .await?
+        .map(|s| s.allow_password_login)
+        .unwrap_or(true);
+    let is_super_admin_break_glass = existing_user.as_ref().is_some_and(|u| u.is_super_admin);
+
     let mut authenticated_user: Option<User> = None;
 
     if let Some(ref candidate) = existing_user
         && candidate.auth_source == "local"
         && candidate.password.is_some()
     {
+        if !allow_password_login && !is_super_admin_break_glass {
+            invalid!(email => "Password sign-in is disabled by your administrator. Please sign in with SSO.");
+        }
         let Some(validated) = auth.validate(&candidate.email, &form.password).await? else {
             rate_limit::hit(&key, limit).await?;
             invalid!(email => "These credentials do not match our records.");
@@ -338,6 +358,9 @@ pub async fn store(auth: Auth<User>, session: Session, login: ValidRequest<Login
                 invalid!(email => msg);
             }
             DirectoryAuthOutcome::NoMatch { .. } => {
+                if !allow_password_login && !is_super_admin_break_glass {
+                    invalid!(email => "Password sign-in is disabled by your administrator. Please sign in with SSO.");
+                }
                 rate_limit::hit(&key, limit).await?;
                 invalid!(email => "These credentials do not match our records.");
             }

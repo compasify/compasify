@@ -121,9 +121,42 @@ export interface SharedAuth {
     unreadNotificationsCount: number;
 }
 
+export interface SystemBrandingProps {
+    appName: string;
+    tagline: string | null;
+    logoLightUrl: string | null;
+    logoDarkUrl: string | null;
+    logoMarkUrl: string | null;
+    faviconUrl: string | null;
+    brandAccentColor: string | null;
+    loginWelcomeMessage: string | null;
+    showPoweredBy: boolean;
+    supportUrl: string | null;
+    supportEmail: string | null;
+    termsUrl: string | null;
+    privacyUrl: string | null;
+    defaultTimezone: string;
+    defaultWeekStart: 'monday' | 'sunday';
+    allowPublicRegistration: boolean;
+    allowPasswordLogin: boolean;
+    maintenanceMode: boolean;
+    maintenanceMessage: string | null;
+}
+
+export interface SystemAnnouncementProps {
+    enabled: boolean;
+    level: 'info' | 'warning' | 'danger';
+    message: string | null;
+    linkUrl: string | null;
+    linkLabel: string | null;
+    dismissible: boolean;
+}
+
 export interface SharedPageProps {
     appName: string;
     guidesUrl?: string;
+    systemBranding?: SystemBrandingProps;
+    systemAnnouncement?: SystemAnnouncementProps;
     locale: Locale;
     theme: ThemeMode;
     uiDensity?: DensityMode;

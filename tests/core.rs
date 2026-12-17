@@ -54,6 +54,8 @@ mod schedule_exchange;
 mod social_login;
 #[path = "core/sso_discovery.rs"]
 mod sso_discovery;
+#[path = "core/system_customization.rs"]
+mod system_customization;
 #[path = "core/welcome.rs"]
 mod welcome;
 

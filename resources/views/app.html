@@ -3,9 +3,13 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <meta name="theme-color" content="#0C66E4">
+        <meta name="theme-color" content="{{ page.props.systemBranding.brandAccentColor | default('#0C66E4') }}">
+        {% if page.props.systemBranding.faviconUrl %}
+        <link id="compasify-dynamic-favicon" rel="icon" href="{{ page.props.systemBranding.faviconUrl }}">
+        {% else %}
         <link rel="icon" href="/favicon.ico" sizes="any">
         <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+        {% endif %}
         <link rel="apple-touch-icon" href="/apple-touch-icon.png">
         <link rel="manifest" href="/site.webmanifest">
         <link rel="preconnect" href="https://fonts.bunny.net">
@@ -14,6 +18,7 @@
         <script>
             (function () {
                 try {
+                    window.__COMPASIFY_APP_NAME__ = {{ page.props.appName | default('Compasify') | tojson }};
                     var match = document.cookie.match(/(?:^|;\s*)theme=([^;]+)/);
                     var cookieTheme = match ? decodeURIComponent(match[1]) : null;
                     var propTheme = {{ page.props.theme | default('system') | tojson }};

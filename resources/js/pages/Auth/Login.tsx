@@ -1,5 +1,6 @@
 import { Head, Link, useForm } from '@inertiajs/react';
-import { Building2, Globe, KeyRound, ShieldCheck } from 'lucide-react';
+import { Building2, Globe, Info, KeyRound, Lock, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
 import { SocialLoginButtons } from '@/components/auth/SocialLoginButtons';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -21,22 +22,31 @@ export default function Login({
     oidcProviders = [],
     hasSsoProviders = false,
     ldapEnabled = false,
+    allowPasswordLogin = true,
+    allowPublicRegistration = true,
+    loginWelcomeMessage = null,
     orgContext = null,
     prefillEmail = null,
 }: {
     oidcProviders?: OidcPublicProviderDto[];
     hasSsoProviders?: boolean;
     ldapEnabled?: boolean;
+    allowPasswordLogin?: boolean;
+    allowPublicRegistration?: boolean;
+    loginWelcomeMessage?: string | null;
     orgContext?: OrgLoginContext | null;
     prefillEmail?: string | null;
 }) {
     const { t } = useTranslation();
+    const [showAdminBreakGlass, setShowAdminBreakGlass] = useState(false);
     const form = useForm({
         email: prefillEmail ?? '',
         password: '',
         remember: false,
         org_slug: orgContext?.slug ?? '',
     });
+
+    const showPasswordForm = allowPasswordLogin || ldapEnabled || showAdminBreakGlass;
 
     const submit = (e: React.FormEvent) => {
         e.preventDefault();
@@ -65,68 +75,98 @@ export default function Login({
                 <p className="text-sm text-[var(--text-muted)]">{t('auth.loginSubtitle')}</p>
             </div>
 
-            <form onSubmit={submit} className="space-y-4">
-                <div className="space-y-1.5">
-                    <Label htmlFor="email">{ldapEnabled ? t('auth.emailOrUsernameLabel') : t('auth.emailLabel')}</Label>
-                    <Input
-                        id="email"
-                        type="text"
-                        autoComplete="username"
-                        value={form.data.email}
-                        onChange={(e) => form.setData('email', e.target.value)}
-                        placeholder={ldapEnabled ? t('auth.emailOrUsernamePlaceholder') : undefined}
-                        required
-                    />
-                    {ldapEnabled && (
-                        <p className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
-                            <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-fg)] shrink-0" />
-                            <span>{t('auth.ldapEnabledHint')}</span>
-                        </p>
-                    )}
-                    {form.errors.email && <p className="text-xs text-[var(--danger-fg)]">{form.errors.email}</p>}
+            {loginWelcomeMessage && (
+                <div
+                    data-testid="login-welcome-message"
+                    className="mb-4 flex items-start gap-2 rounded-lg border border-[var(--info-fg)]/20 bg-[var(--info-bg)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--info-fg)]"
+                >
+                    <Info className="mt-0.5 size-4 shrink-0" />
+                    <span className="whitespace-pre-line">{loginWelcomeMessage}</span>
                 </div>
+            )}
 
-                <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                        <Label htmlFor="password">{t('auth.passwordLabel')}</Label>
-                        <Link href="/forgot-password" className="text-xs text-[var(--accent-fg)] hover:underline">
-                            {t('auth.forgotPassword')}
-                        </Link>
+            {!allowPasswordLogin && !ldapEnabled && (
+                <div
+                    data-testid="password-login-disabled-notice"
+                    className="mb-4 flex items-start gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]"
+                >
+                    <Lock className="mt-0.5 size-4 shrink-0 text-[var(--text-muted)]" />
+                    <span>{t('auth.passwordLoginDisabledNotice')}</span>
+                </div>
+            )}
+
+            {showPasswordForm && (
+                <form onSubmit={submit} className="space-y-4">
+                    <div className="space-y-1.5">
+                        <Label htmlFor="email">
+                            {ldapEnabled ? t('auth.emailOrUsernameLabel') : t('auth.emailLabel')}
+                        </Label>
+                        <Input
+                            id="email"
+                            type="text"
+                            autoComplete="username"
+                            value={form.data.email}
+                            onChange={(e) => form.setData('email', e.target.value)}
+                            placeholder={ldapEnabled ? t('auth.emailOrUsernamePlaceholder') : undefined}
+                            required
+                        />
+                        {ldapEnabled && (
+                            <p className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                                <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-fg)] shrink-0" />
+                                <span>{t('auth.ldapEnabledHint')}</span>
+                            </p>
+                        )}
+                        {form.errors.email && <p className="text-xs text-[var(--danger-fg)]">{form.errors.email}</p>}
                     </div>
-                    <Input
-                        id="password"
-                        type="password"
-                        autoComplete="current-password"
-                        value={form.data.password}
-                        onChange={(e) => form.setData('password', e.target.value)}
-                        required
-                    />
-                    {form.errors.password && <p className="text-xs text-[var(--danger-fg)]">{form.errors.password}</p>}
-                </div>
 
-                <div className="flex items-center gap-2">
-                    <Checkbox
-                        id="remember"
-                        checked={form.data.remember}
-                        onCheckedChange={(checked) => form.setData('remember', Boolean(checked))}
-                    />
-                    <Label htmlFor="remember" className="font-normal text-xs cursor-pointer">
-                        {t('auth.rememberMe')}
-                    </Label>
-                </div>
+                    <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                            <Label htmlFor="password">{t('auth.passwordLabel')}</Label>
+                            <Link href="/forgot-password" className="text-xs text-[var(--accent-fg)] hover:underline">
+                                {t('auth.forgotPassword')}
+                            </Link>
+                        </div>
+                        <Input
+                            id="password"
+                            type="password"
+                            autoComplete="current-password"
+                            value={form.data.password}
+                            onChange={(e) => form.setData('password', e.target.value)}
+                            required
+                        />
+                        {form.errors.password && (
+                            <p className="text-xs text-[var(--danger-fg)]">{form.errors.password}</p>
+                        )}
+                    </div>
 
-                <Button type="submit" className="w-full" disabled={form.processing} data-testid="login-submit">
-                    {t('auth.loginButton')}
-                </Button>
-            </form>
+                    <div className="flex items-center gap-2">
+                        <Checkbox
+                            id="remember"
+                            checked={form.data.remember}
+                            onCheckedChange={(checked) => form.setData('remember', Boolean(checked))}
+                        />
+                        <Label htmlFor="remember" className="font-normal text-xs cursor-pointer">
+                            {t('auth.rememberMe')}
+                        </Label>
+                    </div>
+
+                    <Button type="submit" className="w-full" disabled={form.processing} data-testid="login-submit">
+                        {t('auth.loginButton')}
+                    </Button>
+                </form>
+            )}
 
             {oidcProviders.length > 0 ? (
                 <div className="mt-5 space-y-2" data-testid="oidc-sso-section">
-                    <div className="flex items-center gap-3">
-                        <Separator className="flex-1" />
-                        <span className="text-xs uppercase text-[var(--text-muted)]">{t('auth.ssoSectionTitle')}</span>
-                        <Separator className="flex-1" />
-                    </div>
+                    {showPasswordForm && (
+                        <div className="flex items-center gap-3">
+                            <Separator className="flex-1" />
+                            <span className="text-xs uppercase text-[var(--text-muted)]">
+                                {t('auth.ssoSectionTitle')}
+                            </span>
+                            <Separator className="flex-1" />
+                        </div>
+                    )}
                     <div className="space-y-2">
                         {oidcProviders.map((provider) => (
                             <Button key={provider.slug} asChild variant="outline" className="w-full justify-between">
@@ -153,13 +193,15 @@ export default function Login({
             ) : (
                 hasSsoProviders && (
                     <div className="mt-5 space-y-2" data-testid="sso-discovery-section">
-                        <div className="flex items-center gap-3">
-                            <Separator className="flex-1" />
-                            <span className="text-xs uppercase text-[var(--text-muted)]">
-                                {t('auth.ssoSectionTitle')}
-                            </span>
-                            <Separator className="flex-1" />
-                        </div>
+                        {showPasswordForm && (
+                            <div className="flex items-center gap-3">
+                                <Separator className="flex-1" />
+                                <span className="text-xs uppercase text-[var(--text-muted)]">
+                                    {t('auth.ssoSectionTitle')}
+                                </span>
+                                <Separator className="flex-1" />
+                            </div>
+                        )}
                         <Button asChild variant="outline" className="w-full justify-start">
                             <Link href="/login/sso" data-testid="sso-login-button">
                                 <KeyRound className="mr-2 h-4 w-4 text-[var(--accent-fg)]" />
@@ -172,12 +214,27 @@ export default function Login({
 
             <SocialLoginButtons />
 
-            <p className="mt-6 text-center text-xs text-[var(--text-muted)]">
-                {t('auth.noAccount')}{' '}
-                <Link href="/register" className="font-semibold text-[var(--accent-fg)] hover:underline">
-                    {t('auth.createAccount')}
-                </Link>
-            </p>
+            {!allowPasswordLogin && !ldapEnabled && !showAdminBreakGlass && (
+                <div className="mt-5 text-center">
+                    <button
+                        type="button"
+                        onClick={() => setShowAdminBreakGlass(true)}
+                        data-testid="admin-break-glass-toggle"
+                        className="text-xs text-[var(--text-muted)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline cursor-pointer"
+                    >
+                        {t('auth.adminPasswordSignIn')}
+                    </button>
+                </div>
+            )}
+
+            {allowPublicRegistration && (
+                <p className="mt-6 text-center text-xs text-[var(--text-muted)]">
+                    {t('auth.noAccount')}{' '}
+                    <Link href="/register" className="font-semibold text-[var(--accent-fg)] hover:underline">
+                        {t('auth.createAccount')}
+                    </Link>
+                </p>
+            )}
         </AuthLayout>
     );
 }

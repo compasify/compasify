@@ -39,8 +39,10 @@ import {
     Wallet,
     Wrench,
 } from 'lucide-react';
+import { usePage } from '@inertiajs/react';
 import { useEffect, useId, useState } from 'react';
 import { type ProjectSpaceArtworkKey, resolveSpaceArtwork } from './ProjectSpaceArtworks';
+import type { SharedPageProps, SystemBrandingProps } from '@/types/auth';
 import type { StatusCategory } from '@/types/issue';
 import { cn } from '@/lib/utils';
 
@@ -86,23 +88,103 @@ const TEMPLATE_TYPE_GLYPHS: Record<string, LucideIcon> = {
     wrench: Wrench,
 };
 
+function useOptionalSystemBranding(): { branding?: SystemBrandingProps; appName?: string } {
+    try {
+        const page = usePage<SharedPageProps>();
+        return {
+            branding: page?.props?.systemBranding,
+            appName: page?.props?.appName,
+        };
+    } catch {
+        return {};
+    }
+}
+
 export function CompasifyLogo({
     size = 'md',
     showWordmark = false,
     className,
-    appName = 'Compasify',
+    appName,
+    logoLightUrl,
+    logoDarkUrl,
+    logoMarkUrl,
 }: {
     size?: 'sm' | 'md' | 'lg';
     showWordmark?: boolean;
     className?: string;
     appName?: string;
+    logoLightUrl?: string | null;
+    logoDarkUrl?: string | null;
+    logoMarkUrl?: string | null;
 }) {
     const id = useId();
+    const { branding, appName: sharedAppName } = useOptionalSystemBranding();
+    const resolvedAppName = appName ?? branding?.appName ?? sharedAppName ?? 'Compasify';
+    const resolvedLight = logoLightUrl !== undefined ? logoLightUrl : (branding?.logoLightUrl ?? null);
+    const resolvedDark = logoDarkUrl !== undefined ? logoDarkUrl : (branding?.logoDarkUrl ?? null);
+    const resolvedMark = logoMarkUrl !== undefined ? logoMarkUrl : (branding?.logoMarkUrl ?? null);
+
+    const [imgFailed, setImgFailed] = useState(false);
+    useEffect(() => {
+        setImgFailed(false);
+    }, [resolvedLight, resolvedDark, resolvedMark]);
+
     const bgId = `compasify-bg-${id}`;
     const lowerId = `compasify-lower-${id}`;
     const foldId = `compasify-fold-${id}`;
     const dim = size === 'sm' ? 'h-7 w-7' : size === 'lg' ? 'h-10 w-10' : 'h-8 w-8';
+    const fullLogoHeight =
+        size === 'sm' ? 'h-7 max-w-[140px]' : size === 'lg' ? 'h-10 max-w-[220px]' : 'h-8 max-w-[180px]';
     const textClass = size === 'sm' ? 'text-sm' : size === 'lg' ? 'text-xl' : 'text-base';
+
+    if (!imgFailed) {
+        if (showWordmark && (resolvedLight || resolvedDark)) {
+            const lightSrc = resolvedLight || resolvedDark!;
+            const darkSrc = resolvedDark || resolvedLight!;
+            return (
+                <span className={cn('inline-flex items-center select-none', className)}>
+                    <img
+                        src={lightSrc}
+                        alt={resolvedAppName}
+                        className={cn(fullLogoHeight, 'w-auto object-contain dark:hidden')}
+                        onError={() => setImgFailed(true)}
+                    />
+                    <img
+                        src={darkSrc}
+                        alt={resolvedAppName}
+                        className={cn(fullLogoHeight, 'hidden w-auto object-contain dark:block')}
+                        onError={() => setImgFailed(true)}
+                    />
+                </span>
+            );
+        }
+
+        if (resolvedMark || (!showWordmark && (resolvedLight || resolvedDark))) {
+            const markLightSrc = resolvedMark || resolvedLight || resolvedDark!;
+            const markDarkSrc = resolvedMark || resolvedDark || resolvedLight!;
+            return (
+                <span className={cn('inline-flex items-center gap-2.5 select-none', className)}>
+                    <img
+                        src={markLightSrc}
+                        alt={resolvedAppName}
+                        className={cn(dim, 'shrink-0 rounded-lg object-contain dark:hidden')}
+                        onError={() => setImgFailed(true)}
+                    />
+                    <img
+                        src={markDarkSrc}
+                        alt={resolvedAppName}
+                        className={cn(dim, 'hidden shrink-0 rounded-lg object-contain dark:block')}
+                        onError={() => setImgFailed(true)}
+                    />
+                    {showWordmark && (
+                        <span className={cn('font-bold tracking-tight text-[var(--text-primary)]', textClass)}>
+                            {resolvedAppName}
+                        </span>
+                    )}
+                </span>
+            );
+        }
+    }
 
     return (
         <span className={cn('inline-flex items-center gap-2.5 select-none', className)}>
@@ -150,7 +232,9 @@ export function CompasifyLogo({
                 />
             </svg>
             {showWordmark && (
-                <span className={cn('font-bold tracking-tight text-[var(--text-primary)]', textClass)}>{appName}</span>
+                <span className={cn('font-bold tracking-tight text-[var(--text-primary)]', textClass)}>
+                    {resolvedAppName}
+                </span>
             )}
         </span>
     );

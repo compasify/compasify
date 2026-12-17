@@ -3,6 +3,7 @@ pub(crate) mod api_rate_limit;
 pub mod ensure_active_user;
 mod handle_inertia_requests;
 mod idempotency;
+pub mod maintenance_mode;
 
 use laravel::http::{Next, middleware};
 use laravel::prelude::*;

@@ -184,7 +184,9 @@ export function AdminSidebarMenu({
                                             <ItemIcon
                                                 className={cn(
                                                     'size-3.5 shrink-0',
-                                                    item.active ? 'text-[var(--accent-fg)]' : 'text-[var(--text-muted)]',
+                                                    item.active
+                                                        ? 'text-[var(--accent-fg)]'
+                                                        : 'text-[var(--text-muted)]',
                                                 )}
                                             />
                                         )}

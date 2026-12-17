@@ -1,8 +1,19 @@
 import { Head } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
+import {
+    AccessAndMaintenanceSettings,
+    type SystemAccessSettingsDto,
+} from '@/components/admin/AccessAndMaintenanceSettings';
+import {
+    AnnouncementAndLinksSettings,
+    type SystemAnnouncementSettingsDto,
+} from '@/components/admin/AnnouncementAndLinksSettings';
 import { AuthenticationSystemSettings } from '@/components/admin/AuthenticationSystemSettings';
+import { BrandingSystemSettings, type SystemBrandingSettingsDto } from '@/components/admin/BrandingSystemSettings';
+import { DefaultsSystemSettings, type SystemDefaultsSettingsDto } from '@/components/admin/DefaultsSystemSettings';
 import { DevelopmentSetting } from '@/components/admin/DevelopmentPackageSettings';
 import { GeneralSystemSettings } from '@/components/admin/GeneralSystemSettings';
+import { MailSystemSettings, type SystemMailSettingsDto } from '@/components/admin/MailSystemSettings';
 import { SocialAuthSettings } from '@/components/admin/SocialAuthSettings';
 import { StorageSystemSettings, type SystemStorageSettingsDto } from '@/components/admin/StorageSystemSettings';
 import { type AiProviderConfigSummary, AiProviderSettingsCard } from '@/components/settings/AiProviderSettingsCard';
@@ -27,6 +38,64 @@ const DEFAULT_STORAGE: SystemStorageSettingsDto = {
     s3_public_url: null,
     max_upload_file_bytes: 0,
     default_org_storage_quota_bytes: 0,
+};
+
+const DEFAULT_BRANDING: SystemBrandingSettingsDto = {
+    app_name: null,
+    effective_app_name: 'Compasify',
+    app_tagline: null,
+    logo_light_url: null,
+    logo_dark_url: null,
+    logo_mark_url: null,
+    favicon_url: null,
+    brand_accent_color: null,
+    login_welcome_message: null,
+    show_powered_by: true,
+};
+
+const DEFAULT_DEFAULTS: SystemDefaultsSettingsDto = {
+    default_locale: 'en',
+    default_theme: 'system',
+    default_ui_density: 'comfortable',
+    default_timezone: 'UTC',
+    default_week_start: 'monday',
+};
+
+const DEFAULT_ANNOUNCEMENT: SystemAnnouncementSettingsDto = {
+    announcement_enabled: false,
+    announcement_level: 'info',
+    announcement_message: null,
+    announcement_link_url: null,
+    announcement_link_label: null,
+    announcement_dismissible: true,
+    guides_url: null,
+    effective_guides_url: 'https://docs.compasify.com',
+    support_url: null,
+    support_email: null,
+    terms_url: null,
+    privacy_url: null,
+};
+
+const DEFAULT_ACCESS: SystemAccessSettingsDto = {
+    allow_public_registration: true,
+    allowed_signup_domains: [],
+    allow_password_login: true,
+    maintenance_mode: false,
+    maintenance_message: null,
+};
+
+const DEFAULT_MAIL: SystemMailSettingsDto = {
+    mail_driver: 'env',
+    mail_from_address: null,
+    mail_from_name: null,
+    has_resend_api_key: false,
+    mail_smtp_host: null,
+    mail_smtp_port: 587,
+    mail_smtp_username: null,
+    has_smtp_password: false,
+    mail_smtp_encryption: 'starttls',
+    env_mail_driver: 'log',
+    env_from_address: 'hello@example.com',
 };
 
 const DEFAULT_AI_CONFIG: AiProviderConfigSummary = {
@@ -55,6 +124,11 @@ export default function SystemSettings({
     allowDevelopmentPackages,
     developmentAvailable,
     socialProviders = [],
+    brandingSettings = DEFAULT_BRANDING,
+    defaultsSettings = DEFAULT_DEFAULTS,
+    announcementSettings = DEFAULT_ANNOUNCEMENT,
+    accessSettings = DEFAULT_ACCESS,
+    mailSettings = DEFAULT_MAIL,
     storageSettings = DEFAULT_STORAGE,
     aiConfig = DEFAULT_AI_CONFIG,
 }: {
@@ -64,6 +138,11 @@ export default function SystemSettings({
     allowDevelopmentPackages?: boolean;
     developmentAvailable?: boolean;
     socialProviders?: SystemSocialProviderDto[];
+    brandingSettings?: SystemBrandingSettingsDto;
+    defaultsSettings?: SystemDefaultsSettingsDto;
+    announcementSettings?: SystemAnnouncementSettingsDto;
+    accessSettings?: SystemAccessSettingsDto;
+    mailSettings?: SystemMailSettingsDto;
     storageSettings?: SystemStorageSettingsDto;
     aiConfig?: AiProviderConfigSummary;
 }) {
@@ -90,11 +169,35 @@ export default function SystemSettings({
     const activeSocialCount = socialProviders.filter((p) => p.effective_mode === 'live').length;
     const socialBadge = socialProviders.length > 0 ? `${activeSocialCount}/${socialProviders.length}` : undefined;
     const storageDriverLabel = storageSettings.storage_driver === 's3' ? 'S3' : 'Local';
+    const mailDriverLabel =
+        mailSettings.mail_driver === 'smtp'
+            ? 'SMTP'
+            : mailSettings.mail_driver === 'resend'
+              ? 'Resend'
+              : mailSettings.mail_driver === 'log'
+                ? 'Log'
+                : 'Env';
 
     const sectionMeta: Record<SystemSettingsInlineSection, { title: string; subtitle: string }> = {
         general: {
             title: t('systemSettings.headers.generalTitle'),
             subtitle: t('systemSettings.headers.generalSubtitle'),
+        },
+        branding: {
+            title: t('systemSettings.headers.brandingTitle'),
+            subtitle: t('systemSettings.headers.brandingSubtitle'),
+        },
+        defaults: {
+            title: t('systemSettings.headers.defaultsTitle'),
+            subtitle: t('systemSettings.headers.defaultsSubtitle'),
+        },
+        announcements: {
+            title: t('systemSettings.headers.announcementsTitle'),
+            subtitle: t('systemSettings.headers.announcementsSubtitle'),
+        },
+        access: {
+            title: t('systemSettings.headers.accessTitle'),
+            subtitle: t('systemSettings.headers.accessSubtitle'),
         },
         authentication: {
             title: t('systemSettings.headers.authenticationTitle'),
@@ -103,6 +206,10 @@ export default function SystemSettings({
         social: {
             title: t('systemSettings.headers.socialTitle'),
             subtitle: t('systemSettings.headers.socialSubtitle'),
+        },
+        mail: {
+            title: t('systemSettings.headers.mailTitle'),
+            subtitle: t('systemSettings.headers.mailSubtitle'),
         },
         storage: {
             title: t('systemSettings.headers.storageTitle'),
@@ -122,6 +229,8 @@ export default function SystemSettings({
             onSelectSection={selectSection}
             socialBadge={socialBadge}
             storageDriverLabel={storageDriverLabel}
+            mailDriverLabel={mailDriverLabel}
+            maintenanceActive={accessSettings.maintenance_mode}
             title={currentMeta.title}
             subtitle={currentMeta.subtitle}
         >
@@ -137,11 +246,21 @@ export default function SystemSettings({
                 </div>
             )}
 
+            {activeSection === 'branding' && <BrandingSystemSettings branding={brandingSettings} />}
+
+            {activeSection === 'defaults' && <DefaultsSystemSettings defaults={defaultsSettings} />}
+
+            {activeSection === 'announcements' && <AnnouncementAndLinksSettings settings={announcementSettings} />}
+
+            {activeSection === 'access' && <AccessAndMaintenanceSettings settings={accessSettings} />}
+
             {activeSection === 'authentication' && (
                 <AuthenticationSystemSettings oidcLoginDisplayMode={oidcLoginDisplayMode} />
             )}
 
             {activeSection === 'social' && <SocialAuthSettings providers={socialProviders} />}
+
+            {activeSection === 'mail' && <MailSystemSettings mail={mailSettings} />}
 
             {activeSection === 'storage' && <StorageSystemSettings storage={storageSettings} />}
 

@@ -9,7 +9,7 @@ pub mod boards;
 pub use compasify_agents::http::handlers::{agent_accounts, agent_runtime_settings, project_memories};
 #[cfg(feature = "agent-runtime")]
 pub use compasify_agents::http::handlers::agent_approvals;
-pub use compasify_apps::http::handlers::{managed_apps, system_apps, wasm_apps};
+pub use compasify_apps::http::handlers::{extensions as app_extensions, managed_apps, system_apps, wasm_apps};
 pub use compasify_automation::http::handlers::{automation_rules, automation_webhooks};
 pub use compasify_docs::http::handlers::{
     page_ai, page_analytics, page_approvals, page_assets, page_change_requests, page_collab, page_comments,
@@ -58,7 +58,9 @@ pub mod quick_search;
 pub mod releases;
 pub mod setup;
 pub mod sprints;
+pub mod system_branding_assets;
 pub mod system_settings;
+pub mod system_test_mail;
 pub mod teams;
 pub mod trash;
 pub mod welcome;

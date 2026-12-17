@@ -3,6 +3,33 @@ const PREFIX: &str = "0|";
 const SUFFIX: &str = ":";
 const DEFAULT_WIDTH: usize = 6;
 pub const MAX_RANK_BODY_LEN: usize = 64;
+const MAX_FIXED_RANK: u64 = 25 * 26_u64.pow(5) - 1;
+const AFTER_STEP: u64 = 1000;
+
+fn decode_fixed(body: &str) -> Option<u64> {
+    if body.is_empty() || body.len() > DEFAULT_WIDTH {
+        return None;
+    }
+    let mut val = 0_u64;
+    for i in 0..DEFAULT_WIDTH {
+        let digit = body.as_bytes().get(i).map_or(0, |&b| char_to_val(b)) as u64;
+        val = val * 26 + digit;
+    }
+    Some(val)
+}
+
+fn encode_fixed(val: u64) -> String {
+    let mut chars = ['a'; DEFAULT_WIDTH];
+    let mut rem = val;
+    for idx in (0..DEFAULT_WIDTH).rev() {
+        chars[idx] = val_to_char((rem % 26) as u8);
+        rem /= 26;
+    }
+    if chars[DEFAULT_WIDTH - 1] == 'a' {
+        chars[DEFAULT_WIDTH - 1] = 'b';
+    }
+    chars.into_iter().collect()
+}
 
 fn strip_rank(rank: &str) -> &str {
     let s = rank.strip_prefix(PREFIX).unwrap_or(rank);
@@ -83,6 +110,15 @@ pub fn after(rank: &str) -> String {
     let body = strip_rank(rank);
     if body.is_empty() {
         return format_rank("mzzzzz");
+    }
+    if let Some(current) = decode_fixed(body)
+        && let Some(next_val) = current.checked_add(AFTER_STEP)
+        && next_val < MAX_FIXED_RANK
+    {
+        let candidate = encode_fixed(next_val);
+        if candidate.as_str() > body {
+            return format_rank(&candidate);
+        }
     }
     let max_anchor = "z".repeat(body.len().max(DEFAULT_WIDTH));
     if body >= max_anchor.as_str() {
@@ -203,9 +239,10 @@ mod tests {
         }
 
         let mut tail = INITIAL_RANK.to_owned();
-        for _ in 0..20 {
+        for _ in 0..2000 {
             let next = after(&tail);
             assert!(tail < next, "{tail} < {next}");
+            assert!(!needs_rebalance(&next), "rank grew unexpectedly: {next}");
             tail = next;
         }
     }

@@ -1,10 +1,12 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
-use laravel::http::middleware::{PreventRequestForgery, Throttle};
+use laravel::http::middleware::{PreventRequestForgery, Throttle, Timeout};
 use laravel::prelude::*;
+use laravel::time::ToSpan;
 
 use crate::http::handlers::{
     admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_org_domains, admin_overview,
-    admin_user_suspensions, agent_accounts, agent_runtime_settings, api_tokens, audit_logs, auth, automation_rules,
+    admin_user_suspensions, agent_accounts, agent_runtime_settings, api_tokens, app_extensions, audit_logs, auth,
+    automation_rules,
     backlog, board_columns, board_settings, boards, bulk_issues, collaboration_sync, comment_reactions, components,
     custom_fields, dashboard_gadgets, dashboards, dev_integrations, editor_uploads, enterprise_integrations,
     field_screens, filter_subscriptions, goal_key_results, goal_links, goals, groups, importer, invitation_accepts,
@@ -20,7 +22,8 @@ use crate::http::handlers::{
     project_feedback, project_forms, project_memories, project_roles, project_settings, project_shares,
     project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects, public_forms,
     quick_search, redmine_sync, releases, reports, saved_filters, setup, space_git_sync, space_guests,
-    sprint_completions, sprint_starts, sprints, sync_wizard, system_settings, table_views, teams, trash, webhooks,
+    sprint_completions, sprint_starts, sprints, sync_wizard, system_branding_assets, system_settings,
+    system_test_mail, table_views, teams, trash, webhooks,
     welcome, workflow_schemes, workflows, workspace_trash, your_work,
 };
 use crate::http::middleware::block_guest_workspace_routes;
@@ -30,6 +33,7 @@ pub fn routes(route: &mut Router) {
     route.get("/home", welcome::home);
     route.get("/setup", setup::show);
     route.post("/setup/admin", setup::store_admin);
+    route.get("/system/branding/{slot}", system_branding_assets::show);
 
     route.patch("/profile/locale", profile_locales::update_locale);
     route.patch("/profile/theme", profile_locales::update_theme);
@@ -135,6 +139,15 @@ pub fn routes(route: &mut Router) {
             route.get("/admin/managed-apps", managed_apps::index);
             route.post("/admin/managed-apps", managed_apps::change);
             route.patch("/admin/system-settings", system_settings::update);
+            route.post(
+                "/admin/system-settings/branding-assets/{slot}",
+                system_branding_assets::store,
+            );
+            route.delete(
+                "/admin/system-settings/branding-assets/{slot}",
+                system_branding_assets::destroy,
+            );
+            route.post("/admin/system-settings/test-mail", system_test_mail::store);
             route.patch(
                 "/admin/system-settings/social-providers/{provider}",
                 system_settings::update_social_provider,
@@ -596,6 +609,16 @@ pub fn routes(route: &mut Router) {
                 "/admin/apps/{plugin_installation}/health-check",
                 admin_apps::health_check,
             );
+            route.get("/admin/companion-apps", app_extensions::list_companions);
+            route.post("/admin/companion-apps", app_extensions::register_companion);
+            route.patch(
+                "/admin/companion-apps/{app_id}/status",
+                app_extensions::transition_companion,
+            );
+            route.delete("/admin/companion-apps/{app_id}", app_extensions::destroy_companion);
+            route.get("/admin/managed-apps/policy", app_extensions::get_org_policy);
+            route.put("/admin/managed-apps/policy", app_extensions::update_org_policy);
+            route.get("/admin/managed-apps/observability", app_extensions::observability);
 
             route.post("/admin/directories", admin_directories::store);
             route.patch("/admin/directories/{directory_config}", admin_directories::update);
@@ -647,6 +670,9 @@ pub fn routes(route: &mut Router) {
             route.post("/oauth/authorize", oauth_server::approve);
 
             route.get("/projects/{project}/apps/{plugin_id}", project_apps::show);
+            route
+                .post("/projects/{project}/apps/tools/invoke", app_extensions::invoke_project_tool)
+                .middleware(Throttle::per_minute(60).bucket("app-tool-invoke"));
 
             route.post("/admin/importer", importer::store);
             route.get("/admin/importer/{import_job}", importer::show);
@@ -660,16 +686,41 @@ pub fn routes(route: &mut Router) {
                 "/admin/sync/catalog/{provider}/{alias}/apply",
                 collaboration_sync::apply,
             );
+            route.get(
+                "/admin/sync/catalog/{provider}/{alias}/bidirectional/status",
+                collaboration_sync::bidirectional_status,
+            );
+            route.post(
+                "/admin/sync/catalog/{provider}/{alias}/bidirectional/enroll",
+                collaboration_sync::bidirectional_enroll,
+            );
+            route.post(
+                "/admin/sync/catalog/{provider}/{alias}/bidirectional/cycle",
+                collaboration_sync::bidirectional_cycle,
+            );
+            route.get("/admin/sync/profiles/{provider}", collaboration_sync::list_profiles);
+            route.post("/admin/sync/profiles/{provider}", collaboration_sync::upsert_profile);
+            route.delete(
+                "/admin/sync/profiles/{provider}/{alias}",
+                collaboration_sync::delete_profile,
+            );
             route.get("/admin/sync/jira", jira_sync::index);
             route.post("/admin/sync/jira/{alias}/preview", jira_sync::preview);
             route.post("/admin/sync/jira/{alias}/apply", jira_sync::apply);
             route.get("/admin/sync/sources", sync_wizard::sources);
             route.get("/admin/sync/redmine", redmine_sync::list);
+            route
+                .patch("/admin/sync/redmine/{id}", redmine_sync::update)
+                .middleware(Timeout::after(2.minutes()));
+            route.delete("/admin/sync/redmine/{id}", redmine_sync::destroy);
+            route.patch("/admin/sync/redmine/{id}/projects", redmine_sync::update_projects);
             route.get("/admin/sync/redmine/{id}/conflicts", redmine_sync::conflicts);
             route.post("/admin/sync/redmine/{id}/mode", redmine_sync::mode);
             route.post("/admin/sync/redmine/{id}/cycle", redmine_sync::cycle);
             route.post("/admin/sync/redmine/{id}/resolve", redmine_sync::resolve);
-            route.post("/admin/sync/redmine/connections", redmine_sync::connect);
+            route
+                .post("/admin/sync/redmine/connections", redmine_sync::connect)
+                .middleware(Timeout::after(2.minutes()));
             route.get("/admin/sync/redmine/{id}/discovery", redmine_sync::discovery);
             route.post("/admin/sync/redmine/{id}/approve", redmine_sync::approve);
             route.get("/admin/sync/redmine/{id}/status", redmine_sync::status);
@@ -688,8 +739,15 @@ pub fn routes(route: &mut Router) {
                 "/admin/sync/redmine/{id}/import/status",
                 redmine_sync::create_import_status,
             );
-            route.post("/admin/sync/redmine/{id}/import/preview", redmine_sync::import_preview);
-            route.post("/admin/sync/redmine/{id}/import/apply", redmine_sync::import_apply);
+            route
+                .post("/admin/sync/redmine/{id}/import/preview", redmine_sync::import_preview)
+                .middleware(Timeout::after(2.minutes()));
+            route
+                .post("/admin/sync/redmine/{id}/import/apply", redmine_sync::import_apply)
+                .middleware(Timeout::after(5.minutes()));
+            route
+                .post("/admin/sync/redmine/{id}/import/extras", redmine_sync::import_extras)
+                .middleware(Timeout::after(5.minutes()));
 
             route.post("/admin/sync/connections", sync_wizard::connection);
             route.post("/admin/sync/projects", sync_wizard::project);

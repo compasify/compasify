@@ -6,7 +6,7 @@ use laravel::validation::invalid;
 use sha2::{Digest, Sha256};
 
 use crate::mail::OrganizationInviteMail;
-use crate::models::{OrgRole, Organization, OrganizationInvitation, OrganizationMember, User};
+use crate::models::{OrgRole, Organization, OrganizationInvitation, OrganizationMember, SystemSetting, User};
 use crate::services::dev_mailbox;
 
 pub struct CreateInvitationParams<'a> {
@@ -66,7 +66,15 @@ pub async fn create_invitation(params: CreateInvitationParams<'_>) -> laravel::R
     let accept_url = route!(crate::http::handlers::invitation_accepts::show, token = &raw_token)?;
 
     if let Some(ref email) = invitation.email {
+        let app_name = SystemSetting::find(1)
+            .await
+            .ok()
+            .flatten()
+            .map(|s| s.effective_app_name())
+            .unwrap_or_else(|| "Compasify".to_owned());
+
         let mailable = OrganizationInviteMail {
+            app_name: app_name.clone(),
             organization_name: org.name.clone(),
             inviter_name: inviter.name.clone(),
             role: params.role.as_str().to_owned(),
@@ -75,7 +83,7 @@ pub async fn create_invitation(params: CreateInvitationParams<'_>) -> laravel::R
 
         dev_mailbox::record(
             email,
-            format!("You're invited to join {} on Compasify", org.name),
+            format!("You're invited to join {} on {app_name}", org.name),
             "organization_invite",
             Some(accept_url.clone()),
             Some(raw_token.clone()),

@@ -5,7 +5,7 @@ use laravel::mail;
 use laravel::prelude::*;
 
 use crate::http::handlers::auth::login;
-use crate::models::User;
+use crate::models::{SystemSetting, User};
 use crate::services::dev_mailbox;
 
 #[laravel::input]
@@ -46,13 +46,20 @@ pub async fn send_reset_link(
         .send_reset_link_with(&form.email, async |user, token| {
             let url = route!(show_reset, token = &token, email = &form.email)?;
 
+            let app_name = SystemSetting::find(1)
+                .await
+                .ok()
+                .flatten()
+                .map(|s| s.effective_app_name())
+                .unwrap_or_else(|| "Compasify".to_owned());
+
             dev_mailbox::record(
                 &user.email,
                 "Reset your password",
                 "password_reset",
                 Some(url.clone()),
                 Some(token.clone()),
-                format!("Reset your Compasify password: {url}"),
+                format!("Reset your {app_name} password: {url}"),
             );
 
             mail::to(&user).queue(ResetPasswordEmail { url, token }).await

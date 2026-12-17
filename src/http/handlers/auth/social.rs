@@ -194,6 +194,12 @@ pub async fn callback(
                 "Local super-admin accounts must sign in with password and link social providers from Profile Settings.",
             ));
         }
+        SocialAuthOutcome::RegistrationClosed => {
+            return Ok(redirect!(login::show).with(
+                "status",
+                "Public registration is disabled by your administrator. Please ask an administrator for an invitation.",
+            ));
+        }
         SocialAuthOutcome::UnverifiedEmail { is_microsoft_org } => {
             let msg = if is_microsoft_org {
                 "Your Microsoft organization account email could not be verified. Ensure the `xms_edov` optional claim is enabled on the Entra ID app or trust the tenant in System Settings."

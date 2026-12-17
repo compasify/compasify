@@ -122,6 +122,7 @@ pub enum SocialAuthOutcome {
     Authenticated(Box<User>),
     Suspended,
     BreakGlassProtected,
+    RegistrationClosed,
     UnverifiedEmail { is_microsoft_org: bool },
     MissingEmail,
     DomainNotAllowed { domain: Option<String> },
@@ -1015,6 +1016,34 @@ pub async fn authenticate_social_profile(
         return Ok(SocialAuthOutcome::Authenticated(Box::new(user)));
     }
 
+    let settings = compasify_core::models::SystemSetting::find(1).await?;
+    if let Some(ref s) = settings {
+        if !s.allow_public_registration {
+            return Ok(SocialAuthOutcome::RegistrationClosed);
+        }
+        if !s.is_signup_email_allowed(&email) {
+            let domain = email.rsplit_once('@').map(|(_, d)| d.to_owned());
+            return Ok(SocialAuthOutcome::DomainNotAllowed { domain });
+        }
+    }
+
+    let default_timezone = settings
+        .as_ref()
+        .map(compasify_core::models::SystemSetting::normalized_default_timezone)
+        .unwrap_or("UTC");
+    let default_locale = settings
+        .as_ref()
+        .map(compasify_core::models::SystemSetting::normalized_default_locale)
+        .unwrap_or("en");
+    let default_theme = settings
+        .as_ref()
+        .map(compasify_core::models::SystemSetting::normalized_default_theme)
+        .unwrap_or("system");
+    let default_density = settings
+        .as_ref()
+        .map(compasify_core::models::SystemSetting::normalized_default_ui_density)
+        .unwrap_or("comfortable");
+
     let display_name = profile
         .name
         .as_deref()
@@ -1029,9 +1058,10 @@ pub async fn authenticate_social_profile(
         email_verified_at: now,
         provider: &profile.provider,
         provider_id: &profile.id,
-        timezone: "UTC",
-        locale: "en",
-        theme: "system",
+        timezone: default_timezone,
+        locale: default_locale,
+        theme: default_theme,
+        ui_density: default_density,
         auth_source: "social",
     })
     .await?;

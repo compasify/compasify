@@ -1,11 +1,12 @@
 import { Head, Link, usePage } from '@inertiajs/react';
-import { ArrowLeft, Home, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, Home, LifeBuoy, ShieldAlert } from 'lucide-react';
 import { CompasifyLogo } from '@/components/icons/JiraIcons';
 import { LocaleToggle } from '@/components/shell/LocaleToggle';
 import { ThemeToggle } from '@/components/shell/ThemeToggle';
 import { Button } from '@/components/ui/button';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from '@/i18n';
+import { resolveSupportHref } from '@/lib/branding';
 import type { SharedPageProps } from '@/types/auth';
 
 interface Props {
@@ -19,6 +20,7 @@ export default function Error({ error }: Props) {
     useTheme();
     const { t } = useTranslation();
     const page = usePage<SharedPageProps>();
+    const supportHref = resolveSupportHref(page.props?.systemBranding);
 
     const title =
         error.status === 404
@@ -78,6 +80,18 @@ export default function Error({ error }: Props) {
                                 <span>{t('errors.backHome')}</span>
                             </Link>
                         </Button>
+                        {supportHref && (
+                            <Button asChild variant="outline" size="sm">
+                                <a
+                                    href={supportHref}
+                                    target={supportHref.startsWith('http') ? '_blank' : undefined}
+                                    rel={supportHref.startsWith('http') ? 'noopener noreferrer' : undefined}
+                                >
+                                    <LifeBuoy className="h-4 w-4" />
+                                    <span>{t('nav.support')}</span>
+                                </a>
+                            </Button>
+                        )}
                     </div>
                 </div>
             </main>

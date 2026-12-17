@@ -1,0 +1,12 @@
+{% extends "laravel::mail.message" %}
+
+{% block content %}
+    <h1>Test email from {{ app_name }}</h1>
+    <p>
+        This is a test email triggered by <strong>{{ sender_name }}</strong> from
+        <strong>{{ app_name }}</strong> System Settings using the <code>{{ driver }}</code> mail driver.
+    </p>
+    <p>
+        If you received this message, your outbound mail configuration is working properly.
+    </p>
+{% endblock %}

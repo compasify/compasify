@@ -92,6 +92,7 @@ export default defineConfig({
             'bootstrap/ssr/**',
             'storage/**',
             'target/**',
+            'target-tests/**',
             '**/target/**',
         ],
         options: { denyWarnings: true, typeAware: true, typeCheck: true },
@@ -109,6 +110,7 @@ export default defineConfig({
             'crates/sync-*/src/**/*.graphql',
             'resources/views/**',
             '**/target/**',
+            'target-tests/**',
             'public/**',
             'storage/**',
             // CPK signed inputs are canonical compact JSON. CI checks the raw
@@ -259,7 +261,7 @@ export default defineConfig({
         // The app writes to storage/ and Cargo to target/ (and crates/*/target): none of these are frontend sources.
         watch: {
             ignored: [
-                /(^|[\\/])(\.agents|\.cargo|\.git|\.idea|crates|database|docs|node_modules|public[\\/]build|src|storage|target|tests)([\\/]|$)/,
+                /(^|[\\/])(\.agents|\.cargo|\.git|\.idea|crates|database|docs|node_modules|public[\\/]build|src|storage|target|target-tests|tests)([\\/]|$)/,
             ],
             ...(process.env.DOCKER_DEV === 'true' && {
                 usePolling: true,

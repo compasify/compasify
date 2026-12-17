@@ -21,7 +21,9 @@ import {
 import { useState } from 'react';
 import { CompasifyLogo, IssueTypeIcon } from '@/components/icons/JiraIcons';
 import { LocaleToggle } from '@/components/shell/LocaleToggle';
+import { SystemAnnouncementBanner } from '@/components/shell/SystemAnnouncementBanner';
 import { ThemeToggle } from '@/components/shell/ThemeToggle';
+import { resolveSupportHref } from '@/lib/branding';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useTheme } from '@/hooks/useTheme';
@@ -122,6 +124,7 @@ export default function HomeIndex() {
     return (
         <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
             <Head title={t('home.pageTitle')} />
+            <SystemAnnouncementBanner />
 
             {/* Sticky Public Header */}
             <header className="sticky top-0 z-40 border-b border-[var(--border-default)] bg-[var(--bg-elevated)]/90 backdrop-blur-md">
@@ -746,7 +749,9 @@ export default function HomeIndex() {
                 <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 px-4 py-8 sm:flex-row sm:items-center sm:px-6 lg:px-8">
                     <div className="space-y-2">
                         <CompasifyLogo size="sm" showWordmark appName={appName} />
-                        <p className="max-w-md text-xs text-[var(--text-muted)]">{t('home.footer.tagline')}</p>
+                        <p className="max-w-md text-xs text-[var(--text-muted)]">
+                            {props.systemBranding?.tagline || t('home.footer.tagline')}
+                        </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-5 text-xs font-medium text-[var(--text-secondary)]">
                         <a
@@ -760,6 +765,48 @@ export default function HomeIndex() {
                         <a href="/api/v1/docs" className="hover:text-[var(--accent-fg)]">
                             {t('home.footer.apiDocs')}
                         </a>
+                        {resolveSupportHref(props.systemBranding) && (
+                            <a
+                                href={resolveSupportHref(props.systemBranding)!}
+                                target={
+                                    resolveSupportHref(props.systemBranding)!.startsWith('http') ? '_blank' : undefined
+                                }
+                                rel={
+                                    resolveSupportHref(props.systemBranding)!.startsWith('http')
+                                        ? 'noopener noreferrer'
+                                        : undefined
+                                }
+                                className="hover:text-[var(--accent-fg)]"
+                            >
+                                {t('nav.support')}
+                            </a>
+                        )}
+                        {props.systemBranding?.termsUrl && (
+                            <a
+                                href={props.systemBranding.termsUrl}
+                                target={props.systemBranding.termsUrl.startsWith('http') ? '_blank' : undefined}
+                                rel={
+                                    props.systemBranding.termsUrl.startsWith('http') ? 'noopener noreferrer' : undefined
+                                }
+                                className="hover:text-[var(--accent-fg)]"
+                            >
+                                {t('systemBanner.terms')}
+                            </a>
+                        )}
+                        {props.systemBranding?.privacyUrl && (
+                            <a
+                                href={props.systemBranding.privacyUrl}
+                                target={props.systemBranding.privacyUrl.startsWith('http') ? '_blank' : undefined}
+                                rel={
+                                    props.systemBranding.privacyUrl.startsWith('http')
+                                        ? 'noopener noreferrer'
+                                        : undefined
+                                }
+                                className="hover:text-[var(--accent-fg)]"
+                            >
+                                {t('systemBanner.privacy')}
+                            </a>
+                        )}
                         {isAuthenticated ? (
                             <Link href="/your-work" className="hover:text-[var(--accent-fg)]">
                                 {t('home.footer.workspace')}

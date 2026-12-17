@@ -11,6 +11,7 @@ use crate::actions::apps::development;
 use crate::config::services::{OAuthConfig, SocialPolicyConfig};
 use crate::models::{AiConfigScope, SocialAuthProvider, SystemSetting, User};
 use crate::services::file_storage::{self, StorageDriver};
+use crate::services::system_mail::{self, MailDriver};
 use crate::services::{oauth, page_ai};
 
 #[laravel::input]
@@ -38,6 +39,135 @@ pub struct UpdateSystemSettingsInput {
     pub s3_public_url: Sometimes<Option<String>>,
     pub max_upload_file_bytes: Sometimes<i64>,
     pub default_org_storage_quota_bytes: Sometimes<i64>,
+
+    // Branding & Appearance
+    #[validate(max_length(100))]
+    pub app_name: Sometimes<Option<String>>,
+    #[validate(max_length(240))]
+    pub app_tagline: Sometimes<Option<String>>,
+    #[validate(max_length(16))]
+    pub brand_accent_color: Sometimes<Option<String>>,
+    #[validate(max_length(1000))]
+    pub login_welcome_message: Sometimes<Option<String>>,
+    pub show_powered_by: Sometimes<bool>,
+
+    // Defaults & Localization
+    #[validate(max_length(10))]
+    pub default_locale: Sometimes<String>,
+    #[validate(max_length(16))]
+    pub default_theme: Sometimes<String>,
+    #[validate(max_length(16))]
+    pub default_ui_density: Sometimes<String>,
+    #[validate(max_length(64))]
+    pub default_timezone: Sometimes<String>,
+    #[validate(max_length(16))]
+    pub default_week_start: Sometimes<String>,
+
+    // Announcement Banner & Links
+    pub announcement_enabled: Sometimes<bool>,
+    #[validate(max_length(16))]
+    pub announcement_level: Sometimes<String>,
+    #[validate(max_length(1000))]
+    pub announcement_message: Sometimes<Option<String>>,
+    #[validate(max_length(500))]
+    pub announcement_link_url: Sometimes<Option<String>>,
+    #[validate(max_length(120))]
+    pub announcement_link_label: Sometimes<Option<String>>,
+    pub announcement_dismissible: Sometimes<bool>,
+    #[validate(max_length(500))]
+    pub guides_url: Sometimes<Option<String>>,
+    #[validate(max_length(500))]
+    pub support_url: Sometimes<Option<String>>,
+    #[validate(max_length(255))]
+    pub support_email: Sometimes<Option<String>>,
+    #[validate(max_length(500))]
+    pub terms_url: Sometimes<Option<String>>,
+    #[validate(max_length(500))]
+    pub privacy_url: Sometimes<Option<String>>,
+
+    // Access, Registration & Maintenance
+    pub allow_public_registration: Sometimes<bool>,
+    pub allowed_signup_domains: Sometimes<Vec<String>>,
+    pub allow_password_login: Sometimes<bool>,
+    pub maintenance_mode: Sometimes<bool>,
+    #[validate(max_length(1000))]
+    pub maintenance_message: Sometimes<Option<String>>,
+
+    // Outbound Mail
+    #[validate(max_length(32))]
+    pub mail_driver: Sometimes<String>,
+    #[validate(max_length(255))]
+    pub mail_from_address: Sometimes<Option<String>>,
+    #[validate(max_length(120))]
+    pub mail_from_name: Sometimes<Option<String>>,
+    #[validate(max_length(500))]
+    pub mail_resend_api_key: Sometimes<Option<String>>,
+    pub clear_mail_resend_api_key: Sometimes<bool>,
+    #[validate(max_length(255))]
+    pub mail_smtp_host: Sometimes<Option<String>>,
+    pub mail_smtp_port: Sometimes<i32>,
+    #[validate(max_length(255))]
+    pub mail_smtp_username: Sometimes<Option<String>>,
+    #[validate(max_length(500))]
+    pub mail_smtp_password: Sometimes<Option<String>>,
+    pub clear_mail_smtp_password: Sometimes<bool>,
+    #[validate(max_length(16))]
+    pub mail_smtp_encryption: Sometimes<String>,
+}
+
+impl UpdateSystemSettingsInput {
+    fn has_non_development_fields(&self) -> bool {
+        matches!(&self.allow_self_service_organizations, Sometimes::Present(_))
+            || matches!(&self.show_public_home_page, Sometimes::Present(_))
+            || matches!(&self.oidc_login_display_mode, Sometimes::Present(_))
+            || matches!(&self.storage_driver, Sometimes::Present(_))
+            || matches!(&self.s3_endpoint, Sometimes::Present(_))
+            || matches!(&self.s3_bucket, Sometimes::Present(_))
+            || matches!(&self.s3_region, Sometimes::Present(_))
+            || matches!(&self.s3_access_key_id, Sometimes::Present(_))
+            || matches!(&self.s3_secret_access_key, Sometimes::Present(_))
+            || matches!(&self.s3_use_path_style, Sometimes::Present(_))
+            || matches!(&self.s3_public_url, Sometimes::Present(_))
+            || matches!(&self.max_upload_file_bytes, Sometimes::Present(_))
+            || matches!(&self.default_org_storage_quota_bytes, Sometimes::Present(_))
+            || matches!(&self.app_name, Sometimes::Present(_))
+            || matches!(&self.app_tagline, Sometimes::Present(_))
+            || matches!(&self.brand_accent_color, Sometimes::Present(_))
+            || matches!(&self.login_welcome_message, Sometimes::Present(_))
+            || matches!(&self.show_powered_by, Sometimes::Present(_))
+            || matches!(&self.default_locale, Sometimes::Present(_))
+            || matches!(&self.default_theme, Sometimes::Present(_))
+            || matches!(&self.default_ui_density, Sometimes::Present(_))
+            || matches!(&self.default_timezone, Sometimes::Present(_))
+            || matches!(&self.default_week_start, Sometimes::Present(_))
+            || matches!(&self.announcement_enabled, Sometimes::Present(_))
+            || matches!(&self.announcement_level, Sometimes::Present(_))
+            || matches!(&self.announcement_message, Sometimes::Present(_))
+            || matches!(&self.announcement_link_url, Sometimes::Present(_))
+            || matches!(&self.announcement_link_label, Sometimes::Present(_))
+            || matches!(&self.announcement_dismissible, Sometimes::Present(_))
+            || matches!(&self.guides_url, Sometimes::Present(_))
+            || matches!(&self.support_url, Sometimes::Present(_))
+            || matches!(&self.support_email, Sometimes::Present(_))
+            || matches!(&self.terms_url, Sometimes::Present(_))
+            || matches!(&self.privacy_url, Sometimes::Present(_))
+            || matches!(&self.allow_public_registration, Sometimes::Present(_))
+            || matches!(&self.allowed_signup_domains, Sometimes::Present(_))
+            || matches!(&self.allow_password_login, Sometimes::Present(_))
+            || matches!(&self.maintenance_mode, Sometimes::Present(_))
+            || matches!(&self.maintenance_message, Sometimes::Present(_))
+            || matches!(&self.mail_driver, Sometimes::Present(_))
+            || matches!(&self.mail_from_address, Sometimes::Present(_))
+            || matches!(&self.mail_from_name, Sometimes::Present(_))
+            || matches!(&self.mail_resend_api_key, Sometimes::Present(_))
+            || matches!(&self.clear_mail_resend_api_key, Sometimes::Present(_))
+            || matches!(&self.mail_smtp_host, Sometimes::Present(_))
+            || matches!(&self.mail_smtp_port, Sometimes::Present(_))
+            || matches!(&self.mail_smtp_username, Sometimes::Present(_))
+            || matches!(&self.mail_smtp_password, Sometimes::Present(_))
+            || matches!(&self.clear_mail_smtp_password, Sometimes::Present(_))
+            || matches!(&self.mail_smtp_encryption, Sometimes::Present(_))
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -78,6 +208,28 @@ pub struct UpdateSocialProviderInput {
     pub enterprise_url: Sometimes<Option<String>>,
 }
 
+fn is_valid_hex_color(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(|b| b.is_ascii_hexdigit())
+}
+
+fn is_valid_http_or_relative_url(raw: &str, allow_mailto: bool, allow_relative: bool) -> bool {
+    if allow_relative && raw.starts_with('/') && !raw.starts_with("//") {
+        return true;
+    }
+    let Ok(parsed) = url::Url::parse(raw) else {
+        return false;
+    };
+    matches!(parsed.scheme(), "http" | "https") || (allow_mailto && parsed.scheme() == "mailto")
+}
+
+fn is_valid_email_like(raw: &str) -> bool {
+    let Some((local, domain)) = raw.split_once('@') else {
+        return false;
+    };
+    !local.is_empty() && !domain.is_empty() && domain.contains('.') && !raw.chars().any(char::is_whitespace)
+}
+
 pub async fn show(
     Authenticated(user): Authenticated<User>,
     oauth_cfg: Section<OAuthConfig>,
@@ -109,6 +261,15 @@ pub async fn show(
 
     let dev = development::configured().await?;
     let ai_config = page_ai::get_config_summary(AiConfigScope::System, None).await?;
+    let env_mail_driver = std::env::var("MAIL_MAILER")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "log".to_owned());
+    let env_from_address = std::env::var("MAIL_FROM_ADDRESS")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "hello@example.com".to_owned());
+
     Ok(inertia::render(
         "Admin/SystemSettings",
         props! {
@@ -116,9 +277,62 @@ pub async fn show(
             "developmentAvailable" => development::available(),
             "allowSelfServiceOrganizations" => settings.allow_self_service_organizations,
             "showPublicHomePage" => settings.show_public_home_page,
-            "oidcLoginDisplayMode" => settings.oidc_login_display_mode,
+            "oidcLoginDisplayMode" => settings.oidc_login_display_mode.clone(),
             "socialProviders" => social_providers,
             "aiConfig" => ai_config,
+            "brandingSettings" => json!({
+                "app_name": settings.app_name,
+                "effective_app_name": settings.effective_app_name(),
+                "app_tagline": settings.app_tagline,
+                "logo_light_url": settings.logo_light_url(),
+                "logo_dark_url": settings.logo_dark_url(),
+                "logo_mark_url": settings.logo_mark_url(),
+                "favicon_url": settings.favicon_url(),
+                "brand_accent_color": settings.brand_accent_color,
+                "login_welcome_message": settings.login_welcome_message,
+                "show_powered_by": settings.show_powered_by,
+            }),
+            "defaultsSettings" => json!({
+                "default_locale": settings.normalized_default_locale(),
+                "default_theme": settings.normalized_default_theme(),
+                "default_ui_density": settings.normalized_default_ui_density(),
+                "default_timezone": settings.normalized_default_timezone(),
+                "default_week_start": settings.normalized_default_week_start(),
+            }),
+            "announcementSettings" => json!({
+                "announcement_enabled": settings.announcement_enabled,
+                "announcement_level": settings.announcement_level,
+                "announcement_message": settings.announcement_message,
+                "announcement_link_url": settings.announcement_link_url,
+                "announcement_link_label": settings.announcement_link_label,
+                "announcement_dismissible": settings.announcement_dismissible,
+                "guides_url": settings.guides_url,
+                "effective_guides_url": settings.effective_guides_url(),
+                "support_url": settings.support_url,
+                "support_email": settings.support_email,
+                "terms_url": settings.terms_url,
+                "privacy_url": settings.privacy_url,
+            }),
+            "accessSettings" => json!({
+                "allow_public_registration": settings.allow_public_registration,
+                "allowed_signup_domains": &*settings.allowed_signup_domains,
+                "allow_password_login": settings.allow_password_login,
+                "maintenance_mode": settings.maintenance_mode,
+                "maintenance_message": settings.maintenance_message,
+            }),
+            "mailSettings" => json!({
+                "mail_driver": settings.mail_driver,
+                "mail_from_address": settings.mail_from_address,
+                "mail_from_name": settings.mail_from_name,
+                "has_resend_api_key": settings.mail_resend_api_key_encrypted.is_some(),
+                "mail_smtp_host": settings.mail_smtp_host,
+                "mail_smtp_port": settings.mail_smtp_port,
+                "mail_smtp_username": settings.mail_smtp_username,
+                "has_smtp_password": settings.mail_smtp_password_encrypted.is_some(),
+                "mail_smtp_encryption": settings.mail_smtp_encryption,
+                "env_mail_driver": env_mail_driver,
+                "env_from_address": env_from_address,
+            }),
             "storageSettings" => json!({
                 "storage_driver": settings.storage_driver,
                 "s3_endpoint": settings.s3_endpoint,
@@ -143,27 +357,13 @@ pub async fn update(
     let mut settings = SystemSetting::current().await?;
 
     if let Sometimes::Present(allow) = input.allow_development_packages {
-        // This is a separate consent action. A subsequent storage validation
-        // failure must never leave unsigned package intake enabled.
-        laravel::abort_unless(
-            !matches!(&input.allow_self_service_organizations, Sometimes::Present(_))
-                && !matches!(&input.show_public_home_page, Sometimes::Present(_))
-                && !matches!(&input.oidc_login_display_mode, Sometimes::Present(_))
-                && !matches!(&input.storage_driver, Sometimes::Present(_))
-                && !matches!(&input.s3_endpoint, Sometimes::Present(_))
-                && !matches!(&input.s3_bucket, Sometimes::Present(_))
-                && !matches!(&input.s3_region, Sometimes::Present(_))
-                && !matches!(&input.s3_access_key_id, Sometimes::Present(_))
-                && !matches!(&input.s3_secret_access_key, Sometimes::Present(_))
-                && !matches!(&input.s3_use_path_style, Sometimes::Present(_))
-                && !matches!(&input.s3_public_url, Sometimes::Present(_))
-                && !matches!(&input.max_upload_file_bytes, Sometimes::Present(_))
-                && !matches!(&input.default_org_storage_quota_bytes, Sometimes::Present(_)),
-            422,
-        )?;
+        // This is a separate consent action. A subsequent validation failure
+        // must never leave unsigned package intake enabled.
+        laravel::abort_unless(!input.has_non_development_fields(), 422)?;
         development::configure(&user, allow).await?;
         return Ok(Redirect::to("/admin/system-settings"));
     }
+
     if let Sometimes::Present(allow) = input.allow_self_service_organizations {
         update!(settings {
             allow_self_service_organizations: allow,
@@ -187,6 +387,318 @@ pub async fn update(
         })
         .await?;
     }
+
+    // Branding & Appearance
+    if let Sometimes::Present(name) = input.app_name {
+        let cleaned = name.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        update!(settings { app_name: cleaned }).await?;
+    }
+    if let Sometimes::Present(tagline) = input.app_tagline {
+        let cleaned = tagline.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        update!(settings { app_tagline: cleaned }).await?;
+    }
+    if let Sometimes::Present(color_opt) = input.brand_accent_color {
+        let cleaned = color_opt.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if let Some(hex) = cleaned
+            && !is_valid_hex_color(hex)
+        {
+            invalid!(brand_accent_color => "Brand accent color must be a valid 6-digit hex color like #0C66E4.");
+        }
+        update!(settings {
+            brand_accent_color: cleaned,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(welcome_msg) = input.login_welcome_message {
+        let cleaned = welcome_msg.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        update!(settings {
+            login_welcome_message: cleaned,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(show_powered) = input.show_powered_by {
+        update!(settings {
+            show_powered_by: show_powered,
+        })
+        .await?;
+    }
+
+    // Defaults & Localization
+    if let Sometimes::Present(locale_raw) = input.default_locale {
+        let locale = match locale_raw.trim() {
+            "en" => "en",
+            "vi" => "vi",
+            _ => invalid!(default_locale => "Default locale must be 'en' or 'vi'."),
+        };
+        update!(settings { default_locale: locale }).await?;
+    }
+    if let Sometimes::Present(theme_raw) = input.default_theme {
+        let theme = match theme_raw.trim() {
+            "system" => "system",
+            "light" => "light",
+            "dark" => "dark",
+            _ => invalid!(default_theme => "Default theme must be 'system', 'light', or 'dark'."),
+        };
+        update!(settings { default_theme: theme }).await?;
+    }
+    if let Sometimes::Present(density_raw) = input.default_ui_density {
+        let density = match density_raw.trim() {
+            "comfortable" => "comfortable",
+            "compact" => "compact",
+            _ => invalid!(default_ui_density => "Default density must be 'comfortable' or 'compact'."),
+        };
+        update!(settings {
+            default_ui_density: density,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(tz_raw) = input.default_timezone {
+        let cleaned = tz_raw.trim();
+        let tz = if cleaned.is_empty() { "UTC" } else { cleaned };
+        if tz.chars().any(char::is_whitespace) {
+            invalid!(default_timezone => "Timezone must be a valid IANA identifier such as UTC or Asia/Ho_Chi_Minh.");
+        }
+        update!(settings { default_timezone: tz }).await?;
+    }
+    if let Sometimes::Present(week_raw) = input.default_week_start {
+        let week = match week_raw.trim() {
+            "monday" => "monday",
+            "sunday" => "sunday",
+            _ => invalid!(default_week_start => "Week start must be 'monday' or 'sunday'."),
+        };
+        update!(settings {
+            default_week_start: week,
+        })
+        .await?;
+    }
+
+    // Announcement Banner & Links
+    if let Sometimes::Present(enabled) = input.announcement_enabled {
+        update!(settings {
+            announcement_enabled: enabled,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(level_raw) = input.announcement_level {
+        let level = match level_raw.trim() {
+            "info" => "info",
+            "warning" => "warning",
+            "danger" => "danger",
+            _ => invalid!(announcement_level => "Announcement level must be 'info', 'warning', or 'danger'."),
+        };
+        update!(settings {
+            announcement_level: level,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(msg) = input.announcement_message {
+        let cleaned = msg.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        update!(settings {
+            announcement_message: cleaned,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(link_opt) = input.announcement_link_url {
+        let cleaned = link_opt.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if let Some(u) = cleaned
+            && !is_valid_http_or_relative_url(u, false, true)
+        {
+            invalid!(announcement_link_url => "Announcement link must be a relative path or http/https URL.");
+        }
+        update!(settings {
+            announcement_link_url: cleaned,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(label) = input.announcement_link_label {
+        let cleaned = label.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        update!(settings {
+            announcement_link_label: cleaned,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(dismissible) = input.announcement_dismissible {
+        update!(settings {
+            announcement_dismissible: dismissible,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(guides_opt) = input.guides_url {
+        let cleaned = guides_opt
+            .as_deref()
+            .map(|s| s.trim().trim_end_matches('/'))
+            .filter(|s| !s.is_empty());
+        if let Some(u) = cleaned
+            && !is_valid_http_or_relative_url(u, false, false)
+        {
+            invalid!(guides_url => "Guides URL must be a valid http/https URL.");
+        }
+        update!(settings { guides_url: cleaned }).await?;
+    }
+    if let Sometimes::Present(support_opt) = input.support_url {
+        let cleaned = support_opt.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if let Some(u) = cleaned
+            && !is_valid_http_or_relative_url(u, true, true)
+        {
+            invalid!(support_url => "Support URL must be a valid http/https, mailto, or relative URL.");
+        }
+        update!(settings { support_url: cleaned }).await?;
+    }
+    if let Sometimes::Present(email_opt) = input.support_email {
+        let cleaned = email_opt.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if let Some(email) = cleaned
+            && !is_valid_email_like(email)
+        {
+            invalid!(support_email => "Support email must be a valid email address.");
+        }
+        update!(settings { support_email: cleaned }).await?;
+    }
+    if let Sometimes::Present(terms_opt) = input.terms_url {
+        let cleaned = terms_opt.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if let Some(u) = cleaned
+            && !is_valid_http_or_relative_url(u, false, true)
+        {
+            invalid!(terms_url => "Terms URL must be a valid http/https or relative URL.");
+        }
+        update!(settings { terms_url: cleaned }).await?;
+    }
+    if let Sometimes::Present(privacy_opt) = input.privacy_url {
+        let cleaned = privacy_opt.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if let Some(u) = cleaned
+            && !is_valid_http_or_relative_url(u, false, true)
+        {
+            invalid!(privacy_url => "Privacy policy URL must be a valid http/https or relative URL.");
+        }
+        update!(settings { privacy_url: cleaned }).await?;
+    }
+
+    // Access, Registration & Maintenance
+    if let Sometimes::Present(allow_reg) = input.allow_public_registration {
+        update!(settings {
+            allow_public_registration: allow_reg,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(domains) = input.allowed_signup_domains {
+        let cleaned: Vec<String> = oauth::normalize_string_list(&domains)
+            .into_iter()
+            .map(|d| d.trim().trim_start_matches('@').to_ascii_lowercase())
+            .filter(|d| !d.is_empty())
+            .collect();
+        update!(settings {
+            allowed_signup_domains: DbJson(cleaned),
+        })
+        .await?;
+    }
+    if let Sometimes::Present(allow_pw) = input.allow_password_login {
+        update!(settings {
+            allow_password_login: allow_pw,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(maint) = input.maintenance_mode {
+        update!(settings {
+            maintenance_mode: maint,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(maint_msg) = input.maintenance_message {
+        let cleaned = maint_msg.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        update!(settings {
+            maintenance_message: cleaned,
+        })
+        .await?;
+    }
+
+    // Outbound Mail
+    if let Sometimes::Present(driver_raw) = input.mail_driver {
+        let normalized = MailDriver::parse(&driver_raw).as_str();
+        update!(settings {
+            mail_driver: normalized,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(from_addr) = input.mail_from_address {
+        let cleaned = from_addr.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if let Some(email) = cleaned
+            && !is_valid_email_like(email)
+        {
+            invalid!(mail_from_address => "From email address must be a valid email address.");
+        }
+        update!(settings {
+            mail_from_address: cleaned,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(from_name) = input.mail_from_name {
+        let cleaned = from_name.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        update!(settings {
+            mail_from_name: cleaned,
+        })
+        .await?;
+    }
+    if matches!(input.clear_mail_resend_api_key, Sometimes::Present(true)) {
+        update!(settings {
+            mail_resend_api_key_encrypted: None::<String>,
+        })
+        .await?;
+    } else if let Sometimes::Present(key_opt) = input.mail_resend_api_key
+        && let Some(plain) = key_opt.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    {
+        let encrypted = system_mail::encrypt_resend_api_key(plain)?;
+        update!(settings {
+            mail_resend_api_key_encrypted: Some(encrypted),
+        })
+        .await?;
+    }
+    if let Sometimes::Present(host_opt) = input.mail_smtp_host {
+        let cleaned = host_opt.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        update!(settings {
+            mail_smtp_host: cleaned,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(port) = input.mail_smtp_port {
+        if !(1..=65535).contains(&port) {
+            invalid!(mail_smtp_port => "SMTP port must be between 1 and 65535.");
+        }
+        update!(settings { mail_smtp_port: port }).await?;
+    }
+    if let Sometimes::Present(username_opt) = input.mail_smtp_username {
+        let cleaned = username_opt.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        update!(settings {
+            mail_smtp_username: cleaned,
+        })
+        .await?;
+    }
+    if matches!(input.clear_mail_smtp_password, Sometimes::Present(true)) {
+        update!(settings {
+            mail_smtp_password_encrypted: None::<String>,
+        })
+        .await?;
+    } else if let Sometimes::Present(pass_opt) = input.mail_smtp_password
+        && let Some(plain) = pass_opt.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    {
+        let encrypted = system_mail::encrypt_smtp_password(plain)?;
+        update!(settings {
+            mail_smtp_password_encrypted: Some(encrypted),
+        })
+        .await?;
+    }
+    if let Sometimes::Present(enc_raw) = input.mail_smtp_encryption {
+        let enc = match enc_raw.trim().to_ascii_lowercase().as_str() {
+            "starttls" => "starttls",
+            "tls" => "tls",
+            "none" => "none",
+            _ => invalid!(mail_smtp_encryption => "SMTP encryption must be 'starttls', 'tls', or 'none'."),
+        };
+        update!(settings {
+            mail_smtp_encryption: enc,
+        })
+        .await?;
+    }
+
+    // Storage
     if let Sometimes::Present(driver) = input.storage_driver {
         let normalized = StorageDriver::parse(&driver).as_str();
         update!(settings {

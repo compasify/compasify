@@ -21,4 +21,5 @@ pub mod docs;
 pub mod docs_jql;
 pub mod file_storage;
 pub mod permissions;
+pub mod system_mail;
 pub mod two_factor;

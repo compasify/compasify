@@ -790,7 +790,10 @@ mod tests {
         let archive = parse_jira_csv(csv, "CSV", None).expect("parse csv");
         assert_eq!(archive.issues.len(), 1);
         assert_eq!(archive.parse_errors.len(), 1);
-        assert_eq!(archive.issues[0].comments[0].author_identifier.as_deref(), Some("alice@example.com"));
+        assert_eq!(
+            archive.issues[0].comments[0].author_identifier.as_deref(),
+            Some("alice@example.com")
+        );
         assert_eq!(archive.issues[0].comments[0].body, "Hello");
         assert!(archive.issues[0].provenance.is_some());
     }
