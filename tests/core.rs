@@ -75,3 +75,5 @@ mod redmine_parity_and_field_rules;
 mod automation_v2_recurring_and_governance;
 #[path = "core/inbox_triage_and_dynamic_forms.rs"]
 mod inbox_triage_and_dynamic_forms;
+#[path = "core/discovery_health_and_public_boards.rs"]
+mod discovery_health_and_public_boards;

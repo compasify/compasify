@@ -2,8 +2,10 @@ mod board;
 mod bulk_calendar;
 mod collaboration;
 mod custom_field;
+mod discovery;
 mod filter;
 mod governance_bundle;
+mod health_pulse;
 mod issue;
 mod issue_checklist;
 mod issue_template;
@@ -11,6 +13,7 @@ mod metadata;
 mod notification_preference;
 mod planning;
 mod project_blueprint;
+mod public_board;
 mod recurring_task;
 mod security_scheme;
 mod sprint;
@@ -36,12 +39,16 @@ pub use custom_field::{
     CustomFieldStateMachine, CustomFieldType, EntityCustomFieldValue, FieldScreen, FieldScreenFactory,
     FieldScreenScheme, IssueCustomFieldValue,
 };
+pub use discovery::{CustomerAccount, CustomerRequest, CustomerTier, DiscoveryIdea, DiscoveryIdeaStatus, ScoringModel};
 pub use filter::{
     FilterFavorite, FilterShareScope, FilterSubscription, SavedFilter, SavedFilterFactory, SavedFilterPolicy,
     SavedFilterShareEntry, SubscriptionFrequency, SubscriptionRecipientType,
 };
 pub use governance_bundle::{
     GovernanceBundle, GovernanceBundleProject, GovernanceBundleSyncRun, GovernanceSyncStatus,
+};
+pub use health_pulse::{
+    AsyncCheckin, AsyncCheckinResponse, HillChartScope, HillChartSnapshot, ProjectHealthStatus, ProjectHealthUpdate,
 };
 pub use issue::{
     DurationUnit, IntakeStatus, Issue, IssueFactory, IssueKeyRedirect, IssuePolicy, IssueProjectPlacement,
@@ -62,6 +69,7 @@ pub use planning::{
     ScheduleCommitBatch, ScheduleCommitSource, ScheduleImportRun,
 };
 pub use project_blueprint::{BlueprintStatus, ProjectBlueprint};
+pub use public_board::{PublicBoard, PublicBoardInteraction};
 pub use recurring_task::{RecurrenceScheduleMode, RecurringTaskRule};
 pub use security_scheme::{
     IssueSecurityLevel, IssueSecurityLevelFactory, IssueSecurityLevelMember, IssueSecurityScheme,

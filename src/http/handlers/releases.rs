@@ -460,6 +460,7 @@ pub async fn update(
     .await?;
 
     if prev_status != VersionStatus::Released && version.status == VersionStatus::Released {
+        let _ = crate::actions::issues::close_loop::close_loop_for_release(&version).await;
         let prov = crate::support::provenance::current();
         let depth = laravel::context::get::<u8>("automation.depth").unwrap_or(
             if prov.actor_type == crate::support::provenance::ActorType::Automation {

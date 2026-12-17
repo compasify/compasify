@@ -511,6 +511,7 @@ impl WorkflowEngine {
             Self::broadcast_transition_events(&outcome, actor_id, automation_depth).await;
             if outcome.issue.resolved_at.is_some() {
                 let _ = crate::actions::issues::recurring::trigger_after_completion_recurrence(&outcome.issue).await;
+                let _ = crate::actions::issues::close_loop::close_loop_for_issue(&outcome.issue).await;
             }
             let rollup_issue_ids: Vec<_> = outcome.goal_rollup_issue_ids().collect();
             let rollup = crate::host::current()

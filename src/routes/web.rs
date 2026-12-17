@@ -9,8 +9,8 @@ use crate::http::handlers::{
     automation_rules,
     backlog, board_columns, board_settings, boards, bulk_issues, calendar_sync, checklist_templates, collaboration_sync,
     comment_reactions, components, custom_fields, cycle_cadences, dashboard_gadgets, dashboards, dev_integrations,
-    editor_uploads, enterprise_integrations, field_screens, filter_subscriptions, goal_key_results, goal_links, goals,
-    governance_bundles, groups, hierarchy_levels, importer, invitation_accepts, invitations, issue_archives,
+    discovery, editor_uploads, enterprise_integrations, field_screens, filter_subscriptions, goal_key_results,
+    goal_links, goals, governance_bundles, groups, health_pulse, hierarchy_levels, importer, invitation_accepts, invitations, issue_archives,
     issue_attachments,
     issue_checklists, issue_commands, issue_comments,
     issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_placements, issue_previews,
@@ -24,8 +24,8 @@ use crate::http::handlers::{
     permission_schemes, planning, profile, profile_locales, project_apps, project_archived_issues, project_archives,
     project_blueprints, project_boards, project_calendar, project_favorites,
     project_feedback, project_forms, project_inbox, project_memories, project_roles, project_settings, project_shares,
-    project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects, public_forms,
-    quick_search, recurring_tasks, redmine_sync, releases, reports, saved_filters, setup, space_git_sync,
+    project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects, public_boards,
+    public_forms, quick_search, recurring_tasks, redmine_sync, releases, reports, saved_filters, setup, space_git_sync,
     space_guests,
     sprint_completions, sprint_starts, sprints, sync_wizard, system_branding_assets, system_settings,
     system_test_mail, table_views, teams, trash, webhooks,
@@ -53,6 +53,17 @@ pub fn routes(route: &mut Router) {
         .post("/intake/{token}", public_forms::submit)
         .without_middleware::<PreventRequestForgery>()
         .middleware(Throttle::per_minute(30).bucket("public-intake"));
+
+    // Public Roadmaps / DeployBoards / Release Changelogs (unauthenticated)
+    route.get("/public/boards/{slug}", public_boards::show_public);
+    route
+        .post("/public/boards/{slug}/interact", public_boards::interact_public)
+        .without_middleware::<PreventRequestForgery>()
+        .middleware(Throttle::per_minute(60).bucket("public-board-interact"));
+    route
+        .post("/public/boards/{slug}/intake", public_boards::intake_public)
+        .without_middleware::<PreventRequestForgery>()
+        .middleware(Throttle::per_minute(30).bucket("public-board-intake"));
 
     // Unauthenticated public shared Docs links
     route.get("/public/docs/{token}", page_public_links::show);
@@ -1476,6 +1487,48 @@ pub fn routes(route: &mut Router) {
             route.post(
                 "/admin/governance-bundles/{governance_bundle}/rollback/{governance_bundle_sync_run}",
                 governance_bundles::rollback,
+            );
+
+            // Product Discovery Hub & Customer Accounts (ARR)
+            route.get("/customer-accounts", discovery::list_accounts);
+            route.post("/customer-accounts", discovery::store_account);
+            route.get("/projects/{project}/discovery", discovery::index);
+            route.post("/projects/{project}/discovery", discovery::store_idea);
+            route.patch("/projects/{project}/discovery/{discovery_idea}", discovery::update_idea);
+            route.post("/projects/{project}/discovery/{discovery_idea}/vote", discovery::vote_idea);
+            route.post(
+                "/projects/{project}/discovery/{discovery_idea}/promote",
+                discovery::promote_idea,
+            );
+            route.post("/projects/{project}/discovery/requests", discovery::store_request);
+            route.get("/projects/{project}/discovery/close-loop", discovery::close_loop_log);
+
+            // Project Health Pulse, Shape Up Hill Charts, Async Check-ins & Mission Control
+            route.get("/mission-control", health_pulse::mission_control);
+            route.get("/projects/{project}/health", health_pulse::index);
+            route.post("/projects/{project}/health", health_pulse::store_update);
+            route.post("/projects/{project}/hill-chart/scopes", health_pulse::store_hill_scope);
+            route.patch(
+                "/projects/{project}/hill-chart/scopes/{hill_chart_scope}",
+                health_pulse::update_hill_scope,
+            );
+            route.post("/projects/{project}/hill-chart/snapshots", health_pulse::store_hill_snapshot);
+            route.post("/projects/{project}/checkins", health_pulse::store_checkin);
+            route.post(
+                "/projects/{project}/checkins/{async_checkin}/responses",
+                health_pulse::store_checkin_response,
+            );
+
+            // Public Roadmaps / DeployBoards Admin
+            route.get("/projects/{project}/public-boards", public_boards::project_index);
+            route.post("/projects/{project}/public-boards", public_boards::store);
+            route.patch(
+                "/projects/{project}/public-boards/{public_board}",
+                public_boards::update_board,
+            );
+            route.post(
+                "/projects/{project}/public-boards/{public_board}/comments/{public_board_interaction}/approve",
+                public_boards::approve_comment,
             );
         });
     });

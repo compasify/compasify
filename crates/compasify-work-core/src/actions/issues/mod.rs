@@ -1,5 +1,6 @@
 pub mod agent_comment;
 pub mod bulk;
+pub mod close_loop;
 pub mod create;
 pub mod dependencies;
 pub mod hierarchy;
