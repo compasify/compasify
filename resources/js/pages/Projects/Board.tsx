@@ -8,6 +8,7 @@ import {
     Plus,
     Settings2,
     SlidersHorizontal,
+    Star,
     Users,
     Workflow,
 } from 'lucide-react';
@@ -45,6 +46,7 @@ import { matchesVersion, VersionFilter, type VersionSelection } from '@/componen
 import { EmptyState } from '@/components/empty/EmptyState';
 import { IssuePreview, useIssueSelection } from '@/components/issues/ProjectIssuePreview';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
@@ -57,6 +59,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
+import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
 import { useProjectViewPreferences } from '@/hooks/useProjectPreferences';
 import { openIssueCreate } from '@/layouts/AppShell';
@@ -202,6 +205,7 @@ function BoardView({
     const [newBoardName, setNewBoardName] = useState('');
     const [newBoardType, setNewBoardType] = useState<'kanban' | 'scrum'>('kanban');
     const [newBoardJql, setNewBoardJql] = useState('');
+    const [newBoardDefault, setNewBoardDefault] = useState(false);
     const [versionChange, setVersionChange] = useState<{ version: VersionSelection; write: Promise<boolean> }>();
     const version = boardVersionSelection(
         versionChange?.version ?? settings.boardVersion,
@@ -554,7 +558,14 @@ function BoardView({
                                         <SelectContent>
                                             {projectBoards.map((pb) => (
                                                 <SelectItem key={pb.id} value={String(pb.id)}>
-                                                    {pb.name}
+                                                    <span className="inline-flex items-center gap-1.5">
+                                                        <span>{pb.name}</span>
+                                                        {pb.is_default && (
+                                                            <Badge variant="outline" className="h-4 px-1 text-[10px]">
+                                                                {t('planning.defaultBadge')}
+                                                            </Badge>
+                                                        )}
+                                                    </span>
                                                 </SelectItem>
                                             ))}
                                         </SelectContent>
@@ -620,6 +631,25 @@ function BoardView({
                                             <DropdownMenuItem onSelect={() => setNewBoardOpen(true)}>
                                                 <Plus className="h-4 w-4 text-[var(--text-muted)]" />
                                                 {t('planning.createBoard')}
+                                            </DropdownMenuItem>
+                                        )}
+                                        {permissions.canAdminister && !board.is_default && (
+                                            <DropdownMenuItem
+                                                data-testid="board-set-default-btn"
+                                                onSelect={() => {
+                                                    router.patch(
+                                                        `/projects/${project.id}/boards/${board.id}`,
+                                                        { is_default: true },
+                                                        {
+                                                            preserveScroll: true,
+                                                            onSuccess: () => toast.success(t('planning.defaultBoardUpdated')),
+                                                            onError: () => toast.error(t('agile.board.updateFailed')),
+                                                        },
+                                                    );
+                                                }}
+                                            >
+                                                <Star className="h-4 w-4 text-[var(--text-muted)]" />
+                                                {t('planning.setAsDefaultBoard')}
                                             </DropdownMenuItem>
                                         )}
                                         {permissions.canAdminister && (
@@ -824,11 +854,13 @@ function BoardView({
                                     name: newBoardName.trim(),
                                     board_type: newBoardType,
                                     filter_jql: newBoardJql.trim() || undefined,
+                                    is_default: newBoardDefault,
                                 },
                                 {
                                     onSuccess: () => {
                                         setNewBoardName('');
                                         setNewBoardJql('');
+                                        setNewBoardDefault(false);
                                         setNewBoardOpen(false);
                                     },
                                 },
@@ -864,6 +896,17 @@ function BoardView({
                                 onChange={(e) => setNewBoardJql(e.target.value)}
                                 placeholder="priority = High"
                                 className="h-8 font-mono text-xs"
+                            />
+                        </div>
+                        <div className="flex items-center justify-between rounded-md border border-[var(--border-subtle)] px-3 py-2">
+                            <Label htmlFor="new-board-default" className="text-xs font-medium cursor-pointer">
+                                {t('planning.setAsDefaultBoard')}
+                            </Label>
+                            <Switch
+                                id="new-board-default"
+                                checked={newBoardDefault}
+                                onCheckedChange={setNewBoardDefault}
+                                data-testid="new-board-default-switch"
                             />
                         </div>
                         <div className="flex justify-end gap-2 pt-2">
