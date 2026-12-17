@@ -20,7 +20,7 @@ import {
     useProjectViewPreferences,
     type ProjectViewSettings,
 } from '@/hooks/useProjectPreferences';
-import { Ellipsis } from 'lucide-react';
+import { ArrowLeftRight, Download, Ellipsis, FileSpreadsheet, FolderKanban } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -442,11 +442,43 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
             [JSON.stringify({ name: plan?.name ?? project.name, tasks: visible, links: edges, filters }, null, 2)],
             { type: 'application/json' },
         );
+        const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
+        a.href = url;
         a.download = `${project.key}-timeline.json`;
         a.click();
-        URL.revokeObjectURL(a.href);
+        URL.revokeObjectURL(url);
+    }
+    function downloadCsv() {
+        const escapeCell = (value: string | number | null | undefined) => {
+            const text = value === null || value === undefined ? '' : String(value);
+            return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+        };
+        const header = ['Key', 'Summary', 'Start', 'Finish', 'Team', 'Points', 'Minutes', 'Status'];
+        const lines = [
+            header.map(escapeCell).join(','),
+            ...visible.map((row) =>
+                [
+                    row.key,
+                    row.summary,
+                    row.start ?? '',
+                    row.end ?? '',
+                    row.teamName ?? '',
+                    row.points ?? '',
+                    row.minutes ?? '',
+                    row.done ? 'Done' : 'Open',
+                ]
+                    .map(escapeCell)
+                    .join(','),
+            ),
+        ];
+        const blob = new Blob([`\uFEFF${lines.join('\r\n')}\r\n`], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${project.key}-timeline.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
     }
     return (
         <ProjectLayout project={project} wide tabs activeTab={plan ? 'plan' : 'timeline'}>
@@ -722,6 +754,7 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                                         size="icon"
                                         variant="outline"
                                         aria-label={t('projectUi.actions')}
+                                        data-testid="timeline-more-btn"
                                     >
                                         <Ellipsis />
                                     </Button>
@@ -729,20 +762,42 @@ function TimelineView({ project, schedule, creationTypes = [] }: Props) {
                             </TooltipTrigger>
                             <TooltipContent>{t('projectUi.actions')}</TooltipContent>
                         </Tooltip>
-                        <PopoverContent align="end" className="grid w-56 gap-1 p-2">
-                            <Button variant="ghost" size="sm" asChild>
-                                <Link href={`${base}/plans`}>{t('planning.portfolio')}</Link>
+                        <PopoverContent align="end" className="grid w-56 gap-0.5 p-1.5">
+                            <Button variant="ghost" size="sm" className="h-8 justify-start gap-2 text-xs" asChild>
+                                <Link href={`${base}/plans`}>
+                                    <FolderKanban className="size-3.5 text-[var(--text-muted)]" />
+                                    {t('planning.portfolio')}
+                                </Link>
                             </Button>
-                            <Button variant="ghost" size="sm" onClick={download}>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-8 justify-start gap-2 text-xs"
+                                data-testid="timeline-export-csv"
+                                onClick={downloadCsv}
+                            >
+                                <FileSpreadsheet className="size-3.5 text-[var(--text-muted)]" />
+                                {t('planning.exportCsv')}
+                            </Button>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-8 justify-start gap-2 text-xs"
+                                data-testid="timeline-export-json"
+                                onClick={download}
+                            >
+                                <Download className="size-3.5 text-[var(--text-muted)]" />
                                 {t('planning.export')}
                             </Button>
                             {!plan && (
                                 <Button
                                     variant="ghost"
                                     size="sm"
+                                    className="h-8 justify-start gap-2 text-xs"
                                     aria-pressed={exchange}
                                     onClick={() => setExchange(!exchange)}
                                 >
+                                    <ArrowLeftRight className="size-3.5 text-[var(--text-muted)]" />
                                     {t('projectUi.exchange')}
                                 </Button>
                             )}

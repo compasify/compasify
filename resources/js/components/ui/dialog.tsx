@@ -54,7 +54,7 @@ export const DialogContent = React.forwardRef<
                 <DialogPrimitive.Close
                     aria-label={t('common.close')}
                     className={cn(
-                        'absolute cursor-pointer rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:outline-none',
+                        'absolute cursor-pointer rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] focus-visible:outline-none print:hidden',
                         header ? 'top-3 right-3 p-3.5' : 'top-4 right-4 p-1',
                     )}
                 >

@@ -98,6 +98,30 @@ export interface IssueSummaryDto {
     epic_id: number | null;
     archived_at?: string | null;
     updated_at: string;
+    reporter?: UserSummary | null;
+    sprint?: SprintDto | null;
+    description_excerpt?: string | null;
+    rank?: string;
+    is_flagged?: boolean;
+    due_date?: string | null;
+    created_at?: string;
+    original_estimate_minutes?: number | null;
+    remaining_estimate_minutes?: number | null;
+    time_spent_minutes?: number;
+    sigma_original_estimate_minutes?: number;
+    sigma_remaining_estimate_minutes?: number;
+    sigma_time_spent_minutes?: number;
+    sigma_progress_pct?: number | null;
+    subtask_count?: number;
+    subtask_done_count?: number;
+    comments_count?: number;
+    confluence_count?: number;
+    dev_links_count?: number;
+    linked_issues_count?: number;
+    agent_sessions_count?: number;
+    components?: ComponentDto[];
+    fix_versions?: VersionDto[];
+    labels?: LabelDto[];
 }
 
 export type SchedulingMode = 'auto' | 'manual';

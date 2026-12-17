@@ -19,7 +19,7 @@ import {
     verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Head, router, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import type { SharedPageProps } from '@/types/auth';
 import { BoardToolbar } from '@/components/boards/BoardToolbar';
 import { useInitialSharedFilters } from '@/hooks/useSharedFilters';
@@ -32,12 +32,16 @@ import {
     Calendar,
     ChevronDown,
     ChevronRight,
+    Ellipsis,
     GripVertical,
     Layers,
     Play,
     Plus,
+    Settings2,
+    SlidersHorizontal,
     Tag,
     Trash2,
+    Workflow,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
@@ -50,6 +54,12 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -1248,6 +1258,45 @@ function BacklogView({
                                 <span>{t('agile.backlog.createSprint')}</span>
                             </Button>
                         )}
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button
+                                    type="button"
+                                    size="icon"
+                                    variant="outline"
+                                    aria-label={t('agile.board.moreActions')}
+                                    title={t('agile.board.moreActions')}
+                                    data-testid="backlog-more-btn"
+                                    className="size-8 shrink-0"
+                                >
+                                    <Ellipsis className="h-4 w-4" />
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-56">
+                                {permissions.canAdminister && (
+                                    <DropdownMenuItem asChild>
+                                        <Link href={`/projects/${project.id}/board/settings#board-quick-filters`}>
+                                            <SlidersHorizontal className="h-4 w-4 text-[var(--text-muted)]" />
+                                            {t('agile.board.manageQuickFilters')}
+                                        </Link>
+                                    </DropdownMenuItem>
+                                )}
+                                {permissions.canAdminister && (
+                                    <DropdownMenuItem asChild>
+                                        <Link href={`/projects/${project.id}/board/settings#board-columns`}>
+                                            <Settings2 className="h-4 w-4 text-[var(--text-muted)]" />
+                                            {t('agile.board.configureColumns')}
+                                        </Link>
+                                    </DropdownMenuItem>
+                                )}
+                                <DropdownMenuItem asChild>
+                                    <Link href={`/organizations/workflows?project_id=${project.id}`}>
+                                        <Workflow className="h-4 w-4 text-[var(--text-muted)]" />
+                                        {t('agile.board.manageWorkflows')}
+                                    </Link>
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
                     </div>
                 </div>
 

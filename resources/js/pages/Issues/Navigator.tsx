@@ -5,20 +5,36 @@ import {
     BookmarkPlus,
     Columns,
     Download,
+    Ellipsis,
     ExternalLink,
+    FileSpreadsheet,
+    FileUp,
     LayoutList,
+    Link2,
     Lock,
     PanelRight,
+    Printer,
     SlidersHorizontal,
     Sparkles,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { toast } from 'sonner';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { formatCustomFieldDisplay } from '@/components/issues/CustomFieldRenderer';
 import { JqlSearchBar } from '@/components/jql/JqlSearchBar';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuSub,
+    DropdownMenuSubContent,
+    DropdownMenuSubTrigger,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AppShell } from '@/layouts/AppShell';
@@ -62,6 +78,7 @@ export default function IssuesNavigator() {
         results,
         autocompleteSchema,
         metadata,
+        canAccessAdmin,
     } = usePage<NavigatorProps>().props;
 
     const [jql, setJql] = useState(initialJql ?? '');
@@ -372,11 +389,27 @@ export default function IssuesNavigator() {
         }
     };
 
-    const exportHref = (format: 'csv' | 'json') => {
+    const exportHref = (format: 'excel_csv' | 'csv' | 'json', visibleOnly = false) => {
         const params = new URLSearchParams();
         if (jql) params.set('jql', jql);
         params.set('format', format);
+        if (visibleOnly) {
+            const visibleCols = table
+                .getVisibleLeafColumns()
+                .map((col) => col.id)
+                .filter((id) => id !== 'select');
+            if (visibleCols.length > 0) params.set('columns', visibleCols.join(','));
+        }
         return `/issues/export?${params.toString()}`;
+    };
+
+    const handleCopyLink = async () => {
+        try {
+            await navigator.clipboard.writeText(window.location.href);
+            toast.success(t('planning.copied'));
+        } catch {
+            toast.error(t('listCells.clipboardFailed'));
+        }
     };
 
     return (
@@ -393,7 +426,7 @@ export default function IssuesNavigator() {
                         <p className="text-xs text-[var(--text-muted)]">{t('search.navigator.subtitle')}</p>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 print:hidden">
                         {/* Saved Filters quick picker */}
                         {savedFilters.length > 0 && (
                             <Select
@@ -427,21 +460,6 @@ export default function IssuesNavigator() {
                                 {t('search.navigator.saveFilter')}
                             </Link>
                         </Button>
-
-                        <a
-                            href={exportHref('csv')}
-                            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                        >
-                            <Download className="h-3.5 w-3.5" />
-                            {t('search.navigator.exportCsv')}
-                        </a>
-                        <a
-                            href={exportHref('json')}
-                            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                        >
-                            <Download className="h-3.5 w-3.5" />
-                            {t('search.navigator.exportJson')}
-                        </a>
 
                         {/* Columns picker */}
                         <div className="relative">
@@ -505,6 +523,85 @@ export default function IssuesNavigator() {
                                 {t('search.navigator.viewSplit')}
                             </button>
                         </div>
+
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button
+                                    type="button"
+                                    size="icon"
+                                    variant="outline"
+                                    aria-label={t('agile.board.moreActions')}
+                                    title={t('agile.board.moreActions')}
+                                    data-testid="navigator-more-btn"
+                                    className="size-8 shrink-0"
+                                >
+                                    <Ellipsis className="h-4 w-4" />
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-56 text-xs">
+                                <DropdownMenuItem
+                                    onSelect={() => void handleCopyLink()}
+                                    data-testid="navigator-more-copy-link"
+                                >
+                                    <Link2 className="size-3.5 text-[var(--text-muted)]" />
+                                    {t('agile.board.copyLink')}
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuSub>
+                                    <DropdownMenuSubTrigger data-testid="navigator-more-export">
+                                        <Download className="size-3.5 text-[var(--text-muted)]" />
+                                        {t('issues.exportTo')}
+                                    </DropdownMenuSubTrigger>
+                                    <DropdownMenuSubContent className="w-56 text-xs">
+                                        <DropdownMenuItem asChild>
+                                            <a
+                                                href={exportHref('excel_csv', true)}
+                                                data-testid="navigator-export-excel-visible"
+                                            >
+                                                <FileSpreadsheet className="size-3.5 text-[var(--text-muted)]" />
+                                                {t('views.table.exportExcelVisible')}
+                                            </a>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem asChild>
+                                            <a href={exportHref('excel_csv')} data-testid="navigator-export-excel-all">
+                                                <FileSpreadsheet className="size-3.5 text-[var(--text-muted)]" />
+                                                {t('views.table.exportExcelAll')}
+                                            </a>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem asChild>
+                                            <a href={exportHref('csv')} data-testid="navigator-export-csv-all">
+                                                <Download className="size-3.5 text-[var(--text-muted)]" />
+                                                {t('views.table.exportCsvAll')}
+                                            </a>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem asChild>
+                                            <a href={exportHref('json')} data-testid="navigator-export-json">
+                                                <Download className="size-3.5 text-[var(--text-muted)]" />
+                                                {t('views.table.exportJson')}
+                                            </a>
+                                        </DropdownMenuItem>
+                                    </DropdownMenuSubContent>
+                                </DropdownMenuSub>
+                                <DropdownMenuItem
+                                    onSelect={() => window.setTimeout(() => window.print(), 0)}
+                                    data-testid="navigator-more-print"
+                                >
+                                    <Printer className="size-3.5 text-[var(--text-muted)]" />
+                                    {t('views.table.printList')}
+                                </DropdownMenuItem>
+                                {Boolean(canAccessAdmin) && (
+                                    <>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem asChild>
+                                            <Link href="/admin/integrations?tab=sync">
+                                                <FileUp className="size-3.5 text-[var(--text-muted)]" />
+                                                {t('views.table.importCsv')}
+                                            </Link>
+                                        </DropdownMenuItem>
+                                    </>
+                                )}
+                            </DropdownMenuContent>
+                        </DropdownMenu>
                     </div>
                 </div>
 

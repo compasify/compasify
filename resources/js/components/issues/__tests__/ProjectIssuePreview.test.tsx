@@ -6,6 +6,8 @@ import type { IssueDetailData } from '../IssueDetailView';
 import { IssueDetailView } from '../IssueDetailView';
 import { extractIssueDetailData } from '../ProjectIssuePreview';
 
+let mockPageProps: Record<string, unknown> = { auth: null };
+
 vi.mock('@inertiajs/react', () => ({
     Link: ({ href, children, ...rest }: { href: string; children: ReactNode } & Record<string, unknown>) => (
         <a href={href} {...rest}>
@@ -19,7 +21,7 @@ vi.mock('@inertiajs/react', () => ({
         reload: vi.fn(),
         visit: vi.fn(),
     },
-    usePage: () => ({ props: { auth: null }, version: 'v1' }),
+    usePage: () => ({ props: mockPageProps, version: 'v1' }),
 }));
 
 vi.mock('@laravel/echo-react', () => ({
@@ -368,6 +370,8 @@ describe('ProjectIssuePreview defaults and full Jira detail', () => {
         expect(filledHtml).toContain('data-testid="description-header"');
         expect(filledHtml).toContain('data-testid="description-toggle-btn"');
         expect(filledHtml).toContain('aria-expanded="true"');
+        expect(filledHtml).not.toContain('data-testid="edit-description-btn"');
+        expect(filledHtml).not.toContain('(v2)');
 
         const imageOnlyHtml = renderToStaticMarkup(
             <IssueDetailView
@@ -402,5 +406,143 @@ describe('ProjectIssuePreview defaults and full Jira detail', () => {
         expect(sidebarHtml.indexOf('data-testid="issue-status-bar"')).toBeLessThan(
             sidebarHtml.indexOf('data-testid="issue-summary-heading"'),
         );
+    });
+
+    it('pins both summary and status bars flush at the top without negative top margin offsets in modal layout', () => {
+        const modalHtml = renderToStaticMarkup(<IssueDetailView {...detailFixture} layout="modal" />);
+        const summaryBarMatch = modalHtml.match(/<div[^>]*data-testid="issue-summary-bar"[^>]*>/);
+        const statusBarMatch = modalHtml.match(/<div[^>]*data-testid="issue-status-bar"[^>]*>/);
+
+        expect(summaryBarMatch?.[0]).toContain('sticky top-0');
+        expect(summaryBarMatch?.[0]).toContain('shrink-0');
+        expect(statusBarMatch?.[0]).toContain('sticky top-0');
+        expect(statusBarMatch?.[0]).toContain('shrink-0');
+        expect(statusBarMatch?.[0]).not.toContain('-mt-5');
+        expect(statusBarMatch?.[0]).not.toContain('-mx-5');
+    });
+
+    it('hides empty optional sections until populated and renders collapsible Details card', () => {
+        const emptyHtml = renderToStaticMarkup(
+            <IssueDetailView {...detailFixture} checklistItems={[]} layout="modal" />,
+        );
+        expect(emptyHtml).toContain('data-testid="details-toggle-btn"');
+        expect(emptyHtml).toContain('data-testid="issue-attachments-section" data-empty-hidden="true"');
+        expect(emptyHtml).toContain('data-testid="issue-links-section" data-empty-hidden="true"');
+        expect(emptyHtml).toContain('data-testid="issue-checklist-section" data-empty-hidden="true"');
+        expect(emptyHtml).not.toContain('data-testid="issue-subtasks-section"');
+        expect(emptyHtml).toContain('data-issue-print-root=""');
+
+        const populatedHtml = renderToStaticMarkup(
+            <IssueDetailView
+                {...detailFixture}
+                attachments={[
+                    {
+                        id: 1,
+                        filename: 'spec.png',
+                        mime_type: 'image/png',
+                        size_bytes: 1200,
+                        uploader: detailFixture.issue.reporter,
+                        url: '/attachments/1',
+                        download_url: '/attachments/1/download',
+                        created_at: '2026-12-17T00:00:00Z',
+                    },
+                ]}
+                checklistItems={[
+                    {
+                        id: 1,
+                        issue_id: detailFixture.issue.id,
+                        title: 'Check edge cases',
+                        is_completed: false,
+                        position: 0,
+                        assignee_id: null,
+                        assignee: null,
+                        converted_issue_id: null,
+                        converted_issue: null,
+                        created_at: '2026-12-17T00:00:00Z',
+                        updated_at: '2026-12-17T00:00:00Z',
+                    },
+                ]}
+                layout="modal"
+            />,
+        );
+        expect(populatedHtml).not.toContain('data-testid="issue-attachments-section" data-empty-hidden="true"');
+        expect(populatedHtml).not.toContain('data-testid="issue-checklist-section" data-empty-hidden="true"');
+    });
+
+    it('renders Assign to me and inline issue type switcher only when eligible', () => {
+        const prevProps = mockPageProps;
+        mockPageProps = { auth: { user: detailFixture.issue.reporter }, canAccessAdmin: true };
+        try {
+            const taskType = detailFixture.issue.issue_type;
+            const bugType = { ...taskType, id: 2, slug: 'bug', name: 'Bug' };
+            const eligibleHtml = renderToStaticMarkup(
+                <IssueDetailView
+                    {...detailFixture}
+                    metadata={{
+                        ...detailFixture.metadata,
+                        users: [detailFixture.issue.reporter],
+                        issueTypes: [taskType, bugType],
+                    }}
+                    layout="modal"
+                />,
+            );
+            expect(eligibleHtml).toContain('data-testid="assign-to-me-btn"');
+            expect(eligibleHtml).toContain('data-testid="issue-type-switch-btn"');
+
+            const assignedHtml = renderToStaticMarkup(
+                <IssueDetailView
+                    {...detailFixture}
+                    issue={{ ...detailFixture.issue, assignee_id: detailFixture.issue.reporter.id }}
+                    metadata={{
+                        ...detailFixture.metadata,
+                        users: [detailFixture.issue.reporter],
+                        issueTypes: [taskType],
+                    }}
+                    layout="modal"
+                />,
+            );
+            expect(assignedHtml).not.toContain('data-testid="assign-to-me-btn"');
+            expect(assignedHtml).not.toContain('data-testid="issue-type-switch-btn"');
+        } finally {
+            mockPageProps = prevProps;
+        }
+    });
+
+    it('renders child progress bar, assignee initials, inline status select, and Epic child add trigger', () => {
+        const taskType = detailFixture.issue.issue_type;
+        const epicType = { ...taskType, id: 9, slug: 'epic', name: 'Epic', hierarchy_level: 2 };
+        const doneStatus = { ...detailFixture.issue.status, id: 2, name: 'Done', category: 'done' as const };
+        const epicChild = {
+            id: 201,
+            key: 'ACME-201',
+            summary: 'Epic child task',
+            issue_type: taskType,
+            status: doneStatus,
+            priority: detailFixture.issue.priority,
+            assignee: detailFixture.issue.reporter,
+            story_points: 3,
+            parent_id: detailFixture.issue.id,
+            epic_id: detailFixture.issue.id,
+            updated_at: '2026-12-17T00:00:00Z',
+        };
+        const html = renderToStaticMarkup(
+            <IssueDetailView
+                {...detailFixture}
+                issue={{ ...detailFixture.issue, issue_type: epicType, issue_type_id: epicType.id }}
+                epicChildren={[epicChild]}
+                metadata={{
+                    ...detailFixture.metadata,
+                    issueTypes: [taskType, epicType],
+                    statuses: [detailFixture.issue.status, doneStatus],
+                }}
+                layout="modal"
+            />,
+        );
+        expect(html).toContain('data-testid="child-issues-progress"');
+        expect(html).toContain('data-testid="child-issues-toggle-btn"');
+        expect(html).toContain('data-testid="child-status-select-201"');
+        expect(html).toContain('data-testid="add-subtask-toggle"');
+        expect(html).toContain('issues.addChildIssue');
+        expect(html).toContain('AL');
     });
 });

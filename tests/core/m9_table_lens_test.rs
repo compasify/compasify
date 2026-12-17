@@ -1738,5 +1738,107 @@ async fn issue_row_actions_clone_web_links_rank_and_flags(app: Application) -> l
         .await
         .assert_status(503);
 
+    // 6. Export Excel CSV (UTF-8 BOM), column selection/dedup/fallback, statusCategory != "Done", and flag toggle
+    app.post(&issues_url)
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .json(json!({
+            "issue_type_id": f.task_type.id,
+            "summary": "Kiểm thử xuất Excel",
+            "start_date": "2026-12-20",
+        }))
+        .await
+        .assert_created();
+
+    let pid = f.project.id;
+    let excel_res = app
+        .get(format!("/issues/export?jql=project%20%3D%20{pid}&format=excel_csv"))
+        .acting_as(&f.dev)
+        .await;
+    excel_res.assert_ok();
+    let excel_text = excel_res.text();
+    assert!(
+        excel_text.as_bytes().starts_with(b"\xEF\xBB\xBF"),
+        "excel_csv must begin with UTF-8 BOM"
+    );
+    assert!(excel_text.contains("Kiểm thử xuất Excel"));
+    let excel_header = excel_text.trim_start_matches('\u{FEFF}').lines().next().unwrap_or("");
+    assert!(
+        excel_header.starts_with("Key,Project,Issue Type,Summary,Status,"),
+        "unexpected excel_csv header: {excel_header}"
+    );
+
+    let plain_res = app
+        .get(format!("/issues/export?jql=project%20%3D%20{pid}&format=csv"))
+        .acting_as(&f.dev)
+        .await;
+    plain_res.assert_ok();
+    let plain_csv = plain_res.text();
+    assert!(
+        !plain_csv.as_bytes().starts_with(b"\xEF\xBB\xBF"),
+        "plain csv must not include UTF-8 BOM"
+    );
+
+    let filtered_res = app
+        .get(format!(
+            "/issues/export?jql=project%20%3D%20{pid}&format=excel_csv&columns=key,summary,status_id,status,start_date,unknown_col,summary"
+        ))
+        .acting_as(&f.dev)
+        .await;
+    filtered_res.assert_ok();
+    let filtered_cols = filtered_res.text();
+    assert!(filtered_cols.as_bytes().starts_with(b"\xEF\xBB\xBF"));
+    let filtered_header = filtered_cols
+        .trim_start_matches('\u{FEFF}')
+        .lines()
+        .next()
+        .unwrap_or("");
+    assert_eq!(filtered_header, "Key,Summary,Status,Start Date");
+    assert!(filtered_cols.contains("2026-12-20"));
+
+    let fallback_res = app
+        .get(format!(
+            "/issues/export?jql=project%20%3D%20{pid}&format=csv&columns=bogus_only"
+        ))
+        .acting_as(&f.dev)
+        .await;
+    fallback_res.assert_ok();
+    let fallback_cols = fallback_res.text();
+    let fallback_header = fallback_cols.lines().next().unwrap_or("");
+    assert!(
+        fallback_header.starts_with("Key,Project,Issue Type,Summary,"),
+        "unknown-only columns should fall back to default headers: {fallback_header}"
+    );
+
+    let open_json = app
+        .get(format!(
+            "/issues/export?jql=project%20%3D%20{pid}%20AND%20statusCategory%20!%3D%20%22Done%22&format=json"
+        ))
+        .acting_as(&f.dev)
+        .await
+        .assert_ok()
+        .json();
+    let open_ids: Vec<u64> = open_json
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["id"].as_u64())
+        .collect();
+    assert!(!open_ids.contains(&alpha_id), "done issue alpha must be excluded");
+    assert!(open_ids.contains(&beta_id), "open issue beta must be included");
+
+    app.post(format!("/issues/{beta_id}/flag"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .await
+        .assert_ok();
+    assert!(Issue::find_or_fail(beta_id).await?.is_flagged);
+    app.delete(format!("/issues/{beta_id}/flag"))
+        .acting_as(&f.dev)
+        .header("Accept", "application/json")
+        .await
+        .assert_ok();
+    assert!(!Issue::find_or_fail(beta_id).await?.is_flagged);
+
     Ok(())
 }
