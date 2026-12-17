@@ -715,8 +715,8 @@ pub async fn import_yaml(
     Valid(input): Valid<ImportFormYamlInput>,
 ) -> laravel::Result<Created<Value>> {
     user.authorize(ProjectPolicy::administer, &project).await?;
-    let spec: FormYamlSpec = serde_yml::from_str(&input.yaml)
-        .map_err(|e| laravel::abort_with(422, format!("Invalid form YAML: {e}")))?;
+    let spec: FormYamlSpec =
+        serde_yml::from_str(&input.yaml).map_err(|e| laravel::abort_with(422, format!("Invalid form YAML: {e}")))?;
     let title = spec.title.trim().to_owned();
     if title.is_empty() {
         return Err(laravel::abort_with(422, "YAML form title is required."));

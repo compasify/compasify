@@ -91,8 +91,7 @@ pub async fn show(
             .into_response())
         }
         "release-burndown" => {
-            let report =
-                AgileReportService::release_burndown(&project, &user, query.version_id, &query.metric).await?;
+            let report = AgileReportService::release_burndown(&project, &user, query.version_id, &query.metric).await?;
             if wants_json {
                 return Ok(Json(report).into_response());
             }

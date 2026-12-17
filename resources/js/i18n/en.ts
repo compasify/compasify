@@ -693,9 +693,12 @@ export const en = {
             inbox: 'Triage incoming requests before they enter the backlog.',
             discovery: 'Capture, score, and promote product ideas linked to customer ARR.',
             health: 'Track project status updates, Hill Charts, and async check-ins.',
-            financials: 'Manage dual rate cards, project budgets, CAPEX/OPEX costs, EVM, and Monte Carlo risk forecasts.',
-            governance: 'Manage lifecycle phase gates, RAID risk matrix, structured meetings, and VSA / DORA 4 metrics.',
-            whiteboard: 'Collaborate visually on sticky notes, live issue cards, and 1-click sticky-to-issue conversion.',
+            financials:
+                'Manage dual rate cards, project budgets, CAPEX/OPEX costs, EVM, and Monte Carlo risk forecasts.',
+            governance:
+                'Manage lifecycle phase gates, RAID risk matrix, structured meetings, and VSA / DORA 4 metrics.',
+            whiteboard:
+                'Collaborate visually on sticky notes, live issue cards, and 1-click sticky-to-issue conversion.',
             board: 'Move work between workflow columns.',
             issues: 'Edit, group and sort work in a table.',
             backlog: 'Prioritize work and plan sprints.',
@@ -5567,7 +5570,8 @@ export const en = {
         drivingChain: 'Driving chain',
         levelingDelayBadge: 'Leveling delay: {minutes}m',
         reviewAndApplyTitle: 'Review & apply schedule changes',
-        reviewAndApplyDesc: 'Select which proposed schedule updates to persist to project issues. You can undo the batch in one click.',
+        reviewAndApplyDesc:
+            'Select which proposed schedule updates to persist to project issues. You can undo the batch in one click.',
         before: 'Before',
         after: 'After',
         applySelected: 'Apply {n} changes',
@@ -6388,7 +6392,8 @@ export const en = {
     },
     blueprints: {
         title: 'Project Blueprints (Staging)',
-        subtitle: 'Design reusable projects with relative dates and placeholder roles without polluting live issues or reports.',
+        subtitle:
+            'Design reusable projects with relative dates and placeholder roles without polluting live issues or reports.',
         createButton: 'New blueprint',
         empty: 'No staging blueprints yet. Create one to design repeatable launches in isolation.',
         statusDraft: 'Draft (Staging)',
@@ -6411,7 +6416,8 @@ export const en = {
     },
     governanceBundles: {
         title: 'Governance Bundles',
-        subtitle: 'Standardize views, schemes, and defaults across multiple projects with dry-run previews and atomic rollback.',
+        subtitle:
+            'Standardize views, schemes, and defaults across multiple projects with dry-run previews and atomic rollback.',
         createButton: 'New bundle',
         versionBadge: 'v{version}',
         boundProjects: '{count} bound projects',
@@ -6465,7 +6471,8 @@ export const en = {
     },
     discoveryHub: {
         title: 'Product Discovery',
-        subtitle: 'Score product ideas with RICE/WSJF/ICE, link Customer ARR, and promote to Epics with bi-directional tracking.',
+        subtitle:
+            'Score product ideas with RICE/WSJF/ICE, link Customer ARR, and promote to Epics with bi-directional tracking.',
         newIdea: 'New idea',
         viewList: 'List',
         viewMatrix: '2×2 Matrix',
@@ -6580,7 +6587,8 @@ export const en = {
     },
     governanceHub: {
         title: 'PMO Governance & Value Stream',
-        subtitle: 'Phase gates, RAID risk matrix, structured meetings with carryover, and automated VSA & DORA 4 metrics.',
+        subtitle:
+            'Phase gates, RAID risk matrix, structured meetings with carryover, and automated VSA & DORA 4 metrics.',
         lifecyclesTitle: 'Project Lifecycles & Phase Gates',
         addStage: 'Add stage',
         raidTitle: 'RAID Risk Register',
@@ -6606,9 +6614,11 @@ export const en = {
     },
     crmHub: {
         title: 'Sales CRM & Delivery Pipeline',
-        subtitle: 'Pipedrive-inspired visual pipelines, activity-based selling, Smart Docs proposals, and atomic Deal Won → Delivery Project handoff.',
+        subtitle:
+            'Pipedrive-inspired visual pipelines, activity-based selling, Smart Docs proposals, and atomic Deal Won → Delivery Project handoff.',
         enableTitle: 'Enable Opt-In CRM Module',
-        enableDesc: 'Activate sales pipelines, leads inbox, products catalog, and zero-friction Sales-to-Delivery handoff for this workspace.',
+        enableDesc:
+            'Activate sales pipelines, leads inbox, products catalog, and zero-friction Sales-to-Delivery handoff for this workspace.',
         enableButton: 'Enable CRM',
         openPipeline: 'Open Pipeline',
         weightedForecast: 'Weighted Forecast',
@@ -6634,7 +6644,8 @@ export const en = {
     },
     complianceHub: {
         title: 'Enterprise Identity & Compliance',
-        subtitle: 'SCIM 2.0 provisioning, SAML 2.0 SSO, SIEM streams, Legal Hold retention policies, and checksum-verified Org Backup snapshots.',
+        subtitle:
+            'SCIM 2.0 provisioning, SAML 2.0 SSO, SIEM streams, Legal Hold retention policies, and checksum-verified Org Backup snapshots.',
         scimSectionTitle: 'SCIM 2.0 Provisioning Tokens',
         scimPlaceholder: 'e.g. Okta / Entra ID SCIM',
         createScimToken: 'Generate SCIM token',
@@ -6660,7 +6671,8 @@ export const en = {
     },
     agentFleetHub: {
         title: 'Agent Fleet Console',
-        subtitle: 'Monitor active AI agent sessions, token budgets, approval acceptance rates, and whitelisted External MCP servers.',
+        subtitle:
+            'Monitor active AI agent sessions, token budgets, approval acceptance rates, and whitelisted External MCP servers.',
         totalTokens: 'Total Tokens Used',
         approvalsAccepted: 'Approvals Accepted',
         approvalsRejected: 'Approvals Rejected',

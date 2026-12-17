@@ -296,7 +296,9 @@ pub async fn index_semantic_entity(
         }
     };
 
-    Ok(Created(json!({ "indexed": { "id": row.id, "entity_type": row.entity_type, "entity_id": row.entity_id } })))
+    Ok(Created(
+        json!({ "indexed": { "id": row.id, "entity_type": row.entity_type, "entity_id": row.entity_id } }),
+    ))
 }
 
 pub async fn semantic_search(
@@ -356,7 +358,11 @@ pub async fn semantic_search(
     }
 
     scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    let results: Vec<Value> = scored.into_iter().take(input.limit.clamp(1, 50)).map(|(_, v)| v).collect();
+    let results: Vec<Value> = scored
+        .into_iter()
+        .take(input.limit.clamp(1, 50))
+        .map(|(_, v)| v)
+        .collect();
     Ok(Json(json!({ "results": results })))
 }
 
@@ -448,9 +454,9 @@ pub async fn evaluate_ai_step(
     Valid(input): Valid<AiEvaluateStepInput>,
 ) -> laravel::Result<Json<Value>> {
     user.authorize(ProjectPolicy::browse, &project).await?;
-    let tokens = input
-        .estimated_tokens
-        .unwrap_or_else(|| ((input.prompt.len() + input.context_text.as_deref().unwrap_or("").len()) / 4).max(50) as i64);
+    let tokens = input.estimated_tokens.unwrap_or_else(|| {
+        ((input.prompt.len() + input.context_text.as_deref().unwrap_or("").len()) / 4).max(50) as i64
+    });
     let budget = consume_project_ai_budget(&project, tokens).await?;
 
     let mut live_provider_used = false;
@@ -468,7 +474,12 @@ pub async fn evaluate_ai_step(
         );
         if let Ok(raw) = page_ai::chat_complete(&ai_cfg, system_prompt, &user_prompt).await {
             live_provider_used = true;
-            let trimmed = raw.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
+            let trimmed = raw
+                .trim()
+                .trim_start_matches("```json")
+                .trim_start_matches("```")
+                .trim_end_matches("```")
+                .trim();
             if let Ok(parsed) = serde_json::from_str::<Value>(trimmed)
                 && parsed.is_object()
             {
@@ -577,8 +588,12 @@ pub async fn writing_assist(
         && ai_cfg.chat_model.as_deref().is_some_and(|m| !m.trim().is_empty())
     {
         let system_prompt = match input.mode.as_str() {
-            "acceptance_criteria" => "Write concise Gherkin Given/When/Then acceptance criteria for the user requirement.",
-            "translate_vi_en" => "Translate the text accurately between Vietnamese and English preserving technical terms.",
+            "acceptance_criteria" => {
+                "Write concise Gherkin Given/When/Then acceptance criteria for the user requirement."
+            }
+            "translate_vi_en" => {
+                "Translate the text accurately between Vietnamese and English preserving technical terms."
+            }
             _ => "Summarize the following discussion thread clearly in 2-4 concise bullet points.",
         };
         if let Ok(raw) = page_ai::chat_complete(&ai_cfg, system_prompt, input.text.trim()).await
@@ -600,7 +615,9 @@ pub async fn writing_assist(
             format!("Summary: {preview}")
         }
     });
-    Ok(Json(json!({ "mode": input.mode, "result": output, "live_provider_used": live_provider_used })))
+    Ok(Json(
+        json!({ "mode": input.mode, "result": output, "live_provider_used": live_provider_used }),
+    ))
 }
 
 pub async fn start_agent_session(
@@ -743,8 +760,8 @@ pub async fn agent_fleet_console(
         .iter()
         .filter(|a| a.status == "rejected" || a.status == "changes_requested")
         .count();
-    let total_tokens: i64 = sessions.iter().map(|s| s.tokens_used).sum::<i64>()
-        + budgets.iter().map(|b| b.tokens_used).sum::<i64>();
+    let total_tokens: i64 =
+        sessions.iter().map(|s| s.tokens_used).sum::<i64>() + budgets.iter().map(|b| b.tokens_used).sum::<i64>();
     let org_id_i64 = org.id as i64;
     let memory_count: i64 = db::query!(
         "SELECT COUNT(*)::bigint FROM project_memories pm

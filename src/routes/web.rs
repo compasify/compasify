@@ -5,32 +5,29 @@ use laravel::time::ToSpan;
 
 use crate::http::handlers::{
     admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_org_domains, admin_overview,
-    admin_user_suspensions, agent_accounts, agent_runtime_settings, ai_ubiquity, api_tokens, app_extensions, audit_logs, auth,
-    automation_rules,
-    backlog, board_columns, board_settings, boards, bulk_issues, calendar_sync, checklist_templates, collaboration_sync,
-    comment_reactions, components, crm, custom_fields, cycle_cadences, dashboard_gadgets, dashboards, dev_integrations,
-    discovery, editor_uploads, enterprise_compliance, enterprise_integrations, field_screens, filter_subscriptions, financials, goal_key_results,
-    goal_links, goals, governance_bundles, groups, guest_sandbox, health_pulse, hierarchy_levels, importer, invitation_accepts, invitations, issue_archives,
-    issue_attachments,
-    issue_checklists, issue_clones, issue_commands, issue_comments,
+    admin_user_suspensions, agent_accounts, agent_runtime_settings, ai_ubiquity, api_tokens, app_extensions,
+    audit_logs, auth, automation_rules, backlog, board_columns, board_settings, boards, bulk_issues, calendar_sync,
+    checklist_templates, collaboration_sync, comment_reactions, components, crm, custom_fields, cycle_cadences,
+    dashboard_gadgets, dashboards, dev_integrations, discovery, editor_uploads, enterprise_compliance,
+    enterprise_integrations, field_screens, filter_subscriptions, financials, goal_key_results, goal_links, goals,
+    governance_bundles, groups, guest_sandbox, health_pulse, hierarchy_levels, importer, invitation_accepts,
+    invitations, issue_archives, issue_attachments, issue_checklists, issue_clones, issue_commands, issue_comments,
     issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_placements, issue_previews,
-    issue_security_schemes, issue_templates, issue_transitions, issue_votes, issue_watchers, issue_web_links, issue_worklogs, issues, itsm_portal,
-    jira_sync, jql_autocomplete, managed_apps, mentions, my_tasks, notification_preferences, notification_schemes,
-    notifications, oauth_server, onboarding_checklists, option_bundles, organization_logos, organization_switches,
-    organizations,
-    page_ai, page_analytics, page_approvals, page_assets, page_change_requests, page_collab, page_comments,
-    page_databases, page_exports, page_imports, page_issue_links, page_labels, page_macros, page_openapi,
-    page_public_links, page_spaces, page_synced_blocks, page_tree, page_versions, page_watchers, pages,
-    permission_schemes, planning, pmo_governance, profile, profile_locales, project_apps, project_archived_issues, project_archives,
-    project_blueprints, project_boards, project_calendar, project_favorites,
-    project_feedback, project_forms, project_inbox, project_memories, project_roles, project_settings, project_shares,
-    project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects,
-    proofing_approvals, public_boards,
-    public_forms, quick_search, recurring_tasks, redmine_sync, releases, reports, resource_planner, saved_filters, setup, space_git_sync,
-    space_guests,
-    sprint_completions, sprint_starts, sprints, sync_wizard, system_branding_assets, system_settings,
-    system_test_mail, table_views, teams, timesheets, trash, webhooks,
-    welcome, workflow_field_rules, workflow_schemes, workflows, workspace_trash, your_work,
+    issue_security_schemes, issue_templates, issue_transitions, issue_votes, issue_watchers, issue_web_links,
+    issue_worklogs, issues, itsm_portal, jira_sync, jql_autocomplete, managed_apps, mentions, my_tasks,
+    notification_preferences, notification_schemes, notifications, oauth_server, onboarding_checklists, option_bundles,
+    organization_logos, organization_switches, organizations, page_ai, page_analytics, page_approvals, page_assets,
+    page_change_requests, page_collab, page_comments, page_databases, page_exports, page_imports, page_issue_links,
+    page_labels, page_macros, page_openapi, page_public_links, page_spaces, page_synced_blocks, page_tree,
+    page_versions, page_watchers, pages, permission_schemes, planning, pmo_governance, profile, profile_locales,
+    project_apps, project_archived_issues, project_archives, project_blueprints, project_boards, project_calendar,
+    project_favorites, project_feedback, project_forms, project_inbox, project_memories, project_roles,
+    project_settings, project_shares, project_shortcuts, project_teams, project_templates, project_view_configs,
+    project_views, projects, proofing_approvals, public_boards, public_forms, quick_search, recurring_tasks,
+    redmine_sync, releases, reports, resource_planner, saved_filters, setup, space_git_sync, space_guests,
+    sprint_completions, sprint_starts, sprints, sync_wizard, system_branding_assets, system_settings, system_test_mail,
+    table_views, teams, timesheets, trash, webhooks, welcome, workflow_field_rules, workflow_schemes, workflows,
+    workspace_trash, your_work,
 };
 use crate::http::middleware::block_guest_workspace_routes;
 
@@ -96,7 +93,10 @@ pub fn routes(route: &mut Router) {
         .middleware(Throttle::per_minute(120).bucket("scim-v2"));
 
     // SAML 2.0 SP Metadata XML
-    route.get("/auth/saml/{saml_provider}/metadata", enterprise_compliance::saml_sp_metadata);
+    route.get(
+        "/auth/saml/{saml_provider}/metadata",
+        enterprise_compliance::saml_sp_metadata,
+    );
 
     // Unauthenticated public shared Docs links
     route.get("/public/docs/{token}", page_public_links::show);
@@ -503,7 +503,10 @@ pub fn routes(route: &mut Router) {
         // Sandboxed External Guest Collaboration (strict client_visible + Internal Note isolation + Expiring Shares)
         route.get("/guest/shared-work", guest_sandbox::list_shared_work);
         route.get("/guest/shared-work/issues/{issue}", guest_sandbox::show_shared_issue);
-        route.post("/guest/shared-work/issues/{issue}/comments", guest_sandbox::comment_shared_issue);
+        route.post(
+            "/guest/shared-work/issues/{issue}/comments",
+            guest_sandbox::comment_shared_issue,
+        );
 
         // Passkeys / WebAuthn Credentials
         route.get("/profile/passkeys", enterprise_compliance::list_passkeys);
@@ -622,22 +625,37 @@ pub fn routes(route: &mut Router) {
             route.get("/resource-planner", resource_planner::index);
             route.post("/job-roles", resource_planner::store_job_role);
             route.post("/placeholder-users", resource_planner::store_placeholder);
-            route.post("/placeholder-users/{placeholder_user}/swap", resource_planner::swap_placeholder);
+            route.post(
+                "/placeholder-users/{placeholder_user}/swap",
+                resource_planner::swap_placeholder,
+            );
             route.post("/resource-bookings", resource_planner::store_booking);
-            route.patch("/resource-bookings/{resource_booking}", resource_planner::update_booking);
-            route.delete("/resource-bookings/{resource_booking}", resource_planner::destroy_booking);
+            route.patch(
+                "/resource-bookings/{resource_booking}",
+                resource_planner::update_booking,
+            );
+            route.delete(
+                "/resource-bookings/{resource_booking}",
+                resource_planner::destroy_booking,
+            );
 
             // Project Financials, Dual Rate Cards, Budgets, EVM & Portfolio Margin Rollup
             route.get("/portfolio/financials", financials::portfolio_summary);
             route.get("/projects/{project}/financials", financials::show);
             route.post("/projects/{project}/rate-cards", financials::upsert_rate_card);
             route.post("/projects/{project}/budgets", financials::store_budget);
-            route.post("/projects/{project}/budgets/{project_budget}/items", financials::store_budget_item);
+            route.post(
+                "/projects/{project}/budgets/{project_budget}/items",
+                financials::store_budget_item,
+            );
 
             // Visual File Proofing & Multi-Stage Formal Approvals
             route.get("/attachments/{attachment}/proofing", proofing_approvals::show_proofing);
             route.post("/attachments/{attachment}/versions", proofing_approvals::store_version);
-            route.post("/attachments/{attachment}/annotations", proofing_approvals::store_annotation);
+            route.post(
+                "/attachments/{attachment}/annotations",
+                proofing_approvals::store_annotation,
+            );
             route.patch(
                 "/annotations/{attachment_annotation}/resolve",
                 proofing_approvals::resolve_annotation,
@@ -648,7 +666,10 @@ pub fn routes(route: &mut Router) {
             );
             route.get("/approvals", proofing_approvals::list_approvals);
             route.post("/approvals", proofing_approvals::store_approval);
-            route.post("/approvals/{approval_request}/decide", proofing_approvals::decide_approval);
+            route.post(
+                "/approvals/{approval_request}/decide",
+                proofing_approvals::decide_approval,
+            );
 
             // PMO Governance Suite (Lifecycles/Phase Gates, RAID Log, Meetings, VSA & DORA, Freeform Grid & Pivot)
             route.get("/projects/{project}/governance", pmo_governance::show_governance);
@@ -673,7 +694,10 @@ pub fn routes(route: &mut Router) {
                 pmo_governance::convert_agenda_to_issue,
             );
             route.get("/projects/{project}/vsa-dora", pmo_governance::show_vsa_dora);
-            route.patch("/dashboards/{dashboard}/grid-layout", pmo_governance::update_dashboard_grid);
+            route.patch(
+                "/dashboards/{dashboard}/grid-layout",
+                pmo_governance::update_dashboard_grid,
+            );
             route.post("/reports/pivot", pmo_governance::build_pivot_report);
 
             // Opt-In CRM & Zero-Friction Sales-to-Delivery Pipeline
@@ -706,15 +730,24 @@ pub fn routes(route: &mut Router) {
             // Guest Sharing Admin & Per-Item Client Visibility Toggle
             route.post("/projects/{project}/guest-shares", guest_sandbox::store_share);
             route.delete("/guest-shares/{work_item_share}", guest_sandbox::revoke_share);
-            route.patch("/issues/{issue}/client-visibility", guest_sandbox::toggle_client_visibility);
+            route.patch(
+                "/issues/{issue}/client-visibility",
+                guest_sandbox::toggle_client_visibility,
+            );
 
             // Enterprise Identity (SCIM/SAML) & Compliance (SIEM, Retention/Legal Hold, Full Org Backup/Restore, Cloud Links)
             route.get("/admin/compliance", enterprise_compliance::overview);
             route.post("/admin/scim/tokens", enterprise_compliance::create_scim_token);
             route.post("/admin/saml/providers", enterprise_compliance::store_saml_provider);
             route.post("/admin/compliance/siem", enterprise_compliance::store_siem_stream);
-            route.put("/admin/compliance/retention", enterprise_compliance::upsert_retention_policy);
-            route.post("/admin/compliance/backups", enterprise_compliance::create_backup_snapshot);
+            route.put(
+                "/admin/compliance/retention",
+                enterprise_compliance::upsert_retention_policy,
+            );
+            route.post(
+                "/admin/compliance/backups",
+                enterprise_compliance::create_backup_snapshot,
+            );
             route.post(
                 "/admin/compliance/backups/{org_backup_snapshot}/verify-restore",
                 enterprise_compliance::verify_backup_restore,
@@ -733,19 +766,37 @@ pub fn routes(route: &mut Router) {
             route.patch("/agent-sessions/{agent_session}", ai_ubiquity::update_agent_session);
             route.post("/admin/mcp-servers", ai_ubiquity::store_external_mcp_server);
             route.get("/admin/agent-fleet", ai_ubiquity::agent_fleet_console);
-            route.post("/projects/{project}/agentic-workflows", ai_ubiquity::store_agentic_workflow);
+            route.post(
+                "/projects/{project}/agentic-workflows",
+                ai_ubiquity::store_agentic_workflow,
+            );
             route.get("/projects/{project}/whiteboards", ai_ubiquity::project_whiteboards);
             route.post("/projects/{project}/whiteboards", ai_ubiquity::store_whiteboard);
             route.patch("/whiteboards/{whiteboard}", ai_ubiquity::update_whiteboard);
-            route.post("/whiteboards/{whiteboard}/sticky-to-issue", ai_ubiquity::sticky_to_issue);
+            route.post(
+                "/whiteboards/{whiteboard}/sticky-to-issue",
+                ai_ubiquity::sticky_to_issue,
+            );
             route.post("/offline/sync", ai_ubiquity::replay_offline_sync);
             route.get("/projects/{project}/checklist-templates", checklist_templates::index);
             route.post("/projects/{project}/checklist-templates", checklist_templates::store);
-            route.delete("/checklist-templates/{checklist_template}", checklist_templates::destroy);
-            route.post("/issues/{issue}/checklists/apply-template", checklist_templates::apply_to_issue);
+            route.delete(
+                "/checklist-templates/{checklist_template}",
+                checklist_templates::destroy,
+            );
+            route.post(
+                "/issues/{issue}/checklists/apply-template",
+                checklist_templates::apply_to_issue,
+            );
 
-            route.get("/admin/workflows/{workflow}/field-rules", workflow_field_rules::index_field_rules);
-            route.post("/admin/workflows/{workflow}/field-rules", workflow_field_rules::store_field_rule);
+            route.get(
+                "/admin/workflows/{workflow}/field-rules",
+                workflow_field_rules::index_field_rules,
+            );
+            route.post(
+                "/admin/workflows/{workflow}/field-rules",
+                workflow_field_rules::store_field_rule,
+            );
             route.delete(
                 "/admin/workflows/{workflow}/field-rules/{workflow_field_rule}",
                 workflow_field_rules::destroy_field_rule,
@@ -776,8 +827,14 @@ pub fn routes(route: &mut Router) {
                 "/admin/custom-fields/{custom_field}/detach-bundle",
                 option_bundles::detach_bundle,
             );
-            route.get("/entities/{entity_type}/{entity_id}/custom-fields", option_bundles::show_entity_values);
-            route.put("/entities/{entity_type}/{entity_id}/custom-fields", option_bundles::sync_entity_values);
+            route.get(
+                "/entities/{entity_type}/{entity_id}/custom-fields",
+                option_bundles::show_entity_values,
+            );
+            route.put(
+                "/entities/{entity_type}/{entity_id}/custom-fields",
+                option_bundles::sync_entity_values,
+            );
             route.put("/profile/availability", profile::update_availability);
 
             route.get("/calendar/feeds", calendar_sync::index_tokens);
@@ -966,7 +1023,10 @@ pub fn routes(route: &mut Router) {
 
             route.get("/projects/{project}/apps/{plugin_id}", project_apps::show);
             route
-                .post("/projects/{project}/apps/tools/invoke", app_extensions::invoke_project_tool)
+                .post(
+                    "/projects/{project}/apps/tools/invoke",
+                    app_extensions::invoke_project_tool,
+                )
                 .middleware(Throttle::per_minute(60).bucket("app-tool-invoke"));
 
             route.post("/admin/importer", importer::store);
@@ -1054,7 +1114,10 @@ pub fn routes(route: &mut Router) {
                 .post("/admin/sync/redmine/{id}/import/extras", redmine_sync::import_extras)
                 .middleware(Timeout::after(5.minutes()));
             route
-                .post("/admin/sync/redmine/{id}/import/reformat", redmine_sync::import_reformat)
+                .post(
+                    "/admin/sync/redmine/{id}/import/reformat",
+                    redmine_sync::import_reformat,
+                )
                 .middleware(Timeout::after(5.minutes()));
 
             route.post("/admin/sync/connections", sync_wizard::connection);
@@ -1366,12 +1429,10 @@ pub fn routes(route: &mut Router) {
             route.get("/docs/analytics", page_analytics::index);
             route.get("/docs/spaces/{space}/analytics", page_analytics::space_index);
         });
-        route
-            .post("/docs/ai/rewrite", page_ai::rewrite)
-            .middleware((
-                Throttle::per_minute(30).bucket("ai-rewrite"),
-                Timeout::after(90.seconds()),
-            ));
+        route.post("/docs/ai/rewrite", page_ai::rewrite).middleware((
+            Throttle::per_minute(30).bucket("ai-rewrite"),
+            Timeout::after(90.seconds()),
+        ));
         route.post("/docs/ai/ask", page_ai::ask);
         route.post("/docs/ai/deflect", page_ai::kb_deflection);
         route.post("/docs/{page}/ai/summarize", page_ai::summarize);
@@ -1634,8 +1695,14 @@ pub fn routes(route: &mut Router) {
             );
 
             // Manual Trigger Buttons (Automation v2)
-            route.get("/projects/{project}/automation/buttons", automation_rules::manual_buttons);
-            route.post("/automation-rules/{automation_rule}/trigger", automation_rules::manual_trigger);
+            route.get(
+                "/projects/{project}/automation/buttons",
+                automation_rules::manual_buttons,
+            );
+            route.post(
+                "/automation-rules/{automation_rule}/trigger",
+                automation_rules::manual_trigger,
+            );
 
             // Native Recurring Tasks
             route.get("/projects/{project}/recurring-tasks", recurring_tasks::index);
@@ -1695,7 +1762,10 @@ pub fn routes(route: &mut Router) {
             route.get("/projects/{project}/discovery", discovery::index);
             route.post("/projects/{project}/discovery", discovery::store_idea);
             route.patch("/projects/{project}/discovery/{discovery_idea}", discovery::update_idea);
-            route.post("/projects/{project}/discovery/{discovery_idea}/vote", discovery::vote_idea);
+            route.post(
+                "/projects/{project}/discovery/{discovery_idea}/vote",
+                discovery::vote_idea,
+            );
             route.post(
                 "/projects/{project}/discovery/{discovery_idea}/promote",
                 discovery::promote_idea,
@@ -1712,7 +1782,10 @@ pub fn routes(route: &mut Router) {
                 "/projects/{project}/hill-chart/scopes/{hill_chart_scope}",
                 health_pulse::update_hill_scope,
             );
-            route.post("/projects/{project}/hill-chart/snapshots", health_pulse::store_hill_snapshot);
+            route.post(
+                "/projects/{project}/hill-chart/snapshots",
+                health_pulse::store_hill_snapshot,
+            );
             route.post("/projects/{project}/checkins", health_pulse::store_checkin);
             route.post(
                 "/projects/{project}/checkins/{async_checkin}/responses",

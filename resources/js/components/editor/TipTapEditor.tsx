@@ -1532,8 +1532,7 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
         }
         case 'jqlIssuesBlock': {
             const jql = typeof node.attrs?.jql === 'string' ? node.attrs.jql : undefined;
-            const savedFilterId =
-                typeof node.attrs?.saved_filter_id === 'number' ? node.attrs.saved_filter_id : null;
+            const savedFilterId = typeof node.attrs?.saved_filter_id === 'number' ? node.attrs.saved_filter_id : null;
             const savedFilterName =
                 typeof node.attrs?.saved_filter_name === 'string' ? node.attrs.saved_filter_name : undefined;
             const columns = Array.isArray(node.attrs?.columns)

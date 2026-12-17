@@ -52,10 +52,9 @@ pub async fn store(
     if form.project_id == issue.project_id {
         invalid!(project_id => "This issue already belongs to that Home Project.");
     }
-    let Some(target) = Project::first_where(
-        Project::id.eq(form.project_id) & Project::organization_id.eq(issue.organization_id),
-    )
-    .await?
+    let Some(target) =
+        Project::first_where(Project::id.eq(form.project_id) & Project::organization_id.eq(issue.organization_id))
+            .await?
     else {
         return Err(laravel::abort(404));
     };
@@ -72,9 +71,7 @@ pub async fn store(
     }
 
     let exists = IssueProjectPlacement::query()
-        .filter(
-            IssueProjectPlacement::issue_id.eq(issue.id) & IssueProjectPlacement::project_id.eq(target.id),
-        )
+        .filter(IssueProjectPlacement::issue_id.eq(issue.id) & IssueProjectPlacement::project_id.eq(target.id))
         .exists()
         .await?;
     if exists {

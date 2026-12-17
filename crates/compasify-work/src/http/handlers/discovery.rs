@@ -344,7 +344,10 @@ pub async fn update_idea(
         update!(idea { confidence }).await?;
     }
     if let Sometimes::Present(effort) = input.effort {
-        update!(idea { effort: effort.max(0.1) }).await?;
+        update!(idea {
+            effort: effort.max(0.1)
+        })
+        .await?;
     }
     if let Sometimes::Present(linked_issue_ids) = input.linked_issue_ids {
         update!(idea { linked_issue_ids }).await?;
@@ -468,7 +471,11 @@ pub async fn store_request(
         discovery_idea_id: input.discovery_idea_id,
         issue_id: input.issue_id,
         requester_name: input.requester_name.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-        requester_email: input.requester_email.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        requester_email: input
+            .requester_email
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
         source: src,
         summary: input.summary.trim(),
         impact_weight: input.impact_weight.max(1),

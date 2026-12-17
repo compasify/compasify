@@ -5,9 +5,7 @@ use laravel::time::Timestamp;
 use serde_json::json;
 
 use crate::events::IssueUpdated;
-use crate::models::{
-    ActivityAction, CapacityRate, Issue, IssueActivity, JobRole, TimesheetPeriod, User, Worklog,
-};
+use crate::models::{ActivityAction, CapacityRate, Issue, IssueActivity, JobRole, TimesheetPeriod, User, Worklog};
 
 pub fn parse_jira_duration(input: &str) -> Option<i32> {
     let trimmed = input.trim().to_lowercase();
@@ -155,7 +153,15 @@ pub async fn resolve_effective_dual_rate(
                 currency = role.currency_code;
             }
         }
-        return Ok((cost, bill, if currency.is_empty() { "USD".to_owned() } else { currency }));
+        return Ok((
+            cost,
+            bill,
+            if currency.is_empty() {
+                "USD".to_owned()
+            } else {
+                currency
+            },
+        ));
     }
 
     Ok((None, None, "USD".to_owned()))

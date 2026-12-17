@@ -1072,10 +1072,7 @@ pub async fn manual_trigger(
 ) -> laravel::Result<Json<Value>> {
     laravel::abort_unless(rule.is_enabled && rule.trigger_type == "manual_button", 422)?;
     let member_exists = OrganizationMember::query()
-        .filter(
-            OrganizationMember::organization_id.eq(rule.organization_id)
-                & OrganizationMember::user_id.eq(user.id),
-        )
+        .filter(OrganizationMember::organization_id.eq(rule.organization_id) & OrganizationMember::user_id.eq(user.id))
         .exists()
         .await?;
     laravel::abort_unless(member_exists, 403)?;

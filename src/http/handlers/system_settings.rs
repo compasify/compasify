@@ -831,14 +831,14 @@ pub async fn update_social_provider(
             client_secret_encrypted: None::<String>,
         })
         .await?;
-    } else if let Sometimes::Present(secret_opt) = input.client_secret {
-        if let Some(plain) = secret_opt.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            let encrypted = oauth::encrypt_provider_secret(&normalized_provider, plain)?;
-            update!(record {
-                client_secret_encrypted: Some(encrypted),
-            })
-            .await?;
-        }
+    } else if let Sometimes::Present(secret_opt) = input.client_secret
+        && let Some(plain) = secret_opt.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    {
+        let encrypted = oauth::encrypt_provider_secret(&normalized_provider, plain)?;
+        update!(record {
+            client_secret_encrypted: Some(encrypted),
+        })
+        .await?;
     }
 
     if let Sometimes::Present(redirect_uri) = input.redirect_uri {

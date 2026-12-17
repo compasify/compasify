@@ -299,9 +299,7 @@ pub async fn store(
             };
 
             let (parent_id, epic_id) = if chosen_type.is_subtask || chosen_type.hierarchy_level == 0 {
-                let valid_parent = parent_entry
-                    .filter(|(_, _, ph)| *ph >= 1)
-                    .map(|(_, pid, _)| pid);
+                let valid_parent = parent_entry.filter(|(_, _, ph)| *ph >= 1).map(|(_, pid, _)| pid);
                 (valid_parent, None)
             } else if chosen_type.hierarchy_level >= 2 {
                 (None, None)
@@ -381,9 +379,9 @@ pub async fn store(
                 .minutes()
                 .whole_minutes_round()
                 .clamp(0, i64::from(i32::MAX)) as i32;
-            let leveling_delay_mins = task
-                .leveling_delay
-                .map_or(0, |d| d.minutes.whole_minutes_round().clamp(0, i64::from(i32::MAX)) as i32);
+            let leveling_delay_mins = task.leveling_delay.map_or(0, |d| {
+                d.minutes.whole_minutes_round().clamp(0, i64::from(i32::MAX)) as i32
+            });
             let pct_val = (task.progress.percent_complete.get() / 100).clamp(0, 100) as i32;
             let manual_pct = if pct_val > 0 { Some(pct_val) } else { None };
             let pct_mode = if manual_pct.is_some() {

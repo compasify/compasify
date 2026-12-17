@@ -235,24 +235,22 @@ pub async fn show_cross_project(
         board.filter_jql.clone().unwrap_or_default()
     };
 
-    let (issue_ids, _) = JqlExecutor::search_ids(
-        &user,
-        board.organization_id,
-        None,
-        &effective_jql,
-        500,
-        0,
-        false,
-    )
-    .await
-    .map_err(|_| laravel::abort(422))?;
+    let (issue_ids, _) = JqlExecutor::search_ids(&user, board.organization_id, None, &effective_jql, 500, 0, false)
+        .await
+        .map_err(|_| laravel::abort(422))?;
 
     let issues = if issue_ids.is_empty() {
         Vec::new()
     } else {
         Issue::query()
             .filter(Issue::id.is_in(&issue_ids))
-            .with((Issue::issue_type, Issue::status, Issue::priority, Issue::assignee, Issue::labels))
+            .with((
+                Issue::issue_type,
+                Issue::status,
+                Issue::priority,
+                Issue::assignee,
+                Issue::labels,
+            ))
             .order_by(Issue::rank.asc())
             .order_by(Issue::id.asc())
             .get()

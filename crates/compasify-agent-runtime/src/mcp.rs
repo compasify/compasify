@@ -113,9 +113,7 @@ impl Kind {
                 | Self::ProjectWorkflows
                 | Self::ProjectAppTools
                 | Self::InvokeAppTool
-                | Self::ScheduleEvm => {
-                    has("read:projects")
-                }
+                | Self::ScheduleEvm => has("read:projects"),
                 Self::Command => has("write:issues"),
                 Self::DocsSearch
                 | Self::DocsTree

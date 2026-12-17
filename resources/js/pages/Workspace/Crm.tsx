@@ -51,13 +51,7 @@ interface CrmPayload {
 const fmtMoney = (cents: number, currency: string) =>
     `${currency} ${(cents / 100).toLocaleString(undefined, { minimumFractionDigits: 0 })}`;
 
-export default function Crm({
-    organization,
-    crm,
-}: {
-    organization: { id: number; name: string };
-    crm: CrmPayload;
-}) {
+export default function Crm({ organization, crm }: { organization: { id: number; name: string }; crm: CrmPayload }) {
     const { t } = useTranslation();
     const [dealTitle, setDealTitle] = useState('');
     const [dealValue, setDealValue] = useState('500000');
@@ -189,7 +183,7 @@ export default function Crm({
                         <Button
                             disabled={busy || !dealTitle.trim()}
                             onClick={() => {
-                                requestJson('/crm/deals', 'POST', {
+                                void requestJson('/crm/deals', 'POST', {
                                     title: dealTitle.trim(),
                                     value_cents: Number(dealValue) || 0,
                                     customer_account_id: dealAccount ? Number(dealAccount) : null,

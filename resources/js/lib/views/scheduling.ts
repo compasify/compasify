@@ -115,15 +115,7 @@ export function formatLagValue(value = 0, unit: LagUnit = 'day', basis: TimeBasi
     const sign = value > 0 ? '+' : '';
     const prefix = basis === 'elapsed' && unit !== 'percent' ? 'e' : '';
     const suffix =
-        unit === 'minute'
-            ? 'm'
-            : unit === 'hour'
-              ? 'h'
-              : unit === 'week'
-                ? 'w'
-                : unit === 'percent'
-                  ? '%'
-                  : 'd';
+        unit === 'minute' ? 'm' : unit === 'hour' ? 'h' : unit === 'week' ? 'w' : unit === 'percent' ? '%' : 'd';
     return `${sign}${value}${prefix}${suffix}`;
 }
 
@@ -194,7 +186,10 @@ export const day = (date: string) => Date.parse(date.slice(0, 10) + 'T00:00:00Z'
 export const iso = (value: number) => new Date(value * 86400000).toISOString().slice(0, 10);
 export const weekday = (value: number) => (((value + 3) % 7) + 7) % 7 < 5;
 
-export function dateVarianceDays(actual: string | null | undefined, baseline: string | null | undefined): number | null {
+export function dateVarianceDays(
+    actual: string | null | undefined,
+    baseline: string | null | undefined,
+): number | null {
     if (!actual || !baseline) return null;
     return Math.round(day(actual) - day(baseline));
 }
@@ -393,12 +388,10 @@ export function projectDocument(
     const tasks = activeRows.map((t, i) => {
         const date = t.start ?? t.end;
         if (date && (!anchor || date < anchor)) anchor = date;
-        const days = t.isMilestone ? 0 : Math.max(1, workdays(day(date ?? today), day(t.end ?? date ?? today), allOffDates));
-        const durationMins = t.isMilestone
+        const days = t.isMilestone
             ? 0
-            : t.durationMinutes != null
-              ? t.durationMinutes
-              : days * minutesPerDay;
+            : Math.max(1, workdays(day(date ?? today), day(t.end ?? date ?? today), allOffDates));
+        const durationMins = t.isMilestone ? 0 : t.durationMinutes != null ? t.durationMinutes : days * minutesPerDay;
         const allocation = allocate?.(t, Math.max(1, days));
         if (allocation) {
             const { resource, units, maximum } = allocation;

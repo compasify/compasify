@@ -93,7 +93,10 @@ pub async fn destroy_field_rule(
     rule: WorkflowFieldRule,
 ) -> laravel::Result<Response> {
     let org = ensure_user_has_organization(&mut user).await?;
-    laravel::abort_unless(workflow.organization_id == org.id && rule.workflow_id == workflow.id, 404)?;
+    laravel::abort_unless(
+        workflow.organization_id == org.id && rule.workflow_id == workflow.id,
+        404,
+    )?;
     user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
     rule.delete().await?;
     Ok(Json(json!({ "deleted": true })).into_response())

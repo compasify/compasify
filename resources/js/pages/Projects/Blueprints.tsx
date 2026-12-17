@@ -195,7 +195,12 @@ export default function ProjectBlueprints({
                         </h1>
                         <p className="text-sm text-[var(--text-muted)]">{t('blueprints.subtitle')}</p>
                     </div>
-                    <Button type="button" size="sm" onClick={() => setCreateOpen(true)} data-testid="create-blueprint-btn">
+                    <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => setCreateOpen(true)}
+                        data-testid="create-blueprint-btn"
+                    >
                         <Plus className="h-4 w-4" />
                         <span>{t('blueprints.createButton')}</span>
                     </Button>

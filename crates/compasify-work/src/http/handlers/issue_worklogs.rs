@@ -4,9 +4,7 @@ use laravel::time::Timestamp;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::json;
 
-use crate::actions::issues::worklog::{
-    LogWorkOptions, delete_worklog, log_work_with_options, parse_jira_duration,
-};
+use crate::actions::issues::worklog::{LogWorkOptions, delete_worklog, log_work_with_options, parse_jira_duration};
 use crate::models::{Issue, IssuePolicy, User, Worklog, WorklogPolicy};
 
 #[laravel::input]

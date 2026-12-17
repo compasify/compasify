@@ -53,10 +53,7 @@ fn run_id(raw: &str) -> laravel::Result<i64> {
     raw.parse::<i64>().ok().filter(|id| *id > 0).or_abort(404)
 }
 
-pub async fn store(
-    Authenticated(user): Authenticated<User>,
-    mut request: Request,
-) -> laravel::Result<Json<RunView>> {
+pub async fn store(Authenticated(user): Authenticated<User>, mut request: Request) -> laravel::Result<Json<RunView>> {
     let principal = principal(&user, &request)?;
     let input: StartInput = input(&mut request).await?;
     laravel::abort_unless(input.issue_id > 0 && input.lease_id > 0, 422)?;
@@ -141,10 +138,7 @@ pub async fn read_memory(
     ))
 }
 
-pub async fn continuations(
-    Authenticated(user): Authenticated<User>,
-    request: Request,
-) -> laravel::Result<Json<Value>> {
+pub async fn continuations(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Json<Value>> {
     let principal = principal(&user, &request)?;
     Ok(Json(
         json!({"data":crate::actions::agent_continuations::ready(principal).await?}),

@@ -153,13 +153,7 @@ pub async fn apply_quick_actions(
     }
 
     if !labels_to_add.is_empty() || !labels_to_remove.is_empty() {
-        let mut current: Vec<String> = issue
-            .labels()
-            .get()
-            .await?
-            .into_iter()
-            .map(|l: Label| l.name)
-            .collect();
+        let mut current: Vec<String> = issue.labels().get().await?.into_iter().map(|l: Label| l.name).collect();
         for rem in &labels_to_remove {
             current.retain(|existing| !existing.eq_ignore_ascii_case(rem));
         }

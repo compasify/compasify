@@ -143,7 +143,10 @@ export default function ProjectHealthPulse({
                                 strokeDasharray="3 3"
                             />
                             <path
-                                d={Array.from({ length: 101 }, (_, i) => `${i === 0 ? 'M' : 'L'} ${10 + i * 4} ${hillY(i).toFixed(1)}`).join(' ')}
+                                d={Array.from(
+                                    { length: 101 },
+                                    (_, i) => `${i === 0 ? 'M' : 'L'} ${10 + i * 4} ${hillY(i).toFixed(1)}`,
+                                ).join(' ')}
                                 fill="none"
                                 stroke="currentColor"
                                 strokeOpacity="0.35"
@@ -151,7 +154,12 @@ export default function ProjectHealthPulse({
                             />
                             {scopes.map((s) => (
                                 <g key={s.id}>
-                                    <circle cx={10 + s.position * 4} cy={hillY(s.position)} r="6" fill={s.color || '#0C66E4'} />
+                                    <circle
+                                        cx={10 + s.position * 4}
+                                        cy={hillY(s.position)}
+                                        r="6"
+                                        fill={s.color || '#0C66E4'}
+                                    />
                                     <text
                                         x={10 + s.position * 4}
                                         y={hillY(s.position) - 10}

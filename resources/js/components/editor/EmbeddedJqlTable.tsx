@@ -146,7 +146,9 @@ export function EmbeddedJqlTable({
                                                     {issue.status.name}
                                                 </span>
                                             ) : col === 'priority' ? (
-                                                <span style={{ color: issue.priority.color }}>{issue.priority.name}</span>
+                                                <span style={{ color: issue.priority.color }}>
+                                                    {issue.priority.name}
+                                                </span>
                                             ) : col === 'assignee' ? (
                                                 <span>{issue.assignee?.name ?? '—'}</span>
                                             ) : col === 'story_points' ? (
@@ -158,7 +160,15 @@ export function EmbeddedJqlTable({
                                             ) : col === 'labels' ? (
                                                 <span>{(issue.labels ?? []).map((l) => l.name).join(', ') || '—'}</span>
                                             ) : col.startsWith('cf_') ? (
-                                                <span>{String(issue.custom_fields?.[col] ?? '—')}</span>
+                                                <span>
+                                                    {(() => {
+                                                        const v = issue.custom_fields?.[col];
+                                                        if (v === undefined || v === null) return '—';
+                                                        return typeof v === 'object'
+                                                            ? JSON.stringify(v)
+                                                            : String(v as string | number | boolean);
+                                                    })()}
+                                                </span>
                                             ) : (
                                                 <span>—</span>
                                             )}

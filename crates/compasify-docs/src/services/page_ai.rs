@@ -2008,7 +2008,9 @@ Preserve existing Markdown links, inline image references, code blocks, inline c
 Return ONLY the rewritten Markdown content with no preamble, explanation, or surrounding markdown code fence.";
 
     let user_prompt = match bounded_title {
-        Some(title) => format!("Task/Page Title (context only): {title}\n\nInstruction: {instruction}\n\nText to rewrite:\n{bounded_text}"),
+        Some(title) => format!(
+            "Task/Page Title (context only): {title}\n\nInstruction: {instruction}\n\nText to rewrite:\n{bounded_text}"
+        ),
         None => format!("Instruction: {instruction}\n\nText to rewrite:\n{bounded_text}"),
     };
 
@@ -2389,7 +2391,10 @@ mod rewrite_tests {
 
     #[test]
     fn strips_only_single_outer_markdown_fence() {
-        assert_eq!(strip_outer_markdown_fence("```markdown\n# Title\n- A\n```"), "# Title\n- A");
+        assert_eq!(
+            strip_outer_markdown_fence("```markdown\n# Title\n- A\n```"),
+            "# Title\n- A"
+        );
         assert_eq!(strip_outer_markdown_fence("```\nHello\n```"), "Hello");
         let rust_code = "```rust\nfn main() {}\n```";
         assert_eq!(strip_outer_markdown_fence(rust_code), rust_code);

@@ -189,7 +189,10 @@ pub async fn update_blueprint(
     Ok(Json(json!({ "blueprint": blueprint })))
 }
 
-pub async fn destroy(Authenticated(mut user): Authenticated<User>, blueprint: ProjectBlueprint) -> laravel::Result<Json<Value>> {
+pub async fn destroy(
+    Authenticated(mut user): Authenticated<User>,
+    blueprint: ProjectBlueprint,
+) -> laravel::Result<Json<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
     laravel::abort_unless(blueprint.organization_id == org.id, 404)?;
     user.authorize(OrganizationPolicy::create_project, &org).await?;
@@ -271,12 +274,19 @@ pub async fn launch(
         let issue_type_id = task
             .issue_type_slug
             .as_deref()
-            .and_then(|slug| issue_types.iter().find(|t| t.slug.eq_ignore_ascii_case(slug)).map(|t| t.id))
+            .and_then(|slug| {
+                issue_types
+                    .iter()
+                    .find(|t| t.slug.eq_ignore_ascii_case(slug))
+                    .map(|t| t.id)
+            })
             .unwrap_or(default_type_id);
-        let priority_id = task
-            .priority_slug
-            .as_deref()
-            .and_then(|slug| priorities.iter().find(|p| p.slug.eq_ignore_ascii_case(slug)).map(|p| p.id));
+        let priority_id = task.priority_slug.as_deref().and_then(|slug| {
+            priorities
+                .iter()
+                .find(|p| p.slug.eq_ignore_ascii_case(slug))
+                .map(|p| p.id)
+        });
         let start_date = launch_date.checked_add(task.offset_days.days()).ok();
         let due_date = match (start_date, task.duration_days) {
             (Some(s), Some(dur)) if dur >= 0 => s.checked_add(dur.days()).ok(),
@@ -402,12 +412,19 @@ pub async fn deploy_blueprint_into_project(
         let issue_type_id = task
             .issue_type_slug
             .as_deref()
-            .and_then(|slug| issue_types.iter().find(|t| t.slug.eq_ignore_ascii_case(slug)).map(|t| t.id))
+            .and_then(|slug| {
+                issue_types
+                    .iter()
+                    .find(|t| t.slug.eq_ignore_ascii_case(slug))
+                    .map(|t| t.id)
+            })
             .unwrap_or(default_type_id);
-        let priority_id = task
-            .priority_slug
-            .as_deref()
-            .and_then(|slug| priorities.iter().find(|p| p.slug.eq_ignore_ascii_case(slug)).map(|p| p.id));
+        let priority_id = task.priority_slug.as_deref().and_then(|slug| {
+            priorities
+                .iter()
+                .find(|p| p.slug.eq_ignore_ascii_case(slug))
+                .map(|p| p.id)
+        });
         let start_date = launch_date.checked_add(task.offset_days.days()).ok();
         let due_date = match (start_date, task.duration_days) {
             (Some(s), Some(dur)) if dur >= 0 => s.checked_add(dur.days()).ok(),

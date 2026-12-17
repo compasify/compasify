@@ -58,7 +58,7 @@ async fn inbox_triage_isolation_accept_merge_snooze_decline_and_rules_work(app: 
 
     // Active issue already in Backlog
     let active_res = app
-        .post(&format!("/projects/{}/issues", project.id))
+        .post(format!("/projects/{}/issues", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -75,7 +75,7 @@ async fn inbox_triage_isolation_accept_merge_snooze_decline_and_rules_work(app: 
 
     // Triage Rule: keyword "urgent" -> assign dev + label "triage-urgent"
     let rule_res = app
-        .post(&format!("/projects/{}/inbox/rules", project.id))
+        .post(format!("/projects/{}/inbox/rules", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -90,7 +90,7 @@ async fn inbox_triage_isolation_accept_merge_snooze_decline_and_rules_work(app: 
 
     // Ingest Item A (matches triage rule + overlaps active issue summary for duplicate detection)
     let a_res = app
-        .post(&format!("/projects/{}/inbox", project.id))
+        .post(format!("/projects/{}/inbox", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -114,7 +114,7 @@ async fn inbox_triage_isolation_accept_merge_snooze_decline_and_rules_work(app: 
 
     // Verify Inbox list suggests active_id as a duplicate for Item A
     let inbox_res = app
-        .get(&format!("/projects/{}/inbox", project.id))
+        .get(format!("/projects/{}/inbox", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .await;
@@ -140,7 +140,7 @@ async fn inbox_triage_isolation_accept_merge_snooze_decline_and_rules_work(app: 
     .await?;
 
     let merge_res = app
-        .post(&format!("/projects/{}/inbox/{}/merge", project.id, item_a_id))
+        .post(format!("/projects/{}/inbox/{}/merge", project.id, item_a_id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "target_issue_id": active_id }))
@@ -155,7 +155,11 @@ async fn inbox_triage_isolation_accept_merge_snooze_decline_and_rules_work(app: 
     assert_eq!(item_a_after.merged_into_issue_id, Some(active_id));
 
     let target_comments = Comment::query().filter(Comment::issue_id.eq(active_id)).get().await?;
-    assert_eq!(target_comments.len(), 2, "original comment + merge context note moved to target");
+    assert_eq!(
+        target_comments.len(),
+        2,
+        "original comment + merge context note moved to target"
+    );
     let dup_link = IssueLink::query()
         .filter(
             IssueLink::source_issue_id.eq(item_a_id)
@@ -168,7 +172,7 @@ async fn inbox_triage_isolation_accept_merge_snooze_decline_and_rules_work(app: 
 
     // Ingest Item B -> Snooze (past) -> Auto-Unsnooze -> Accept into Backlog
     let b_res = app
-        .post(&format!("/projects/{}/inbox", project.id))
+        .post(format!("/projects/{}/inbox", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "summary": "Billing invoice PDF alignment" }))
@@ -177,31 +181,40 @@ async fn inbox_triage_isolation_accept_merge_snooze_decline_and_rules_work(app: 
     let item_b_id = b_res.json()["issue"]["id"].as_u64().unwrap();
 
     let past_ts = laravel::now().timestamp().checked_sub(1.hours()).unwrap();
-    app.post(&format!("/projects/{}/inbox/{}/snooze", project.id, item_b_id))
+    app.post(format!("/projects/{}/inbox/{}/snooze", project.id, item_b_id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "snoozed_until": past_ts }))
         .await
         .assert_ok();
-    assert_eq!(Issue::find_or_fail(item_b_id).await?.intake_status, Some(IntakeStatus::Snoozed));
+    assert_eq!(
+        Issue::find_or_fail(item_b_id).await?.intake_status,
+        Some(IntakeStatus::Snoozed)
+    );
 
     let unsnooze_res = app
-        .post(&format!("/projects/{}/inbox/unsnooze-due", project.id))
+        .post(format!("/projects/{}/inbox/unsnooze-due", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({}))
         .await;
     unsnooze_res.assert_ok();
     assert_eq!(unsnooze_res.json()["unsnoozed_count"], 1);
-    assert_eq!(Issue::find_or_fail(item_b_id).await?.intake_status, Some(IntakeStatus::Pending));
+    assert_eq!(
+        Issue::find_or_fail(item_b_id).await?.intake_status,
+        Some(IntakeStatus::Pending)
+    );
 
-    app.post(&format!("/projects/{}/inbox/{}/accept", project.id, item_b_id))
+    app.post(format!("/projects/{}/inbox/{}/accept", project.id, item_b_id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "assignee_id": dev.id }))
         .await
         .assert_ok();
-    assert_eq!(Issue::find_or_fail(item_b_id).await?.intake_status, Some(IntakeStatus::Accepted));
+    assert_eq!(
+        Issue::find_or_fail(item_b_id).await?.intake_status,
+        Some(IntakeStatus::Accepted)
+    );
 
     // Now JQL sees 2 active issues (active_id + accepted item_b_id)
     let jql_after_accept = JqlExecutor::search_paginated(&admin, org_id, "project = INB", 1, 50)
@@ -211,7 +224,7 @@ async fn inbox_triage_isolation_accept_merge_snooze_decline_and_rules_work(app: 
 
     // Ingest Item C -> Decline with reason -> remains excluded from Backlog
     let c_res = app
-        .post(&format!("/projects/{}/inbox", project.id))
+        .post(format!("/projects/{}/inbox", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "summary": "Out of scope widget" }))
@@ -219,7 +232,7 @@ async fn inbox_triage_isolation_accept_merge_snooze_decline_and_rules_work(app: 
     c_res.assert_status(201);
     let item_c_id = c_res.json()["issue"]["id"].as_u64().unwrap();
 
-    app.post(&format!("/projects/{}/inbox/{}/decline", project.id, item_c_id))
+    app.post(format!("/projects/{}/inbox/{}/decline", project.id, item_c_id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "reason": "Not aligned with Q3 goals" }))
@@ -272,7 +285,7 @@ async fn dynamic_branching_forms_domain_guard_blueprint_launch_and_yaml_work(app
 
     // 2. Create public form with email domain allowlist, Blueprint Launch, and AND/OR branching rule
     let form_res = app
-        .post(&format!("/projects/{}/forms", project.id))
+        .post(format!("/projects/{}/forms", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -307,7 +320,7 @@ async fn dynamic_branching_forms_domain_guard_blueprint_launch_and_yaml_work(app
 
     // 3. Domain guard rejects unauthorized domain
     let bad_domain = app
-        .post(&format!("/intake/{public_token}"))
+        .post(format!("/intake/{public_token}"))
         .header("Accept", "application/json")
         .json(json!({
             "summary": "Unauthorized Launch",
@@ -318,7 +331,7 @@ async fn dynamic_branching_forms_domain_guard_blueprint_launch_and_yaml_work(app
 
     // 4. Valid domain passes -> branching rule routes intake issue to Inbox AND Blueprint launches 2 tasks with relative dates!
     let good_sub = app
-        .post(&format!("/intake/{public_token}"))
+        .post(format!("/intake/{public_token}"))
         .header("Accept", "application/json")
         .json(json!({
             "summary": "Q4 Launch Request",
@@ -348,7 +361,7 @@ async fn dynamic_branching_forms_domain_guard_blueprint_launch_and_yaml_work(app
 
     // 5. Forms-as-Code YAML export + re-import round-trip!
     let export_res = app
-        .get(&format!("/projects/{}/forms/{}/export-yaml", project.id, form_id))
+        .get(format!("/projects/{}/forms/{}/export-yaml", project.id, form_id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .await;
@@ -358,7 +371,7 @@ async fn dynamic_branching_forms_domain_guard_blueprint_launch_and_yaml_work(app
     assert!(yaml_text.contains("acme.com"));
 
     let import_res = app
-        .post(&format!("/projects/{}/forms/import-yaml", project.id))
+        .post(format!("/projects/{}/forms/import-yaml", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "yaml": yaml_text }))

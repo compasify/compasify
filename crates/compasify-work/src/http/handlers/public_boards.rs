@@ -10,8 +10,8 @@ use sha2::{Digest, Sha256};
 
 use crate::actions::issues::create::{CreateIssueParams, create_issue};
 use crate::models::{
-    IntakeStatus, Issue, IssueType, Priority, Project, ProjectPolicy, PublicBoard, PublicBoardInteraction, Status, User,
-    Version, VersionStatus,
+    IntakeStatus, Issue, IssueType, Priority, Project, ProjectPolicy, PublicBoard, PublicBoardInteraction, Status,
+    User, Version, VersionStatus,
 };
 use crate::services::tiptap;
 
@@ -162,8 +162,15 @@ pub async fn update_board(
         update!(board { is_published }).await?;
     }
     if let Sometimes::Present(pw) = input.password {
-        let next_hash = pw.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(hash_board_password);
-        update!(board { password_hash: next_hash }).await?;
+        let next_hash = pw
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(hash_board_password);
+        update!(board {
+            password_hash: next_hash
+        })
+        .await?;
     }
     if let Sometimes::Present(allow_upvotes) = input.allow_upvotes {
         update!(board { allow_upvotes }).await?;
@@ -184,7 +191,10 @@ pub async fn approve_comment(
     mut interaction: PublicBoardInteraction,
 ) -> laravel::Result<Json<Value>> {
     user.authorize(ProjectPolicy::edit_issues, &project).await?;
-    laravel::abort_unless(board.project_id == project.id && interaction.public_board_id == board.id, 404)?;
+    laravel::abort_unless(
+        board.project_id == project.id && interaction.public_board_id == board.id,
+        404,
+    )?;
     update!(interaction { is_approved: true }).await?;
     Ok(Json(json!({ "interaction": interaction })))
 }
@@ -193,16 +203,14 @@ fn check_public_board_password(board: &PublicBoard, request: &Request) -> bool {
     let Some(ref expected_hash) = board.password_hash else {
         return true;
     };
-    let supplied = request
-        .header("x-public-board-password")
-        .or_else(|| {
-            request.uri().query().and_then(|qs| {
-                qs.split('&').find_map(|p| {
-                    let (k, v) = p.split_once('=')?;
-                    (k == "password").then_some(v)
-                })
+    let supplied = request.header("x-public-board-password").or_else(|| {
+        request.uri().query().and_then(|qs| {
+            qs.split('&').find_map(|p| {
+                let (k, v) = p.split_once('=')?;
+                (k == "password").then_some(v)
             })
-        });
+        })
+    });
     supplied.is_some_and(|pw| hash_board_password(pw) == *expected_hash)
 }
 

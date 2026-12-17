@@ -86,7 +86,8 @@ export function IssueCard({
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.code === 'Space' && !e.repeat) {
                 const tag = (e.target as HTMLElement | null)?.tagName;
-                if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement | null)?.isContentEditable) return;
+                if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement | null)?.isContentEditable)
+                    return;
                 e.preventDefault();
                 setPeeking(true);
             }
@@ -147,7 +148,11 @@ export function IssueCard({
             const meta = actions?.metadata.customFields?.find((cf) => cf.id === id);
             const raw = issue.custom_fields?.[`cf_${id}`];
             if (raw === undefined || raw === null || raw === '') return null;
-            const formatted = Array.isArray(raw) ? raw.join(', ') : String(raw);
+            const formatted = Array.isArray(raw)
+                ? raw.join(', ')
+                : typeof raw === 'object'
+                  ? JSON.stringify(raw)
+                  : String(raw as string | number | boolean);
             return { id, label: meta?.name ?? `CF #${id}`, value: formatted };
         })
         .filter((x): x is { id: number; label: string; value: string } => x !== null)
@@ -274,9 +279,7 @@ export function IssueCard({
                         </Tooltip>
                     )}
                     {showLabels &&
-                        issue.labels.slice(0, 3).map((label) => (
-                            <ScopedLabelBadge key={label.id} label={label} />
-                        ))}
+                        issue.labels.slice(0, 3).map((label) => <ScopedLabelBadge key={label.id} label={label} />)}
                     {showLabels && issue.labels.length > 3 && (
                         <span className="text-[11px] text-[var(--text-muted)]">+{issue.labels.length - 3}</span>
                     )}

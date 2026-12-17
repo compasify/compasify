@@ -190,7 +190,9 @@ pub async fn update_board(
     let (form, request) = input.into_parts();
 
     let validated_filter = match form.saved_filter_id {
-        Sometimes::Present(fid) => Sometimes::Present(validate_saved_filter(&user, project.organization_id, fid).await?),
+        Sometimes::Present(fid) => {
+            Sometimes::Present(validate_saved_filter(&user, project.organization_id, fid).await?)
+        }
         Sometimes::Missing => Sometimes::Missing,
     };
 
@@ -208,7 +210,11 @@ pub async fn update_board(
             update!(board { saved_filter_id }).await?;
         }
         if let Sometimes::Present(jql) = form.filter_jql {
-            let cleaned = jql.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(ToOwned::to_owned);
+            let cleaned = jql
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
             update!(board { filter_jql: cleaned }).await?;
         }
         if let Sometimes::Present(true) = form.is_default {

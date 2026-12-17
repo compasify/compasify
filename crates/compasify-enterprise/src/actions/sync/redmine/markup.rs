@@ -360,10 +360,7 @@ fn rewrite_inline_node(
                         }
                         return false;
                     }
-                    if href.starts_with("compasify-import://") {
-                        return false;
-                    }
-                    true
+                    !href.starts_with("compasify-import://")
                 });
                 if marks.is_empty()
                     && let Some(obj) = node.as_object_mut()
@@ -925,7 +922,7 @@ fn convert_textile_inline(line: &str) -> String {
     out
 }
 
-fn parse_bounded_inline<'a>(rest: &'a str, prev: Option<char>, marker: char) -> Option<(usize, &'a str)> {
+fn parse_bounded_inline(rest: &str, prev: Option<char>, marker: char) -> Option<(usize, &str)> {
     if !rest.starts_with(marker) {
         return None;
     }
@@ -1032,7 +1029,7 @@ fn parse_textile_link(rest: &str) -> Option<(usize, String)> {
         return None;
     }
     let raw_target = tail.split(char::is_whitespace).next()?;
-    let target = raw_target.trim_end_matches(|c| matches!(c, '.' | ',' | ';' | ':'));
+    let target = raw_target.trim_end_matches(['.', ',', ';', ':']);
     if !(target.starts_with("http://")
         || target.starts_with("https://")
         || target.starts_with('/')

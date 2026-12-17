@@ -1230,14 +1230,15 @@ impl WorkflowEngine {
                         let skill = pf.get("skill").and_then(Value::as_str);
                         if (agent_account_id.is_some() || target_user_id.is_some() || skill.is_some())
                             && let Some(project) = Project::find(issue.project_id).await?
-                            && let Some(agent_user) = crate::host::current().resolve_assignable_agent_user(
-                                org_id,
-                                &project,
-                                agent_account_id,
-                                target_user_id,
-                                skill,
-                            )
-                            .await?
+                            && let Some(agent_user) = crate::host::current()
+                                .resolve_assignable_agent_user(
+                                    org_id,
+                                    &project,
+                                    agent_account_id,
+                                    target_user_id,
+                                    skill,
+                                )
+                                .await?
                             && issue.assignee_id != Some(agent_user.id)
                         {
                             let old_id = issue.assignee_id;
@@ -1446,7 +1447,12 @@ impl WorkflowEngine {
                     }
                 }
                 "jql" => {
-                    if let Some(expr) = cond.get("jql").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                    if let Some(expr) = cond
+                        .get("jql")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
                         let matched = crate::services::jql_executor::JqlExecutor::search_ids(
                             user,
                             project.organization_id,
@@ -1484,9 +1490,7 @@ impl WorkflowEngine {
                         _ => actual_val.as_ref() == expected,
                     };
                     if !ok {
-                        return Ok(Some(format!(
-                            "Transition condition on field '{field}' was not met."
-                        )));
+                        return Ok(Some(format!("Transition condition on field '{field}' was not met.")));
                     }
                 }
                 _ => {}

@@ -459,27 +459,26 @@ impl AgentDelivery {
                 .update()
                 .await?;
         }
-        if let Some(delivery_id) = delivery_id_for_webhook {
-            if let Some(account_id) = db::query!(
+        if let Some(delivery_id) = delivery_id_for_webhook
+            && let Some(account_id) = db::query!(
                 "SELECT s.agent_account_id AS id FROM agent_deliveries d
                  JOIN agent_subscriptions s ON s.id = d.agent_subscription_id
                  WHERE d.id = {delivery_id}"
             )
             .select_one_as::<DeliveryId>()
             .await?
-            {
-                let _ = Box::pin(crate::actions::agent_webhooks::deliver_event(
-                    account_id.id as u64,
-                    delivery_id,
-                    kind,
-                    json!({
-                        "issue_id": activity.issue_id,
-                        "issue_activity_id": activity.id,
-                        "event_kind": kind,
-                    }),
-                ))
-                .await;
-            }
+        {
+            let _ = Box::pin(crate::actions::agent_webhooks::deliver_event(
+                account_id.id as u64,
+                delivery_id,
+                kind,
+                json!({
+                    "issue_id": activity.issue_id,
+                    "issue_activity_id": activity.id,
+                    "event_kind": kind,
+                }),
+            ))
+            .await;
         }
         Ok(())
     }

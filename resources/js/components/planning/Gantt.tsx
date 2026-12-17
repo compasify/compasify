@@ -449,7 +449,9 @@ export function Gantt({
                                     const sVar = dateVarianceDays(row.start, snapshot?.start);
                                     const eVar = dateVarianceDays(row.end, snapshot?.end);
                                     const actualDur =
-                                        row.start && row.end ? Math.max(0, Math.round(day(row.end) - day(row.start)) + 1) : null;
+                                        row.start && row.end
+                                            ? Math.max(0, Math.round(day(row.end) - day(row.start)) + 1)
+                                            : null;
                                     const baseDur =
                                         snapshot?.start && snapshot?.end
                                             ? Math.max(0, Math.round(day(snapshot.end) - day(snapshot.start)) + 1)
@@ -481,7 +483,9 @@ export function Gantt({
                                             style={{ width: columnWidth }}
                                             title={value ?? undefined}
                                             className={`shrink-0 truncate border-l border-[var(--border-subtle)] px-2 leading-[44px] ${
-                                                isLateVar ? 'font-mono font-semibold text-rose-600 dark:text-rose-400' : ''
+                                                isLateVar
+                                                    ? 'font-mono font-semibold text-rose-600 dark:text-rose-400'
+                                                    : ''
                                             }`}
                                         >
                                             {column === 'status' && item ? (

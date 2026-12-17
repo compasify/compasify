@@ -187,10 +187,7 @@ pub async fn list_shared_work(Authenticated(user): Authenticated<User>) -> larav
 
 /// Sandboxed Guest Issue View: enforces active share + `client_visible = true`,
 /// strips 100% of Internal Notes (`is_internal = true`), internal costs, and security-restricted items.
-pub async fn show_shared_issue(
-    Authenticated(user): Authenticated<User>,
-    issue: Issue,
-) -> laravel::Result<Json<Value>> {
+pub async fn show_shared_issue(Authenticated(user): Authenticated<User>, issue: Issue) -> laravel::Result<Json<Value>> {
     if !issue.client_visible || issue.deleted_at.is_some() || issue.security_level_id.is_some() {
         return Err(laravel::abort(403));
     }

@@ -171,10 +171,7 @@ async fn bulk_clone_archive_link_async_jobs_and_xlsx_export_work(app: Applicatio
     assert!(Issue::find_or_fail(ids[1]).await?.archived_at.is_some());
 
     // 4. XLSX export returns valid OOXML ZIP archive with spreadsheetml content-type
-    let export_res = app
-        .get("/issues/export?format=xlsx")
-        .acting_as(&owner)
-        .await;
+    let export_res = app.get("/issues/export?format=xlsx").acting_as(&owner).await;
     export_res
         .assert_ok()
         .assert_header(

@@ -129,7 +129,11 @@ impl Http {
             body.extend_from_slice(&chunk);
         }
         let parsed: serde_json::Value = serde_json::from_slice(&body).map_err(|_| Failure::Invalid)?;
-        if parsed.get("errors").and_then(|v| v.as_array()).is_some_and(|e| !e.is_empty()) {
+        if parsed
+            .get("errors")
+            .and_then(|v| v.as_array())
+            .is_some_and(|e| !e.is_empty())
+        {
             return Err(Failure::Invalid);
         }
         Ok(())

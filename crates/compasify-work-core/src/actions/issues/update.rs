@@ -17,10 +17,10 @@ use crate::actions::issues::create::{
 };
 use crate::events::{BoardCardMoved, IssueCommented, IssueUpdated};
 use crate::models::{
-    ActivityAction, Component, DurationUnit, Issue, IssueActivity, IssuePolicy, IssueSecurityLevel,
-    IssueStatusHistory, IssueType, IssueWatcher, Label, OrganizationMember, PercentCompleteMode, Priority, Project,
-    ProjectPolicy, Resolution, RollupProgressMode, ScheduleConstraintType, ScheduleTaskType, SchedulingMode, Sprint,
-    SprintEvent, SprintEventType, SprintState, Team, TimeBasis, User, Version,
+    ActivityAction, Component, DurationUnit, Issue, IssueActivity, IssuePolicy, IssueSecurityLevel, IssueStatusHistory,
+    IssueType, IssueWatcher, Label, OrganizationMember, PercentCompleteMode, Priority, Project, ProjectPolicy,
+    Resolution, RollupProgressMode, ScheduleConstraintType, ScheduleTaskType, SchedulingMode, Sprint, SprintEvent,
+    SprintEventType, SprintState, Team, TimeBasis, User, Version,
 };
 use crate::services::custom_fields::CustomFieldService;
 use crate::services::permissions::PermissionService;
@@ -121,19 +121,11 @@ pub async fn update_issue(
     .await
 }
 
-pub async fn update_issue_as_user(
-    issue: Issue,
-    actor: &User,
-    params: UpdateIssueParams,
-) -> laravel::Result<Issue> {
+pub async fn update_issue_as_user(issue: Issue, actor: &User, params: UpdateIssueParams) -> laravel::Result<Issue> {
     Box::pin(update_issue_inner(issue, actor, params, 0, IssueEditSource::Web)).await
 }
 
-pub async fn update_issue_from_api(
-    issue: Issue,
-    actor: &User,
-    params: UpdateIssueParams,
-) -> laravel::Result<Issue> {
+pub async fn update_issue_from_api(issue: Issue, actor: &User, params: UpdateIssueParams) -> laravel::Result<Issue> {
     Box::pin(update_issue_inner(issue, actor, params, 0, IssueEditSource::Api)).await
 }
 
@@ -1467,9 +1459,13 @@ async fn update_issue_inner(
             let _ = broadcast::event(event).to_others().await;
         }
         let rollup = db::transaction(async |_| {
-            crate::host::current().recalculate_goal_rollups_for_issue(&rollup_issue).await?;
+            crate::host::current()
+                .recalculate_goal_rollups_for_issue(&rollup_issue)
+                .await?;
             if !old_target_ids.is_empty() {
-                crate::host::current().recalculate_goal_rollups(&old_target_ids, &[]).await?;
+                crate::host::current()
+                    .recalculate_goal_rollups(&old_target_ids, &[])
+                    .await?;
             }
             Ok(())
         })

@@ -7,7 +7,11 @@ use crate::models::{
     Issue, IssueChecklistItem, Project, RecurrenceScheduleMode, RecurringTaskRule, Sprint, SprintState, User,
 };
 
-pub fn compute_next_run_at(mode: RecurrenceScheduleMode, interval_days: Option<i32>, from: Timestamp) -> Option<Timestamp> {
+pub fn compute_next_run_at(
+    mode: RecurrenceScheduleMode,
+    interval_days: Option<i32>,
+    from: Timestamp,
+) -> Option<Timestamp> {
     let days = match mode {
         RecurrenceScheduleMode::Daily => interval_days.unwrap_or(1).max(1) as i64,
         RecurrenceScheduleMode::Weekly => interval_days.unwrap_or(7).max(1) as i64,
@@ -156,7 +160,11 @@ pub async fn process_due_recurring_tasks(project_id_filter: Option<u64>) -> lara
     if let Some(pid) = project_id_filter {
         query = query.filter(RecurringTaskRule::project_id.eq(pid));
     }
-    let due_rules = query.order_by(RecurringTaskRule::next_run_at.asc()).limit(100).get().await?;
+    let due_rules = query
+        .order_by(RecurringTaskRule::next_run_at.asc())
+        .limit(100)
+        .get()
+        .await?;
     let mut created = Vec::new();
     for mut rule in due_rules {
         if let Ok(issue) = spawn_occurrence(&mut rule).await {

@@ -2,8 +2,7 @@ use app::actions::issues::create::{CreateIssueParams, create_issue};
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::actions::projects::create::{CreateProjectParams, create_project};
 use app::models::{
-    Comment, DefaultAssignee, IssueType, OrgRole, Organization, OrganizationMember, ProjectTemplate, Status,
-    User,
+    Comment, DefaultAssignee, IssueType, OrgRole, Organization, OrganizationMember, ProjectTemplate, Status, User,
 };
 use compasify_docs::models::{Page, PageAccess, PagePublicLink, PageScope};
 use laravel::model::{create, update};
@@ -81,7 +80,7 @@ async fn itsm_portal_kb_deflection_calendar_sla_pause_cmdb_and_guest_isolation_w
         .assert_status(201);
 
     let portal_res = app
-        .post(&format!("/projects/{}/service-portals", project.id))
+        .post(format!("/projects/{}/service-portals", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "slug": "acme-helpdesk", "name": "Acme Help Center" }))
@@ -96,7 +95,10 @@ async fn itsm_portal_kb_deflection_calendar_sla_pause_cmdb_and_guest_isolation_w
         .expect("issue type");
 
     let rt_res = app
-        .post(&format!("/projects/{}/service-portals/{portal_id}/request-types", project.id))
+        .post(format!(
+            "/projects/{}/service-portals/{portal_id}/request-types",
+            project.id
+        ))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -115,7 +117,7 @@ async fn itsm_portal_kb_deflection_calendar_sla_pause_cmdb_and_guest_isolation_w
         .await?;
     let pause_status_id = statuses.last().unwrap().id;
 
-    app.post(&format!("/projects/{}/sla-policies", project.id))
+    app.post(format!("/projects/{}/sla-policies", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -167,7 +169,7 @@ async fn itsm_portal_kb_deflection_calendar_sla_pause_cmdb_and_guest_isolation_w
     .await?;
     let t_pause = laravel::now().timestamp().as_second() + 60;
     let eval_res = app
-        .post(&format!("/issues/{ticket_id}/sla/evaluate"))
+        .post(format!("/issues/{ticket_id}/sla/evaluate"))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "as_of_epoch_secs": t_pause }))
@@ -180,7 +182,7 @@ async fn itsm_portal_kb_deflection_calendar_sla_pause_cmdb_and_guest_isolation_w
 
     // Evaluate 4 hours later while still paused -> elapsed minutes MUST stay identical!
     let eval_later = app
-        .post(&format!("/issues/{ticket_id}/sla/evaluate"))
+        .post(format!("/issues/{ticket_id}/sla/evaluate"))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "as_of_epoch_secs": t_pause + 14_400 }))
@@ -204,7 +206,7 @@ async fn itsm_portal_kb_deflection_calendar_sla_pause_cmdb_and_guest_isolation_w
     asset_res.assert_status(201);
     let asset_id = asset_res.json()["asset"]["id"].as_u64().unwrap();
 
-    app.post(&format!("/issues/{ticket_id}/cmdb-assets"))
+    app.post(format!("/issues/{ticket_id}/cmdb-assets"))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "asset_id": asset_id, "relation_kind": "affected" }))
@@ -256,14 +258,14 @@ async fn itsm_portal_kb_deflection_calendar_sla_pause_cmdb_and_guest_isolation_w
     .await?;
 
     // Before sharing, guest gets 403 on ticket
-    app.get(&format!("/guest/shared-work/issues/{ticket_id}"))
+    app.get(format!("/guest/shared-work/issues/{ticket_id}"))
         .acting_as(&guest)
         .header("Accept", "application/json")
         .await
         .assert_status(403);
 
     // Share project with guest (comment level)
-    app.post(&format!("/projects/{}/guest-shares", project.id))
+    app.post(format!("/projects/{}/guest-shares", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "guest_user_id": guest.id, "access_level": "comment" }))
@@ -272,7 +274,7 @@ async fn itsm_portal_kb_deflection_calendar_sla_pause_cmdb_and_guest_isolation_w
 
     // Guest can view client_visible ticket, sees ONLY public comment (ZERO internal notes leaked!)
     let g_view = app
-        .get(&format!("/guest/shared-work/issues/{ticket_id}"))
+        .get(format!("/guest/shared-work/issues/{ticket_id}"))
         .acting_as(&guest)
         .header("Accept", "application/json")
         .await;
@@ -282,14 +284,14 @@ async fn itsm_portal_kb_deflection_calendar_sla_pause_cmdb_and_guest_isolation_w
     assert_eq!(comments[0]["body_text"], "Public update: investigating gateway.");
 
     // Guest gets 403 on non-client-visible internal issue!
-    app.get(&format!("/guest/shared-work/issues/{}", private_issue.id))
+    app.get(format!("/guest/shared-work/issues/{}", private_issue.id))
         .acting_as(&guest)
         .header("Accept", "application/json")
         .await
         .assert_status(403);
 
     // Guest is still blocked (403) from internal workspace routes like /projects/{id}/financials
-    app.get(&format!("/projects/{}/financials", project.id))
+    app.get(format!("/projects/{}/financials", project.id))
         .acting_as(&guest)
         .header("Accept", "application/json")
         .await
@@ -317,7 +319,7 @@ async fn scim_provisioning_saml_metadata_passkeys_retention_and_org_backup_resto
 
     let scim_user = app
         .post("/scim/v2/Users")
-        .header("Authorization", &format!("Bearer {scim_bearer}"))
+        .header("Authorization", format!("Bearer {scim_bearer}"))
         .header("Accept", "application/json")
         .json(json!({ "userName": "new.hire@enterprise.io", "displayName": "New Hire", "active": true }))
         .await;
@@ -326,7 +328,7 @@ async fn scim_provisioning_saml_metadata_passkeys_retention_and_org_backup_resto
 
     let scim_list = app
         .get("/scim/v2/Users")
-        .header("Authorization", &format!("Bearer {scim_bearer}"))
+        .header("Authorization", format!("Bearer {scim_bearer}"))
         .header("Accept", "application/json")
         .await;
     scim_list.assert_status(200);
@@ -334,8 +336,8 @@ async fn scim_provisioning_saml_metadata_passkeys_retention_and_org_backup_resto
 
     // Deprovision via SCIM PATCH active: false -> removes Org membership immediately!
     let scim_deprov = app
-        .patch(&format!("/scim/v2/Users/{provisioned_id}"))
-        .header("Authorization", &format!("Bearer {scim_bearer}"))
+        .patch(format!("/scim/v2/Users/{provisioned_id}"))
+        .header("Authorization", format!("Bearer {scim_bearer}"))
         .header("Accept", "application/json")
         .json(json!({ "active": false }))
         .await;
@@ -344,8 +346,8 @@ async fn scim_provisioning_saml_metadata_passkeys_retention_and_org_backup_resto
 
     // Cross-tenant SCIM PATCH against a user NOT in this organization MUST return 404!
     let foreign_user = User::factory().create().await?;
-    app.patch(&format!("/scim/v2/Users/{}", foreign_user.id))
-        .header("Authorization", &format!("Bearer {scim_bearer}"))
+    app.patch(format!("/scim/v2/Users/{}", foreign_user.id))
+        .header("Authorization", format!("Bearer {scim_bearer}"))
         .header("Accept", "application/json")
         .json(json!({ "active": false, "displayName": "Hijacked" }))
         .await
@@ -366,7 +368,7 @@ async fn scim_provisioning_saml_metadata_passkeys_retention_and_org_backup_resto
     saml_res.assert_status(201);
     let saml_id = saml_res.json()["saml_provider"]["id"].as_u64().unwrap();
 
-    let meta = app.get(&format!("/auth/saml/{saml_id}/metadata")).await;
+    let meta = app.get(format!("/auth/saml/{saml_id}/metadata")).await;
     meta.assert_status(200);
     meta.assert_see("EntityDescriptor");
 
@@ -381,7 +383,9 @@ async fn scim_provisioning_saml_metadata_passkeys_retention_and_org_backup_resto
     app.post("/admin/compliance/siem")
         .acting_as(&admin)
         .header("Accept", "application/json")
-        .json(json!({ "name": "Datadog SIEM", "provider": "datadog", "endpoint_url": "https://siem.example.com/ingest" }))
+        .json(
+            json!({ "name": "Datadog SIEM", "provider": "datadog", "endpoint_url": "https://siem.example.com/ingest" }),
+        )
         .await
         .assert_status(201);
 
@@ -407,14 +411,14 @@ async fn scim_provisioning_saml_metadata_passkeys_retention_and_org_backup_resto
     let snap_id = snap_res.json()["snapshot"]["id"].as_u64().unwrap();
 
     let ver_res = app
-        .post(&format!("/admin/compliance/backups/{snap_id}/verify-restore"))
+        .post(format!("/admin/compliance/backups/{snap_id}/verify-restore"))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({}))
         .await;
     ver_res.assert_status(200);
     assert_eq!(ver_res.json()["checksum_verified"], true);
-    assert_eq!(org.id > 0, true);
+    assert!(org.id > 0);
 
     Ok(())
 }

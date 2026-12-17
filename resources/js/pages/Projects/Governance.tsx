@@ -162,7 +162,7 @@ export default function Governance({
                                 <Button
                                     disabled={busy || !stageName.trim()}
                                     onClick={() => {
-                                        requestJson(`/projects/${project.id}/lifecycles`, 'POST', {
+                                        void requestJson(`/projects/${project.id}/lifecycles`, 'POST', {
                                             name: stageName.trim(),
                                             stage_order: governance.lifecycles.length + 1,
                                             is_gate: true,
@@ -241,7 +241,7 @@ export default function Governance({
                                 <Button
                                     disabled={busy || !raidTitle.trim()}
                                     onClick={() => {
-                                        requestJson(`/projects/${project.id}/raid`, 'POST', {
+                                        void requestJson(`/projects/${project.id}/raid`, 'POST', {
                                             kind: raidKind,
                                             title: raidTitle.trim(),
                                             probability: Number(raidProb),
@@ -320,7 +320,7 @@ export default function Governance({
                             <Button
                                 disabled={busy || !meetingTitle.trim()}
                                 onClick={() => {
-                                    requestJson(`/projects/${project.id}/meetings`, 'POST', {
+                                    void requestJson(`/projects/${project.id}/meetings`, 'POST', {
                                         title: meetingTitle.trim(),
                                     });
                                     setMeetingTitle('');
@@ -356,7 +356,11 @@ export default function Governance({
                                                     variant="ghost"
                                                     disabled={busy}
                                                     onClick={() =>
-                                                        requestJson(`/meeting-agenda/${ag.id}/convert-issue`, 'POST', {})
+                                                        requestJson(
+                                                            `/meeting-agenda/${ag.id}/convert-issue`,
+                                                            'POST',
+                                                            {},
+                                                        )
                                                     }
                                                 >
                                                     {t('governanceHub.convertAction')}

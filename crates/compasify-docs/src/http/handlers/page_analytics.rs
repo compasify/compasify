@@ -4,11 +4,11 @@ use laravel::prelude::*;
 use laravel::validation::ValidRequest;
 use serde_json::json;
 
-use compasify_core::services::org_context::ensure_user_has_organization;
 use crate::http::handlers::pages::wants_json;
 use crate::models::{PagePolicy, PageSpacePolicy, User};
 use crate::services::docs_governance::{self, RetentionPolicyInput};
 use crate::services::{docs_analytics, docs_spaces};
+use compasify_core::services::org_context::ensure_user_has_organization;
 
 #[laravel::query]
 pub struct AnalyticsQuery {

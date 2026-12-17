@@ -1,3 +1,5 @@
+#![allow(clippy::collapsible_if, clippy::large_enum_variant, clippy::obfuscated_if_else)]
+
 pub mod actions;
 pub mod console;
 pub mod events;

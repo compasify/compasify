@@ -158,9 +158,13 @@ async fn ready_events_for_agent(
     project: &Project,
 ) -> laravel::Result<Vec<ReadyEvent>> {
     let mut next = 6;
-    let (security, binds) =
-        IssueSecurityService::sql_filter_for_user(user.id, agent.organization_id, &[project.clone()], &mut next)
-            .await?;
+    let (security, binds) = IssueSecurityService::sql_filter_for_user(
+        user.id,
+        agent.organization_id,
+        std::slice::from_ref(project),
+        &mut next,
+    )
+    .await?;
     let now = laravel::now().timestamp();
     let sql = format!(
         "SELECT d.id AS delivery_id, s.event_kind, i.key AS issue_key, d.attempts, d.available_at
@@ -271,7 +275,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, request: Request) -
     Ok(Json(json!({"data": rows})))
 }
 
-fn query_param<'a>(request: &'a Request, key: &str) -> Option<String> {
+fn query_param(request: &Request, key: &str) -> Option<String> {
     let query = request.uri().query()?;
     for pair in query.split('&') {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));

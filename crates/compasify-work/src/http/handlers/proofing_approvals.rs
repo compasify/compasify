@@ -138,7 +138,11 @@ pub async fn store_version(
     user.authorize(IssuePolicy::update, &issue).await?;
 
     let clean_path = input.storage_path.trim();
-    if clean_path.contains("..") || clean_path.starts_with('/') || clean_path.starts_with('\\') || !clean_path.starts_with("attachments/") {
+    if clean_path.contains("..")
+        || clean_path.starts_with('/')
+        || clean_path.starts_with('\\')
+        || !clean_path.starts_with("attachments/")
+    {
         return Err(laravel::abort_with(422, "Invalid attachment storage path."));
     }
 
@@ -440,7 +444,12 @@ pub async fn decide_approval(
         "approved" => "approved",
         "changes_requested" => "changes_requested",
         "rejected" => "rejected",
-        _ => return Err(laravel::abort_with(422, "Decision must be approved, changes_requested, or rejected.")),
+        _ => {
+            return Err(laravel::abort_with(
+                422,
+                "Decision must be approved, changes_requested, or rejected.",
+            ));
+        }
     };
 
     let mut stage = ApprovalStage::first_where(
@@ -455,7 +464,10 @@ pub async fn decide_approval(
     .await?
     .or_abort(403)?;
     if my_decision.decision != "pending" {
-        return Err(laravel::abort_with(422, "Reviewer has already submitted a decision for this stage."));
+        return Err(laravel::abort_with(
+            422,
+            "Reviewer has already submitted a decision for this stage.",
+        ));
     }
 
     let now: Timestamp = laravel::now().into();
@@ -499,8 +511,7 @@ pub async fn decide_approval(
 
         if res == "approved" {
             let next_stage = ApprovalStage::first_where(
-                ApprovalStage::approval_request_id.eq(req.id)
-                    & ApprovalStage::stage_order.eq(req.current_stage + 1),
+                ApprovalStage::approval_request_id.eq(req.id) & ApprovalStage::stage_order.eq(req.current_stage + 1),
             )
             .await?;
 

@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use crate::actions::issues::create::{CreateIssueParams, create_issue};
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
 use crate::models::{
-    CmdbAsset, CustomerAccount, Issue, IssueCmdbAsset, IssueSlaTimer, IssueType, Project, ProjectPolicy,
-    ServicePortal, ServiceQueue, ServiceRequestType, SlaPolicy, User, compute_business_minutes,
+    CmdbAsset, CustomerAccount, Issue, IssueCmdbAsset, IssueSlaTimer, IssueType, Project, ProjectPolicy, ServicePortal,
+    ServiceQueue, ServiceRequestType, SlaPolicy, User, compute_business_minutes,
 };
 use crate::services::tiptap;
 
@@ -532,17 +532,14 @@ pub async fn deflect_public_portal(Params(slug): Params<String>, request: Reques
             ))
         })
         .collect();
-    suggestions.sort_by(|a, b| b.0.cmp(&a.0));
+    suggestions.sort_by_key(|a| std::cmp::Reverse(a.0));
     let articles: Vec<Value> = suggestions.into_iter().take(5).map(|(_, v)| v).collect();
 
     Ok(Json(json!({ "articles": articles })))
 }
 
 /// Public Helpdesk Portal Ticket Submission (free Portal Requester + B2B domain matching + auto-started SLA timers).
-pub async fn submit_public_ticket(
-    Params(slug): Params<String>,
-    request: Request,
-) -> laravel::Result<Created<Value>> {
+pub async fn submit_public_ticket(Params(slug): Params<String>, request: Request) -> laravel::Result<Created<Value>> {
     let portal = ServicePortal::first_where(ServicePortal::slug.eq(&slug) & ServicePortal::is_active.eq(true))
         .await?
         .or_abort(404)?;

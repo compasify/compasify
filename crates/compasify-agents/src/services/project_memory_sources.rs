@@ -94,11 +94,7 @@ fn issue_source(project_id: u64, issue_id: u64) -> ResolvedSource {
     }
 }
 
-pub async fn visible_source(
-    user: &User,
-    project: &Project,
-    source: &str,
-) -> laravel::Result<Option<ResolvedSource>> {
+pub async fn visible_source(user: &User, project: &Project, source: &str) -> laravel::Result<Option<ResolvedSource>> {
     let mut visibility = None;
     Ok(resolve_sources(user, project, &[source.to_owned()], &mut visibility)
         .await?
@@ -163,7 +159,7 @@ async fn resolve_sources(
                     & Page::archived_at.is_null()
                     & Page::deleted_at.is_null()
                     & Page::moved_to_page_id.is_null()
-                    & Page::scope.is_in(&[PageScope::Project, PageScope::Workspace]),
+                    & Page::scope.is_in([PageScope::Project, PageScope::Workspace]),
             )
             .get()
             .await?;

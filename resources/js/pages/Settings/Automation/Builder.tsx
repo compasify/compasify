@@ -333,7 +333,9 @@ export default function AutomationBuilder({
                                         </SelectTrigger>
                                         <SelectContent>
                                             <SelectItem value="both">{t('automationV2.placementBoth')}</SelectItem>
-                                            <SelectItem value="issue_card">{t('automationV2.placementIssueCard')}</SelectItem>
+                                            <SelectItem value="issue_card">
+                                                {t('automationV2.placementIssueCard')}
+                                            </SelectItem>
                                             <SelectItem value="board">{t('automationV2.placementBoard')}</SelectItem>
                                         </SelectContent>
                                     </Select>
@@ -1035,12 +1037,16 @@ export default function AutomationBuilder({
                                                                   : v === 'delay'
                                                                     ? { type: 'delay', minutes: 60, hours: 0, days: 0 }
                                                                     : v === 'lookup_issues'
-                                                                      ? { type: 'lookup_issues', jql: 'statusCategory != Done' }
+                                                                      ? {
+                                                                            type: 'lookup_issues',
+                                                                            jql: 'statusCategory != Done',
+                                                                        }
                                                                       : v === 'create_issue'
                                                                         ? {
                                                                               type: 'create_issue',
                                                                               summary: 'Follow-up: {{ issue.key }}',
-                                                                              due_date: '{{ issue.due_date.businessDays(2) }}',
+                                                                              due_date:
+                                                                                  '{{ issue.due_date.businessDays(2) }}',
                                                                           }
                                                                         : v === 'if_else'
                                                                           ? {
@@ -1208,7 +1214,8 @@ export default function AutomationBuilder({
                                                 const parsed = Number.parseInt(e.target.value, 10);
                                                 next[idx] = {
                                                     ...act,
-                                                    project_id: Number.isFinite(parsed) && parsed > 0 ? parsed : undefined,
+                                                    project_id:
+                                                        Number.isFinite(parsed) && parsed > 0 ? parsed : undefined,
                                                 };
                                                 setActions(next);
                                             }}

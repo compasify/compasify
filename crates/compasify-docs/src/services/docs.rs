@@ -16,10 +16,9 @@ use crate::events::{
     PageContentSynced, PageCrdtDeltaBroadcast, PageCreated, PageMetadataUpdated, PagePublished, PageUpdated,
 };
 use crate::models::{
-    DocsPermission, Organization,
-    OrganizationMember, Page, PageAccess, PageApprovalStatus, PageAsset, PageAssetKind, PageContentType, PageFavorite,
-    PageLabel, PageLabelAssignment, PageLog, PageLogEntityType, PagePolicy, PageScope, PageSpace, PageSpacePolicy,
-    PageTemplate, PageVersion, PageVersionReason, Project, ProjectPage, User,
+    DocsPermission, Organization, OrganizationMember, Page, PageAccess, PageApprovalStatus, PageAsset, PageAssetKind,
+    PageContentType, PageFavorite, PageLabel, PageLabelAssignment, PageLog, PageLogEntityType, PagePolicy, PageScope,
+    PageSpace, PageSpacePolicy, PageTemplate, PageVersion, PageVersionReason, Project, ProjectPage, User,
 };
 use crate::services::file_storage::{self, UploadPolicy, UploadRejection};
 use crate::services::page_search::project_ids_for_pages;
@@ -610,8 +609,12 @@ pub async fn save_content(
 
     let prev_mentions = tiptap::extract_mentions(&prev_doc);
     let new_mentions = tiptap::extract_mentions(&refreshed.content_json);
-    let (prev_user_ids, _) = crate::host::current().resolve_mentioned_targets(refreshed.organization_id, &prev_mentions).await?;
-    let (new_user_ids, _) = crate::host::current().resolve_mentioned_targets(refreshed.organization_id, &new_mentions).await?;
+    let (prev_user_ids, _) = crate::host::current()
+        .resolve_mentioned_targets(refreshed.organization_id, &prev_mentions)
+        .await?;
+    let (new_user_ids, _) = crate::host::current()
+        .resolve_mentioned_targets(refreshed.organization_id, &new_mentions)
+        .await?;
     let prev_set: HashSet<u64> = prev_user_ids.into_iter().collect();
     let delta_user_ids: Vec<u64> = new_user_ids.into_iter().filter(|uid| !prev_set.contains(uid)).collect();
 

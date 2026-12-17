@@ -10,12 +10,12 @@ use laravel::validation::{ValidRequest, invalid};
 use serde::Serialize;
 use serde_json::json;
 
-use compasify_core::services::org_context::ensure_user_has_organization;
 use crate::http::handlers::pages::wants_json;
 use crate::models::{
     OrgRole, OrganizationMember, Page, PageSpace, PageSpacePolicy, SpaceGuestMembership, SpaceGuestRole, User,
 };
 use crate::services::audit_logger::AuditLogger;
+use compasify_core::services::org_context::ensure_user_has_organization;
 
 #[laravel::input]
 #[validate(authenticated)]

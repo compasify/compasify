@@ -10,9 +10,7 @@ use laravel::validation::Sometimes;
 use serde_json::{Value, json};
 
 use crate::actions::organizations::bootstrap::ensure_user_has_organization;
-use crate::models::{
-    Issue, JobRole, OrganizationMember, PlaceholderUser, Project, ResourceBooking, User, Worklog,
-};
+use crate::models::{Issue, JobRole, OrganizationMember, PlaceholderUser, Project, ResourceBooking, User, Worklog};
 use crate::services::permissions::PermissionService;
 
 #[laravel::input]
@@ -444,7 +442,10 @@ pub async fn update_booking(
         update!(booking { end_date }).await?;
     }
     if let Sometimes::Present(mins) = input.total_minutes {
-        update!(booking { total_minutes: mins.max(0) }).await?;
+        update!(booking {
+            total_minutes: mins.max(0)
+        })
+        .await?;
     }
     if let Sometimes::Present(dm) = input.daily_minutes
         && dm.is_object()

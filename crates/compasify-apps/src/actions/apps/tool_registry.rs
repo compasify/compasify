@@ -86,7 +86,10 @@ pub async fn update_org_policy(
 
     let per_min = input.max_calls_per_minute.unwrap_or(120);
     let per_day = input.max_calls_per_day.unwrap_or(50_000);
-    abort_unless((1..=10_000).contains(&per_min) && (1..=1_000_000).contains(&per_day), 422)?;
+    abort_unless(
+        (1..=10_000).contains(&per_min) && (1..=1_000_000).contains(&per_day),
+        422,
+    )?;
     for cap in &input.blocked_capabilities {
         let parsed: Result<Capability, _> = serde_json::from_value(json!(cap));
         abort_unless(parsed.is_ok(), 422)?;
@@ -289,6 +292,7 @@ pub async fn list_project_tools(user: &User, project: &Project) -> laravel::Resu
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn record_invocation(
     org_id: i64,
     project_id: i64,
@@ -379,10 +383,7 @@ pub async fn invoke_tool(user: &User, project: &Project, input: InvokeToolInput)
 
     if let Some(comp) = companion {
         let declared_tools: Vec<ToolSpec> = serde_json::from_value(comp.tools_json.clone()).unwrap_or_default();
-        let spec = declared_tools
-            .iter()
-            .find(|t| t.name == tool_name)
-            .or_abort(404)?;
+        let spec = declared_tools.iter().find(|t| t.name == tool_name).or_abort(404)?;
 
         for cap in &spec.required_capabilities {
             let cap_str = serde_json::to_value(cap)
@@ -403,7 +404,10 @@ pub async fn invoke_tool(user: &User, project: &Project, input: InvokeToolInput)
                     Some("capability_blocked"),
                 )
                 .await;
-                return Err(laravel::abort_with(403, "Tool capability blocked by organization policy"));
+                return Err(laravel::abort_with(
+                    403,
+                    "Tool capability blocked by organization policy",
+                ));
             }
         }
 
@@ -583,10 +587,7 @@ pub async fn invoke_tool(user: &User, project: &Project, input: InvokeToolInput)
                 .get("tools")
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
-            let spec = declared_tools
-                .iter()
-                .find(|t| t.name == tool_name)
-                .or_abort(404)?;
+            let spec = declared_tools.iter().find(|t| t.name == tool_name).or_abort(404)?;
             for cap in &spec.required_capabilities {
                 let cap_str = serde_json::to_value(cap)
                     .ok()

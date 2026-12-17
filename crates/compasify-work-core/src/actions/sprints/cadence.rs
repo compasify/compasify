@@ -74,7 +74,10 @@ pub async fn ensure_upcoming_cycles(cadence: &mut ProjectCycleCadence) -> larave
     for _ in 0..needed {
         // Insert cooldown window before next cycle if there is already a work cycle
         // immediately preceding cursor_date and cooldown_days > 0.
-        let has_prior_work = existing.iter().any(|s| s.state != SprintState::Closed && !s.is_cooldown) || created > 0;
+        let has_prior_work = existing
+            .iter()
+            .any(|s| s.state != SprintState::Closed && !s.is_cooldown)
+            || created > 0;
         if cooldown_days > 0 && has_prior_work {
             let cd_start = cursor_date;
             let cd_end = cd_start.checked_add(cooldown_days.days()).unwrap_or(cd_start);
@@ -182,10 +185,7 @@ pub async fn process_cycle_cadences(only_project_id: Option<u64>) -> laravel::Re
             .cloned()
             .collect();
 
-        let mut future_sprints: Vec<Sprint> = sprints
-            .into_iter()
-            .filter(|s| s.state == SprintState::Future)
-            .collect();
+        let mut future_sprints: Vec<Sprint> = sprints.into_iter().filter(|s| s.state == SprintState::Future).collect();
         future_sprints.sort_by_key(|s| (s.start_date, s.position, s.id));
 
         let mut has_active = !active_sprints.is_empty();
@@ -208,9 +208,7 @@ pub async fn process_cycle_cadences(only_project_id: Option<u64>) -> laravel::Re
             let rolled = db::transaction(async |_| {
                 let issues = Issue::query()
                     .filter(
-                        Issue::project_id.eq(project.id)
-                            & Issue::sprint_id.eq(active.id)
-                            & Issue::deleted_at.is_null(),
+                        Issue::project_id.eq(project.id) & Issue::sprint_id.eq(active.id) & Issue::deleted_at.is_null(),
                     )
                     .get()
                     .await?;

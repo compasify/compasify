@@ -74,7 +74,6 @@ pub async fn extract_text_for_bytes(filename: &str, mime_type: &str, bytes: Vec<
     }
 }
 
-
 pub fn is_supported_asset(filename: &str, mime_type: &str) -> bool {
     detect_kind(filename, mime_type) != AssetTextKind::Unsupported
 }

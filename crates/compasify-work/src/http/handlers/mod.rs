@@ -78,5 +78,9 @@ pub mod workflow_field_rules;
 pub mod workflow_schemes;
 pub mod workflows;
 pub mod your_work;
-pub mod projects { pub use compasify_core::models::RoleAssignmentDto; }
-pub mod teams { pub use compasify_core::models::{TeamMemberDto, TeamSummaryDto}; }
+pub mod projects {
+    pub use compasify_core::models::RoleAssignmentDto;
+}
+pub mod teams {
+    pub use compasify_core::models::{TeamMemberDto, TeamSummaryDto};
+}

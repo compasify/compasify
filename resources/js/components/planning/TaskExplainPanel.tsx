@@ -37,7 +37,10 @@ export function TaskExplainPanel({
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2">
                 <div className="flex flex-wrap items-center gap-2">
                     <CalendarClock className="h-4 w-4 text-[var(--accent-fg)]" />
-                    <Link href={`/browse/${task.key}`} className="font-mono font-semibold text-[var(--accent-fg)] hover:underline">
+                    <Link
+                        href={`/browse/${task.key}`}
+                        className="font-mono font-semibold text-[var(--accent-fg)] hover:underline"
+                    >
                         {task.key}
                     </Link>
                     <span className="font-medium text-[var(--text-primary)]">{task.summary}</span>
@@ -65,7 +68,14 @@ export function TaskExplainPanel({
                             {t('planning.clearConstraint')}
                         </Button>
                     )}
-                    <Button type="button" size="icon" variant="ghost" className="h-7 w-7" onClick={onClose} aria-label={t('common.close')}>
+                    <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="h-7 w-7"
+                        onClick={onClose}
+                        aria-label={t('common.close')}
+                    >
                         <X className="h-3.5 w-3.5" />
                     </Button>
                 </div>
@@ -95,14 +105,14 @@ export function TaskExplainPanel({
                                         <span>
                                             {t('planning.slack')}:{' '}
                                             <strong className="text-[var(--text-primary)]">
-                                                {Math.round((data.late.total_slack ?? 0) / 480 * 10) / 10}d
+                                                {Math.round(((data.late.total_slack ?? 0) / 480) * 10) / 10}d
                                             </strong>
                                         </span>
                                         {data.late.free_slack !== undefined && (
                                             <span>
                                                 {t('planning.freeSlack')}:{' '}
                                                 <strong className="text-[var(--text-primary)]">
-                                                    {Math.round((data.late.free_slack ?? 0) / 480 * 10) / 10}d
+                                                    {Math.round(((data.late.free_slack ?? 0) / 480) * 10) / 10}d
                                                 </strong>
                                             </span>
                                         )}

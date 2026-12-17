@@ -99,7 +99,7 @@ async fn visual_proofing_pin_to_subtask_and_multistage_approval_auto_transition_
     .await?;
 
     let v2 = app
-        .post(&format!("/attachments/{}/versions", attachment.id))
+        .post(format!("/attachments/{}/versions", attachment.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -114,7 +114,7 @@ async fn visual_proofing_pin_to_subtask_and_multistage_approval_auto_transition_
     assert_eq!(v2.json()["version"]["version_number"], 2);
 
     let pin = app
-        .post(&format!("/attachments/{}/annotations", attachment.id))
+        .post(format!("/attachments/{}/annotations", attachment.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -129,7 +129,7 @@ async fn visual_proofing_pin_to_subtask_and_multistage_approval_auto_transition_
     let annotation_id = pin.json()["annotation"]["id"].as_u64().unwrap();
 
     let sub = app
-        .post(&format!("/annotations/{annotation_id}/convert-subtask"))
+        .post(format!("/annotations/{annotation_id}/convert-subtask"))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "assignee_id": admin.id }))
@@ -140,7 +140,7 @@ async fn visual_proofing_pin_to_subtask_and_multistage_approval_auto_transition_
     assert_eq!(sub.json()["annotation"]["converted_issue_id"], subtask_id);
 
     let resolved = app
-        .patch(&format!("/annotations/{annotation_id}/resolve"))
+        .patch(format!("/annotations/{annotation_id}/resolve"))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({}))
@@ -171,7 +171,7 @@ async fn visual_proofing_pin_to_subtask_and_multistage_approval_auto_transition_
 
     // Stage 1 approved by admin -> advances to stage 2
     let d1 = app
-        .post(&format!("/approvals/{approval_id}/decide"))
+        .post(format!("/approvals/{approval_id}/decide"))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "decision": "approved", "comment": "Design looks clean" }))
@@ -183,7 +183,7 @@ async fn visual_proofing_pin_to_subtask_and_multistage_approval_auto_transition_
 
     // Stage 2 approved by reviewer -> request approved + Issue auto-transitioned to done_status!
     let d2 = app
-        .post(&format!("/approvals/{approval_id}/decide"))
+        .post(format!("/approvals/{approval_id}/decide"))
         .acting_as(&reviewer)
         .header("Accept", "application/json")
         .json(json!({ "decision": "approved", "comment": "CAB approved" }))
@@ -204,7 +204,7 @@ async fn lifecycles_raid_meetings_vsa_dora_freeform_grid_and_pivot_work(app: App
 
     // 1. Project Lifecycle Phase Gate (Initiating -> Go)
     let st = app
-        .post(&format!("/projects/{}/lifecycles", project.id))
+        .post(format!("/projects/{}/lifecycles", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -217,7 +217,7 @@ async fn lifecycles_raid_meetings_vsa_dora_freeform_grid_and_pivot_work(app: App
     let stage_id = st.json()["stage"]["id"].as_u64().unwrap();
 
     let st_up = app
-        .patch(&format!("/projects/{}/lifecycles/{stage_id}", project.id))
+        .patch(format!("/projects/{}/lifecycles/{stage_id}", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "status": "completed", "gate_status": "go" }))
@@ -227,7 +227,7 @@ async fn lifecycles_raid_meetings_vsa_dora_freeform_grid_and_pivot_work(app: App
 
     // 2. RAID Log auto-computing risk_score = probability * impact
     let raid = app
-        .post(&format!("/projects/{}/raid", project.id))
+        .post(format!("/projects/{}/raid", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -243,7 +243,7 @@ async fn lifecycles_raid_meetings_vsa_dora_freeform_grid_and_pivot_work(app: App
 
     // 3. Structured Meetings + Series Backlog Carryover + 1-click Action Item -> Issue
     let m1 = app
-        .post(&format!("/projects/{}/meetings", project.id))
+        .post(format!("/projects/{}/meetings", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "title": "Weekly PMO Sync #1", "series_key": "pmo-weekly" }))
@@ -252,7 +252,7 @@ async fn lifecycles_raid_meetings_vsa_dora_freeform_grid_and_pivot_work(app: App
     let m1_id = m1.json()["meeting"]["id"].as_u64().unwrap();
 
     let m2 = app
-        .post(&format!("/projects/{}/meetings", project.id))
+        .post(format!("/projects/{}/meetings", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "title": "Weekly PMO Sync #2", "series_key": "pmo-weekly" }))
@@ -261,7 +261,7 @@ async fn lifecycles_raid_meetings_vsa_dora_freeform_grid_and_pivot_work(app: App
     let m2_id = m2.json()["meeting"]["id"].as_u64().unwrap();
 
     let ag = app
-        .post(&format!("/projects/{}/meetings/{m1_id}/agenda", project.id))
+        .post(format!("/projects/{}/meetings/{m1_id}/agenda", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -275,7 +275,7 @@ async fn lifecycles_raid_meetings_vsa_dora_freeform_grid_and_pivot_work(app: App
     let agenda_id = ag.json()["agenda_item"]["id"].as_u64().unwrap();
 
     let converted = app
-        .post(&format!("/meeting-agenda/{agenda_id}/convert-issue"))
+        .post(format!("/meeting-agenda/{agenda_id}/convert-issue"))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({}))
@@ -284,7 +284,7 @@ async fn lifecycles_raid_meetings_vsa_dora_freeform_grid_and_pivot_work(app: App
     assert!(converted.json()["agenda_item"]["linked_issue_id"].as_u64().is_some());
 
     let carried = app
-        .post(&format!("/projects/{}/meetings/{m1_id}/carryover", project.id))
+        .post(format!("/projects/{}/meetings/{m1_id}/carryover", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "target_meeting_id": m2_id }))
@@ -305,7 +305,7 @@ async fn lifecycles_raid_meetings_vsa_dora_freeform_grid_and_pivot_work(app: App
     .await?;
 
     let dora_res = app
-        .get(&format!("/projects/{}/vsa-dora", project.id))
+        .get(format!("/projects/{}/vsa-dora", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .await;
@@ -336,7 +336,7 @@ async fn lifecycles_raid_meetings_vsa_dora_freeform_grid_and_pivot_work(app: App
     .await?;
 
     let grid_res = app
-        .patch(&format!("/dashboards/{}/grid-layout", dash.id))
+        .patch(format!("/dashboards/{}/grid-layout", dash.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({

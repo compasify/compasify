@@ -80,7 +80,7 @@ async fn live_timer_weekly_timesheet_submit_approve_lock_and_retroactive_guard_w
     let activity_type_id = act_res.json()["activity_type"]["id"].as_u64().unwrap();
 
     let rc_res = app
-        .post(&format!("/projects/{}/rate-cards", project.id))
+        .post(format!("/projects/{}/rate-cards", project.id))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({
@@ -111,7 +111,7 @@ async fn live_timer_weekly_timesheet_submit_approve_lock_and_retroactive_guard_w
     let timer_id = start_res.json()["timer"]["id"].as_u64().unwrap();
 
     let stop_res = app
-        .post(&format!("/timers/{timer_id}/stop"))
+        .post(format!("/timers/{timer_id}/stop"))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({ "override_minutes": 90 }))
@@ -140,7 +140,7 @@ async fn live_timer_weekly_timesheet_submit_approve_lock_and_retroactive_guard_w
 
     // 4. Verify Timesheet Grid totals & CSV export
     let grid_res = app
-        .get(&format!("/timesheets?period_start={today}&period_end={today}"))
+        .get(format!("/timesheets?period_start={today}&period_end={today}"))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .await;
@@ -152,7 +152,7 @@ async fn live_timer_weekly_timesheet_submit_approve_lock_and_retroactive_guard_w
     assert_eq!(grid["summary"]["total_bill_cents"], 37500);
 
     let csv_res = app
-        .get(&format!("/timesheets/export?period_start={today}&period_end={today}"))
+        .get(format!("/timesheets/export?period_start={today}&period_end={today}"))
         .acting_as(&owner)
         .await;
     csv_res.assert_status(200);
@@ -170,7 +170,7 @@ async fn live_timer_weekly_timesheet_submit_approve_lock_and_retroactive_guard_w
     assert_eq!(sub_res.json()["period"]["status"], "submitted");
 
     let rev_res = app
-        .post(&format!("/timesheets/{period_id}/review"))
+        .post(format!("/timesheets/{period_id}/review"))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({ "decision": "approved", "review_note": "Looks accurate" }))
@@ -179,7 +179,7 @@ async fn live_timer_weekly_timesheet_submit_approve_lock_and_retroactive_guard_w
     assert_eq!(rev_res.json()["period"]["status"], "approved");
 
     let lock_res = app
-        .post(&format!("/timesheets/{period_id}/lock"))
+        .post(format!("/timesheets/{period_id}/lock"))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({}))
@@ -210,7 +210,7 @@ async fn live_timer_weekly_timesheet_submit_approve_lock_and_retroactive_guard_w
     retro_res.assert_status(422);
 
     let del_res = app
-        .delete(&format!("/issues/{}/worklogs/{worklog_id}", issue.id))
+        .delete(format!("/issues/{}/worklogs/{worklog_id}", issue.id))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .await;
@@ -273,7 +273,7 @@ async fn org_resource_planner_placeholder_swap_budgets_alerts_evm_and_portfolio_
     book_res.assert_status(201);
 
     let swap_res = app
-        .post(&format!("/placeholder-users/{placeholder_id}/swap"))
+        .post(format!("/placeholder-users/{placeholder_id}/swap"))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({ "user_id": owner.id }))
@@ -299,7 +299,7 @@ async fn org_resource_planner_placeholder_swap_budgets_alerts_evm_and_portfolio_
     assert_eq!(owner_row["utilization_pct"], 100);
 
     // 2. Dual Rate Card + Project Budget ($300 planned = $200 labor + $100 non-labor)
-    app.post(&format!("/projects/{}/rate-cards", project.id))
+    app.post(format!("/projects/{}/rate-cards", project.id))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({
@@ -316,7 +316,7 @@ async fn org_resource_planner_placeholder_swap_budgets_alerts_evm_and_portfolio_
         .assert_status(201);
 
     let budget_res = app
-        .post(&format!("/projects/{}/budgets", project.id))
+        .post(format!("/projects/{}/budgets", project.id))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({
@@ -347,7 +347,7 @@ async fn org_resource_planner_placeholder_swap_budgets_alerts_evm_and_portfolio_
         .assert_status(201);
 
     let item1 = app
-        .post(&format!("/projects/{}/budgets/{budget_id}/items", project.id))
+        .post(format!("/projects/{}/budgets/{budget_id}/items", project.id))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({
@@ -366,7 +366,7 @@ async fn org_resource_planner_placeholder_swap_budgets_alerts_evm_and_portfolio_
 
     // Add $30 OPEX item -> $280 total cost (93% burn -> [75, 90] alerts!)
     let item2 = app
-        .post(&format!("/projects/{}/budgets/{budget_id}/items", project.id))
+        .post(format!("/projects/{}/budgets/{budget_id}/items", project.id))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({
@@ -382,7 +382,7 @@ async fn org_resource_planner_placeholder_swap_budgets_alerts_evm_and_portfolio_
 
     // 3. Verify Project Financials (exact cents margin + Monte Carlo PERT) & Portfolio Rollup
     let fin_res = app
-        .get(&format!("/projects/{}/financials", project.id))
+        .get(format!("/projects/{}/financials", project.id))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .await;

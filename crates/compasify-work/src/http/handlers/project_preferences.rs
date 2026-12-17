@@ -135,9 +135,18 @@ fn valid_view_settings(kind: &str, value: &Value) -> bool {
             ("timeline", "scale") => matches!(value.as_str(), Some("day" | "week" | "month" | "quarter")),
             ("timeline", "critical" | "computed" | "timelineDependencies" | "timelineWeekends") => value.is_boolean(),
             ("timeline", "timelineColor") => matches!(value.as_str(), Some("status" | "priority" | "type" | "epic")),
-            ("timeline", "timelineColumns") => {
-                valid_widgets(value, &["status", "assignee", "start", "end", "startVar", "finishVar", "durationVar"])
-            }
+            ("timeline", "timelineColumns") => valid_widgets(
+                value,
+                &[
+                    "status",
+                    "assignee",
+                    "start",
+                    "end",
+                    "startVar",
+                    "finishVar",
+                    "durationVar",
+                ],
+            ),
             ("timeline", "order") => {
                 value.as_object().is_some_and(|fields| fields.len() == 2)
                     && matches!(

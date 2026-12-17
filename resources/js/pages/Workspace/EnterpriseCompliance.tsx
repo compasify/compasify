@@ -156,9 +156,7 @@ export default function EnterpriseCompliance({ compliance }: { compliance: Compl
                                 <div className="font-medium">{pol.entity_scope}</div>
                                 <div className="flex items-center gap-2 text-xs">
                                     <span>
-                                        {pol.retention_days
-                                            ? `${pol.retention_days}d`
-                                            : t('complianceHub.indefinite')}
+                                        {pol.retention_days ? `${pol.retention_days}d` : t('complianceHub.indefinite')}
                                     </span>
                                     {pol.legal_hold_enabled && (
                                         <Badge variant="danger">{t('complianceHub.legalHoldActive')}</Badge>

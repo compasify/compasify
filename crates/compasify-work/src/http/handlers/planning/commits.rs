@@ -289,11 +289,7 @@ pub async fn undo(
         let changes: Vec<StoredCommitChange> = serde_json::from_value(batch.changes_json.clone()).unwrap_or_default();
         let ids: Vec<u64> = changes.iter().map(|c| c.issue_id).collect();
         let issues = Issue::query()
-            .filter(
-                Issue::id.is_in(&ids)
-                    & Issue::project_id.eq(project.id)
-                    & Issue::deleted_at.is_null(),
-            )
+            .filter(Issue::id.is_in(&ids) & Issue::project_id.eq(project.id) & Issue::deleted_at.is_null())
             .get()
             .await?;
         let mut issue_map: HashMap<u64, Issue> = issues.into_iter().map(|i| (i.id, i)).collect();

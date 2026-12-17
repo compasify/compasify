@@ -130,7 +130,13 @@ fn canonical_json_string(val: &Value) -> String {
             keys.sort();
             let entries: Vec<String> = keys
                 .into_iter()
-                .map(|k| format!("{}:{}", serde_json::to_string(k).unwrap_or_default(), canonical_json_string(&map[k])))
+                .map(|k| {
+                    format!(
+                        "{}:{}",
+                        serde_json::to_string(k).unwrap_or_default(),
+                        canonical_json_string(&map[k])
+                    )
+                })
                 .collect();
             format!("{{{}}}", entries.join(","))
         }
@@ -216,11 +222,7 @@ pub async fn overview(Authenticated(mut user): Authenticated<User>, request: Req
         return Ok(Json(payload).into_response());
     }
 
-    Ok(inertia::render(
-        "Workspace/EnterpriseCompliance",
-        props! { "compliance" => payload },
-    )
-    .into_response())
+    Ok(inertia::render("Workspace/EnterpriseCompliance", props! { "compliance" => payload }).into_response())
 }
 
 pub async fn create_scim_token(
@@ -407,7 +409,8 @@ pub async fn saml_sp_metadata(saml_provider: SamlProvider) -> laravel::Result<Re
     <AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="/auth/saml/{}/acs" index="1"/>
   </SPSSODescriptor>
 </EntityDescriptor>"#,
-        escape_xml_attr(&saml_provider.entity_id), saml_provider.id
+        escape_xml_attr(&saml_provider.entity_id),
+        saml_provider.id
     );
     Ok(([("content-type", "application/samlmetadata+xml")], xml).into_response())
 }
@@ -485,7 +488,11 @@ pub async fn upsert_retention_policy(
             update!(p {
                 retention_days: input.retention_days,
                 legal_hold_enabled: input.legal_hold_enabled,
-                legal_hold_reason: input.legal_hold_reason.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                legal_hold_reason: input
+                    .legal_hold_reason
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty()),
                 updated_by: Some(user.id),
             })
             .await?;
@@ -497,7 +504,11 @@ pub async fn upsert_retention_policy(
                 entity_scope: scope,
                 retention_days: input.retention_days,
                 legal_hold_enabled: input.legal_hold_enabled,
-                legal_hold_reason: input.legal_hold_reason.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                legal_hold_reason: input
+                    .legal_hold_reason
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty()),
                 updated_by: Some(user.id),
             })
             .await?
@@ -510,7 +521,10 @@ pub async fn upsert_retention_policy(
 /// Full Organization Backup / Snapshot Export with SHA-256 integrity checksum.
 pub async fn create_backup_snapshot(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Created<Value>> {
     let org_id = require_org_admin(&mut user).await?;
-    let projects = Project::query().filter(Project::organization_id.eq(org_id)).get().await?;
+    let projects = Project::query()
+        .filter(Project::organization_id.eq(org_id))
+        .get()
+        .await?;
     let issues = Issue::query()
         .filter(Issue::organization_id.eq(org_id) & Issue::deleted_at.is_null())
         .get()

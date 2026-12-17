@@ -248,7 +248,9 @@ export default function ProjectInbox({
                                 <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
                                     <div className="min-w-0 space-y-1.5">
                                         <div className="flex flex-wrap items-center gap-2">
-                                            <span className="font-mono text-xs text-[var(--text-muted)]">{item.key}</span>
+                                            <span className="font-mono text-xs text-[var(--text-muted)]">
+                                                {item.key}
+                                            </span>
                                             <span className="font-semibold text-sm">{item.summary}</span>
                                             {item.intake_source && (
                                                 <Badge variant="outline" className="text-[10px]">
@@ -277,54 +279,55 @@ export default function ProjectInbox({
                                             </div>
                                         )}
                                     </div>
-                                    {canTriage && (item.intake_status === 'pending' || item.intake_status === 'snoozed') && (
-                                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                onClick={() => void handleAccept(item)}
-                                                data-testid={`inbox-accept-${item.id}`}
-                                            >
-                                                <Check className="h-3.5 w-3.5" />
-                                                <span>{t('projectInbox.accept')}</span>
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="outline"
-                                                onClick={() => {
-                                                    setMergeItem(item);
-                                                    setMergeTargetId(
-                                                        item.duplicate_suggestions[0]
-                                                            ? String(item.duplicate_suggestions[0].id)
-                                                            : '',
-                                                    );
-                                                }}
-                                            >
-                                                <GitMerge className="h-3.5 w-3.5" />
-                                                <span>{t('projectInbox.merge')}</span>
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="outline"
-                                                onClick={() => setSnoozeItem(item)}
-                                            >
-                                                <AlarmClock className="h-3.5 w-3.5" />
-                                                <span>{t('projectInbox.snooze')}</span>
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                variant="ghost"
-                                                onClick={() => setDeclineItem(item)}
-                                                className="text-[var(--danger-fg)]"
-                                            >
-                                                <XCircle className="h-3.5 w-3.5" />
-                                                <span>{t('projectInbox.decline')}</span>
-                                            </Button>
-                                        </div>
-                                    )}
+                                    {canTriage &&
+                                        (item.intake_status === 'pending' || item.intake_status === 'snoozed') && (
+                                            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    onClick={() => void handleAccept(item)}
+                                                    data-testid={`inbox-accept-${item.id}`}
+                                                >
+                                                    <Check className="h-3.5 w-3.5" />
+                                                    <span>{t('projectInbox.accept')}</span>
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="outline"
+                                                    onClick={() => {
+                                                        setMergeItem(item);
+                                                        setMergeTargetId(
+                                                            item.duplicate_suggestions[0]
+                                                                ? String(item.duplicate_suggestions[0].id)
+                                                                : '',
+                                                        );
+                                                    }}
+                                                >
+                                                    <GitMerge className="h-3.5 w-3.5" />
+                                                    <span>{t('projectInbox.merge')}</span>
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="outline"
+                                                    onClick={() => setSnoozeItem(item)}
+                                                >
+                                                    <AlarmClock className="h-3.5 w-3.5" />
+                                                    <span>{t('projectInbox.snooze')}</span>
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    onClick={() => setDeclineItem(item)}
+                                                    className="text-[var(--danger-fg)]"
+                                                >
+                                                    <XCircle className="h-3.5 w-3.5" />
+                                                    <span>{t('projectInbox.decline')}</span>
+                                                </Button>
+                                            </div>
+                                        )}
                                 </CardContent>
                             </Card>
                         ))}

@@ -20,7 +20,9 @@ async fn user_project_role_ids(user: &User, project: &Project) -> laravel::Resul
         {
             role_project_ids.push(pid);
             let parent = Project::find(pid).await?;
-            cur = parent.filter(|p| p.inherit_members || depth == 0).and_then(|p| p.parent_project_id);
+            cur = parent
+                .filter(|p| p.inherit_members || depth == 0)
+                .and_then(|p| p.parent_project_id);
             depth += 1;
         }
     }
@@ -82,9 +84,7 @@ pub async fn effective_field_rules(
     }
 
     let rules = WorkflowFieldRule::query()
-        .filter(
-            WorkflowFieldRule::workflow_id.eq(workflow_id) & WorkflowFieldRule::status_id.eq(issue.status_id),
-        )
+        .filter(WorkflowFieldRule::workflow_id.eq(workflow_id) & WorkflowFieldRule::status_id.eq(issue.status_id))
         .get()
         .await?;
     if rules.is_empty() {
@@ -201,7 +201,7 @@ pub async fn validate_custom_field_state_machines(
         };
 
         let old_str = old_cf
-            .get(&format!("cf_{cf_id}"))
+            .get(format!("cf_{cf_id}"))
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -222,9 +222,7 @@ pub async fn validate_custom_field_state_machines(
         let matched = rules.iter().find(|r| {
             let from_ok = match r.from_value.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 None => true,
-                Some(req_from) => old_str
-                    .as_deref()
-                    .is_some_and(|cur| cur.eq_ignore_ascii_case(req_from)),
+                Some(req_from) => old_str.as_deref().is_some_and(|cur| cur.eq_ignore_ascii_case(req_from)),
             };
             from_ok && r.to_value.trim().eq_ignore_ascii_case(&target)
         });

@@ -9,12 +9,12 @@ use laravel::time::Timestamp;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::json;
 
-use compasify_core::services::org_context::ensure_user_has_organization;
 use crate::http::handlers::pages::wants_json;
 use crate::models::{
     DocsPermission, Page, PageAccess, PageAsset, PagePolicy, PageScope, PageSpacePolicy, User, UserSummary,
 };
 use crate::services::{docs_permissions, docs_spaces, file_storage};
+use compasify_core::services::org_context::ensure_user_has_organization;
 
 #[laravel::query]
 pub struct WorkspaceTrashIndexQuery {

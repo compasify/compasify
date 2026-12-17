@@ -1798,8 +1798,12 @@ export function IssueDetailView({
                                                     <SelectValue />
                                                 </SelectTrigger>
                                                 <SelectContent>
-                                                    <SelectItem value="weighted">{t('planning.rollupWeighted')}</SelectItem>
-                                                    <SelectItem value="average">{t('planning.rollupAverage')}</SelectItem>
+                                                    <SelectItem value="weighted">
+                                                        {t('planning.rollupWeighted')}
+                                                    </SelectItem>
+                                                    <SelectItem value="average">
+                                                        {t('planning.rollupAverage')}
+                                                    </SelectItem>
                                                 </SelectContent>
                                             </Select>
                                         )}
@@ -1809,7 +1813,9 @@ export function IssueDetailView({
 
                             {metadata.projects.length > 1 && (
                                 <div className="space-y-1.5">
-                                    <span className="text-[var(--text-muted)]">{t('planning.multiHomingProjects')}</span>
+                                    <span className="text-[var(--text-muted)]">
+                                        {t('planning.multiHomingProjects')}
+                                    </span>
                                     <div className="flex flex-wrap items-center gap-1.5">
                                         {(issue.placements ?? []).map((pl) => (
                                             <Badge key={pl.id} variant="outline" className="gap-1 text-[11px]">
@@ -1820,9 +1826,12 @@ export function IssueDetailView({
                                                     <button
                                                         type="button"
                                                         onClick={() =>
-                                                            router.delete(`/issues/${issue.id}/placements/${pl.project_id}`, {
-                                                                preserveScroll: true,
-                                                            })
+                                                            router.delete(
+                                                                `/issues/${issue.id}/placements/${pl.project_id}`,
+                                                                {
+                                                                    preserveScroll: true,
+                                                                },
+                                                            )
                                                         }
                                                         className="cursor-pointer text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
                                                         aria-label={t('common.remove')}

@@ -216,7 +216,10 @@ pub async fn unbind_project(
     project: Project,
 ) -> laravel::Result<Json<Value>> {
     let org = ensure_user_has_organization(&mut user).await?;
-    laravel::abort_unless(bundle.organization_id == org.id && project.organization_id == org.id, 404)?;
+    laravel::abort_unless(
+        bundle.organization_id == org.id && project.organization_id == org.id,
+        404,
+    )?;
     user.authorize(OrganizationPolicy::manage_schemes, &org).await?;
 
     GovernanceBundleProject::query()

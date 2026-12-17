@@ -134,7 +134,7 @@ async fn all_twelve_opt_in_one_at_a_time_and_no_legacy_activation(app: Applicati
             assert_eq!(rows[0]["name"], "GitHub");
         }
         for candidate in SYNC_IDS {
-            assert_eq!(rows.iter().any(|x| x["provider"] == &candidate[5..]), candidate == name);
+            assert_eq!(rows.iter().any(|x| x["provider"] == candidate[5..]), candidate == name);
         }
         let id = rows[0]["installation"].as_i64().unwrap();
         assert_eq!(apps::options(other).await?["sources"], json!([]));
@@ -576,7 +576,7 @@ async fn configured_route(app: &Application, owner: &User, provider: &str, allow
         if jira {
             input["incremental"] = json!(false);
         }
-        app.post(&format!("{base}/pilot/preview"))
+        app.post(format!("{base}/pilot/preview"))
             .acting_as(owner)
             .json(input)
             .await

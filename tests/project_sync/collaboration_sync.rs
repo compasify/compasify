@@ -482,7 +482,7 @@ async fn only_operator_profiles_are_routable(app: Application) -> laravel::Resul
         let url = format!("/admin/sync/catalog/{p}");
         let list: Value = app.get(&url).acting_as(&owner).await.assert_ok().json();
         assert_eq!(list, json!({"sources":[]}));
-        app.post(&format!("{url}/pilot/preview"))
+        app.post(format!("{url}/pilot/preview"))
             .acting_as(&owner)
             .json(json!({"binding":"0".repeat(64)}))
             .await

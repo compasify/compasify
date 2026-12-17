@@ -260,10 +260,7 @@ pub async fn update_availability(
 ) -> laravel::Result<Response> {
     let (form, request) = input.into_parts();
     if let Sometimes::Present(cfg) = form.work_hours_config {
-        update!(user {
-            work_hours_config: cfg,
-        })
-        .await?;
+        update!(user { work_hours_config: cfg }).await?;
     }
     if let Sometimes::Present(ooo_until) = form.ooo_until {
         update!(user { ooo_until }).await?;

@@ -157,7 +157,9 @@ async fn create_project_inner(params: CreateProjectParams<'_>, assign_admin: boo
         }
 
         create_default_board_for_project(&project).await?;
-        work_host().ensure_project_docs_space(&project, params.creator.id).await?;
+        work_host()
+            .ensure_project_docs_space(&project, params.creator.id)
+            .await?;
 
         Ok(project)
     })
@@ -274,6 +276,8 @@ pub async fn ensure_project_default_board(project: &Project) -> laravel::Result<
     {
         return Ok(board);
     }
-    work_host().ensure_organization_metadata_defaults(project.organization_id).await?;
+    work_host()
+        .ensure_organization_metadata_defaults(project.organization_id)
+        .await?;
     create_default_board_for_project(project).await
 }

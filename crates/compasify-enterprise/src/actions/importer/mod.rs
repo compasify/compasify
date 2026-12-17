@@ -438,11 +438,7 @@ pub async fn insert_issue_link_if_missing(
     Ok(inserted.rows_affected() > 0)
 }
 
-pub async fn apply_archive(
-    job: &mut ImportJob,
-    archive: JiraArchive,
-    revision: i64,
-) -> laravel::Result<ImportSummary> {
+pub async fn apply_archive(job: &mut ImportJob, archive: JiraArchive, revision: i64) -> laravel::Result<ImportSummary> {
     let org_id = job.organization_id;
     let starter = User::find_or_fail(job.started_by).await?;
     let mut summary = ImportSummary::default();

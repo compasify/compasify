@@ -88,9 +88,7 @@ pub async fn store(
         TimeBasis::Working
     };
     let lag_value = if is_schedule_link {
-        form.lag_value
-            .or_else(|| form.delay_days.map(f64::from))
-            .unwrap_or(0.0)
+        form.lag_value.or_else(|| form.delay_days.map(f64::from)).unwrap_or(0.0)
     } else {
         0.0
     };
@@ -252,14 +250,8 @@ pub async fn update_by_id(
 
         let source = Issue::find(link.source_issue_id).await?.or_abort(404)?;
         let target = Issue::find(link.target_issue_id).await?.or_abort(404)?;
-        if crate::actions::issues::dependencies::closes_cycle_for_kind(
-            &source,
-            &target,
-            false,
-            next_dep,
-            Some(link.id),
-        )
-        .await?
+        if crate::actions::issues::dependencies::closes_cycle_for_kind(&source, &target, false, next_dep, Some(link.id))
+            .await?
         {
             invalid!(dependency_type => "Changing this dependency type would create a cycle.");
         }

@@ -10,7 +10,9 @@ export interface QueuedOfflineMutation {
 
 const STORAGE_KEY = 'compasify.offline.mutationQueue.v1';
 
-export function enqueueOfflineMutation(mutation: Omit<QueuedOfflineMutation, 'idempotency_key' | 'created_at'>): QueuedOfflineMutation {
+export function enqueueOfflineMutation(
+    mutation: Omit<QueuedOfflineMutation, 'idempotency_key' | 'created_at'>,
+): QueuedOfflineMutation {
     const entry: QueuedOfflineMutation = {
         ...mutation,
         idempotency_key: `off-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,

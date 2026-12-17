@@ -321,7 +321,11 @@ pub async fn load_and_authorize_bulk_issues(
 }
 
 #[doc(hidden)]
-pub async fn run_bulk_edit(actor: &User, issues: Vec<Issue>, edit: BulkEditPayload) -> (Vec<u64>, Vec<BulkFailureItem>) {
+pub async fn run_bulk_edit(
+    actor: &User,
+    issues: Vec<Issue>,
+    edit: BulkEditPayload,
+) -> (Vec<u64>, Vec<BulkFailureItem>) {
     let mut succeeded_ids = Vec::new();
     let mut failed = Vec::new();
     for issue in issues {
@@ -549,7 +553,9 @@ pub async fn run_bulk_delete(actor: &User, issues: Vec<Issue>) -> Result<(Vec<u6
             current_issues.push(issue);
         }
 
-        let goal_ids = crate::host::current().cleanup_goal_links_for_issues(&deleted_ids).await?;
+        let goal_ids = crate::host::current()
+            .cleanup_goal_links_for_issues(&deleted_ids)
+            .await?;
         for issue in current_issues {
             issue.delete().await?;
         }
@@ -561,11 +567,9 @@ pub async fn run_bulk_delete(actor: &User, issues: Vec<Issue>) -> Result<(Vec<u6
     if let Err(error) = crate::host::current().recalculate_goal_ids(&affected_goal_ids).await {
         tracing::warn!(?affected_goal_ids, %error, "Could not recalculate linked goals after bulk issue deletion");
     }
-    if let Err(error) = crate::host::current().recalculate_goal_rollups(
-        &affected_parent_ids,
-        &affected_project_ids,
-    )
-    .await
+    if let Err(error) = crate::host::current()
+        .recalculate_goal_rollups(&affected_parent_ids, &affected_project_ids)
+        .await
     {
         tracing::warn!(?deleted_ids, %error, "Could not recalculate related goals after bulk issue deletion");
     }
@@ -655,8 +659,8 @@ async fn run_bulk_link(
     issues: Vec<Issue>,
     payload: BulkLinkPayload,
 ) -> Result<(Vec<u64>, Vec<BulkFailureItem>), BulkError> {
-    let Some(target) = Issue::first_where(Issue::id.eq(payload.target_issue_id) & Issue::organization_id.eq(org_id))
-        .await?
+    let Some(target) =
+        Issue::first_where(Issue::id.eq(payload.target_issue_id) & Issue::organization_id.eq(org_id)).await?
     else {
         return Err(BulkError::NotFound);
     };

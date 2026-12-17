@@ -156,9 +156,7 @@ export function ScheduleCommitDialog({
                     </Button>
                     <Button type="button" onClick={() => void apply()} disabled={submitting || selected.size === 0}>
                         <Check className="mr-1.5 h-3.5 w-3.5" />
-                        {submitting
-                            ? t('common.saving')
-                            : t('planning.applySelected', { n: selected.size })}
+                        {submitting ? t('common.saving') : t('planning.applySelected', { n: selected.size })}
                     </Button>
                 </div>
             </DialogContent>
@@ -205,7 +203,14 @@ export function UndoCommitBanner({
             className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-xs"
         >
             <span className="text-[var(--text-primary)]">{summary || t('planning.recentCommitNotice')}</span>
-            <Button type="button" size="sm" variant="outline" className="h-7 gap-1 text-xs" onClick={() => void handleUndo()} disabled={undoing}>
+            <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 gap-1 text-xs"
+                onClick={() => void handleUndo()}
+                disabled={undoing}
+            >
                 <Undo2 className="h-3.5 w-3.5" />
                 {undoing ? t('common.loading') : t('planning.undoCommit')}
             </Button>

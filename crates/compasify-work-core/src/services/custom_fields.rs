@@ -100,7 +100,8 @@ impl CustomFieldService {
                     description: cf.description,
                     options,
                     formula_config: cf.formula_config,
-                    is_computed: cf.is_computed || matches!(cf.field_type, CustomFieldType::Formula | CustomFieldType::Rollup),
+                    is_computed: cf.is_computed
+                        || matches!(cf.field_type, CustomFieldType::Formula | CustomFieldType::Rollup),
                     is_required,
                     default_value,
                 });
@@ -388,9 +389,17 @@ impl CustomFieldService {
                 actor_id,
                 action,
                 field_name: Some(cf_key),
-                old_value: if action == ActivityAction::Created { None } else { old_val },
+                old_value: if action == ActivityAction::Created {
+                    None
+                } else {
+                    old_val
+                },
                 new_value: new_val,
-                old_display: if action == ActivityAction::Created { None } else { old_display },
+                old_display: if action == ActivityAction::Created {
+                    None
+                } else {
+                    old_display
+                },
                 new_display,
                 created_at: &now,
             })
@@ -403,8 +412,7 @@ impl CustomFieldService {
     pub async fn load_entity_values(entity_type: &str, entity_id: u64) -> laravel::Result<Map<String, Value>> {
         let rows = EntityCustomFieldValue::query()
             .filter(
-                EntityCustomFieldValue::entity_type.eq(entity_type)
-                    & EntityCustomFieldValue::entity_id.eq(entity_id),
+                EntityCustomFieldValue::entity_type.eq(entity_type) & EntityCustomFieldValue::entity_id.eq(entity_id),
             )
             .get()
             .await?;
@@ -924,11 +932,10 @@ fn normalize_value(
                     if t.is_empty() {
                         return Ok(NormalizedCustomValue::empty());
                     }
-                    let num = t
-                        .parse::<f64>()
-                        .ok()
-                        .filter(|v| v.is_finite())
-                        .ok_or_else(|| laravel::Error::msg(format!("Invalid currency amount for '{}'.", cf.name)))?;
+                    let num =
+                        t.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(|| {
+                            laravel::Error::msg(format!("Invalid currency amount for '{}'.", cf.name))
+                        })?;
                     (num, "USD".to_owned())
                 }
                 Value::Object(ref obj) => {
@@ -959,11 +966,9 @@ fn normalize_value(
         CustomFieldType::ProgressBar => {
             let pct = match raw {
                 Value::Number(n) => n.as_f64().unwrap_or(0.0),
-                Value::String(ref s) if !s.trim().is_empty() => s
-                    .trim()
-                    .trim_end_matches('%')
-                    .parse::<f64>()
-                    .unwrap_or(-1.0),
+                Value::String(ref s) if !s.trim().is_empty() => {
+                    s.trim().trim_end_matches('%').parse::<f64>().unwrap_or(-1.0)
+                }
                 Value::String(_) => return Ok(NormalizedCustomValue::empty()),
                 _ => invalid!(custom_fields => format!("Expected 0..100 progress value for '{}'.", cf.name)),
             };

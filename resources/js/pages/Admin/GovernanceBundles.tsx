@@ -261,7 +261,10 @@ export default function GovernanceBundlesAdmin({
                         </CardHeader>
                         <CardContent className="divide-y divide-[var(--border-subtle)] p-0">
                             {syncRuns.map((run) => (
-                                <div key={run.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
+                                <div
+                                    key={run.id}
+                                    className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs"
+                                >
                                     <div className="flex items-center gap-2">
                                         <Badge
                                             variant={
@@ -397,7 +400,10 @@ export default function GovernanceBundlesAdmin({
                             </p>
                             <div className="max-h-72 space-y-2 overflow-y-auto">
                                 {previewReport.projects.map((p) => (
-                                    <div key={p.project_id} className="rounded-md border border-[var(--border-subtle)] p-2.5">
+                                    <div
+                                        key={p.project_id}
+                                        className="rounded-md border border-[var(--border-subtle)] p-2.5"
+                                    >
                                         <p className="font-semibold">
                                             {p.project_key} · {p.project_name}
                                         </p>
@@ -407,7 +413,8 @@ export default function GovernanceBundlesAdmin({
                                             <ul className="mt-1 space-y-0.5 font-mono text-[11px]">
                                                 {p.changes.map((c, i) => (
                                                     <li key={i}>
-                                                        {c.field}: {JSON.stringify(c.before)} → {JSON.stringify(c.after)}
+                                                        {c.field}: {JSON.stringify(c.before)} →{' '}
+                                                        {JSON.stringify(c.after)}
                                                     </li>
                                                 ))}
                                             </ul>

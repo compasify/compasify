@@ -10,15 +10,14 @@ use laravel::prelude::*;
 use laravel::validation::{Sometimes, ValidRequest, invalid};
 use serde_json::{Value, json};
 
-use compasify_core::services::org_context::ensure_user_has_organization;
 use crate::events::PageMetadataUpdated;
 use crate::http::handlers::{page_approvals, page_public_links};
 use crate::models::{
-    DocsPermission, Group, OrganizationMember, Page,
-    PageAccess, PageAsset, PageChangeRequest, PageChangeRequestStatus, PageComment, PageCommentReaction,
-    PageContentType, PageFavorite, PageLabel, PageLabelAssignment, PageMute, PagePolicy, PageScope, PageShare,
-    PageShareRole, PageShareSubjectType, PageSpace, PageSpacePolicy, PageTemplate, PageTemplatePolicy, PageVersion,
-    PageViewSource, PageWatcher, Project, ProjectRole, User, space_requires_change_requests,
+    DocsPermission, Group, OrganizationMember, Page, PageAccess, PageAsset, PageChangeRequest, PageChangeRequestStatus,
+    PageComment, PageCommentReaction, PageContentType, PageFavorite, PageLabel, PageLabelAssignment, PageMute,
+    PagePolicy, PageScope, PageShare, PageShareRole, PageShareSubjectType, PageSpace, PageSpacePolicy, PageTemplate,
+    PageTemplatePolicy, PageVersion, PageViewSource, PageWatcher, Project, ProjectRole, User,
+    space_requires_change_requests,
 };
 use crate::services::audit_logger::AuditLogger;
 use crate::services::docs::{self, MoveSpaceTarget, NewSpacePage};
@@ -26,6 +25,7 @@ use crate::services::page_redirects;
 use crate::services::page_search::PageSearchService;
 use crate::services::tiptap::{self, ImportLinkContext};
 use crate::services::{docs_analytics, docs_cql, docs_permissions, docs_spaces, docs_templates};
+use compasify_core::services::org_context::ensure_user_has_organization;
 
 pub fn wants_json(request: &Request) -> bool {
     request.wants_json() && request.header("x-inertia").is_none()

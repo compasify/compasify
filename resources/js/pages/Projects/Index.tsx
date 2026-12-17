@@ -205,7 +205,9 @@ export default function ProjectsIndex({
                                                             <span>{p.name}</span>
                                                             {childCount > 0 && (
                                                                 <Badge variant="outline" className="text-[10px]">
-                                                                    {t('projectTree.subprojectCount', { count: childCount })}
+                                                                    {t('projectTree.subprojectCount', {
+                                                                        count: childCount,
+                                                                    })}
                                                                 </Badge>
                                                             )}
                                                             {p.inherit_members && p.parent_project_id && (

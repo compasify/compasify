@@ -161,7 +161,9 @@ export default function BurnupReportPage({ project, report }: { project: Project
 
                 <Card>
                     <CardHeader>
-                        <CardTitle className="text-base">{report.sprint?.name ?? t('agile.reports.noSprints')}</CardTitle>
+                        <CardTitle className="text-base">
+                            {report.sprint?.name ?? t('agile.reports.noSprints')}
+                        </CardTitle>
                     </CardHeader>
                     <CardContent>
                         {report.series.length > 0 ? (

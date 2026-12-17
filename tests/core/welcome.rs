@@ -62,7 +62,7 @@ async fn super_admin_can_toggle_public_home_page_setting(app: Application) -> la
 
     app.patch("/admin/system-settings")
         .acting_as(&admin)
-        .json(&serde_json::json!({
+        .json(serde_json::json!({
             "show_public_home_page": false,
         }))
         .await
@@ -73,7 +73,7 @@ async fn super_admin_can_toggle_public_home_page_setting(app: Application) -> la
 
     app.patch("/admin/system-settings")
         .acting_as(&admin)
-        .json(&serde_json::json!({
+        .json(serde_json::json!({
             "show_public_home_page": true,
         }))
         .await

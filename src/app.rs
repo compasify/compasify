@@ -53,9 +53,7 @@ pub fn configure() -> ApplicationBuilder {
 
     Application::configure()
         .with_config(|config, _env| {
-            config
-                .mail
-                .add_mailer("system", MailerConfig::custom("system"));
+            config.mail.add_mailer("system", MailerConfig::custom("system"));
             config.mail.default = "system".to_owned();
         })
         .with_services(|app| {

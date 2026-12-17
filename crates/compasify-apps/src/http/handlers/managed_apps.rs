@@ -1,6 +1,6 @@
 use crate::actions::apps::{SystemAction, authorize_system, catalog};
-use compasify_core::services::org_context::ensure_user_has_organization;
 use crate::models::{OrganizationPolicy, User};
+use compasify_core::services::org_context::ensure_user_has_organization;
 use integration_sdk::app_grants::{Scope, Source};
 use laravel::{
     inertia::{self, Page, props},

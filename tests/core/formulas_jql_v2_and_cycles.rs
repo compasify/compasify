@@ -20,7 +20,9 @@ async fn setup_scrum_project(app: &Application) -> laravel::Result<(User, Projec
 }
 
 #[laravel::test(app = app::testing::create)]
-async fn server_formula_and_rollup_custom_fields_materialize_and_query_via_jql(app: Application) -> laravel::Result<()> {
+async fn server_formula_and_rollup_custom_fields_materialize_and_query_via_jql(
+    app: Application,
+) -> laravel::Result<()> {
     let (owner, project, org_id) = setup_scrum_project(&app).await?;
     let epic_type = IssueType::first_where(IssueType::organization_id.eq(org_id) & IssueType::slug.eq("epic"))
         .await?
@@ -108,7 +110,9 @@ async fn server_formula_and_rollup_custom_fields_materialize_and_query_via_jql(a
 
     // 5. Query and sort via JQL on computed Formula field (Story B = 85, Story A = 35, Epic = 25)
     let jql = format!("cf[{formula_cf_id}] >= 30 ORDER BY cf[{formula_cf_id}] DESC");
-    let page = JqlExecutor::search_paginated(&owner, org_id, &jql, 1, 20).await.unwrap();
+    let page = JqlExecutor::search_paginated(&owner, org_id, &jql, 1, 20)
+        .await
+        .unwrap();
     let keys: Vec<String> = page.items().iter().map(|i| i.key.clone()).collect();
     assert_eq!(keys, vec!["LAB-3", "LAB-2"]);
 
@@ -261,11 +265,15 @@ async fn jql_v2_custom_field_history_dynamic_sprint_tokens_and_graph_functions_w
 
     // 1. Custom field WAS & CHANGED history queries
     let q_was = format!(r#"cf[{risk_cf_id}] WAS "Low""#);
-    let was_res = JqlExecutor::search_paginated(&owner, org_id, &q_was, 1, 20).await.unwrap();
+    let was_res = JqlExecutor::search_paginated(&owner, org_id, &q_was, 1, 20)
+        .await
+        .unwrap();
     assert_eq!(was_res.total(), 2); // Both LAB-1 and LAB-2 were Low
 
     let q_changed = format!(r#"cf[{risk_cf_id}] CHANGED FROM "Low" TO "High" BY currentUser()"#);
-    let chg_res = JqlExecutor::search_paginated(&owner, org_id, &q_changed, 1, 20).await.unwrap();
+    let chg_res = JqlExecutor::search_paginated(&owner, org_id, &q_changed, 1, 20)
+        .await
+        .unwrap();
     assert_eq!(chg_res.items().len(), 1);
     assert_eq!(chg_res.items()[0].id, story_id);
 
@@ -324,11 +332,10 @@ async fn automated_cycle_cadences_rollover_and_burnup_release_epic_reports_work(
     let story_type = IssueType::first_where(IssueType::organization_id.eq(org_id) & IssueType::slug.eq("story"))
         .await?
         .unwrap();
-    let done_status = Status::first_where(
-        Status::organization_id.eq(org_id) & Status::category.eq(StatusCategory::Done),
-    )
-    .await?
-    .unwrap();
+    let done_status =
+        Status::first_where(Status::organization_id.eq(org_id) & Status::category.eq(StatusCategory::Done))
+            .await?
+            .unwrap();
 
     // 1. Configure Automated Cycle Cadence: 14-day work cycle + 2-day cooldown + 2 upcoming + auto_rollover
     let setup_res: serde_json::Value = app
@@ -444,7 +451,10 @@ async fn automated_cycle_cadences_rollover_and_burnup_release_epic_reports_work(
 
     // 4. Verify Burnup, Release Burndown, and Epic Burndown JSON reports
     let burnup: serde_json::Value = app
-        .get(format!("/projects/{}/reports/burnup?sprint_id={}", project.id, expired_sprint.id))
+        .get(format!(
+            "/projects/{}/reports/burnup?sprint_id={}",
+            project.id, expired_sprint.id
+        ))
         .acting_as(&owner)
         .header("accept", "application/json")
         .await
@@ -453,7 +463,10 @@ async fn automated_cycle_cadences_rollover_and_burnup_release_epic_reports_work(
     assert!(burnup["series"].as_array().is_some_and(|s| !s.is_empty()));
 
     let rel_bd: serde_json::Value = app
-        .get(format!("/projects/{}/reports/release-burndown?version_id={}", project.id, release.id))
+        .get(format!(
+            "/projects/{}/reports/release-burndown?version_id={}",
+            project.id, release.id
+        ))
         .acting_as(&owner)
         .header("accept", "application/json")
         .await
@@ -465,7 +478,10 @@ async fn automated_cycle_cadences_rollover_and_burnup_release_epic_reports_work(
     assert_eq!(rel_bd["remaining_scope"], 8.0);
 
     let epic_bd: serde_json::Value = app
-        .get(format!("/projects/{}/reports/epic-burndown?epic_id={}", project.id, epic_id))
+        .get(format!(
+            "/projects/{}/reports/epic-burndown?epic_id={}",
+            project.id, epic_id
+        ))
         .acting_as(&owner)
         .header("accept", "application/json")
         .await

@@ -356,10 +356,7 @@ fn apply_property(current: Value, prop: &str) -> Value {
         "trim" => Value::String(value_to_string(&current).trim().to_owned()),
         "keys" => match current {
             Value::Array(arr) => {
-                let keys: Vec<Value> = arr
-                    .iter()
-                    .filter_map(|v| v.get("key").cloned())
-                    .collect();
+                let keys: Vec<Value> = arr.iter().filter_map(|v| v.get("key").cloned()).collect();
                 Value::Array(keys)
             }
             Value::Object(map) => Value::Array(map.keys().cloned().map(Value::String).collect()),
@@ -369,10 +366,7 @@ fn apply_property(current: Value, prop: &str) -> Value {
             Value::Object(mut map) => map.remove(prop).unwrap_or(Value::Null),
             Value::Array(arr) => {
                 // Map projection over array of objects (e.g. `lookupIssues.key` -> array of keys)
-                let projected: Vec<Value> = arr
-                    .into_iter()
-                    .filter_map(|item| item.get(prop).cloned())
-                    .collect();
+                let projected: Vec<Value> = arr.into_iter().filter_map(|item| item.get(prop).cloned()).collect();
                 if projected.is_empty() {
                     Value::Null
                 } else {
@@ -474,10 +468,7 @@ mod tests {
                 { "key": "ENG-2", "summary": "Second" }
             ]),
         );
-        ctx.set(
-            "webhookData",
-            json!({ "release": { "tags": ["v1.0", "v2.0"] } }),
-        );
+        ctx.set("webhookData", json!({ "release": { "tags": ["v1.0", "v2.0"] } }));
 
         // Date arithmetic + business days skipping weekend (Fri + 2 business days = Tue 2026-06-09)
         assert_eq!(ctx.render("{{ issue.due_date.plusDays(3) }}"), "2026-06-08");
@@ -492,12 +483,11 @@ mod tests {
         );
         // Lookup issues & JSONPath webhook data
         assert_eq!(
-            ctx.render("Found {{ lookupIssues.size }}: {{ lookupIssues.first.key }} -> {{ lookupIssues.keys.join('+') }}"),
+            ctx.render(
+                "Found {{ lookupIssues.size }}: {{ lookupIssues.first.key }} -> {{ lookupIssues.keys.join('+') }}"
+            ),
             "Found 2: ENG-1 -> ENG-1+ENG-2"
         );
-        assert_eq!(
-            ctx.render("Tag={{ webhookData.$.release.tags[1] }}"),
-            "Tag=v2.0"
-        );
+        assert_eq!(ctx.render("Tag={{ webhookData.$.release.tags[1] }}"), "Tag=v2.0");
     }
 }

@@ -9,9 +9,7 @@ pub use compasify_richtext::{
     ContentByLabelEntry, ExcerptResolution, InlineTaskReportEntry, MacroRenderContext, PagePropertiesReportEntry,
 };
 
-use crate::models::{
-    Page, PageAccess, PageLabel, PageLabelAssignment, PagePolicy, PageScope, User, UserSummary,
-};
+use crate::models::{Page, PageAccess, PageLabel, PageLabelAssignment, PagePolicy, PageScope, User, UserSummary};
 use crate::services::docs_cql::{self, CqlExecError};
 use crate::services::page_search::{DocsVisibility, project_ids_for_pages};
 use crate::services::{docs, tiptap};
@@ -119,7 +117,9 @@ pub async fn resolve_excerpt_for_viewer(
 
 async fn filter_excerpt_doc_for_viewer(user: &User, organization_id: u64, doc: &Value) -> laravel::Result<Value> {
     let keys = tiptap::extract_issue_keys(doc);
-    let resolved_issues = crate::host::current().resolve_issue_keys(organization_id, &keys).await?;
+    let resolved_issues = crate::host::current()
+        .resolve_issue_keys(organization_id, &keys)
+        .await?;
     let mut allowed_keys = HashSet::new();
     for key in keys {
         if let Some(issue) = resolved_issues.get(&key)

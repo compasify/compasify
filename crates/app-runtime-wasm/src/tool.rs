@@ -143,10 +143,9 @@ pub async fn invoke(
         engine::budget(&mut store, deadline, engine::FUEL)?;
         let instance = prepared.instantiate(&mut store).map_err(|_| Fault::Trap)?;
         store.data_mut().active = true;
-        let reply =
-            instance
-                .compasify_app_tool()
-                .call_invoke(&mut store, &invocation.tool_name, &invocation.args_json);
+        let reply = instance
+            .compasify_app_tool()
+            .call_invoke(&mut store, &invocation.tool_name, &invocation.args_json);
         let state = store.data_mut();
         state.active = false;
         if let Some(fault) = state.failure {

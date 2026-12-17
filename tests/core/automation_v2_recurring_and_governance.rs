@@ -63,7 +63,7 @@ async fn manual_trigger_smart_values_lookup_if_else_cross_project_and_durable_de
 
     // Create 2 issues in ENG: ENG-1 (due Friday 2026-06-05, 5 story points) & ENG-2
     let r1 = app
-        .post(&format!("/projects/{}/issues", eng.id))
+        .post(format!("/projects/{}/issues", eng.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -81,7 +81,7 @@ async fn manual_trigger_smart_values_lookup_if_else_cross_project_and_durable_de
         .unwrap();
 
     let r2 = app
-        .post(&format!("/projects/{}/issues", eng.id))
+        .post(format!("/projects/{}/issues", eng.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -93,7 +93,7 @@ async fn manual_trigger_smart_values_lookup_if_else_cross_project_and_durable_de
 
     // Create a manual_button automation rule exercising lookup_issues -> if_else(create_issue cross-project) -> delay -> add_comment
     let rule_res = app
-        .post(&format!("/projects/{}/automation", eng.id))
+        .post(format!("/projects/{}/automation", eng.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -145,7 +145,7 @@ async fn manual_trigger_smart_values_lookup_if_else_cross_project_and_durable_de
 
     // 1. Verify button discovery endpoint returns our manual trigger button
     let btns_res = app
-        .get(&format!(
+        .get(format!(
             "/projects/{}/automation/buttons?placement=issue_card&issue_id={}",
             eng.id, eng1_id
         ))
@@ -159,7 +159,7 @@ async fn manual_trigger_smart_values_lookup_if_else_cross_project_and_durable_de
 
     // 2. Trigger button manually with webhook_data payload
     let trig_res = app
-        .post(&format!("/automation-rules/{rule_id}/trigger"))
+        .post(format!("/automation-rules/{rule_id}/trigger"))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -227,7 +227,7 @@ async fn native_recurring_tasks_scheduled_and_after_completion_work(app: Applica
 
     // Create source issue with 2 completed checklist items
     let src_res = app
-        .post(&format!("/projects/{}/issues", project.id))
+        .post(format!("/projects/{}/issues", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -256,7 +256,7 @@ async fn native_recurring_tasks_scheduled_and_after_completion_work(app: Applica
     // A. Scheduled recurring rule (due in the past) with reset_checklists + auto_assign_active_sprint
     let past_ts = laravel::now().timestamp().checked_sub(2.hours()).unwrap();
     let sched_rule = app
-        .post(&format!("/projects/{}/recurring-tasks", project.id))
+        .post(format!("/projects/{}/recurring-tasks", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -272,7 +272,7 @@ async fn native_recurring_tasks_scheduled_and_after_completion_work(app: Applica
     sched_rule.assert_status(201);
 
     let tick_res = app
-        .post(&format!("/projects/{}/recurring-tasks/tick", project.id))
+        .post(format!("/projects/{}/recurring-tasks/tick", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({}))
@@ -298,7 +298,7 @@ async fn native_recurring_tasks_scheduled_and_after_completion_work(app: Applica
 
     // B. After-completion recurring rule attached to src_issue_id
     let after_rule = app
-        .post(&format!("/projects/{}/recurring-tasks", project.id))
+        .post(format!("/projects/{}/recurring-tasks", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -319,7 +319,7 @@ async fn native_recurring_tasks_scheduled_and_after_completion_work(app: Applica
         .await?
         .unwrap();
     let trans_res = app
-        .post(&format!("/issues/{src_issue_id}/transitions"))
+        .post(format!("/issues/{src_issue_id}/transitions"))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "to_status_id": done_status.id }))
@@ -330,7 +330,10 @@ async fn native_recurring_tasks_scheduled_and_after_completion_work(app: Applica
         .filter(Issue::project_id.eq(project.id) & Issue::summary.eq("Weekly Security Audit (After Completion)"))
         .first()
         .await?;
-    assert!(spawned_after.is_some(), "after_completion recurrence should spawn new issue");
+    assert!(
+        spawned_after.is_some(),
+        "after_completion recurrence should spawn new issue"
+    );
     assert_eq!(spawned_after.unwrap().sprint_id, Some(sprint.id));
 
     Ok(())
@@ -386,11 +389,14 @@ async fn isolated_blueprints_staging_and_governance_bundles_sync_rollback_work(
 
     // Verify ZERO leakage into live `issues` table while blueprint is staged
     let live_issues_before = Issue::query().filter(Issue::organization_id.eq(org_id)).get().await?;
-    assert!(live_issues_before.is_empty(), "staged blueprint must not leak into live issues");
+    assert!(
+        live_issues_before.is_empty(),
+        "staged blueprint must not leak into live issues"
+    );
 
     // Launch blueprint into a brand-new live project with role mapping & relative dates
     let launch_res = app
-        .post(&format!("/blueprints/{bp_id}/launch"))
+        .post(format!("/blueprints/{bp_id}/launch"))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -416,11 +422,17 @@ async fn isolated_blueprints_staging_and_governance_bundles_sync_rollback_work(
         .await?;
     assert_eq!(launched_issues.len(), 2);
     assert_eq!(launched_issues[0].assignee_id, Some(dev.id));
-    assert_eq!(launched_issues[0].start_date, Some("2026-07-01".parse::<Date>().unwrap()));
+    assert_eq!(
+        launched_issues[0].start_date,
+        Some("2026-07-01".parse::<Date>().unwrap())
+    );
     assert_eq!(launched_issues[0].due_date, Some("2026-07-04".parse::<Date>().unwrap()));
     assert_eq!(launched_issues[1].assignee_id, Some(qa.id));
     assert_eq!(launched_issues[1].parent_id, Some(launched_issues[0].id));
-    assert_eq!(launched_issues[1].start_date, Some("2026-07-04".parse::<Date>().unwrap()));
+    assert_eq!(
+        launched_issues[1].start_date,
+        Some("2026-07-04".parse::<Date>().unwrap())
+    );
     assert_eq!(launched_issues[1].due_date, Some("2026-07-09".parse::<Date>().unwrap()));
 
     // 2. Cross-Project Governance Bundles: bind 10 projects -> Dry-Run Preview -> Live-Sync -> Atomic Rollback!
@@ -449,7 +461,7 @@ async fn isolated_blueprints_staging_and_governance_bundles_sync_rollback_work(
     let bundle_id = bundle_res.json()["bundle"]["id"].as_u64().unwrap();
 
     let bind_res = app
-        .post(&format!("/admin/governance-bundles/{bundle_id}/projects"))
+        .post(format!("/admin/governance-bundles/{bundle_id}/projects"))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "project_ids": gov_ids }))
@@ -459,7 +471,7 @@ async fn isolated_blueprints_staging_and_governance_bundles_sync_rollback_work(
 
     // Dry-Run Impact Preview: reports 10 affected projects, mutates 0
     let preview_res = app
-        .post(&format!("/admin/governance-bundles/{bundle_id}/preview"))
+        .post(format!("/admin/governance-bundles/{bundle_id}/preview"))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({}))
@@ -474,7 +486,7 @@ async fn isolated_blueprints_staging_and_governance_bundles_sync_rollback_work(
 
     // Live-Sync across all 10 projects
     let sync_res = app
-        .post(&format!("/admin/governance-bundles/{bundle_id}/sync"))
+        .post(format!("/admin/governance-bundles/{bundle_id}/sync"))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({}))
@@ -493,7 +505,7 @@ async fn isolated_blueprints_staging_and_governance_bundles_sync_rollback_work(
 
     // Atomic Rollback restores all 10 projects cleanly
     let rb_res = app
-        .post(&format!("/admin/governance-bundles/{bundle_id}/rollback/{run_id}"))
+        .post(format!("/admin/governance-bundles/{bundle_id}/rollback/{run_id}"))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({}))

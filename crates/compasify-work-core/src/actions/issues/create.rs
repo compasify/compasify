@@ -817,7 +817,10 @@ async fn create_issue_with_options_inner(
             },
         )
         .await;
-        if let Err(error) = crate::host::current().recalculate_goal_rollups_for_issue(&rollup_issue).await {
+        if let Err(error) = crate::host::current()
+            .recalculate_goal_rollups_for_issue(&rollup_issue)
+            .await
+        {
             tracing::warn!(issue_id = rollup_issue.id, %error, "Could not recalculate goals after issue creation");
         }
         Ok(())
@@ -1003,11 +1006,7 @@ async fn lock_visible_epic(org_id: u64, actor: &User, epic_id: u64) -> laravel::
     ))
 }
 
-pub async fn lock_visible_subtask_parent(
-    project: &Project,
-    actor: &User,
-    parent_id: u64,
-) -> laravel::Result<Issue> {
+pub async fn lock_visible_subtask_parent(project: &Project, actor: &User, parent_id: u64) -> laravel::Result<Issue> {
     let parent = lock_subtask_parent(project, parent_id).await?;
     laravel::abort_unless(IssuePolicy::view(actor, &parent).await? == Access::allow(), 404)?;
     Ok(parent)

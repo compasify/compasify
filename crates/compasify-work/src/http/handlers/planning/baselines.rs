@@ -114,10 +114,7 @@ pub async fn store(
             "total_cost_cents": total_cost_cents,
             "captured_at": laravel::now(),
         });
-        let name = form
-            .name
-            .map(|n| n.trim().to_owned())
-            .filter(|n| !n.is_empty());
+        let name = form.name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
 
         ScheduleBaseline::upsert(
             row!([ScheduleBaseline {

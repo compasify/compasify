@@ -3,13 +3,13 @@ use laravel::prelude::*;
 use laravel::validation::Sometimes;
 use serde_json::json;
 
-use compasify_core::services::org_context::ensure_user_has_organization;
 use crate::http::guards;
 use crate::models::{
     AiConfigScope, OrganizationPolicy, Page, PagePolicy, PageSpace, PageSpacePolicy, Project, ProjectPolicy, User,
 };
 use crate::services::audit_logger::AuditLogger;
 use crate::services::page_ai::{self, PageAiError, UpsertAiConfigInput};
+use compasify_core::services::org_context::ensure_user_has_organization;
 
 #[laravel::input]
 #[validate(authenticated)]

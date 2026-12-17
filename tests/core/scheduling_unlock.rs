@@ -7,9 +7,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
-async fn setup_planning_project(
-    app: &Application,
-) -> laravel::Result<(User, User, Project, Issue, Issue, Issue)> {
+async fn setup_planning_project(app: &Application) -> laravel::Result<(User, User, Project, Issue, Issue, Issue)> {
     let owner = User::factory().create().await?;
     let viewer = User::factory().create().await?;
     let org = create_organization_with_defaults(&owner, "Planning Unlock Org", None).await?;
@@ -28,9 +26,10 @@ async fn setup_planning_project(
     let project = Project::first_where(Project::organization_id.eq(org.id) & Project::key.eq("SCHED"))
         .await?
         .unwrap();
-    let viewer_role = ProjectRole::first_where(ProjectRole::organization_id.eq(org.id) & ProjectRole::name.eq("Viewers"))
-        .await?
-        .unwrap();
+    let viewer_role =
+        ProjectRole::first_where(ProjectRole::organization_id.eq(org.id) & ProjectRole::name.eq("Viewers"))
+            .await?
+            .unwrap();
     create!(ProjectRoleAssignment {
         project_id: project.id,
         project_role_id: viewer_role.id,
@@ -236,11 +235,10 @@ async fn issue_scheduling_metadata_enriched_baselines_explain_finish_and_journal
         .await
         .assert_redirect();
 
-    let baseline = ScheduleBaseline::first_where(
-        ScheduleBaseline::project_id.eq(project.id) & ScheduleBaseline::slot.eq(0),
-    )
-    .await?
-    .unwrap();
+    let baseline =
+        ScheduleBaseline::first_where(ScheduleBaseline::project_id.eq(project.id) & ScheduleBaseline::slot.eq(0))
+            .await?
+            .unwrap();
     assert_eq!(baseline.name.as_deref(), Some("Initial Baseline"));
     assert_eq!(baseline.captured_by, Some(owner.id));
     let rows = baseline.dates.as_array().unwrap();
@@ -308,9 +306,7 @@ async fn issue_scheduling_metadata_enriched_baselines_explain_finish_and_journal
 }
 
 #[laravel::test]
-async fn schedule_commit_and_one_click_undo_are_transactional_and_authorized(
-    app: Application,
-) -> laravel::Result<()> {
+async fn schedule_commit_and_one_click_undo_are_transactional_and_authorized(app: Application) -> laravel::Result<()> {
     let (owner, viewer, project, a, b, _c) = setup_planning_project(&app).await?;
 
     let payload = json!({

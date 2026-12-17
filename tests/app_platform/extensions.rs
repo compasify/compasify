@@ -96,10 +96,7 @@ fn extended_manifest_supports_docs_capabilities_seven_slots_and_tools() {
         manifest.tools[0].ui_resource.as_deref(),
         Some("ui://acme-risk-kit/score-card")
     );
-    assert_eq!(
-        manifest.tools[1].approval_policy.as_deref(),
-        Some("require_approval")
-    );
+    assert_eq!(manifest.tools[1].approval_policy.as_deref(), Some("require_approval"));
     assert_eq!(manifest.events, vec!["issue.updated", "doc.published"]);
     assert_eq!(manifest.automation_actions.len(), 1);
     assert_eq!(manifest.custom_field_types.len(), 1);
@@ -346,7 +343,7 @@ async fn remote_companion_lifecycle_hmac_unified_tools_policy_quota_and_observab
     assert!(list_body["companion_apps"][0].get("signing_secret").is_none());
 
     // 5. Draft companion cannot be invoked yet (404)
-    app.post(&format!("/projects/{}/apps/tools/invoke", proj.id))
+    app.post(format!("/projects/{}/apps/tools/invoke", proj.id))
         .acting_as(&owner)
         .json(json!({
             "app_id": "acme-companion",
@@ -379,7 +376,7 @@ async fn remote_companion_lifecycle_hmac_unified_tools_policy_quota_and_observab
 
     // 8a. Invoke from Human UI route -> verifies HMAC signature at remote server
     let ui_res = app
-        .post(&format!("/projects/{}/apps/tools/invoke", proj.id))
+        .post(format!("/projects/{}/apps/tools/invoke", proj.id))
         .acting_as(&owner)
         .json(json!({
             "app_id": "acme-companion",
@@ -477,7 +474,7 @@ async fn remote_companion_lifecycle_hmac_unified_tools_policy_quota_and_observab
         }))
         .await
         .assert_ok();
-    app.post(&format!("/projects/{}/apps/tools/invoke", proj.id))
+    app.post(format!("/projects/{}/apps/tools/invoke", proj.id))
         .acting_as(&owner)
         .json(json!({
             "app_id": "acme-companion",
@@ -497,7 +494,7 @@ async fn remote_companion_lifecycle_hmac_unified_tools_policy_quota_and_observab
         }))
         .await
         .assert_ok();
-    app.post(&format!("/projects/{}/apps/tools/invoke", proj.id))
+    app.post(format!("/projects/{}/apps/tools/invoke", proj.id))
         .acting_as(&owner)
         .json(json!({
             "app_id": "acme-companion",

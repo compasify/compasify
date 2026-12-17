@@ -38,9 +38,10 @@ async fn setup_two_projects(app: &Application) -> laravel::Result<(User, User, P
         .unwrap();
 
     // Give outsider_in_b access ONLY to DEST (NOT to HOME!)
-    let dev_role = ProjectRole::first_where(ProjectRole::organization_id.eq(org.id) & ProjectRole::name.eq("Developers"))
-        .await?
-        .unwrap();
+    let dev_role =
+        ProjectRole::first_where(ProjectRole::organization_id.eq(org.id) & ProjectRole::name.eq("Developers"))
+            .await?
+            .unwrap();
     create!(ProjectRoleAssignment {
         project_id: dest.id,
         project_role_id: dev_role.id,
@@ -80,7 +81,11 @@ async fn n_level_hierarchy_cross_project_parent_cycle_guard_and_server_rollup_wo
     // Create IssueTypes at level 4 and level 3
     app.post("/organizations/issue-types")
         .acting_as(&owner)
-        .form([("name", "Initiative"), ("hierarchy_level", "4"), ("is_subtask", "false")])
+        .form([
+            ("name", "Initiative"),
+            ("hierarchy_level", "4"),
+            ("is_subtask", "false"),
+        ])
         .await
         .assert_redirect();
     app.post("/organizations/issue-types")
@@ -157,11 +162,10 @@ async fn n_level_hierarchy_cross_project_parent_cycle_guard_and_server_rollup_wo
         .json();
     let story1_id = story1_json["id"].as_u64().unwrap();
 
-    let done_status = Status::first_where(
-        Status::organization_id.eq(org_id) & Status::category.eq(StatusCategory::Done),
-    )
-    .await?
-    .unwrap();
+    let done_status =
+        Status::first_where(Status::organization_id.eq(org_id) & Status::category.eq(StatusCategory::Done))
+            .await?
+            .unwrap();
     app.post(format!("/projects/{}/issues", home.id))
         .acting_as(&owner)
         .json(json!({
@@ -209,9 +213,7 @@ async fn n_level_hierarchy_cross_project_parent_cycle_guard_and_server_rollup_wo
 }
 
 #[laravel::test]
-async fn multi_homing_placements_enforce_home_project_authorization_strictly(
-    app: Application,
-) -> laravel::Result<()> {
+async fn multi_homing_placements_enforce_home_project_authorization_strictly(app: Application) -> laravel::Result<()> {
     let (owner, outsider_in_dest, home, dest, org_id) = setup_two_projects(&app).await?;
     let story_type = IssueType::first_where(
         IssueType::organization_id.eq(org_id) & IssueType::hierarchy_level.eq(1) & IssueType::is_subtask.eq(false),
@@ -293,9 +295,7 @@ async fn multi_homing_placements_enforce_home_project_authorization_strictly(
 }
 
 #[laravel::test]
-async fn multi_boards_cross_project_boards_and_action_board_axis_moves_work(
-    app: Application,
-) -> laravel::Result<()> {
+async fn multi_boards_cross_project_boards_and_action_board_axis_moves_work(app: Application) -> laravel::Result<()> {
     let (owner, outsider_in_dest, home, dest, org_id) = setup_two_projects(&app).await?;
     let story_type = IssueType::first_where(
         IssueType::organization_id.eq(org_id) & IssueType::hierarchy_level.eq(1) & IssueType::is_subtask.eq(false),

@@ -267,7 +267,8 @@ async fn compute_vsa_dora(project: &Project) -> laravel::Result<Value> {
     .await
     .ok()
     .and_then(|v| v.into_iter().next());
-    let mttr_hours = ((mttr_row.as_ref().and_then(|r| r.avg_mttr_seconds).unwrap_or(0.0) / 3600.0) * 100.0).round() / 100.0;
+    let mttr_hours =
+        ((mttr_row.as_ref().and_then(|r| r.avg_mttr_seconds).unwrap_or(0.0) / 3600.0) * 100.0).round() / 100.0;
 
     let issues = Issue::query()
         .filter(Issue::project_id.eq(project.id) & Issue::deleted_at.is_null() & Issue::resolved_at.is_not_null())
@@ -278,7 +279,10 @@ async fn compute_vsa_dora(project: &Project) -> laravel::Result<Value> {
     } else {
         let total_secs: i64 = issues
             .iter()
-            .filter_map(|i| i.resolved_at.map(|res| (res.as_second() - i.created_at.as_second()).max(0)))
+            .filter_map(|i| {
+                i.resolved_at
+                    .map(|res| (res.as_second() - i.created_at.as_second()).max(0))
+            })
             .sum();
         (((total_secs as f64 / issues.len() as f64) / 3600.0) * 100.0).round() / 100.0
     };
@@ -441,8 +445,16 @@ pub async fn store_raid_item(
         impact: i,
         risk_score: p * i,
         status: "open",
-        mitigation_plan: input.mitigation_plan.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-        contingency_plan: input.contingency_plan.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        mitigation_plan: input
+            .mitigation_plan
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+        contingency_plan: input
+            .contingency_plan
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
         owner_id: input.owner_id.or(Some(user.id)),
         linked_issue_id: input.linked_issue_id,
         due_date: parse_opt_date(input.due_date.as_deref())?,
@@ -658,10 +670,7 @@ pub async fn convert_agenda_to_issue(
     })))
 }
 
-pub async fn show_vsa_dora(
-    Authenticated(user): Authenticated<User>,
-    project: Project,
-) -> laravel::Result<Json<Value>> {
+pub async fn show_vsa_dora(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Json<Value>> {
     user.authorize(ProjectPolicy::browse, &project).await?;
     Ok(Json(compute_vsa_dora(&project).await?))
 }
@@ -768,8 +777,14 @@ pub async fn build_pivot_report(
 
     let extract = |iss: &Issue, field: &str| -> String {
         match field {
-            "status" => statuses.get(&iss.status_id).cloned().unwrap_or_else(|| "Unknown".into()),
-            "priority" => priorities.get(&iss.priority_id).cloned().unwrap_or_else(|| "None".into()),
+            "status" => statuses
+                .get(&iss.status_id)
+                .cloned()
+                .unwrap_or_else(|| "Unknown".into()),
+            "priority" => priorities
+                .get(&iss.priority_id)
+                .cloned()
+                .unwrap_or_else(|| "None".into()),
             "issue_type" => types.get(&iss.issue_type_id).cloned().unwrap_or_else(|| "Task".into()),
             "assignee" => iss
                 .assignee_id

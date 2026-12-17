@@ -6,8 +6,8 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::models::{
-    DocsPermission, Page, PagePolicy, PageScope, PageSpace, PageSpaceKind, PageSpacePolicy, Project,
-    ProjectPage, ProjectPolicy, User,
+    DocsPermission, Page, PagePolicy, PageScope, PageSpace, PageSpaceKind, PageSpacePolicy, Project, ProjectPage,
+    ProjectPolicy, User,
 };
 use crate::services::permissions::{PermissionService, agent_scope_for_user};
 

@@ -27,7 +27,13 @@ interface FinancialsPayload {
         triggered_alerts: number[];
     };
     budgets: {
-        budget: { id: number; name: string; budget_type: string; planned_labor_cents: number; planned_non_labor_cents: number };
+        budget: {
+            id: number;
+            name: string;
+            budget_type: string;
+            planned_labor_cents: number;
+            planned_non_labor_cents: number;
+        };
         items: { id: number; category: string; cost_class: string; description: string; actual_cents: number }[];
     }[];
     monte_carlo: {
@@ -184,7 +190,7 @@ export default function Financials({
                             <Button
                                 disabled={busy || !budgetName.trim()}
                                 onClick={() => {
-                                    postJson(`/projects/${project.id}/budgets`, {
+                                    void postJson(`/projects/${project.id}/budgets`, {
                                         name: budgetName.trim(),
                                         budget_type: budgetType,
                                         planned_labor_cents: Number(plannedLabor) || 0,

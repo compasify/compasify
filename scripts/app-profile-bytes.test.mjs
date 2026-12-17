@@ -17,7 +17,7 @@ const profiles = [
     ['migrations/2.json', '2.json', '01b1f9c661563ff0785d61562af67aeb6074847f5be9a957c131236bd032f4b5'],
 ];
 const guest = 'crates/test-cases/';
-const host = 'src/actions/apps/host/profiles/';
+const host = 'crates/compasify-apps/src/actions/apps/host/profiles/';
 const hasSource = existsSync(guest) || readFileSync('Cargo.toml', 'utf8').includes('"crates/test-cases"');
 
 for (const [file, profile, sha] of profiles) {

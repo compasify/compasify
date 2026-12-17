@@ -690,7 +690,10 @@ pub async fn update_projects(actor: Actor, id: i64, project_ids: &[i64], schedul
         let conn = lock(actor, id).await?;
         super::snapshot::available(id).await?;
         super::exchange::inactive(id).await?;
-        abort_unless(!conn.live && !conn.reauth_required && conn.discovery_cipher.is_some(), 409)?;
+        abort_unless(
+            !conn.live && !conn.reauth_required && conn.discovery_cipher.is_some(),
+            409,
+        )?;
         let selected = conn
             .discovery()?
             .approve(project_ids)
@@ -757,7 +760,10 @@ pub async fn set_project_enabled(actor: Actor, id: i64, project_id: i64, enabled
         let conn = lock(actor, id).await?;
         super::snapshot::available(id).await?;
         super::exchange::inactive(id).await?;
-        abort_unless(!conn.live && !conn.reauth_required && conn.discovery_cipher.is_some(), 409)?;
+        abort_unless(
+            !conn.live && !conn.reauth_required && conn.discovery_cipher.is_some(),
+            409,
+        )?;
         let prev = db::query!(
             "SELECT enabled FROM sync_redmine_projects
              WHERE connection_id = {id} AND project_id = {project_id}"
@@ -828,7 +834,10 @@ pub async fn remove_project(actor: Actor, id: i64, project_id: i64, purge_import
         let conn = lock(actor, id).await?;
         super::snapshot::available(id).await?;
         super::exchange::inactive(id).await?;
-        abort_unless(!conn.live && !conn.reauth_required && conn.discovery_cipher.is_some(), 409)?;
+        abort_unless(
+            !conn.live && !conn.reauth_required && conn.discovery_cipher.is_some(),
+            409,
+        )?;
         db::query!(
             "SELECT project_id FROM sync_redmine_projects
              WHERE connection_id = {id} AND project_id = {project_id}"
@@ -1002,12 +1011,11 @@ pub async fn destroy(actor: Actor, id: i64) -> laravel::Result<Value> {
         super::snapshot::available(id).await?;
         super::exchange::inactive(id).await?;
         abort_unless(!conn.live, 409)?;
-        let has_snapshot_history = db::query!(
-            "SELECT EXISTS(SELECT 1 FROM sync_snapshot_runs WHERE connection_id = {id})"
-        )
-        .scalar::<bool>()
-        .await?
-        .unwrap_or(false);
+        let has_snapshot_history =
+            db::query!("SELECT EXISTS(SELECT 1 FROM sync_snapshot_runs WHERE connection_id = {id})")
+                .scalar::<bool>()
+                .await?
+                .unwrap_or(false);
         let has_absence_reviews = db::query!(
             "SELECT EXISTS(
                 SELECT 1

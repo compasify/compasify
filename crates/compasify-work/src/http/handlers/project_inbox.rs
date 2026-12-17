@@ -133,11 +133,13 @@ pub async fn apply_triage_rules_to_issue(project: &Project, issue: &mut Issue) -
                 .await?
                 {
                     Some(l) => l,
-                    None => create!(Label {
-                        organization_id: project.organization_id,
-                        name: trimmed,
-                    })
-                    .await?,
+                    None => {
+                        create!(Label {
+                            organization_id: project.organization_id,
+                            name: trimmed,
+                        })
+                        .await?
+                    }
                 };
                 let iid = issue.id as i64;
                 let lid = label.id as i64;
@@ -185,7 +187,7 @@ fn suggest_duplicates(item: &Issue, active_issues: &[Issue]) -> Vec<Value> {
             (overlap > 0).then_some((overlap, a))
         })
         .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.sort_by_key(|a| std::cmp::Reverse(a.0));
     scored
         .into_iter()
         .take(3)
@@ -297,13 +299,15 @@ pub async fn ingest(
     user.authorize(ProjectPolicy::create_issues, &project).await?;
     let issue_type_id = match input.issue_type_id {
         Some(id) => id,
-        None => IssueType::query()
-            .filter(IssueType::organization_id.eq(project.organization_id) & IssueType::is_subtask.eq(false))
-            .order_by(IssueType::id.asc())
-            .first()
-            .await?
-            .or_abort(404)?
-            .id,
+        None => {
+            IssueType::query()
+                .filter(IssueType::organization_id.eq(project.organization_id) & IssueType::is_subtask.eq(false))
+                .order_by(IssueType::id.asc())
+                .first()
+                .await?
+                .or_abort(404)?
+                .id
+        }
     };
     let description_json = input.description.as_deref().map(tiptap::plain_text_to_doc);
     let mut issue = create_issue(CreateIssueParams {
@@ -422,10 +426,7 @@ pub async fn merge(
     .rows_affected() as usize;
 
     // 3. Move comments
-    let comments = Comment::query()
-        .filter(Comment::issue_id.eq(issue.id))
-        .get()
-        .await?;
+    let comments = Comment::query().filter(Comment::issue_id.eq(issue.id)).get().await?;
     let moved_comments = comments.len();
     for mut c in comments {
         update!(c { issue_id: target.id }).await?;

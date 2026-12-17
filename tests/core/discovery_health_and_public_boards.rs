@@ -82,7 +82,7 @@ async fn discovery_rice_arr_contributor_promote_and_close_the_loop_work(app: App
 
     // 2. Discovery Contributor creates an idea (RICE: reach=100 * impact=3 * confidence=0.8 / effort=2 = 120) & votes!
     let idea_res = app
-        .post(&format!("/projects/{}/discovery", project.id))
+        .post(format!("/projects/{}/discovery", project.id))
         .acting_as(&contrib)
         .header("Accept", "application/json")
         .json(json!({
@@ -98,7 +98,7 @@ async fn discovery_rice_arr_contributor_promote_and_close_the_loop_work(app: App
     let idea_id = idea_res.json()["idea"]["id"].as_u64().unwrap();
     assert_eq!(idea_res.json()["idea"]["computed_score"].as_f64().unwrap(), 120.0);
 
-    app.post(&format!("/projects/{}/discovery/{}/vote", project.id, idea_id))
+    app.post(format!("/projects/{}/discovery/{}/vote", project.id, idea_id))
         .acting_as(&contrib)
         .header("Accept", "application/json")
         .json(json!({}))
@@ -107,7 +107,7 @@ async fn discovery_rice_arr_contributor_promote_and_close_the_loop_work(app: App
 
     // 3. Contributor logs 2 Customer Requests linked to both accounts -> aggregates total_linked_arr_cents = 15,500,000!
     for (acc_id, summary) in [(a1_id, "Needed for Q4 SOC2"), (a2_id, "Requested by IT Admin")] {
-        app.post(&format!("/projects/{}/discovery/requests", project.id))
+        app.post(format!("/projects/{}/discovery/requests", project.id))
             .acting_as(&contrib)
             .header("Accept", "application/json")
             .json(json!({
@@ -122,7 +122,7 @@ async fn discovery_rice_arr_contributor_promote_and_close_the_loop_work(app: App
 
     // 4. Admin 1-click promotes Idea -> live Epic; verify ARR & delivery progress in Discovery index
     let promote_res = app
-        .post(&format!("/projects/{}/discovery/{}/promote", project.id, idea_id))
+        .post(format!("/projects/{}/discovery/{}/promote", project.id, idea_id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({}))
@@ -131,7 +131,7 @@ async fn discovery_rice_arr_contributor_promote_and_close_the_loop_work(app: App
     let epic_id = promote_res.json()["issue"]["id"].as_u64().unwrap();
 
     let idx_before = app
-        .get(&format!("/projects/{}/discovery", project.id))
+        .get(format!("/projects/{}/discovery", project.id))
         .acting_as(&contrib)
         .header("Accept", "application/json")
         .await;
@@ -148,7 +148,7 @@ async fn discovery_rice_arr_contributor_promote_and_close_the_loop_work(app: App
         .first()
         .await?
         .unwrap();
-    app.post(&format!("/issues/{epic_id}/transitions"))
+    app.post(format!("/issues/{epic_id}/transitions"))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "to_status_id": done_status.id }))
@@ -159,7 +159,7 @@ async fn discovery_rice_arr_contributor_promote_and_close_the_loop_work(app: App
     assert_eq!(idea_after.status, DiscoveryIdeaStatus::Shipped);
 
     let cl_res = app
-        .get(&format!("/projects/{}/discovery/close-loop", project.id))
+        .get(format!("/projects/{}/discovery/close-loop", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .await;
@@ -178,7 +178,7 @@ async fn health_pulse_hill_charts_checkins_mission_control_and_public_board_secu
     let project = make_project(org_id, "PUB", "Public Product", &admin).await?;
 
     // 1. Health Pulse update + Shape Up Hill Chart scope & snapshot + Async Check-in + Mission Control
-    app.post(&format!("/projects/{}/health", project.id))
+    app.post(format!("/projects/{}/health", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({
@@ -191,7 +191,7 @@ async fn health_pulse_hill_charts_checkins_mission_control_and_public_board_secu
         .assert_status(201);
 
     let scope_res = app
-        .post(&format!("/projects/{}/hill-chart/scopes", project.id))
+        .post(format!("/projects/{}/hill-chart/scopes", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "name": "Checkout API", "position": 35 }))
@@ -200,14 +200,14 @@ async fn health_pulse_hill_charts_checkins_mission_control_and_public_board_secu
     let scope_id = scope_res.json()["scope"]["id"].as_u64().unwrap();
 
     // Push dot over the hilltop (35 -> 72 Downhill) and take historical snapshot
-    app.patch(&format!("/projects/{}/hill-chart/scopes/{}", project.id, scope_id))
+    app.patch(format!("/projects/{}/hill-chart/scopes/{}", project.id, scope_id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "position": 72 }))
         .await
         .assert_ok();
 
-    app.post(&format!("/projects/{}/hill-chart/snapshots", project.id))
+    app.post(format!("/projects/{}/hill-chart/snapshots", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "label": "Week 3 Snapshot" }))
@@ -215,14 +215,14 @@ async fn health_pulse_hill_charts_checkins_mission_control_and_public_board_secu
         .assert_status(201);
 
     let ci_res = app
-        .post(&format!("/projects/{}/checkins", project.id))
+        .post(format!("/projects/{}/checkins", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "title": "Daily Standup", "prompt": "What shipped & what is blocked?", "cadence": "daily" }))
         .await;
     ci_res.assert_status(201);
     let ci_id = ci_res.json()["checkin"]["id"].as_u64().unwrap();
-    app.post(&format!("/projects/{}/checkins/{}/responses", project.id, ci_id))
+    app.post(format!("/projects/{}/checkins/{}/responses", project.id, ci_id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "body": "Hill chart API shipped!", "mood": "great" }))
@@ -250,7 +250,7 @@ async fn health_pulse_hill_charts_checkins_mission_control_and_public_board_secu
 
     // Public-safe issue
     let pub_issue_res = app
-        .post(&format!("/projects/{}/issues", project.id))
+        .post(format!("/projects/{}/issues", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "issue_type_id": task_type.id, "summary": "Dark Mode 2.0" }))
@@ -271,7 +271,7 @@ async fn health_pulse_hill_charts_checkins_mission_control_and_public_board_secu
     })
     .await?;
     let secret_issue_res = app
-        .post(&format!("/projects/{}/issues", project.id))
+        .post(format!("/projects/{}/issues", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({ "issue_type_id": task_type.id, "summary": "TOP SECRET M&A Deal" }))
@@ -287,7 +287,7 @@ async fn health_pulse_hill_charts_checkins_mission_control_and_public_board_secu
 
     // Publish password-protected Public Board
     let pb_res = app
-        .post(&format!("/projects/{}/public-boards", project.id))
+        .post(format!("/projects/{}/public-boards", project.id))
         .acting_as(&admin)
         .header("Accept", "application/json")
         .json(json!({

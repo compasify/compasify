@@ -550,11 +550,7 @@ pub async fn comments_index(
     if !can_view_internal {
         query = query.filter(Comment::is_internal.eq(false));
     }
-    let mut comments = query
-        .with(Comment::author)
-        .order_by(Comment::id.asc())
-        .get()
-        .await?;
+    let mut comments = query.with(Comment::author).order_by(Comment::id.asc()).get().await?;
     let imported = crate::actions::sync::graph::content::Authors::for_issue(&issue).await?;
     if imported.has_journals() {
         comments.sort_by_cached_key(|c| (c.created_at, imported.source_order("comment", c.id)));
@@ -1009,9 +1005,7 @@ pub async fn links_store(
             crate::models::TimeBasis::Working
         };
         let lag_value = if is_schedule_link {
-            form.lag_value
-                .or_else(|| form.delay_days.map(f64::from))
-                .unwrap_or(0.0)
+            form.lag_value.or_else(|| form.delay_days.map(f64::from)).unwrap_or(0.0)
         } else {
             0.0
         };

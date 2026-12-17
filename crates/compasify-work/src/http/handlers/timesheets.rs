@@ -347,9 +347,15 @@ pub async fn index(
         if w.is_billable {
             billable_minutes += w.time_spent_minutes;
         }
-        let cost = prorate_hourly_cents(i64::from(w.time_spent_minutes), i64::from(w.cost_rate_cents.unwrap_or(0)));
+        let cost = prorate_hourly_cents(
+            i64::from(w.time_spent_minutes),
+            i64::from(w.cost_rate_cents.unwrap_or(0)),
+        );
         let bill = if w.is_billable {
-            prorate_hourly_cents(i64::from(w.time_spent_minutes), i64::from(w.bill_rate_cents.unwrap_or(0)))
+            prorate_hourly_cents(
+                i64::from(w.time_spent_minutes),
+                i64::from(w.bill_rate_cents.unwrap_or(0)),
+            )
         } else {
             0
         };
@@ -533,10 +539,7 @@ pub async fn submit_period(
         .collect();
     let org_issue_set: std::collections::HashSet<u64> = org_issue_ids.into_iter().collect();
 
-    let user_logs = Worklog::query()
-        .filter(Worklog::author_id.eq(user.id))
-        .get()
-        .await?;
+    let user_logs = Worklog::query().filter(Worklog::author_id.eq(user.id)).get().await?;
 
     let mut matched_ids = Vec::new();
     let mut total_minutes = 0i32;
@@ -709,9 +712,15 @@ pub async fn export_csv(
         let Some(iss) = issue_map.get(&w.issue_id) else {
             continue;
         };
-        let cost = prorate_hourly_cents(i64::from(w.time_spent_minutes), i64::from(w.cost_rate_cents.unwrap_or(0)));
+        let cost = prorate_hourly_cents(
+            i64::from(w.time_spent_minutes),
+            i64::from(w.cost_rate_cents.unwrap_or(0)),
+        );
         let bill = if w.is_billable {
-            prorate_hourly_cents(i64::from(w.time_spent_minutes), i64::from(w.bill_rate_cents.unwrap_or(0)))
+            prorate_hourly_cents(
+                i64::from(w.time_spent_minutes),
+                i64::from(w.bill_rate_cents.unwrap_or(0)),
+            )
         } else {
             0
         };

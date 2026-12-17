@@ -230,12 +230,7 @@ async fn ensure_default_pipeline(org_id: u64, currency: &str) -> laravel::Result
     Ok((p, stages))
 }
 
-fn render_smart_doc_template(
-    template: &str,
-    account_name: &str,
-    deal: &CrmDeal,
-    items: &[CrmDealLineItem],
-) -> String {
+fn render_smart_doc_template(template: &str, account_name: &str, deal: &CrmDeal, items: &[CrmDealLineItem]) -> String {
     let formatted_value = format!("{} {:.2}", deal.currency_code, (deal.value_cents as f64) / 100.0);
     let mut lines_md = String::new();
     for it in items {
@@ -550,10 +545,7 @@ pub async fn convert_lead(
 
     let (pipeline, stages) = ensure_default_pipeline(org.id, &lead.currency_code).await?;
     let pipeline_id = input.pipeline_id.unwrap_or(pipeline.id);
-    let stage_id = input
-        .stage_id
-        .or_else(|| stages.first().map(|s| s.id))
-        .or_abort(422)?;
+    let stage_id = input.stage_id.or_else(|| stages.first().map(|s| s.id)).or_abort(422)?;
 
     let deal = create!(CrmDeal {
         organization_id: org.id,
@@ -695,7 +687,10 @@ pub async fn update_deal(
         .await?;
     }
     if let Sometimes::Present(val) = input.value_cents {
-        update!(deal { value_cents: val.max(0) }).await?;
+        update!(deal {
+            value_cents: val.max(0)
+        })
+        .await?;
     }
     if let Sometimes::Present(st) = input.status {
         let valid = match st.as_str() {
@@ -759,7 +754,10 @@ pub async fn store_line_item(
         .get()
         .await?;
     let next_value: i64 = all_items.iter().map(|x| x.total_cents).sum();
-    update!(deal { value_cents: next_value }).await?;
+    update!(deal {
+        value_cents: next_value
+    })
+    .await?;
 
     Ok(Created(json!({ "line_item": item, "deal": deal })))
 }
@@ -810,7 +808,10 @@ pub async fn complete_activity(
     let org = ensure_user_has_organization(&mut user).await?;
     laravel::abort_unless(act.organization_id == org.id, 404)?;
     let now: Timestamp = laravel::now().into();
-    update!(act { completed_at: Some(now) }).await?;
+    update!(act {
+        completed_at: Some(now)
+    })
+    .await?;
     Ok(Json(json!({ "activity": act })))
 }
 
@@ -917,228 +918,248 @@ pub async fn win_deal(
         laravel::abort_unless(bp.organization_id == org.id, 404)?;
     }
 
-    let (deal_out, project, budget, memory_id, handoff_page_id, blueprint_tasks_created) = db::transaction(async |_| {
-        let project = match deal.delivery_project_id {
-            Some(pid) => Project::find_or_fail(pid).await?,
-            None => {
-                let key = input
-                    .project_key
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.to_uppercase())
-                    .unwrap_or_else(|| format!("DL{}", deal.id));
-                let name = input
-                    .project_name
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("Delivery: {}", deal.title));
+    let (deal_out, project, budget, memory_id, handoff_page_id, blueprint_tasks_created) =
+        db::transaction(async |_| {
+            let project = match deal.delivery_project_id {
+                Some(pid) => Project::find_or_fail(pid).await?,
+                None => {
+                    let key = input
+                        .project_key
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| s.to_uppercase())
+                        .unwrap_or_else(|| format!("DL{}", deal.id));
+                    let name = input
+                        .project_name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("Delivery: {}", deal.title));
 
-                create_project(CreateProjectParams {
-                    organization: &org,
-                    creator: &user,
-                    key: &key,
-                    name: &name,
-                    description: deal.notes.as_deref(),
-                    template: ProjectTemplate::Scrum,
-                    lead_id: Some(user.id),
-                    default_assignee: DefaultAssignee::Unassigned,
-                    avatar_color: None,
-                    permission_scheme_id: None,
-                    category_id: None,
-                    notification_scheme_id: None,
-                })
-                .await?
-            }
-        };
-
-        let blueprint = match blueprint_id {
-            Some(bid) => ProjectBlueprint::find(bid).await?,
-            None => None,
-        };
-        let blueprint_name = blueprint.as_ref().map(|b| b.name.clone());
-
-        // Instantiate blueprint tasks into the newly created Delivery Project when a blueprint is linked!
-        let mut blueprint_tasks_created = 0usize;
-        if let Some(ref bp) = blueprint
-            && let Some(tasks_arr) = bp.staging_data.get("tasks").and_then(Value::as_array)
-            && !tasks_arr.is_empty()
-        {
-            let issue_types = IssueType::query()
-                .filter(IssueType::organization_id.eq(org.id))
-                .order_by(IssueType::id.asc())
-                .get()
-                .await?;
-            let priorities = Priority::query()
-                .filter(Priority::organization_id.eq(org.id))
-                .get()
-                .await?;
-            let default_type_id = issue_types
-                .iter()
-                .find(|t| !t.is_subtask)
-                .or_else(|| issue_types.first())
-                .map(|t| t.id);
-            if let Some(default_tid) = default_type_id {
-                let launch_date = laravel::now().date();
-                let mut ref_to_issue: HashMap<String, Issue> = HashMap::new();
-                for task_val in tasks_arr.iter().take(100) {
-                    let Some(summary) = task_val.get("summary").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
-                        continue;
-                    };
-                    let issue_type_id = task_val
-                        .get("issue_type_slug")
-                        .and_then(Value::as_str)
-                        .and_then(|slug| issue_types.iter().find(|t| t.slug.eq_ignore_ascii_case(slug)).map(|t| t.id))
-                        .unwrap_or(default_tid);
-                    let priority_id = task_val
-                        .get("priority_slug")
-                        .and_then(Value::as_str)
-                        .and_then(|slug| priorities.iter().find(|p| p.slug.eq_ignore_ascii_case(slug)).map(|p| p.id));
-                    let offset_days = task_val.get("offset_days").and_then(Value::as_i64).unwrap_or(0);
-                    let start_date = launch_date.checked_add(offset_days.days()).ok();
-                    let due_date = match (start_date, task_val.get("duration_days").and_then(Value::as_i64)) {
-                        (Some(s), Some(dur)) if dur >= 0 => s.checked_add(dur.days()).ok(),
-                        (Some(s), None) => Some(s),
-                        _ => None,
-                    };
-                    let parent_id = task_val
-                        .get("parent_ref")
-                        .and_then(Value::as_str)
-                        .and_then(|pref| ref_to_issue.get(pref).map(|i| i.id));
-                    let description_json = task_val
-                        .get("description")
-                        .and_then(Value::as_str)
-                        .map(tiptap::plain_text_to_doc);
-                    let created = create_issue(CreateIssueParams {
-                        project: project.clone(),
-                        reporter: user.clone(),
-                        issue_type_id,
-                        status_id: None,
-                        priority_id,
-                        summary: summary.to_owned(),
-                        description_json,
-                        assignee_id: None,
-                        team_id: None,
-                        parent_id,
-                        epic_id: None,
-                        story_points: None,
-                        original_estimate_minutes: None,
-                        start_date,
-                        due_date,
-                        labels: Vec::new(),
-                        component_ids: Vec::new(),
-                        fix_version_ids: Vec::new(),
-                        affects_version_ids: Vec::new(),
-                        automation_depth: 0,
+                    create_project(CreateProjectParams {
+                        organization: &org,
+                        creator: &user,
+                        key: &key,
+                        name: &name,
+                        description: deal.notes.as_deref(),
+                        template: ProjectTemplate::Scrum,
+                        lead_id: Some(user.id),
+                        default_assignee: DefaultAssignee::Unassigned,
+                        avatar_color: None,
+                        permission_scheme_id: None,
+                        category_id: None,
+                        notification_scheme_id: None,
                     })
+                    .await?
+                }
+            };
+
+            let blueprint = match blueprint_id {
+                Some(bid) => ProjectBlueprint::find(bid).await?,
+                None => None,
+            };
+            let blueprint_name = blueprint.as_ref().map(|b| b.name.clone());
+
+            // Instantiate blueprint tasks into the newly created Delivery Project when a blueprint is linked!
+            let mut blueprint_tasks_created = 0usize;
+            if let Some(ref bp) = blueprint
+                && let Some(tasks_arr) = bp.staging_data.get("tasks").and_then(Value::as_array)
+                && !tasks_arr.is_empty()
+            {
+                let issue_types = IssueType::query()
+                    .filter(IssueType::organization_id.eq(org.id))
+                    .order_by(IssueType::id.asc())
+                    .get()
                     .await?;
-                    if let Some(ref_key) = task_val.get("ref_key").and_then(Value::as_str) {
-                        ref_to_issue.insert(ref_key.to_owned(), created);
+                let priorities = Priority::query()
+                    .filter(Priority::organization_id.eq(org.id))
+                    .get()
+                    .await?;
+                let default_type_id = issue_types
+                    .iter()
+                    .find(|t| !t.is_subtask)
+                    .or_else(|| issue_types.first())
+                    .map(|t| t.id);
+                if let Some(default_tid) = default_type_id {
+                    let launch_date = laravel::now().date();
+                    let mut ref_to_issue: HashMap<String, Issue> = HashMap::new();
+                    for task_val in tasks_arr.iter().take(100) {
+                        let Some(summary) = task_val
+                            .get("summary")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        else {
+                            continue;
+                        };
+                        let issue_type_id = task_val
+                            .get("issue_type_slug")
+                            .and_then(Value::as_str)
+                            .and_then(|slug| {
+                                issue_types
+                                    .iter()
+                                    .find(|t| t.slug.eq_ignore_ascii_case(slug))
+                                    .map(|t| t.id)
+                            })
+                            .unwrap_or(default_tid);
+                        let priority_id = task_val.get("priority_slug").and_then(Value::as_str).and_then(|slug| {
+                            priorities
+                                .iter()
+                                .find(|p| p.slug.eq_ignore_ascii_case(slug))
+                                .map(|p| p.id)
+                        });
+                        let offset_days = task_val.get("offset_days").and_then(Value::as_i64).unwrap_or(0);
+                        let start_date = launch_date.checked_add(offset_days.days()).ok();
+                        let due_date = match (start_date, task_val.get("duration_days").and_then(Value::as_i64)) {
+                            (Some(s), Some(dur)) if dur >= 0 => s.checked_add(dur.days()).ok(),
+                            (Some(s), None) => Some(s),
+                            _ => None,
+                        };
+                        let parent_id = task_val
+                            .get("parent_ref")
+                            .and_then(Value::as_str)
+                            .and_then(|pref| ref_to_issue.get(pref).map(|i| i.id));
+                        let description_json = task_val
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .map(tiptap::plain_text_to_doc);
+                        let created = create_issue(CreateIssueParams {
+                            project: project.clone(),
+                            reporter: user.clone(),
+                            issue_type_id,
+                            status_id: None,
+                            priority_id,
+                            summary: summary.to_owned(),
+                            description_json,
+                            assignee_id: None,
+                            team_id: None,
+                            parent_id,
+                            epic_id: None,
+                            story_points: None,
+                            original_estimate_minutes: None,
+                            start_date,
+                            due_date,
+                            labels: Vec::new(),
+                            component_ids: Vec::new(),
+                            fix_version_ids: Vec::new(),
+                            affects_version_ids: Vec::new(),
+                            automation_depth: 0,
+                        })
+                        .await?;
+                        if let Some(ref_key) = task_val.get("ref_key").and_then(Value::as_str) {
+                            ref_to_issue.insert(ref_key.to_owned(), created);
+                        }
+                        blueprint_tasks_created += 1;
                     }
-                    blueprint_tasks_created += 1;
                 }
             }
-        }
 
-        let mut handoff_page_id = deal.smart_doc_page_id;
-        if let Some(pid) = handoff_page_id {
-            let _ = create!(ProjectPage {
-                organization_id: org.id,
+            let mut handoff_page_id = deal.smart_doc_page_id;
+            if let Some(pid) = handoff_page_id {
+                let _ = create!(ProjectPage {
+                    organization_id: org.id,
+                    project_id: project.id,
+                    page_id: pid,
+                })
+                .await;
+            } else {
+                let text = format!(
+                    "Delivery Kickoff & Scope for '{}'\nDeal Value: {} {:.2}\nNotes: {}",
+                    deal.title,
+                    deal.currency_code,
+                    (deal.value_cents as f64) / 100.0,
+                    deal.notes.as_deref().unwrap_or("Standard scope")
+                );
+                let slug = format!("kickoff-deal-{}-{}", deal.id, now.as_second());
+                let page = create!(Page {
+                    organization_id: org.id,
+                    owned_by_id: user.id,
+                    created_by_id: user.id,
+                    title: &format!("Kickoff Scope: {}", deal.title),
+                    slug: &slug,
+                    access: PageAccess::Public,
+                    scope: PageScope::Project,
+                    content_json: tiptap::plain_text_to_doc(&text),
+                    content_html: format!("<p>{}</p>", escape_html(&text).replace('\n', "<br/>")),
+                    content_stripped: Some(text.as_str()),
+                })
+                .await?;
+                let _ = create!(ProjectPage {
+                    organization_id: org.id,
+                    project_id: project.id,
+                    page_id: page.id,
+                })
+                .await;
+                handoff_page_id = Some(page.id);
+            }
+
+            let memory = create!(ProjectMemory {
                 project_id: project.id,
-                page_id: pid,
-            })
-            .await;
-        } else {
-            let text = format!(
-                "Delivery Kickoff & Scope for '{}'\nDeal Value: {} {:.2}\nNotes: {}",
-                deal.title,
-                deal.currency_code,
-                (deal.value_cents as f64) / 100.0,
-                deal.notes.as_deref().unwrap_or("Standard scope")
-            );
-            let slug = format!("kickoff-deal-{}-{}", deal.id, now.as_second());
-            let page = create!(Page {
-                organization_id: org.id,
-                owned_by_id: user.id,
-                created_by_id: user.id,
-                title: &format!("Kickoff Scope: {}", deal.title),
-                slug: &slug,
-                access: PageAccess::Public,
-                scope: PageScope::Project,
-                content_json: tiptap::plain_text_to_doc(&text),
-                content_html: format!("<p>{}</p>", escape_html(&text).replace('\n', "<br/>")),
-                content_stripped: Some(text.as_str()),
+                author_id: Some(user.id),
+                category: "commitment",
+                content: &format!(
+                    "CRM Deal Won: '{}' (value: {} {:.2}{}). {}",
+                    deal.title,
+                    deal.currency_code,
+                    (deal.value_cents as f64) / 100.0,
+                    blueprint_name
+                        .as_deref()
+                        .map(|b| format!(", blueprint: {b}"))
+                        .unwrap_or_default(),
+                    deal.notes.as_deref().unwrap_or("No additional notes.")
+                ),
+                source_ref: &format!("crm_deal:{}", deal.id),
+                confidence: 100,
+                version: 1,
+                state: "approved",
+                pinned: true,
             })
             .await?;
-            let _ = create!(ProjectPage {
+
+            let budget = create!(ProjectBudget {
                 organization_id: org.id,
                 project_id: project.id,
-                page_id: page.id,
+                name: &format!("Initial Budget — {}", deal.title),
+                currency_code: &deal.currency_code,
+                budget_type: "fixed_price",
+                planned_labor_cents: deal.value_cents,
+                planned_non_labor_cents: 0,
+                alert_threshold_pcts: json!([75, 90, 100]),
+                last_alert_pct: 0,
+                notes: Some("Auto-initialized from CRM Deal Won handoff"),
+                created_by: Some(user.id),
             })
-            .await;
-            handoff_page_id = Some(page.id);
-        }
+            .await?;
 
-        let memory = create!(ProjectMemory {
-            project_id: project.id,
-            author_id: Some(user.id),
-            category: "commitment",
-            content: &format!(
-                "CRM Deal Won: '{}' (value: {} {:.2}{}). {}",
-                deal.title,
-                deal.currency_code,
-                (deal.value_cents as f64) / 100.0,
-                blueprint_name
-                    .as_deref()
-                    .map(|b| format!(", blueprint: {b}"))
-                    .unwrap_or_default(),
-                deal.notes.as_deref().unwrap_or("No additional notes.")
-            ),
-            source_ref: &format!("crm_deal:{}", deal.id),
-            confidence: 100,
-            version: 1,
-            state: "approved",
-            pinned: true,
+            if let Some(aid) = deal.customer_account_id
+                && let Some(mut acc) = CustomerAccount::find(aid).await?
+                && acc.organization_id == org.id
+            {
+                let next_arr = acc.arr_cents.saturating_add(deal.value_cents);
+                update!(acc { arr_cents: next_arr }).await?;
+            }
+
+            update!(deal {
+                status: "won",
+                won_at: Some(now),
+                delivery_project_id: Some(project.id),
+                delivery_blueprint_id: blueprint_id,
+                smart_doc_page_id: handoff_page_id,
+            })
+            .await?;
+
+            Ok::<_, laravel::Error>((
+                deal,
+                project,
+                budget,
+                memory.id,
+                handoff_page_id,
+                blueprint_tasks_created,
+            ))
         })
         .await?;
-
-        let budget = create!(ProjectBudget {
-            organization_id: org.id,
-            project_id: project.id,
-            name: &format!("Initial Budget — {}", deal.title),
-            currency_code: &deal.currency_code,
-            budget_type: "fixed_price",
-            planned_labor_cents: deal.value_cents,
-            planned_non_labor_cents: 0,
-            alert_threshold_pcts: json!([75, 90, 100]),
-            last_alert_pct: 0,
-            notes: Some("Auto-initialized from CRM Deal Won handoff"),
-            created_by: Some(user.id),
-        })
-        .await?;
-
-        if let Some(aid) = deal.customer_account_id
-            && let Some(mut acc) = CustomerAccount::find(aid).await?
-            && acc.organization_id == org.id
-        {
-            let next_arr = acc.arr_cents.saturating_add(deal.value_cents);
-            update!(acc { arr_cents: next_arr }).await?;
-        }
-
-        update!(deal {
-            status: "won",
-            won_at: Some(now),
-            delivery_project_id: Some(project.id),
-            delivery_blueprint_id: blueprint_id,
-            smart_doc_page_id: handoff_page_id,
-        })
-        .await?;
-
-        Ok::<_, laravel::Error>((deal, project, budget, memory.id, handoff_page_id, blueprint_tasks_created))
-    })
-    .await?;
 
     let _ = AgentDelivery::enqueue_deal_won(
         org.id,

@@ -146,14 +146,13 @@ pub async fn upsert(actor: Actor, provider: &str, input: UpsertProfileInput) -> 
             struct Member {
                 user_id: i64,
             }
-            let members: BTreeSet<i64> = db::query!(
-                "SELECT user_id FROM organization_members WHERE organization_id = {org} ORDER BY id"
-            )
-            .select_as::<Member>()
-            .await?
-            .into_iter()
-            .map(|m| m.user_id)
-            .collect();
+            let members: BTreeSet<i64> =
+                db::query!("SELECT user_id FROM organization_members WHERE organization_id = {org} ORDER BY id")
+                    .select_as::<Member>()
+                    .await?
+                    .into_iter()
+                    .map(|m| m.user_id)
+                    .collect();
             mapping.readers = members;
         }
         let mapping_json = serde_json::to_string(&mapping).map_err(|_| laravel::abort(422))?;

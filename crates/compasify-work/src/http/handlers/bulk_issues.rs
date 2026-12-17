@@ -77,7 +77,10 @@ pub async fn store(
             )
                 .into_response());
         }
-        inertia::flash("toast", format!("Queued bulk operation for {} issues.", refreshed.total_count))?;
+        inertia::flash(
+            "toast",
+            format!("Queued bulk operation for {} issues.", refreshed.total_count),
+        )?;
         return Ok(Redirect::back().into_response());
     }
 

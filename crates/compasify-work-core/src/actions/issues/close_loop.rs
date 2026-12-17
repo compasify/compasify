@@ -61,11 +61,9 @@ struct FixVersionIssueRow {
 /// every issue included in `version`'s `issue_fix_versions`.
 pub async fn close_loop_for_release(version: &Version) -> laravel::Result<usize> {
     let vid = version.id as i64;
-    let rows: Vec<FixVersionIssueRow> = db::query!(
-        "SELECT issue_id FROM issue_fix_versions WHERE version_id = {vid}"
-    )
-    .select_as()
-    .await?;
+    let rows: Vec<FixVersionIssueRow> = db::query!("SELECT issue_id FROM issue_fix_versions WHERE version_id = {vid}")
+        .select_as()
+        .await?;
 
     let mut total = 0_usize;
     for row in rows {

@@ -170,12 +170,7 @@ export function ProofingLightbox({
                                 </Button>
                             )}
                             {ann.status !== 'resolved' && (
-                                <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    disabled={busy}
-                                    onClick={() => resolvePin(ann.id)}
-                                >
+                                <Button size="sm" variant="ghost" disabled={busy} onClick={() => resolvePin(ann.id)}>
                                     <CheckCircle2 className="mr-1 h-3 w-3" />
                                     {t('proofingHub.resolvePin')}
                                 </Button>

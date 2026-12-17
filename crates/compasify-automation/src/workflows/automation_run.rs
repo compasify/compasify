@@ -1302,16 +1302,14 @@ impl AutomationRunWorkflow {
                         .and_then(Value::as_str)
                         .unwrap_or_default()
                         .to_owned();
-                    let arguments = planned
-                        .action
-                        .get("arguments")
-                        .cloned()
-                        .unwrap_or_else(|| json!({}));
+                    let arguments = planned.action.get("arguments").cloned().unwrap_or_else(|| json!({}));
                     let project_id = target_issue
                         .as_ref()
                         .map(|i| i.project_id)
                         .or(rule.project_id)
-                        .ok_or_else(|| workflow::fatal(laravel::Error::msg("Missing project_id for invoke_app_tool")))?;
+                        .ok_or_else(|| {
+                            workflow::fatal(laravel::Error::msg("Missing project_id for invoke_app_tool"))
+                        })?;
                     let res = crate::host::current()
                         .invoke_app_tool(
                             actor.id,
@@ -1381,7 +1379,8 @@ impl AutomationRunWorkflow {
                     )
                     .render(prompt_raw);
                     let mut result_text = String::new();
-                    if let Ok(Some(ai_cfg)) = compasify_docs::services::page_ai::load_effective_config(rule.organization_id).await
+                    if let Ok(Some(ai_cfg)) =
+                        compasify_docs::services::page_ai::load_effective_config(rule.organization_id).await
                         && ai_cfg.enabled
                         && ai_cfg.chat_model.as_deref().is_some_and(|m| !m.trim().is_empty())
                         && let Ok(raw) = compasify_docs::services::page_ai::chat_complete(
@@ -1395,16 +1394,21 @@ impl AutomationRunWorkflow {
                     }
                     if result_text.is_empty() {
                         let lower = format!("{rendered_prompt} {ctx_text}").to_lowercase();
-                        let sev = if lower.contains("outage") || lower.contains("critical") || lower.contains("security") {
-                            "critical"
-                        } else if lower.contains("bug") || lower.contains("error") {
-                            "high"
-                        } else {
-                            "medium"
-                        };
+                        let sev =
+                            if lower.contains("outage") || lower.contains("critical") || lower.contains("security") {
+                                "critical"
+                            } else if lower.contains("bug") || lower.contains("error") {
+                                "high"
+                            } else {
+                                "medium"
+                            };
                         result_text = format!("AI evaluation: severity={sev}, action=triage");
                     }
-                    if planned.action.get("post_comment").and_then(Value::as_bool).unwrap_or(false)
+                    if planned
+                        .action
+                        .get("post_comment")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
                         && let Some(ref iss) = target_issue
                     {
                         let _ = create!(Comment {
@@ -2060,13 +2064,7 @@ async fn execute_assign_issue(
             let user_id = action.get("user_id").and_then(Value::as_u64);
             let skill = action.get("skill").and_then(Value::as_str);
             compasify_work_core::host::current()
-                .resolve_assignable_agent_user(
-                    issue.organization_id,
-                    &project,
-                    agent_account_id,
-                    user_id,
-                    skill,
-                )
+                .resolve_assignable_agent_user(issue.organization_id, &project, agent_account_id, user_id, skill)
                 .await?
                 .map(|u| u.id)
         }
@@ -2266,13 +2264,7 @@ async fn resolve_candidate_users(rule: &AutomationRule, issue: &Issue, action: &
         {
             if u.is_agent()
                 && compasify_work_core::host::current()
-                    .resolve_assignable_agent_user(
-                        issue.organization_id,
-                        &project,
-                        None,
-                        Some(u.id),
-                        None,
-                    )
+                    .resolve_assignable_agent_user(issue.organization_id, &project, None, Some(u.id), None)
                     .await?
                     .is_none()
             {
@@ -3146,7 +3138,10 @@ async fn execute_create_issue(
     laravel::abort_unless(target_project.organization_id == rule.organization_id, 404)?;
     actor.authorize(ProjectPolicy::create_issues, &target_project).await?;
 
-    let raw_summary = action.get("summary").and_then(Value::as_str).unwrap_or("Automated Task");
+    let raw_summary = action
+        .get("summary")
+        .and_then(Value::as_str)
+        .unwrap_or("Automated Task");
     let summary = render_template_with_ctx(raw_summary, source_issue, trigger_payload, lookup_ctx);
     let description_json = action.get("description").and_then(Value::as_str).map(|d| {
         let rendered = render_template_with_ctx(d, source_issue, trigger_payload, lookup_ctx);
@@ -3158,13 +3153,15 @@ async fn execute_create_issue(
     });
     let issue_type_id = match action.get("issue_type_id").and_then(Value::as_u64) {
         Some(id) => id,
-        None => IssueType::query()
-            .filter(IssueType::organization_id.eq(rule.organization_id) & IssueType::is_subtask.eq(false))
-            .order_by(IssueType::id.asc())
-            .first()
-            .await?
-            .or_abort(404)?
-            .id,
+        None => {
+            IssueType::query()
+                .filter(IssueType::organization_id.eq(rule.organization_id) & IssueType::is_subtask.eq(false))
+                .order_by(IssueType::id.asc())
+                .first()
+                .await?
+                .or_abort(404)?
+                .id
+        }
     };
     let priority_id = action.get("priority_id").and_then(Value::as_u64);
     let assignee_id = action.get("assignee_id").and_then(Value::as_u64);
@@ -3320,7 +3317,10 @@ async fn execute_if_else(
         }
     }
 
-    Ok(format!("If/Else branch '{}' executed {} action(s)", chosen_key, executed))
+    Ok(format!(
+        "If/Else branch '{}' executed {} action(s)",
+        chosen_key, executed
+    ))
 }
 
 /// Resumes due `automation_delayed_steps` rows (`status = 'pending' AND resume_at <= now`).

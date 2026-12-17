@@ -1287,7 +1287,10 @@ async fn render_issue_relations(
         obj.insert("effort_driven".to_owned(), json!(issue.effort_driven));
         obj.insert("is_inactive".to_owned(), json!(issue.is_inactive));
         obj.insert("percent_complete_mode".to_owned(), json!(issue.percent_complete_mode));
-        obj.insert("manual_percent_complete".to_owned(), json!(issue.manual_percent_complete));
+        obj.insert(
+            "manual_percent_complete".to_owned(),
+            json!(issue.manual_percent_complete),
+        );
         obj.insert("duration_minutes".to_owned(), json!(issue.duration_minutes));
         obj.insert("duration_unit".to_owned(), json!(issue.duration_unit));
         obj.insert("duration_basis".to_owned(), json!(issue.duration_basis));
@@ -1295,8 +1298,14 @@ async fn render_issue_relations(
         obj.insert("leveling_delay_minutes".to_owned(), json!(issue.leveling_delay_minutes));
         obj.insert("rolled_up_start_date".to_owned(), json!(issue.rolled_up_start_date));
         obj.insert("rolled_up_due_date".to_owned(), json!(issue.rolled_up_due_date));
-        obj.insert("rolled_up_estimate_minutes".to_owned(), json!(issue.rolled_up_estimate_minutes));
-        obj.insert("rolled_up_spent_minutes".to_owned(), json!(issue.rolled_up_spent_minutes));
+        obj.insert(
+            "rolled_up_estimate_minutes".to_owned(),
+            json!(issue.rolled_up_estimate_minutes),
+        );
+        obj.insert(
+            "rolled_up_spent_minutes".to_owned(),
+            json!(issue.rolled_up_spent_minutes),
+        );
         obj.insert("rolled_up_percent_done".to_owned(), json!(issue.rolled_up_percent_done));
         obj.insert("rollup_children_total".to_owned(), json!(issue.rollup_children_total));
         obj.insert("rollup_children_done".to_owned(), json!(issue.rollup_children_done));

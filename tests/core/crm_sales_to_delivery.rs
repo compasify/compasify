@@ -75,7 +75,7 @@ async fn crm_pipeline_rotting_activity_smart_doc_and_atomic_deal_won_handoff_wor
     let lead_id = lead_res.json()["lead"]["id"].as_u64().unwrap();
 
     let conv_res = app
-        .post(&format!("/crm/leads/{lead_id}/convert"))
+        .post(format!("/crm/leads/{lead_id}/convert"))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({}))
@@ -85,7 +85,7 @@ async fn crm_pipeline_rotting_activity_smart_doc_and_atomic_deal_won_handoff_wor
 
     // 3. Add Line Item (2 × $5,000 = $10,000 = 1,000,000 cents) -> auto-updates deal.value_cents!
     let li_res = app
-        .post(&format!("/crm/deals/{deal_id}/line-items"))
+        .post(format!("/crm/deals/{deal_id}/line-items"))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({
@@ -139,7 +139,7 @@ async fn crm_pipeline_rotting_activity_smart_doc_and_atomic_deal_won_handoff_wor
 
     // 5. Generate Smart Doc Proposal into M8 Native Docs
     let doc_res = app
-        .post(&format!("/crm/deals/{deal_id}/smart-doc"))
+        .post(format!("/crm/deals/{deal_id}/smart-doc"))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({}))
@@ -151,7 +151,7 @@ async fn crm_pipeline_rotting_activity_smart_doc_and_atomic_deal_won_handoff_wor
 
     // 6. Atomic Deal Won -> Delivery Project + M8 Docs + M11 Memory + PM-P4 Budget + Customer ARR!
     let win_res = app
-        .post(&format!("/crm/deals/{deal_id}/win"))
+        .post(format!("/crm/deals/{deal_id}/win"))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({
@@ -170,12 +170,10 @@ async fn crm_pipeline_rotting_activity_smart_doc_and_atomic_deal_won_handoff_wor
     assert_eq!(proj.key, "NOVA");
 
     // 7. Calling /win a second time MUST be idempotent (returns same project, does NOT double ARR!)
-    let acc_after_first = app::models::CustomerAccount::find_or_fail(
-        win["deal"]["customer_account_id"].as_u64().unwrap(),
-    )
-    .await?;
+    let acc_after_first =
+        app::models::CustomerAccount::find_or_fail(win["deal"]["customer_account_id"].as_u64().unwrap()).await?;
     let win_again = app
-        .post(&format!("/crm/deals/{deal_id}/win"))
+        .post(format!("/crm/deals/{deal_id}/win"))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({

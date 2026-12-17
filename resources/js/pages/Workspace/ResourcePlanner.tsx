@@ -216,7 +216,7 @@ export default function ResourcePlanner({
                                 <Button
                                     disabled={busy || !placeholderName.trim()}
                                     onClick={() => {
-                                        postJson('/placeholder-users', { name: placeholderName.trim() });
+                                        void postJson('/placeholder-users', { name: placeholderName.trim() });
                                         setPlaceholderName('');
                                     }}
                                 >

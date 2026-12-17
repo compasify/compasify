@@ -1,6 +1,6 @@
-pub use compasify_agents::models::{AgentAccount, AgentDelivery, AgentSubscription, SignalEvent, WorkLease};
 #[cfg(feature = "agent-runtime")]
 pub(crate) use compasify_agents::models::AgentRun;
+pub use compasify_agents::models::{AgentAccount, AgentDelivery, AgentSubscription, SignalEvent, WorkLease};
 pub use compasify_automation::models::{
     AutomationDelayedStep, AutomationRule, AutomationRuleFactory, AutomationRulePolicy, AutomationRuleRun,
     AutomationRunStatus,
@@ -11,28 +11,6 @@ pub use compasify_crm::models::{
     CrmWorkspaceSetting,
 };
 pub use compasify_enterprise::models::*;
-pub use compasify_work_core::models::{
-    ActivityType, ApprovalDecision, ApprovalRequest, ApprovalStage, AsyncCheckin, AsyncCheckinResponse,
-    AttachmentAnnotation, AttachmentVersion, AutoShiftMode, BlueprintStatus, BoardColumnAxis, BoardPolicy,
-    BulkJobStatus, BulkOperationJob, BulkOperationJobPolicy, CalendarFeedScope, CalendarFeedToken,
-    CalendarFeedTokenPolicy, CalendarProvider, CalendarSyncDirection, ChecklistTemplate, CustomFieldEntityScope,
-    CustomFieldOptionBundle, CustomFieldStateMachine, CustomerAccount, CustomerRequest, CustomerTier, DependencyKind,
-    DiscoveryIdea, DiscoveryIdeaStatus, DurationUnit, EntityCustomFieldValue, ExternalCalendarConnection,
-    ExternalCalendarConnectionPolicy, FieldRuleMode, GovernanceBundle, GovernanceBundleProject,
-    GovernanceBundleSyncRun, GovernanceSyncStatus, HillChartScope, HillChartSnapshot, IntakeStatus,
-    IssueProjectPlacement, JobRole, LagUnit, MeetingAgendaItem, OrganizationHierarchyLevel, PercentCompleteMode,
-    PlaceholderUser, ProjectBlueprint, ProjectBudget, ProjectBudgetItem, ProjectCycleCadence, ProjectHealthStatus,
-    ProjectHealthUpdate, ProjectLifecycleStage, ProjectMeeting, ProjectSchedulingConfig, ProjectTriageRule,
-    PublicBoard, PublicBoardInteraction, RaidItem, RecurrenceScheduleMode, RecurringTaskRule, ResourceBooking,
-    RollupProgressMode, ScheduleCommitBatch, ScheduleCommitSource, ScheduleConstraintType, ScheduleImportRun,
-    ScheduleTaskType, SchedulingMode, ScoringModel, TimeBasis, TimesheetPeriod, VersionSharingScope,
-    WorkflowFieldRule, WorklogTimer, prorate_hourly_cents,
-    CloudStorageLink, CmdbAsset, IssueCmdbAsset, IssueSlaTimer, OrgBackupSnapshot, OrgRetentionPolicy, SamlProvider,
-    ScimToken, ServicePortal, ServiceQueue, ServiceRequestType, SiemStream, SlaPolicy, UserPasskey, WorkItemShare,
-    compute_business_minutes,
-    AgentSession, AgenticMarkdownWorkflow, AiAutofillResult, ExternalMcpServer, OfflineSyncReceipt, ProjectAiBudget,
-    Whiteboard, WorkspaceSemanticIndex, compute_local_embedding, cosine_similarity,
-};
 pub use compasify_work::models::{
     Dashboard, DashboardFactory, DashboardGadget, DashboardGadgetFactory, DashboardLayout, DashboardPolicy,
     DashboardShareScope, FormChannel, FormSubmission, FormSubmissionFactory, FormSubmissionRoute, GadgetType, Goal,
@@ -41,4 +19,25 @@ pub use compasify_work::models::{
     OrganizationProjectTemplatePolicy, ProjectFavorite, ProjectFeedback, ProjectForm, ProjectFormFactory,
     ProjectFormPolicy, ProjectShortcut, ProjectShortcutPolicy, ProjectTeam, ProjectTeamPolicy, TableView,
     TableViewFactory, TableViewPolicy,
+};
+pub use compasify_work_core::models::{
+    ActivityType, AgentSession, AgenticMarkdownWorkflow, AiAutofillResult, ApprovalDecision, ApprovalRequest,
+    ApprovalStage, AsyncCheckin, AsyncCheckinResponse, AttachmentAnnotation, AttachmentVersion, AutoShiftMode,
+    BlueprintStatus, BoardColumnAxis, BoardPolicy, BulkJobStatus, BulkOperationJob, BulkOperationJobPolicy,
+    CalendarFeedScope, CalendarFeedToken, CalendarFeedTokenPolicy, CalendarProvider, CalendarSyncDirection,
+    ChecklistTemplate, CloudStorageLink, CmdbAsset, CustomFieldEntityScope, CustomFieldOptionBundle,
+    CustomFieldStateMachine, CustomerAccount, CustomerRequest, CustomerTier, DependencyKind, DiscoveryIdea,
+    DiscoveryIdeaStatus, DurationUnit, EntityCustomFieldValue, ExternalCalendarConnection,
+    ExternalCalendarConnectionPolicy, ExternalMcpServer, FieldRuleMode, GovernanceBundle, GovernanceBundleProject,
+    GovernanceBundleSyncRun, GovernanceSyncStatus, HillChartScope, HillChartSnapshot, IntakeStatus, IssueCmdbAsset,
+    IssueProjectPlacement, IssueSlaTimer, JobRole, LagUnit, MeetingAgendaItem, OfflineSyncReceipt, OrgBackupSnapshot,
+    OrgRetentionPolicy, OrganizationHierarchyLevel, PercentCompleteMode, PlaceholderUser, ProjectAiBudget,
+    ProjectBlueprint, ProjectBudget, ProjectBudgetItem, ProjectCycleCadence, ProjectHealthStatus, ProjectHealthUpdate,
+    ProjectLifecycleStage, ProjectMeeting, ProjectSchedulingConfig, ProjectTriageRule, PublicBoard,
+    PublicBoardInteraction, RaidItem, RecurrenceScheduleMode, RecurringTaskRule, ResourceBooking, RollupProgressMode,
+    SamlProvider, ScheduleCommitBatch, ScheduleCommitSource, ScheduleConstraintType, ScheduleImportRun,
+    ScheduleTaskType, SchedulingMode, ScimToken, ScoringModel, ServicePortal, ServiceQueue, ServiceRequestType,
+    SiemStream, SlaPolicy, TimeBasis, TimesheetPeriod, UserPasskey, VersionSharingScope, Whiteboard, WorkItemShare,
+    WorkflowFieldRule, WorklogTimer, WorkspaceSemanticIndex, compute_business_minutes, compute_local_embedding,
+    cosine_similarity, prorate_hourly_cents,
 };

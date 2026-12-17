@@ -1130,9 +1130,11 @@ async fn staged_import_toggle_lock_and_remove_project_with_optional_purge() -> l
             assert_eq!(removed_77["project_ids"], json!([78]));
             assert_eq!(removed_77["purged_issues"], 0);
             assert_eq!(
-                db::query!("SELECT count(*) FROM sync_redmine_inventory WHERE connection_id={conn_id} AND project_id=77")
-                    .scalar::<i64>()
-                    .await?,
+                db::query!(
+                    "SELECT count(*) FROM sync_redmine_inventory WHERE connection_id={conn_id} AND project_id=77"
+                )
+                .scalar::<i64>()
+                .await?,
                 Some(0)
             );
             assert_eq!(

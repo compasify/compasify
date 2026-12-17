@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use url::Url;
 
+use crate::config::services::{decrypt_enterprise_secret, encrypt_enterprise_secret};
 use crate::events::page_events::PageCrdtDeltaBroadcast;
 use crate::models::{
     GitSyncDirection, GitSyncProvider, GitSyncRunStatus, GitSyncStatus, Page, PageAccess, PageContentType, PageScope,
@@ -22,7 +23,6 @@ use crate::models::{
 };
 use crate::services::audit_logger::AuditLogger;
 use crate::services::docs_collab::sync_crdt_from_doc;
-use crate::config::services::{decrypt_enterprise_secret, encrypt_enterprise_secret};
 use crate::services::tiptap::{self, ImportLinkContext, UnresolvedLinkKind};
 use crate::services::{docs, docs_notifications};
 

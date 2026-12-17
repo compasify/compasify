@@ -163,7 +163,9 @@ export default function PublicBoardPage({
                                 <CardContent className="flex items-center justify-between gap-3 p-4">
                                     <div className="space-y-1">
                                         <div className="flex items-center gap-2">
-                                            <span className="font-mono text-xs text-[var(--text-muted)]">{iss.key}</span>
+                                            <span className="font-mono text-xs text-[var(--text-muted)]">
+                                                {iss.key}
+                                            </span>
                                             <span className="font-semibold text-sm">{iss.summary}</span>
                                         </div>
                                         <Badge variant="outline" className="text-[10px]">

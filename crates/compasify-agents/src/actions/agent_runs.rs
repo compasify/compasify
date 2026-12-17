@@ -307,11 +307,7 @@ pub struct RunView {
 }
 
 /// Called only from the explicit human assignment paths in the domain transaction.
-pub async fn record_human_assignment(
-    activity: &IssueActivity,
-    actor: &User,
-    assignee: u64,
-) -> laravel::Result<()> {
+pub async fn record_human_assignment(activity: &IssueActivity, actor: &User, assignee: u64) -> laravel::Result<()> {
     if actor.is_agent()
         || actor.suspended_at.is_some()
         || activity.actor_id != Some(actor.id)

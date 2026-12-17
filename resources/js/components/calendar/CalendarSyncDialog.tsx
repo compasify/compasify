@@ -2,13 +2,7 @@ import { Calendar, Check, Copy, Link2, RefreshCw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogHeader,
-    DialogTitle,
-} from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -178,14 +172,18 @@ export function CalendarSyncDialog({
                             />
                             <Select
                                 value={feedScope}
-                                onValueChange={(v) => setFeedScope(v as 'my_tasks' | 'project' | 'assigned_and_watching')}
+                                onValueChange={(v) =>
+                                    setFeedScope(v as 'my_tasks' | 'project' | 'assigned_and_watching')
+                                }
                             >
                                 <SelectTrigger className="h-8 text-xs">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
                                     <SelectItem value="my_tasks">{t('calendarSync.scopeMyTasks')}</SelectItem>
-                                    <SelectItem value="assigned_and_watching">{t('calendarSync.scopeWatching')}</SelectItem>
+                                    <SelectItem value="assigned_and_watching">
+                                        {t('calendarSync.scopeWatching')}
+                                    </SelectItem>
                                     {projectId && (
                                         <SelectItem value="project">{t('calendarSync.scopeProject')}</SelectItem>
                                     )}
@@ -253,7 +251,10 @@ export function CalendarSyncDialog({
                             {t('calendarSync.externalConnectionsTitle')}
                         </h3>
                         <div className="grid gap-2 sm:grid-cols-4">
-                            <Select value={provider} onValueChange={(v) => setProvider(v as 'google' | 'outlook' | 'caldav')}>
+                            <Select
+                                value={provider}
+                                onValueChange={(v) => setProvider(v as 'google' | 'outlook' | 'caldav')}
+                            >
                                 <SelectTrigger className="h-8 text-xs">
                                     <SelectValue />
                                 </SelectTrigger>

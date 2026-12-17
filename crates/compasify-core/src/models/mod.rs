@@ -42,7 +42,5 @@ pub use project::{
 };
 pub use project_memory::{MemoryRevision, ProjectMemory};
 pub use system_setting::SystemSetting;
-pub use team::{
-    Team, TeamFactory, TeamMember, TeamMemberDto, TeamMemberFactory, TeamPolicy, TeamRole, TeamSummaryDto,
-};
+pub use team::{Team, TeamFactory, TeamMember, TeamMemberDto, TeamMemberFactory, TeamPolicy, TeamRole, TeamSummaryDto};
 pub use user::{User, UserFactory, UserSession, UserSummary};

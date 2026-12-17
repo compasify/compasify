@@ -50,8 +50,7 @@ pub async fn store(
     }
     let level_exists = OrganizationHierarchyLevel::query()
         .filter(
-            OrganizationHierarchyLevel::organization_id.eq(org.id)
-                & OrganizationHierarchyLevel::level.eq(form.level),
+            OrganizationHierarchyLevel::organization_id.eq(org.id) & OrganizationHierarchyLevel::level.eq(form.level),
         )
         .exists()
         .await?;
@@ -59,10 +58,7 @@ pub async fn store(
         invalid!(level => "A hierarchy level already exists at this rank.");
     }
     let slug_exists = OrganizationHierarchyLevel::query()
-        .filter(
-            OrganizationHierarchyLevel::organization_id.eq(org.id)
-                & OrganizationHierarchyLevel::slug.eq(&slug),
-        )
+        .filter(OrganizationHierarchyLevel::organization_id.eq(org.id) & OrganizationHierarchyLevel::slug.eq(&slug))
         .exists()
         .await?;
     if slug_exists {
@@ -115,7 +111,11 @@ pub async fn update_level(
         if conflict {
             invalid!(name => "A hierarchy level with this name already exists.");
         }
-        update!(level { name: &name, slug: &slug }).await?;
+        update!(level {
+            name: &name,
+            slug: &slug
+        })
+        .await?;
     }
     if let Sometimes::Present(color) = form.color {
         update!(level { color: color.trim() }).await?;

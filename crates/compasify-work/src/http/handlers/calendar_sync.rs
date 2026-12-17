@@ -202,11 +202,7 @@ pub async fn serve_ical(Params(raw_param): Params<String>) -> laravel::Result<Re
                 Vec::new()
             } else {
                 Issue::query()
-                    .filter(
-                        Issue::project_id.eq(pid)
-                            & Issue::deleted_at.is_null()
-                            & Issue::archived_at.is_null(),
-                    )
+                    .filter(Issue::project_id.eq(pid) & Issue::deleted_at.is_null() & Issue::archived_at.is_null())
                     .get()
                     .await?
             }
@@ -266,11 +262,7 @@ pub async fn serve_ical(Params(raw_param): Params<String>) -> laravel::Result<Re
             continue;
         };
         let start = issue.start_date.unwrap_or(anchor);
-        let end_exclusive = issue
-            .due_date
-            .unwrap_or(start)
-            .checked_add(1.days())
-            .unwrap_or(start);
+        let end_exclusive = issue.due_date.unwrap_or(start).checked_add(1.days()).unwrap_or(start);
 
         ics.push_str("BEGIN:VEVENT\r\n");
         ics.push_str(&format!("UID:issue-{}@compasify.local\r\n", issue.id));
@@ -296,8 +288,7 @@ pub async fn index_connections(Authenticated(mut user): Authenticated<User>) -> 
     let org = ensure_user_has_organization(&mut user).await?;
     let connections = ExternalCalendarConnection::query()
         .filter(
-            ExternalCalendarConnection::organization_id.eq(org.id)
-                & ExternalCalendarConnection::user_id.eq(user.id),
+            ExternalCalendarConnection::organization_id.eq(org.id) & ExternalCalendarConnection::user_id.eq(user.id),
         )
         .order_by(ExternalCalendarConnection::created_at.desc())
         .get()
@@ -384,8 +375,7 @@ pub async fn sync_connection(
             )
             .get()
             .await?;
-        let visible =
-            IssueSecurityService::filter_visible_issues(&user, connection.organization_id, issues).await?;
+        let visible = IssueSecurityService::filter_visible_issues(&user, connection.organization_id, issues).await?;
         visible
             .into_iter()
             .filter(|i| i.due_date.is_some() || i.start_date.is_some())

@@ -340,7 +340,9 @@ function Panel({ projectId, scheduleDocument, today, canImport, canAnalyzeCosts 
                     <div className="flex flex-wrap items-center gap-2">
                         {uploadedPayload && canImport && (
                             <div className="flex flex-wrap items-center gap-3 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-2 text-xs">
-                                <strong className="text-[var(--text-primary)]">{t('planning.commitImportTitle')}</strong>
+                                <strong className="text-[var(--text-primary)]">
+                                    {t('planning.commitImportTitle')}
+                                </strong>
                                 <label className="flex items-center gap-1.5">
                                     <input
                                         type="checkbox"
@@ -389,7 +391,8 @@ function Panel({ projectId, scheduleDocument, today, canImport, canAnalyzeCosts 
                                     issues: importReport.issuesCreated,
                                     links: importReport.linksCreated,
                                 })}
-                                {importReport.baselinesCaptured > 0 && ` · Baselines: ${importReport.baselinesCaptured}`}
+                                {importReport.baselinesCaptured > 0 &&
+                                    ` · Baselines: ${importReport.baselinesCaptured}`}
                                 {importReport.calendarHolidaysImported > 0 &&
                                     ` · Holidays: ${importReport.calendarHolidaysImported}`}
                             </p>

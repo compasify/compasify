@@ -82,7 +82,7 @@ async fn ai_v2_semantic_budget_guardrail_agent_fleet_ssrf_whiteboard_and_offline
     assert_eq!(search_res.json()["results"][0]["entity_id"], issue.id);
 
     let dup_res = app
-        .post(&format!("/projects/{}/ai/duplicates", project.id))
+        .post(format!("/projects/{}/ai/duplicates", project.id))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({ "title": "PostgreSQL connection pool exhaustion in checkout" }))
@@ -91,7 +91,7 @@ async fn ai_v2_semantic_budget_guardrail_agent_fleet_ssrf_whiteboard_and_offline
     assert_eq!(dup_res.json()["duplicates"][0]["id"], issue.id);
 
     // 2. Project AI Token Budget Guardrail + AI Automation Evaluate + AI Autofill + Inline Writing Assist
-    app.put(&format!("/projects/{}/ai/budget", project.id))
+    app.put(format!("/projects/{}/ai/budget", project.id))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({
@@ -105,7 +105,7 @@ async fn ai_v2_semantic_budget_guardrail_agent_fleet_ssrf_whiteboard_and_offline
         .assert_status(200);
 
     let eval_ok = app
-        .post(&format!("/projects/{}/ai/evaluate", project.id))
+        .post(format!("/projects/{}/ai/evaluate", project.id))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({ "prompt": "Classify outage severity", "estimated_tokens": 100 }))
@@ -114,7 +114,7 @@ async fn ai_v2_semantic_budget_guardrail_agent_fleet_ssrf_whiteboard_and_offline
     assert_eq!(eval_ok.json()["structured_output"]["severity"], "critical");
 
     // Autofill uses 120 tokens (total 220 <= 250) -> succeeds!
-    app.post(&format!("/issues/{}/ai/autofill", issue.id))
+    app.post(format!("/issues/{}/ai/autofill", issue.id))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({ "field_key": "root_cause_summary", "prompt_template": "Summarize root cause" }))
@@ -122,7 +122,7 @@ async fn ai_v2_semantic_budget_guardrail_agent_fleet_ssrf_whiteboard_and_offline
         .assert_status(201);
 
     // Next AI step asks for 100 tokens (220 + 100 = 320 > 250) -> blocked by budget guardrail (429)!
-    app.post(&format!("/projects/{}/ai/evaluate", project.id))
+    app.post(format!("/projects/{}/ai/evaluate", project.id))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({ "prompt": "Exceed budget", "estimated_tokens": 100 }))
@@ -140,7 +140,7 @@ async fn ai_v2_semantic_budget_guardrail_agent_fleet_ssrf_whiteboard_and_offline
 
     // 3. Live AgentSession + External MCP SSRF Guard + Org Fleet Console + Safe Markdown Agentic Workflow
     let sess = app
-        .post(&format!("/issues/{}/agent-sessions", issue.id))
+        .post(format!("/issues/{}/agent-sessions", issue.id))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({ "status": "reading_docs", "current_step": "Reading database architecture ADR" }))
@@ -149,10 +149,12 @@ async fn ai_v2_semantic_budget_guardrail_agent_fleet_ssrf_whiteboard_and_offline
     let sess_id = sess.json()["session"]["id"].as_u64().unwrap();
 
     let sess_up = app
-        .patch(&format!("/agent-sessions/{sess_id}"))
+        .patch(format!("/agent-sessions/{sess_id}"))
         .acting_as(&owner)
         .header("Accept", "application/json")
-        .json(json!({ "status": "waiting_approval", "current_step": "Proposing pool limit patch", "tokens_delta": 450 }))
+        .json(
+            json!({ "status": "waiting_approval", "current_step": "Proposing pool limit patch", "tokens_delta": 450 }),
+        )
         .await;
     sess_up.assert_status(200);
     assert_eq!(sess_up.json()["session"]["status"], "waiting_approval");
@@ -191,7 +193,7 @@ async fn ai_v2_semantic_budget_guardrail_agent_fleet_ssrf_whiteboard_and_offline
         .await
         .assert_status(201);
 
-    app.post(&format!("/projects/{}/agentic-workflows", project.id))
+    app.post(format!("/projects/{}/agentic-workflows", project.id))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({
@@ -214,7 +216,7 @@ async fn ai_v2_semantic_budget_guardrail_agent_fleet_ssrf_whiteboard_and_offline
 
     // 4. Visual Whiteboard + 1-Click Sticky Note -> Issue
     let wb = app
-        .post(&format!("/projects/{}/whiteboards", project.id))
+        .post(format!("/projects/{}/whiteboards", project.id))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({
@@ -226,7 +228,7 @@ async fn ai_v2_semantic_budget_guardrail_agent_fleet_ssrf_whiteboard_and_offline
     let wb_id = wb.json()["whiteboard"]["id"].as_u64().unwrap();
 
     let conv = app
-        .post(&format!("/whiteboards/{wb_id}/sticky-to-issue"))
+        .post(format!("/whiteboards/{wb_id}/sticky-to-issue"))
         .acting_as(&owner)
         .header("Accept", "application/json")
         .json(json!({ "sticky_id": "sticky-1", "text": "Add PgBouncer pooling" }))

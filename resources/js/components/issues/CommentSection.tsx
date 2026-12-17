@@ -66,21 +66,17 @@ export function CommentSection({
         e.preventDefault();
         if (!draftJson) return;
         setSubmitting(true);
-        router.post(
-            `/issues/${issueId}/comments`,
-            { body_json: draftJson, is_internal: draftInternal } as never,
-            {
-                preserveState: true,
-                preserveScroll: true,
-                onSuccess: () => {
-                    setDraftJson(null);
-                    setDraftInternal(false);
-                    setComposing(false);
-                    onUpdated?.();
-                },
-                onFinish: () => setSubmitting(false),
+        router.post(`/issues/${issueId}/comments`, { body_json: draftJson, is_internal: draftInternal } as never, {
+            preserveState: true,
+            preserveScroll: true,
+            onSuccess: () => {
+                setDraftJson(null);
+                setDraftInternal(false);
+                setComposing(false);
+                onUpdated?.();
             },
-        );
+            onFinish: () => setSubmitting(false),
+        });
     };
 
     const submitReply = (parentId: number) => {
@@ -281,7 +277,9 @@ export function CommentSection({
                                                             title={t('commentThreads.reply')}
                                                             aria-label={t('commentThreads.reply')}
                                                             onClick={() => {
-                                                                setReplyingToId(replyingToId === item.id ? null : item.id);
+                                                                setReplyingToId(
+                                                                    replyingToId === item.id ? null : item.id,
+                                                                );
                                                                 setReplyInternal(Boolean(item.is_internal));
                                                             }}
                                                             data-testid={`reply-comment-${item.id}`}
@@ -373,7 +371,11 @@ export function CommentSection({
 
                                         {isEditing ? (
                                             <div className="space-y-2">
-                                                <TipTapEditor value={editJson} onChange={setEditJson} minHeight="80px" />
+                                                <TipTapEditor
+                                                    value={editJson}
+                                                    onChange={setEditJson}
+                                                    minHeight="80px"
+                                                />
                                                 <div className="flex justify-end gap-2">
                                                     <Button
                                                         type="button"

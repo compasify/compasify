@@ -696,9 +696,11 @@ export const vi: TranslationDict = {
             inbox: 'Sàng lọc yêu cầu đầu vào trước khi đưa vào backlog.',
             discovery: 'Thu thập, chấm điểm RICE/ARR và chuyển ý tưởng thành Epic.',
             health: 'Cập nhật sức khỏe dự án, biểu đồ đồi Shape Up và check-in bất đồng bộ.',
-            financials: 'Quản lý bảng giá kép, ngân sách CAPEX/OPEX, cảnh báo đốt ngân sách, EVM và dự báo Monte Carlo.',
+            financials:
+                'Quản lý bảng giá kép, ngân sách CAPEX/OPEX, cảnh báo đốt ngân sách, EVM và dự báo Monte Carlo.',
             governance: 'Quản trị giai đoạn Phase Gate, sổ rủi ro RAID, cuộc họp có nghị sự và chỉ số VSA / DORA 4.',
-            whiteboard: 'Cộng tác trực quan trên bảng trắng, thẻ ghi chú và chuyển 1-click Sticky Note thành công việc.',
+            whiteboard:
+                'Cộng tác trực quan trên bảng trắng, thẻ ghi chú và chuyển 1-click Sticky Note thành công việc.',
             board: 'Di chuyển công việc giữa các cột trạng thái.',
             issues: 'Chỉnh sửa, nhóm và sắp xếp công việc trong bảng.',
             backlog: 'Xếp ưu tiên và lập kế hoạch sprint.',
@@ -5572,7 +5574,8 @@ export const vi: TranslationDict = {
         drivingChain: 'Chuỗi tác động chính',
         levelingDelayBadge: 'Trễ cân bằng nguồn lực: {minutes} phút',
         reviewAndApplyTitle: 'Xem lại & áp dụng thay đổi lịch trình',
-        reviewAndApplyDesc: 'Chọn các thay đổi lịch trình đề xuất để lưu vào công việc dự án. Bạn có thể hoàn tác toàn bộ chỉ bằng 1 lần bấm.',
+        reviewAndApplyDesc:
+            'Chọn các thay đổi lịch trình đề xuất để lưu vào công việc dự án. Bạn có thể hoàn tác toàn bộ chỉ bằng 1 lần bấm.',
         before: 'Trước',
         after: 'Sau',
         applySelected: 'Áp dụng {n} thay đổi',
@@ -6393,7 +6396,8 @@ export const vi: TranslationDict = {
     },
     blueprints: {
         title: 'Bản thiết kế Dự án (Staging)',
-        subtitle: 'Thiết kế sẵn cấu trúc dự án với ngày tương đối và vai trò giữ chỗ tách biệt hoàn toàn khỏi báo cáo thực.',
+        subtitle:
+            'Thiết kế sẵn cấu trúc dự án với ngày tương đối và vai trò giữ chỗ tách biệt hoàn toàn khỏi báo cáo thực.',
         createButton: 'Tạo bản thiết kế',
         empty: 'Chưa có bản thiết kế nào. Tạo mới để chuẩn hóa quy trình triển khai tách biệt.',
         statusDraft: 'Bản nháp (Staging)',
@@ -6416,7 +6420,8 @@ export const vi: TranslationDict = {
     },
     governanceBundles: {
         title: 'Gói Quản trị Liên Dự án',
-        subtitle: 'Chuẩn hóa chế độ xem, quy trình và mặc định cho nhiều dự án cùng lúc với xem trước tác động và hoàn tác.',
+        subtitle:
+            'Chuẩn hóa chế độ xem, quy trình và mặc định cho nhiều dự án cùng lúc với xem trước tác động và hoàn tác.',
         createButton: 'Tạo gói quản trị',
         versionBadge: 'v{version}',
         boundProjects: '{count} dự án liên kết',
@@ -6470,7 +6475,8 @@ export const vi: TranslationDict = {
     },
     discoveryHub: {
         title: 'Khám phá Sản phẩm (Discovery)',
-        subtitle: 'Chấm điểm ý tưởng theo RICE/WSJF/ICE, gắn giá trị ARR khách hàng và chuyển thành Epic theo dõi 2 chiều.',
+        subtitle:
+            'Chấm điểm ý tưởng theo RICE/WSJF/ICE, gắn giá trị ARR khách hàng và chuyển thành Epic theo dõi 2 chiều.',
         newIdea: 'Thêm ý tưởng',
         viewList: 'Danh sách',
         viewMatrix: 'Ma trận 2×2',
@@ -6556,7 +6562,8 @@ export const vi: TranslationDict = {
     },
     resourcePlannerHub: {
         title: 'Hoạch định Nguồn lực (Resource Planner)',
-        subtitle: 'Quản lý chức danh, nhân sự ảo (Placeholder), đặt chỗ Soft/Hard và bản đồ nhiệt công suất liên dự án.',
+        subtitle:
+            'Quản lý chức danh, nhân sự ảo (Placeholder), đặt chỗ Soft/Hard và bản đồ nhiệt công suất liên dự án.',
         addRole: 'Thêm chức danh',
         addPlaceholder: 'Thêm nhân sự ảo',
         addBooking: 'Đặt chỗ nguồn lực',
@@ -6611,9 +6618,11 @@ export const vi: TranslationDict = {
     },
     crmHub: {
         title: 'CRM Bán hàng & Bàn giao Triển khai',
-        subtitle: 'Pipeline bán hàng kiểu Pipedrive, nhắc lịch hoạt động, báo giá Smart Docs và bàn giao tự động Deal Won → Dự án Triển khai.',
+        subtitle:
+            'Pipeline bán hàng kiểu Pipedrive, nhắc lịch hoạt động, báo giá Smart Docs và bàn giao tự động Deal Won → Dự án Triển khai.',
         enableTitle: 'Bật phân hệ CRM (Opt-in)',
-        enableDesc: 'Kích hoạt Sales Pipeline, hộp thư Leads, danh mục sản phẩm và bàn giao tự động sang Dự án, Ngân sách & Trí nhớ Dự án.',
+        enableDesc:
+            'Kích hoạt Sales Pipeline, hộp thư Leads, danh mục sản phẩm và bàn giao tự động sang Dự án, Ngân sách & Trí nhớ Dự án.',
         enableButton: 'Bật CRM',
         openPipeline: 'Tổng giá trị đang mở',
         weightedForecast: 'Dự báo theo xác suất',
@@ -6639,7 +6648,8 @@ export const vi: TranslationDict = {
     },
     complianceHub: {
         title: 'Định danh & Tuân thủ Doanh nghiệp',
-        subtitle: 'Cấp phát SCIM 2.0, SAML 2.0 SSO, luồng SIEM, chính sách Lưu trữ / Legal Hold và Sao lưu toàn tổ chức có kiểm chứng SHA-256.',
+        subtitle:
+            'Cấp phát SCIM 2.0, SAML 2.0 SSO, luồng SIEM, chính sách Lưu trữ / Legal Hold và Sao lưu toàn tổ chức có kiểm chứng SHA-256.',
         scimSectionTitle: 'Token cấp phát SCIM 2.0',
         scimPlaceholder: 'VD: Okta / Entra ID SCIM',
         createScimToken: 'Tạo token SCIM 2.0',
@@ -6665,7 +6675,8 @@ export const vi: TranslationDict = {
     },
     agentFleetHub: {
         title: 'Trung tâm Điều hành Đội quân Agent',
-        subtitle: 'Giám sát phiên Agent sống, hạn mức token AI, tỷ lệ duyệt/từ chối và danh sách External MCP Server được phê duyệt.',
+        subtitle:
+            'Giám sát phiên Agent sống, hạn mức token AI, tỷ lệ duyệt/từ chối và danh sách External MCP Server được phê duyệt.',
         totalTokens: 'Tổng Token đã dùng',
         approvalsAccepted: 'Yêu cầu đã duyệt',
         approvalsRejected: 'Yêu cầu bị từ chối',

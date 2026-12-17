@@ -190,11 +190,11 @@ async fn managed_endpoints_never_use_the_legacy_plugin_path(app: Application) ->
     f.ready(f.version).await?;
     let row = f.view(org).await?;
     let path = "/admin/managed-apps";
-    app.get(&format!("{path}?organization_id={}", f.org))
+    app.get(format!("{path}?organization_id={}", f.org))
         .acting_as(&f.owner)
         .await
         .assert_ok();
-    app.get(&format!("{path}?organization_id={}", f.org + 1))
+    app.get(format!("{path}?organization_id={}", f.org + 1))
         .acting_as(&f.owner)
         .await
         .assert_status(409);
@@ -230,7 +230,7 @@ async fn managed_endpoints_never_use_the_legacy_plugin_path(app: Application) ->
         .json(json!({"enabled":true}))
         .await
         .assert_forbidden();
-    app.post(&format!("{old}/health-check"))
+    app.post(format!("{old}/health-check"))
         .acting_as(&f.owner)
         .json(json!({}))
         .await

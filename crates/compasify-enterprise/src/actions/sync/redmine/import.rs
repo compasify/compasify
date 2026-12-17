@@ -19,8 +19,8 @@ use crate::actions::organizations::bootstrap::ensure_organization_metadata_defau
 use crate::actions::projects::create::{CreateProjectParams, create_sync_project};
 use crate::models::{
     ActivityAction, Attachment, Board, BoardColumn, Comment, DefaultAssignee, Issue, IssueActivity, IssueLinkType,
-    IssueSecurityLevel, IssueType, Organization, OrganizationPolicy, Priority, Project, ProjectPolicy,
-    ProjectTemplate, Status, StatusCategory, User, Workflow, WorkflowStatus, WorkflowTransition,
+    IssueSecurityLevel, IssueType, Organization, OrganizationPolicy, Priority, Project, ProjectPolicy, ProjectTemplate,
+    Status, StatusCategory, User, Workflow, WorkflowStatus, WorkflowTransition,
 };
 use crate::services::audit_logger::AuditLogger;
 use crate::services::tiptap;
@@ -923,14 +923,13 @@ async fn allocate_project_ranks(dst_pid: i64, count: usize) -> laravel::Result<V
         .as_deref()
         .is_some_and(|r| r.len() > 9 || r >= "0|xzzzzz:" || lexorank::needs_rebalance(r));
     if needs_rebalance {
-        let existing_ids: Vec<i64> = db::query!(
-            "SELECT id FROM issues WHERE project_id = {dst_pid} ORDER BY rank ASC, id ASC FOR UPDATE"
-        )
-        .select_as::<IdRow>()
-        .await?
-        .into_iter()
-        .map(|r| r.id)
-        .collect();
+        let existing_ids: Vec<i64> =
+            db::query!("SELECT id FROM issues WHERE project_id = {dst_pid} ORDER BY rank ASC, id ASC FOR UPDATE")
+                .select_as::<IdRow>()
+                .await?
+                .into_iter()
+                .map(|r| r.id)
+                .collect();
         let all_ranks = lexorank::rebalance(existing_ids.len() + count);
         for (existing_id, new_rank) in existing_ids.iter().zip(all_ranks.iter()) {
             db::query!("UPDATE issues SET rank = {new_rank} WHERE id = {existing_id}")
@@ -1515,18 +1514,13 @@ async fn load_attachments_by_issue(issue_ids: &[u64]) -> laravel::Result<HashMap
     if issue_ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let unique: Vec<u64> = issue_ids
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let unique: Vec<u64> = issue_ids.iter().copied().collect::<BTreeSet<_>>().into_iter().collect();
     let mut rows = Attachment::query()
         .filter(Attachment::issue_id.is_in(&unique))
         .get()
         .await?;
     rows.retain(|a| a.deleted_at.is_none());
-    rows.sort_by(|a, b| b.id.cmp(&a.id));
+    rows.sort_by_key(|a| std::cmp::Reverse(a.id));
     let mut grouped: HashMap<u64, Vec<(u64, String)>> = HashMap::new();
     for att in rows {
         grouped.entry(att.issue_id).or_default().push((att.id, att.filename));
@@ -1576,7 +1570,11 @@ async fn reformat_imported_issues(
 
     let journal_issue_ids: Vec<u64> = staged_issues
         .iter()
-        .filter(|item| item.journals.iter().any(|j| !j.private_notes && !j.notes.trim().is_empty()))
+        .filter(|item| {
+            item.journals
+                .iter()
+                .any(|j| !j.private_notes && !j.notes.trim().is_empty())
+        })
         .filter_map(|item| issue_map.get(&item.id).copied())
         .filter(|lid| issues_by_id.contains_key(lid))
         .collect::<BTreeSet<_>>()
@@ -1825,7 +1823,11 @@ pub async fn import_extras(actor: Actor, id: i64, mapping: ImportMapping) -> lar
         let mut existing_sized: BTreeSet<(u64, String, i64)> = BTreeSet::new();
         let mut existing_named: BTreeSet<(u64, String)> = BTreeSet::new();
         if !local_ids.is_empty() {
-            for att in Attachment::query().filter(Attachment::issue_id.is_in(&local_ids)).get().await? {
+            for att in Attachment::query()
+                .filter(Attachment::issue_id.is_in(&local_ids))
+                .get()
+                .await?
+            {
                 if att.deleted_at.is_none() {
                     existing_sized.insert((att.issue_id, att.filename.clone(), att.size_bytes));
                     existing_named.insert((att.issue_id, att.filename));
@@ -1890,12 +1892,12 @@ pub async fn import_extras(actor: Actor, id: i64, mapping: ImportMapping) -> lar
     let reformat_stats = db::transaction(async |_| {
         let mut projects_by_id: HashMap<i64, Project> = HashMap::new();
         for &dst_pid in mapping.projects.values() {
-            if !projects_by_id.contains_key(&dst_pid) {
+            if let std::collections::hash_map::Entry::Vacant(e) = projects_by_id.entry(dst_pid) {
                 let project = Project::find_or_fail(dst_pid as u64).await?;
                 abort_unless(project.organization_id == org_u64, 404)?;
                 starter.authorize(ProjectPolicy::browse, &project).await?;
                 starter.authorize(ProjectPolicy::administer, &project).await?;
-                projects_by_id.insert(dst_pid, project);
+                e.insert(project);
             }
         }
 
@@ -2045,16 +2047,7 @@ pub async fn import_extras(actor: Actor, id: i64, mapping: ImportMapping) -> lar
                 continue;
             }
             let dir = format!("attachments/org-{org_u64}/issue-{local_issue_id}");
-            match store_validated_bytes(
-                org_u64,
-                &dir,
-                None,
-                filename,
-                bytes,
-                UploadPolicy::Attachment,
-            )
-            .await
-            {
+            match store_validated_bytes(org_u64, &dir, None, filename, bytes, UploadPolicy::Attachment).await {
                 Ok(Ok(stored)) => {
                     create!(Attachment {
                         issue_id: *local_issue_id,

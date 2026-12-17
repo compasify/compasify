@@ -553,7 +553,9 @@ function BoardView({
                                 <Select
                                     value={columnAxis}
                                     onValueChange={(v) =>
-                                        setColumnAxis(v as 'status' | 'assignee' | 'fix_version' | 'priority' | 'parent')
+                                        setColumnAxis(
+                                            v as 'status' | 'assignee' | 'fix_version' | 'priority' | 'parent',
+                                        )
                                     }
                                 >
                                     <SelectTrigger className="h-7 w-32 text-xs" aria-label={t('planning.columnAxis')}>
@@ -670,7 +672,8 @@ function BoardView({
                                                         { is_default: true },
                                                         {
                                                             preserveScroll: true,
-                                                            onSuccess: () => toast.success(t('planning.defaultBoardUpdated')),
+                                                            onSuccess: () =>
+                                                                toast.success(t('planning.defaultBoardUpdated')),
                                                             onError: () => toast.error(t('agile.board.updateFailed')),
                                                         },
                                                     );
@@ -920,7 +923,10 @@ function BoardView({
                         </div>
                         <div className="space-y-1">
                             <Label>Type</Label>
-                            <Select value={newBoardType} onValueChange={(v) => setNewBoardType(v as 'kanban' | 'scrum')}>
+                            <Select
+                                value={newBoardType}
+                                onValueChange={(v) => setNewBoardType(v as 'kanban' | 'scrum')}
+                            >
                                 <SelectTrigger className="h-8 text-xs">
                                     <SelectValue />
                                 </SelectTrigger>

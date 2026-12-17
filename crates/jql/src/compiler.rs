@@ -1800,18 +1800,24 @@ impl<'a> Compiler<'a> {
                         Value::Literal(Literal::Int(n)) => {
                             let p_json = self.bind(JqlParam::Json(json!(n)));
                             let p_str = self.bind(JqlParam::Str(n.to_string()));
-                            Ok(format!("({json_col} = {p_json} OR LOWER({display_col}) = LOWER({p_str}))"))
+                            Ok(format!(
+                                "({json_col} = {p_json} OR LOWER({display_col}) = LOWER({p_str}))"
+                            ))
                         }
                         Value::Literal(Literal::Float(f)) => {
                             let p_json = self.bind(JqlParam::Json(json!(f)));
                             let p_str = self.bind(JqlParam::Str(f.to_string()));
-                            Ok(format!("({json_col} = {p_json} OR LOWER({display_col}) = LOWER({p_str}))"))
+                            Ok(format!(
+                                "({json_col} = {p_json} OR LOWER({display_col}) = LOWER({p_str}))"
+                            ))
                         }
                         _ => {
                             let s = self.eval_string_value(value, display)?;
                             let p_json = self.bind(JqlParam::Json(json!(s)));
                             let p_str = self.bind(JqlParam::Str(s));
-                            Ok(format!("({json_col} = {p_json} OR LOWER({display_col}) = LOWER({p_str}))"))
+                            Ok(format!(
+                                "({json_col} = {p_json} OR LOWER({display_col}) = LOWER({p_str}))"
+                            ))
                         }
                     },
                 }
@@ -2605,6 +2611,9 @@ mod jql_v2_tests {
         let q = parse_jql("cf[20] > 100 ORDER BY cf[20] DESC").unwrap();
         let c = compile_jql(&q, &ctx).unwrap();
         assert!(c.where_sql.contains("cfv.value_number >"));
-        assert!(c.order_by_sql.contains("COALESCE(cfv.value_number::text, cfv.value_text)"));
+        assert!(
+            c.order_by_sql
+                .contains("COALESCE(cfv.value_number::text, cfv.value_text)")
+        );
     }
 }

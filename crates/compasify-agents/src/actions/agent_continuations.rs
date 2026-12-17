@@ -169,13 +169,7 @@ pub async fn ready(principal: Principal) -> laravel::Result<Vec<ReadyContinuatio
     Ok(visible)
 }
 
-pub async fn claim(
-    principal: Principal,
-    id: i64,
-    lease: i64,
-    observed: i32,
-    digest: &str,
-) -> laravel::Result<Value> {
+pub async fn claim(principal: Principal, id: i64, lease: i64, observed: i32, digest: &str) -> laravel::Result<Value> {
     let outcome = db::transaction(async |_| {
         let issue = lock_issue(agent_runs::run_issue(id, principal).await?).await?;
         let (actor, settings) = authorize_locked(principal, &issue, &[]).await?;

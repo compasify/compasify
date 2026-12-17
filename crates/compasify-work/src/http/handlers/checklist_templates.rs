@@ -84,8 +84,7 @@ pub async fn apply_to_issue(
     let (form, _) = input.into_parts();
 
     let tpl = ChecklistTemplate::first_where(
-        ChecklistTemplate::id.eq(form.template_id)
-            & ChecklistTemplate::organization_id.eq(issue.organization_id),
+        ChecklistTemplate::id.eq(form.template_id) & ChecklistTemplate::organization_id.eq(issue.organization_id),
     )
     .await?
     .or_abort(404)?;

@@ -1,7 +1,7 @@
 use app::actions::organizations::bootstrap::create_organization_with_defaults;
 use app::models::{
-    Comment, DeferredNotification, IssueType, OrgRole, OrganizationMember, Project, ProjectRole,
-    ProjectRoleAssignment, Status, StatusCategory, SubjectType, User, Workflow,
+    Comment, DeferredNotification, IssueType, OrgRole, OrganizationMember, Project, ProjectRole, ProjectRoleAssignment,
+    Status, StatusCategory, SubjectType, User, Workflow,
 };
 use app::services::work_hours::{deferred_delivery_time, flush_due_deferred_notifications};
 use laravel::model::create;
@@ -47,9 +47,10 @@ async fn subproject_tree_member_inheritance_rollups_and_five_mode_shared_version
         .unwrap();
 
     // Assign dev ONLY on ROOT (Developers role)
-    let dev_role = ProjectRole::first_where(ProjectRole::organization_id.eq(org_id) & ProjectRole::name.eq("Developers"))
-        .await?
-        .unwrap();
+    let dev_role =
+        ProjectRole::first_where(ProjectRole::organization_id.eq(org_id) & ProjectRole::name.eq("Developers"))
+            .await?
+            .unwrap();
     create!(ProjectRoleAssignment {
         project_id: root.id,
         project_role_id: dev_role.id,
@@ -210,9 +211,10 @@ async fn field_rules_custom_state_machines_bundles_and_multi_entity_custom_field
     let project = Project::first_where(Project::organization_id.eq(org_id) & Project::key.eq("WF"))
         .await?
         .unwrap();
-    let dev_role = ProjectRole::first_where(ProjectRole::organization_id.eq(org_id) & ProjectRole::name.eq("Developers"))
-        .await?
-        .unwrap();
+    let dev_role =
+        ProjectRole::first_where(ProjectRole::organization_id.eq(org_id) & ProjectRole::name.eq("Developers"))
+            .await?
+            .unwrap();
     create!(ProjectRoleAssignment {
         project_id: project.id,
         project_role_id: dev_role.id,
@@ -224,9 +226,10 @@ async fn field_rules_custom_state_machines_bundles_and_multi_entity_custom_field
     let task_type = IssueType::first_where(IssueType::organization_id.eq(org_id) & IssueType::slug.eq("task"))
         .await?
         .unwrap();
-    let todo_status = Status::first_where(Status::organization_id.eq(org_id) & Status::category.eq(StatusCategory::ToDo))
-        .await?
-        .unwrap();
+    let todo_status =
+        Status::first_where(Status::organization_id.eq(org_id) & Status::category.eq(StatusCategory::ToDo))
+            .await?
+            .unwrap();
     let workflow = Workflow::first_where(Workflow::organization_id.eq(org_id))
         .await?
         .unwrap();
@@ -387,12 +390,14 @@ async fn internal_notes_threaded_resolvable_comments_checklist_templates_and_wor
         .await?
         .unwrap();
 
-    let dev_role = ProjectRole::first_where(ProjectRole::organization_id.eq(org_id) & ProjectRole::name.eq("Developers"))
-        .await?
-        .unwrap();
-    let viewer_role = ProjectRole::first_where(ProjectRole::organization_id.eq(org_id) & ProjectRole::name.eq("Viewers"))
-        .await?
-        .unwrap();
+    let dev_role =
+        ProjectRole::first_where(ProjectRole::organization_id.eq(org_id) & ProjectRole::name.eq("Developers"))
+            .await?
+            .unwrap();
+    let viewer_role =
+        ProjectRole::first_where(ProjectRole::organization_id.eq(org_id) & ProjectRole::name.eq("Viewers"))
+            .await?
+            .unwrap();
     create!(ProjectRoleAssignment {
         project_id: project.id,
         project_role_id: dev_role.id,

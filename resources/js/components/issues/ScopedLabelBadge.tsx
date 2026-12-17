@@ -35,15 +35,10 @@ export function ScopedLabelBadge({
             className={`inline-flex items-center overflow-hidden rounded text-[10px] font-medium border ${className}`}
             style={{ borderColor: accent }}
         >
-            <span
-                className="px-1.5 py-0.5 text-white font-semibold"
-                style={{ backgroundColor: accent }}
-            >
+            <span className="px-1.5 py-0.5 text-white font-semibold" style={{ backgroundColor: accent }}>
                 {parsed.scope}
             </span>
-            <span className="px-1.5 py-0.5 bg-[var(--bg-elevated)] text-[var(--text-primary)]">
-                {parsed.value}
-            </span>
+            <span className="px-1.5 py-0.5 bg-[var(--bg-elevated)] text-[var(--text-primary)]">{parsed.value}</span>
         </span>
     );
 }

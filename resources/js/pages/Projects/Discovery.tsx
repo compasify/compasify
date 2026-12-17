@@ -281,11 +281,7 @@ export default function ProjectDiscovery({
                                             <span>{idea.votes_count}</span>
                                         </Button>
                                         {canEdit && !idea.promoted_issue_id && (
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                onClick={() => void handlePromote(idea)}
-                                            >
+                                            <Button type="button" size="sm" onClick={() => void handlePromote(idea)}>
                                                 <ArrowUpRight className="h-3.5 w-3.5" />
                                                 <span>{t('discoveryHub.promoteButton')}</span>
                                             </Button>
@@ -328,11 +324,21 @@ export default function ProjectDiscovery({
                         <div className="grid grid-cols-2 gap-2">
                             <div className="space-y-1">
                                 <Label className="text-xs">{t('discoveryHub.reachLabel')}</Label>
-                                <Input type="number" step="0.1" value={reach} onChange={(e) => setReach(e.target.value)} />
+                                <Input
+                                    type="number"
+                                    step="0.1"
+                                    value={reach}
+                                    onChange={(e) => setReach(e.target.value)}
+                                />
                             </div>
                             <div className="space-y-1">
                                 <Label className="text-xs">{t('discoveryHub.impactLabel')}</Label>
-                                <Input type="number" step="0.1" value={impact} onChange={(e) => setImpact(e.target.value)} />
+                                <Input
+                                    type="number"
+                                    step="0.1"
+                                    value={impact}
+                                    onChange={(e) => setImpact(e.target.value)}
+                                />
                             </div>
                             <div className="space-y-1">
                                 <Label className="text-xs">{t('discoveryHub.confidenceLabel')}</Label>
@@ -345,7 +351,12 @@ export default function ProjectDiscovery({
                             </div>
                             <div className="space-y-1">
                                 <Label className="text-xs">{t('discoveryHub.effortLabel')}</Label>
-                                <Input type="number" step="0.1" value={effort} onChange={(e) => setEffort(e.target.value)} />
+                                <Input
+                                    type="number"
+                                    step="0.1"
+                                    value={effort}
+                                    onChange={(e) => setEffort(e.target.value)}
+                                />
                             </div>
                         </div>
                         <div className="flex justify-end gap-2">

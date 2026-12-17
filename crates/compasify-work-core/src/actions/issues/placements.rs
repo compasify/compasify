@@ -9,11 +9,9 @@ use crate::services::permissions::PermissionService;
 /// Returns all issue IDs placed (multi-homed) into `project_id`.
 pub async fn placed_issue_ids_for_project(project_id: u64) -> laravel::Result<Vec<u64>> {
     let pid = project_id as i64;
-    let rows = db::query!(
-        "SELECT issue_id FROM issue_project_placements WHERE project_id = {pid} ORDER BY id ASC"
-    )
-    .select()
-    .await?;
+    let rows = db::query!("SELECT issue_id FROM issue_project_placements WHERE project_id = {pid} ORDER BY id ASC")
+        .select()
+        .await?;
     let mut ids = Vec::with_capacity(rows.len());
     for row in rows {
         let id: i64 = row.try_get("issue_id")?;
@@ -25,10 +23,7 @@ pub async fn placed_issue_ids_for_project(project_id: u64) -> laravel::Result<Ve
 /// Loads all non-archived, non-deleted issues that either belong to `project`
 /// as their Home Project OR are multi-homed into `project` via `issue_project_placements`,
 /// strictly enforcing Home Project `BrowseProjects` permission and `IssueSecurityService`.
-pub async fn visible_project_issues_with_placements(
-    user: &User,
-    project: &Project,
-) -> laravel::Result<Vec<Issue>> {
+pub async fn visible_project_issues_with_placements(user: &User, project: &Project) -> laravel::Result<Vec<Issue>> {
     let placed_ids = placed_issue_ids_for_project(project.id).await?;
     let browsable_ids: HashSet<u64> = if placed_ids.is_empty() {
         HashSet::from([project.id])

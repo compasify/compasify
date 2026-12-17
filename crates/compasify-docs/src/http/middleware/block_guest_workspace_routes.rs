@@ -1,8 +1,8 @@
 use laravel::http::{Next, Request, Response, middleware};
 use laravel::prelude::*;
 
-use compasify_core::services::org_context::find_user_active_organization;
 use crate::models::{OrganizationMember, User};
+use compasify_core::services::org_context::find_user_active_organization;
 
 #[middleware]
 pub async fn block_guest_workspace_routes(request: Request, next: Next) -> laravel::Result<Response> {

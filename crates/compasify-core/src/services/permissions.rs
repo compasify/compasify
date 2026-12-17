@@ -141,7 +141,9 @@ impl PermissionService {
                 {
                     role_project_ids.push(pid);
                     let parent = Project::find(pid).await?;
-                    cur_parent = parent.filter(|p| p.inherit_members || depth == 0).and_then(|p| p.parent_project_id);
+                    cur_parent = parent
+                        .filter(|p| p.inherit_members || depth == 0)
+                        .and_then(|p| p.parent_project_id);
                     depth += 1;
                 }
             }
@@ -343,9 +345,7 @@ impl PermissionService {
                     if let Some(rset) = roles_by_project.get(&pid) {
                         inherited.extend(rset.iter().copied());
                     }
-                    cur = parent_map
-                        .get(&pid)
-                        .and_then(|(gp, inh)| if *inh { *gp } else { None });
+                    cur = parent_map.get(&pid).and_then(|(gp, inh)| if *inh { *gp } else { None });
                     depth += 1;
                 }
                 if !inherited.is_empty() {

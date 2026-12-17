@@ -91,7 +91,11 @@ impl FormulaValue {
                 cleared: false,
             },
             Self::Date(d) => {
-                let ts = d.at(0, 0, 0, 0).to_zoned_datetime(TimeZone::UTC).ok().map(|z| z.timestamp());
+                let ts = d
+                    .at(0, 0, 0, 0)
+                    .to_zoned_datetime(TimeZone::UTC)
+                    .ok()
+                    .map(|z| z.timestamp());
                 NormalizedCustomValue {
                     value_json: json!(d.to_string()),
                     value_text: Some(d.to_string()),
@@ -349,9 +353,7 @@ impl<'a> Parser<'a> {
 
     fn parse_cmp(&mut self) -> Result<FormulaValue, String> {
         let mut left = self.parse_add()?;
-        while let Some(op @ (Tok::EqEq | Tok::NotEq | Tok::Lt | Tok::Lte | Tok::Gt | Tok::Gte)) =
-            self.peek().cloned()
-        {
+        while let Some(op @ (Tok::EqEq | Tok::NotEq | Tok::Lt | Tok::Lte | Tok::Gt | Tok::Gte)) = self.peek().cloned() {
             self.next();
             let right = self.parse_add()?;
             let res = match (&left, &right) {
@@ -548,7 +550,11 @@ fn eval_function(name: &str, args: &[FormulaValue]) -> Result<FormulaValue, Stri
         }
         "ROUND" => {
             let n = args.first().and_then(FormulaValue::as_f64).unwrap_or(0.0);
-            let places = args.get(1).and_then(FormulaValue::as_f64).unwrap_or(0.0).clamp(0.0, 6.0) as i32;
+            let places = args
+                .get(1)
+                .and_then(FormulaValue::as_f64)
+                .unwrap_or(0.0)
+                .clamp(0.0, 6.0) as i32;
             let mult = 10_f64.powi(places);
             Ok(FormulaValue::Number((n * mult).round() / mult))
         }
@@ -571,9 +577,7 @@ fn eval_function(name: &str, args: &[FormulaValue]) -> Result<FormulaValue, Stri
             .filter_map(FormulaValue::as_f64)
             .reduce(f64::max)
             .map_or(FormulaValue::Null, FormulaValue::Number)),
-        "SUM" => Ok(FormulaValue::Number(
-            args.iter().filter_map(FormulaValue::as_f64).sum(),
-        )),
+        "SUM" => Ok(FormulaValue::Number(args.iter().filter_map(FormulaValue::as_f64).sum())),
         "AVG" => {
             let nums: Vec<f64> = args.iter().filter_map(FormulaValue::as_f64).collect();
             if nums.is_empty() {
@@ -667,7 +671,9 @@ fn json_to_formula_value(v: &Value) -> FormulaValue {
         Value::Bool(b) => FormulaValue::Bool(*b),
         Value::Number(n) => n.as_f64().map_or(FormulaValue::Null, FormulaValue::Number),
         Value::String(s) => {
-            if s.len() == 10 && let Ok(d) = s.parse::<Date>() {
+            if s.len() == 10
+                && let Ok(d) = s.parse::<Date>()
+            {
                 return FormulaValue::Date(d);
             }
             FormulaValue::Text(s.clone())
@@ -949,7 +955,11 @@ pub async fn recalculate_issue_computed_fields(issue: &Issue) -> laravel::Result
             };
             let norm = val.to_normalized();
             let cf_key = format!("cf_{}", cf.id);
-            let next_v = if norm.is_empty() { None } else { Some(norm.value_json.clone()) };
+            let next_v = if norm.is_empty() {
+                None
+            } else {
+                Some(norm.value_json.clone())
+            };
             if working_map.get(&cf_key).cloned() != next_v {
                 changed = true;
                 match next_v {
@@ -980,9 +990,7 @@ pub async fn recalculate_issue_computed_fields(issue: &Issue) -> laravel::Result
 pub async fn recalculate_project_computed_fields(organization_id: u64, project_id: u64) -> laravel::Result<usize> {
     let issues = Issue::query()
         .filter(
-            Issue::organization_id.eq(organization_id)
-                & Issue::project_id.eq(project_id)
-                & Issue::deleted_at.is_null(),
+            Issue::organization_id.eq(organization_id) & Issue::project_id.eq(project_id) & Issue::deleted_at.is_null(),
         )
         .get()
         .await?;

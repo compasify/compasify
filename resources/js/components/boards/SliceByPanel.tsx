@@ -180,7 +180,10 @@ export function SliceByPanel({
                             }`}
                         >
                             <span className="inline-flex items-center gap-1.5 truncate">
-                                <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
+                                <span
+                                    className="h-2 w-2 rounded-full shrink-0"
+                                    style={{ backgroundColor: item.color }}
+                                />
                                 {item.label}
                             </span>
                             <span className="text-[11px] text-[var(--text-muted)]">{item.count}</span>

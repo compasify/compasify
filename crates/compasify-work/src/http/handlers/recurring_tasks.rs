@@ -77,13 +77,15 @@ pub async fn store(
     }
     let issue_type_id = match input.issue_type_id {
         Some(id) => id,
-        None => IssueType::query()
-            .filter(IssueType::organization_id.eq(project.organization_id) & IssueType::is_subtask.eq(false))
-            .order_by(IssueType::id.asc())
-            .first()
-            .await?
-            .or_abort(404)?
-            .id,
+        None => {
+            IssueType::query()
+                .filter(IssueType::organization_id.eq(project.organization_id) & IssueType::is_subtask.eq(false))
+                .order_by(IssueType::id.asc())
+                .first()
+                .await?
+                .or_abort(404)?
+                .id
+        }
     };
     let next_run_at = input
         .next_run_at
@@ -99,7 +101,11 @@ pub async fn store(
         priority_id: input.priority_id,
         assignee_id: input.assignee_id,
         schedule_mode: input.schedule_mode,
-        cron_expression: input.cron_expression.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        cron_expression: input
+            .cron_expression
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
         interval_days: input.interval_days,
         reset_subtasks: input.reset_subtasks,
         reset_checklists: input.reset_checklists,
@@ -123,7 +129,10 @@ pub async fn update_rule(
     laravel::abort_unless(rule.project_id == project.id, 404)?;
 
     if let Sometimes::Present(summary) = input.summary {
-        update!(rule { summary: summary.trim() }).await?;
+        update!(rule {
+            summary: summary.trim()
+        })
+        .await?;
     }
     if let Sometimes::Present(schedule_mode) = input.schedule_mode {
         update!(rule { schedule_mode }).await?;
@@ -141,7 +150,10 @@ pub async fn update_rule(
         update!(rule { reset_checklists }).await?;
     }
     if let Sometimes::Present(auto_assign_active_sprint) = input.auto_assign_active_sprint {
-        update!(rule { auto_assign_active_sprint }).await?;
+        update!(rule {
+            auto_assign_active_sprint
+        })
+        .await?;
     }
     if let Sometimes::Present(enabled) = input.enabled {
         update!(rule { enabled }).await?;

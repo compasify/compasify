@@ -133,16 +133,15 @@ impl HandoffContract {
                 return Err(invalid());
             }
         }
-        if let Some(link_id) = pr_link_id {
-            if db::query!(
+        if let Some(link_id) = pr_link_id
+            && db::query!(
                 "SELECT id FROM issue_dev_links WHERE issue_id = {iid} AND id = {link_id} AND kind = 'pull_request' FOR SHARE"
             )
             .scalar::<i64>()
             .await?
             .is_none()
-            {
-                return Err(invalid());
-            }
+        {
+            return Err(invalid());
         }
         if let Some(page_id) = doc_link_id {
             let org_id = issue.organization_id as i64;
