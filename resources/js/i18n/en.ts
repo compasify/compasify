@@ -6424,6 +6424,23 @@ export const en = {
         resolvePin: 'Resolve',
         versionLabel: 'Version v{version}',
     },
+    crmHub: {
+        title: 'Sales CRM & Delivery Pipeline',
+        subtitle: 'Pipedrive-inspired visual pipelines, activity-based selling, Smart Docs proposals, and atomic Deal Won → Delivery Project handoff.',
+        enableTitle: 'Enable Opt-In CRM Module',
+        enableDesc: 'Activate sales pipelines, leads inbox, products catalog, and zero-friction Sales-to-Delivery handoff for this workspace.',
+        enableButton: 'Enable CRM',
+        openPipeline: 'Open Pipeline',
+        weightedForecast: 'Weighted Forecast',
+        wonRevenue: 'Won Revenue',
+        rottingDeals: 'Rotting Deals',
+        newDeal: 'New deal',
+        rottingBadge: 'Rotting ({days}d)',
+        missingActivity: 'No next activity',
+        overdueActivity: 'Overdue activity',
+        generateProposal: 'Smart Doc',
+        markWonHandoff: 'Mark Won → Delivery',
+    },
 };
 
 export type TranslationDict = typeof en;

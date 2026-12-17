@@ -81,3 +81,5 @@ mod discovery_health_and_public_boards;
 mod timesheets_resources_and_financials;
 #[path = "core/proofing_approvals_and_governance.rs"]
 mod proofing_approvals_and_governance;
+#[path = "core/crm_sales_to_delivery.rs"]
+mod crm_sales_to_delivery;

@@ -8,7 +8,7 @@ use crate::http::handlers::{
     admin_user_suspensions, agent_accounts, agent_runtime_settings, api_tokens, app_extensions, audit_logs, auth,
     automation_rules,
     backlog, board_columns, board_settings, boards, bulk_issues, calendar_sync, checklist_templates, collaboration_sync,
-    comment_reactions, components, custom_fields, cycle_cadences, dashboard_gadgets, dashboards, dev_integrations,
+    comment_reactions, components, crm, custom_fields, cycle_cadences, dashboard_gadgets, dashboards, dev_integrations,
     discovery, editor_uploads, enterprise_integrations, field_screens, filter_subscriptions, financials, goal_key_results,
     goal_links, goals, governance_bundles, groups, health_pulse, hierarchy_levels, importer, invitation_accepts, invitations, issue_archives,
     issue_attachments,
@@ -630,6 +630,21 @@ pub fn routes(route: &mut Router) {
             route.get("/projects/{project}/vsa-dora", pmo_governance::show_vsa_dora);
             route.patch("/dashboards/{dashboard}/grid-layout", pmo_governance::update_dashboard_grid);
             route.post("/reports/pivot", pmo_governance::build_pivot_report);
+
+            // Opt-In CRM & Zero-Friction Sales-to-Delivery Pipeline
+            route.get("/crm", crm::index);
+            route.patch("/crm/settings", crm::update_settings);
+            route.post("/crm/contacts", crm::store_contact);
+            route.post("/crm/leads", crm::store_lead);
+            route.post("/crm/leads/{crm_lead}/convert", crm::convert_lead);
+            route.post("/crm/products", crm::store_product);
+            route.post("/crm/deals", crm::store_deal);
+            route.patch("/crm/deals/{crm_deal}", crm::update_deal);
+            route.post("/crm/deals/{crm_deal}/line-items", crm::store_line_item);
+            route.post("/crm/activities", crm::store_activity);
+            route.post("/crm/activities/{crm_activity}/complete", crm::complete_activity);
+            route.post("/crm/deals/{crm_deal}/smart-doc", crm::generate_smart_doc);
+            route.post("/crm/deals/{crm_deal}/win", crm::win_deal);
             route.get("/projects/{project}/checklist-templates", checklist_templates::index);
             route.post("/projects/{project}/checklist-templates", checklist_templates::store);
             route.delete("/checklist-templates/{checklist_template}", checklist_templates::destroy);
