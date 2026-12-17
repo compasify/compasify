@@ -15,6 +15,7 @@ export type Conflict = {
 };
 export type SyncStatus = {
     available: boolean;
+    transport?: 'sandbox' | 'live';
     mode: Mode;
     strategy: Strategy;
     generation: string;
@@ -66,7 +67,17 @@ function snapshot(data: SyncStatus): SyncStatus {
             conflicts.push({ id, issue_key, field, source, local, seal });
         }
     }
-    return { available: available === true, mode, strategy, generation, pending, uncertain, blocked, conflicts };
+    return {
+        available: available === true,
+        transport: data.transport === 'live' ? 'live' : 'sandbox',
+        mode,
+        strategy,
+        generation,
+        pending,
+        uncertain,
+        blocked,
+        conflicts,
+    };
 }
 
 function payload(status: SyncStatus, command: Command) {

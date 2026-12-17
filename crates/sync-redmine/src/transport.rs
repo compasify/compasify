@@ -260,6 +260,64 @@ impl Client {
         }
         Ok(Response { version, body })
     }
+
+    pub(crate) async fn put_json(&self, path: &str, payload: &Value) -> Result<()> {
+        let url = self.base.join(path).map_err(|_| Failure::Configuration)?;
+        if url.origin() != self.base.origin()
+            || !url.path().starts_with(self.base.path())
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(Failure::Destination);
+        }
+        let body = serde_json::to_vec(payload).map_err(|_| Failure::Configuration)?;
+        if body.len() > JSON_LIMIT {
+            return Err(Failure::Limit);
+        }
+        let target = self
+            .policy
+            .validate_http_url_with_dns(url.as_str())
+            .await
+            .map_err(|_| Failure::Destination)?;
+        let client =
+            SelfHostedHttpClient::build_client(&self.tls, Some(&target)).map_err(|_| Failure::Configuration)?;
+        let mut request = client
+            .put(url)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body);
+        match self.config.auth_type {
+            Auth::ApiKey => {
+                let mut key = HeaderValue::from_str(&self.config.password).map_err(|_| Failure::Configuration)?;
+                key.set_sensitive(true);
+                request = request.header("X-Redmine-API-Key", key);
+            }
+            Auth::Basic => {
+                request = request.basic_auth(
+                    self.config.username.as_deref().ok_or(Failure::Configuration)?,
+                    Some(&self.config.password),
+                );
+            }
+        }
+        if let Some(gate) = &self.gate
+            && !gate.allowed().await
+        {
+            return Err(Failure::Denied);
+        }
+        let response = tokio::time::timeout(self.timeout, request.send())
+            .await
+            .map_err(|_| Failure::Timeout)?
+            .map_err(network)?;
+        match response.status().as_u16() {
+            200 | 204 => Ok(()),
+            300..=399 => Err(Failure::Redirect),
+            401 | 403 => Err(Failure::Denied),
+            404 => Err(Failure::Missing),
+            409 | 422 => Err(Failure::Inconsistent),
+            429 | 500..=599 => Err(Failure::RetryAfter(retry_after(response.headers().get(RETRY_AFTER)))),
+            _ => Err(Failure::InvalidResponse),
+        }
+    }
 }
 
 fn network(error: reqwest::Error) -> Failure {

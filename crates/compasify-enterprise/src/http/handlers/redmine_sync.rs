@@ -75,8 +75,68 @@ pub async fn approve(
     ))
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateConnectionInput {
+    pub auth_type: String,
+    pub username: Option<String>,
+    pub password: Option<Password>,
+    pub custom_ca_pem: Option<String>,
+    #[serde(default)]
+    pub clear_custom_ca: bool,
+    #[serde(default)]
+    pub acknowledge_http: bool,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateProjectsInput {
+    pub project_ids: Vec<i64>,
+    pub scheduled: bool,
+}
+
 pub async fn list(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Value>> {
     Ok(Json(redmine::list(actor(&user).await?).await?))
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    input: ValidRequest<UpdateConnectionInput>,
+) -> laravel::Result<Json<Value>> {
+    let auth_type = match input.auth_type.as_str() {
+        "api_key" => Auth::ApiKey,
+        "basic" => Auth::Basic,
+        _ => return Err(laravel::abort(422)),
+    };
+    let payload = redmine::UpdateConnection {
+        auth_type,
+        username: input.username.clone(),
+        password: input.password.as_ref().map(|p| p.as_str().to_owned()),
+        custom_ca_pem: input.custom_ca_pem.clone(),
+        clear_custom_ca: input.clear_custom_ca,
+        acknowledge_http: input.acknowledge_http,
+    };
+    Ok(Json(
+        Box::pin(redmine::update(actor(&user).await?, id, payload)).await?,
+    ))
+}
+
+pub async fn update_projects(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    input: ValidRequest<UpdateProjectsInput>,
+) -> laravel::Result<Json<Value>> {
+    Ok(Json(
+        redmine::update_projects(actor(&user).await?, id, &input.project_ids, input.scheduled).await?,
+    ))
+}
+
+pub async fn destroy(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Json<Value>> {
+    Ok(Json(redmine::destroy(actor(&user).await?, id).await?))
 }
 
 pub async fn discovery(
@@ -302,5 +362,17 @@ pub async fn import_apply(
         serde_json::from_value(input.mapping.clone()).map_err(|_| laravel::abort(422))?;
     Ok(Json(
         Box::pin(redmine::import_apply(actor(&user).await?, id, mapping, &input.seal)).await?,
+    ))
+}
+
+pub async fn import_extras(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    input: ValidRequest<RedmineImportPreviewInput>,
+) -> laravel::Result<Json<Value>> {
+    let mapping: redmine::ImportMapping =
+        serde_json::from_value(input.mapping.clone()).map_err(|_| laravel::abort(422))?;
+    Ok(Json(
+        Box::pin(redmine::import_extras(actor(&user).await?, id, mapping)).await?,
     ))
 }

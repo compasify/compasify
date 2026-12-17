@@ -132,6 +132,23 @@ impl Catalog<'_> {
             p.verify(&issue)?;
             return Ok(old.issue_id);
         }
+        let description_json = match node.fields.get("description") {
+            Some(Field::Text(desc)) if !desc.trim().is_empty() => {
+                Some(crate::services::tiptap::plain_text_to_doc(desc))
+            }
+            _ => None,
+        };
+        let labels = match node.fields.get("labels") {
+            Some(Field::Set(items)) => items
+                .iter()
+                .filter_map(|v| match v {
+                    Field::Text(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
+                    _ => None,
+                })
+                .take(50)
+                .collect(),
+            _ => vec![],
+        };
         let issue = Box::pin(create_historical_issue(
             CreateIssueParams {
                 project: self.project.clone(),
@@ -140,7 +157,7 @@ impl Catalog<'_> {
                 status_id: Some(p.status),
                 priority_id: Some(self.source.mapping.priority_id as u64),
                 summary: p.summary.to_owned(),
-                description_json: None,
+                description_json,
                 assignee_id: None,
                 team_id: None,
                 parent_id: None,
@@ -149,7 +166,7 @@ impl Catalog<'_> {
                 original_estimate_minutes: None,
                 start_date: None,
                 due_date: None,
-                labels: vec![],
+                labels,
                 component_ids: vec![],
                 fix_version_ids: vec![],
                 affects_version_ids: vec![],

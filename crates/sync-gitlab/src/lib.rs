@@ -137,6 +137,53 @@ impl Client {
         .map_err(|_| Failure::Timeout)?
     }
 
+    /// Outbound bi-directional update for GitLab work item state, labels, or note.
+    pub async fn push_update(
+        &self,
+        gate: &dyn Gate,
+        work_item_gid: &str,
+        state_event: Option<&str>,
+        label_ids: Option<&[String]>,
+        note_body: Option<&str>,
+    ) -> Result<()> {
+        if work_item_gid.trim().is_empty() || work_item_gid.len() > 160 {
+            return Err(Failure::Configuration);
+        }
+        transport::check(gate).await?;
+        let http = transport::Http::pinned().await?;
+        if state_event.is_some() || label_ids.is_some() {
+            let mut input = serde_json::Map::new();
+            input.insert("id".into(), serde_json::Value::String(work_item_gid.to_owned()));
+            if let Some(ev) = state_event {
+                let normalized = match ev.to_ascii_uppercase().as_str() {
+                    "CLOSE" | "CLOSED" => "CLOSE",
+                    "REOPEN" | "OPEN" | "OPENED" => "REOPEN",
+                    _ => return Err(Failure::Configuration),
+                };
+                input.insert("stateEvent".into(), serde_json::Value::String(normalized.to_owned()));
+            }
+            if let Some(labels) = label_ids {
+                input.insert("labelsWidget".into(), serde_json::json!({ "addLabelIds": labels }));
+            }
+            let payload = serde_json::json!({
+                "query": "mutation UpdateWorkItem($input: WorkItemUpdateInput!) { workItemUpdate(input: $input) { errors } }",
+                "variables": { "input": input }
+            });
+            http.mutate(&self.0.token, payload).await?;
+        }
+        if let Some(body) = note_body {
+            if body.trim().is_empty() || body.len() > 65_536 {
+                return Err(Failure::Configuration);
+            }
+            let payload = serde_json::json!({
+                "query": "mutation CreateNote($input: CreateNoteInput!) { createNote(input: $input) { errors } }",
+                "variables": { "input": { "noteableId": work_item_gid, "body": body } }
+            });
+            http.mutate(&self.0.token, payload).await?;
+        }
+        Ok(())
+    }
+
     async fn acquire(&self, gate: &dyn Gate, source: &dyn transport::Source) -> Result<Page> {
         let read = |authenticated| transport::Reader::new(&self.0, gate, source, authenticated);
         let page = graph::inventory(&read(true)).await?;

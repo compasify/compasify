@@ -1,10 +1,42 @@
 //! Conditional exchange is confined to a registered, process-local test sandbox.
 //! Stock Redmine, normal mirrors and cutovers have no outbound adapter.
 mod inspect;
+pub mod live;
 mod worker;
-pub use worker::{execute, reconcile, resolve, status};
+pub use worker::{execute, reconcile, resolve as sandbox_resolve, status as sandbox_status};
 mod evidence;
 pub use evidence::review_absence;
+
+async fn use_live(actor: Actor, id: i64) -> laravel::Result<bool> {
+    if !live::has_config(id).await? {
+        return Ok(false);
+    }
+    let sandbox_active = db::transaction(async |_| Ok(super::redmine::sandbox(actor, id, false).await.is_ok()))
+        .await
+        .unwrap_or(false);
+    Ok(!sandbox_active)
+}
+
+pub async fn status(actor: Actor, id: i64) -> laravel::Result<Value> {
+    if use_live(actor, id).await? {
+        return Box::pin(live::status(actor, id)).await;
+    }
+    Box::pin(sandbox_status(actor, id)).await
+}
+
+pub async fn resolve(
+    actor: Actor,
+    id: i64,
+    generation: i64,
+    operation: i64,
+    seal: &str,
+    choice: &str,
+) -> laravel::Result<()> {
+    if use_live(actor, id).await? {
+        return Box::pin(live::resolve(actor, id, generation, operation, seal, choice)).await;
+    }
+    Box::pin(sandbox_resolve(actor, id, generation, operation, seal, choice)).await
+}
 
 use super::{graph::Bindings, wizard::Actor};
 use crate::{jobs::exchange_redmine::ExchangeRedmine, models::SyncPolicy, services::audit_logger::AuditLogger};
@@ -244,6 +276,9 @@ impl Session {
 /// Enrol only an independently mapped, already equal graph. A mode toggle
 /// cannot adopt pending divergent content as the new last common ancestor.
 pub async fn configure(actor: Actor, id: i64, generation: i64, next: &str, strategy: &str) -> laravel::Result<()> {
+    if use_live(actor, id).await? {
+        return Box::pin(live::configure(actor, id, generation, next, strategy)).await;
+    }
     abort_unless(matches!(next, "mirror" | "paused" | "bidirectional"), 422)?;
     parse(strategy)?;
     if next != "bidirectional" {
@@ -295,6 +330,10 @@ pub async fn configure(actor: Actor, id: i64, generation: i64, next: &str, strat
 }
 
 pub async fn cycle(actor: Actor, id: i64, generation: i64) -> laravel::Result<()> {
+    if use_live(actor, id).await? {
+        Box::pin(live::cycle(actor, id, generation)).await?;
+        return Ok(());
+    }
     db::transaction(async |_| {
         let s = Session::open(actor, id).await?;
         s.check(generation)?;

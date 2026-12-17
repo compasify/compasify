@@ -28,6 +28,7 @@ const GRAPH: usize = 7;
 const REHEARSAL: usize = 8;
 const INTERRUPT: usize = 9;
 const ENRICH: usize = 10;
+const MANY: usize = 11;
 
 pub(super) struct Server {
     pub(super) app: Application,
@@ -152,6 +153,10 @@ impl Server {
                                  "issues":[row(if second {71} else {72})]})
                         }
                     }
+                    "/issues.json" if mode == MANY => {
+                        let items: Vec<Value> = (101..=155).map(&row).collect();
+                        json!({"total_count": items.len(), "limit": 100, "offset": 0, "issues": items})
+                    }
                     "/issues.json" => json!({"total_count":2,"limit":100,"offset":0,"issues":[row(71),row(72)]}),
                     "/issues/71.json" | "/issues/72.json" => {
                         count.fetch_add(1, Ordering::SeqCst);
@@ -163,6 +168,15 @@ impl Server {
                             extra = "Retry-After: 600\r\n";
                         }
                         json!({"issue":row(if path.contains("71") {71} else {72})})
+                    }
+                    p if mode == MANY && p.starts_with("/issues/") && p.ends_with(".json") => {
+                        let num: i64 = p
+                            .trim_start_matches("/issues/")
+                            .trim_end_matches(".json")
+                            .parse()
+                            .unwrap();
+                        count.fetch_add(1, Ordering::SeqCst);
+                        json!({"issue": row(num)})
                     }
                     _ => panic!("unexpected fixture endpoint"),
                 }
@@ -352,6 +366,31 @@ async fn immutable_approval_owner_access_and_exclusive_scheduler() -> laravel::R
                 .unwrap();
             assert!(Box::pin(redmine::execute(id, generation)).await.is_err());
             assert_eq!(f.get("discovery").await["capabilities"]["issue_details"], "read");
+            assert_eq!(f.get("discovery").await["base_url"], s.url.trim_end_matches('/'));
+            let listed: Value = s
+                .app
+                .get("/admin/sync/redmine")
+                .acting_as(&f.actor)
+                .await
+                .assert_ok()
+                .json();
+            let listed_rows = listed["connections"].as_array().unwrap();
+            assert_eq!(listed_rows.len(), 1);
+            assert_eq!(listed_rows[0]["id"], id);
+            assert_eq!(listed_rows[0]["base_url"], s.url.trim_end_matches('/'));
+            assert_eq!(listed_rows[0]["state"], "complete");
+            assert_eq!(listed_rows[0]["scheduled"], true);
+            assert_eq!(listed_rows[0]["approved_projects"], 1);
+            assert_eq!(listed_rows[0]["staged_issues"], 2);
+            assert!(!listed.to_string().contains("fixture-key") && !listed.to_string().contains("private@example"));
+            let other_listed: Value = s
+                .app
+                .get("/admin/sync/redmine")
+                .acting_as(&other)
+                .await
+                .assert_ok()
+                .json();
+            assert_eq!(other_listed["connections"], json!([]));
             assert!(!f.sealed().await?.contains("fixture-key"));
             let sealed = db::query!(
                 "SELECT summary_cipher || detail_cipher FROM sync_redmine_inventory
@@ -664,6 +703,175 @@ async fn sync_apps_uninstall_and_relink_preserves_pause_and_unaffected_watermark
             );
             assert!(redmine::approve(actor, id, &projects, true, Some(seal)).await.is_err());
             assert!(redmine::execute(id, generation).await.is_err());
+            Ok(())
+        })
+        .await
+}
+
+#[laravel::test]
+async fn edit_credentials_update_projects_and_delete_connection() -> laravel::Result<()> {
+    let s = Server::start().await;
+    s.set(BOTH);
+    s.app
+        .scope(async || {
+            let f = s.approved().await?;
+            let id = f.id;
+            let other = User::factory().create().await?;
+            create_organization_with_defaults(&other, "Other Redmine org", None).await?;
+
+            let scanned = f.do_action("scan").await;
+            assert_eq!(scanned["state"], "complete");
+            let old_cipher = f.sealed().await?;
+
+            // Refresh discovery without re-entering API key preserves working credentials and complete state.
+            let refreshed: Value = s
+                .app
+                .patch(format!("/admin/sync/redmine/{id}"))
+                .acting_as(&f.actor)
+                .json(json!({
+                    "auth_type": "api_key",
+                    "acknowledge_http": true
+                }))
+                .await
+                .assert_ok()
+                .json();
+            assert_eq!(refreshed["connection_id"], id);
+            assert_eq!(refreshed["auth_type"], "api_key");
+            assert_eq!(refreshed["base_url"], s.url.trim_end_matches('/'));
+            assert_eq!(f.get("status").await["state"], "complete");
+
+            // Failed edit (replacement loses an approved project) returns 403 and preserves previous working state.
+            s.set(WRONG_SCOPE);
+            s.app
+                .patch(format!("/admin/sync/redmine/{id}"))
+                .acting_as(&f.actor)
+                .json(json!({
+                    "auth_type": "api_key",
+                    "password": "fixture-key-bad-scope",
+                    "acknowledge_http": true
+                }))
+                .await
+                .assert_status(403);
+            assert_eq!(f.get("status").await["state"], "complete");
+
+            // Switching auth type without providing a new password is rejected (422).
+            s.set(BOTH);
+            s.app
+                .patch(format!("/admin/sync/redmine/{id}"))
+                .acting_as(&f.actor)
+                .json(json!({
+                    "auth_type": "basic",
+                    "username": "alice",
+                    "acknowledge_http": true
+                }))
+                .await
+                .assert_status(422);
+
+            // Rotating API key updates settings_cipher and clears stale bounds while keeping approved projects.
+            s.app
+                .patch(format!("/admin/sync/redmine/{id}"))
+                .acting_as(&f.actor)
+                .json(json!({
+                    "auth_type": "api_key",
+                    "password": "fixture-key-rotated",
+                    "acknowledge_http": true
+                }))
+                .await
+                .assert_ok();
+            assert_ne!(old_cipher, f.sealed().await?);
+            assert_eq!(f.get("status").await["project_ids"], json!([7, 8]));
+
+            // Updating approved projects removes #8 and preserves #7's staged inventory; toggling schedule works.
+            let updated_scope: Value = s
+                .app
+                .patch(format!("/admin/sync/redmine/{id}/projects"))
+                .acting_as(&f.actor)
+                .json(json!({
+                    "project_ids": [7],
+                    "scheduled": false
+                }))
+                .await
+                .assert_ok()
+                .json();
+            assert_eq!(updated_scope["project_ids"], json!([7]));
+            assert_eq!(updated_scope["scheduled"], false);
+            assert_eq!(updated_scope["state"], "ready");
+            assert_eq!(updated_scope["streams"].as_array().unwrap().len(), 2);
+
+            // Re-adding #8 adds its streams cleanly.
+            let expanded_scope: Value = s
+                .app
+                .patch(format!("/admin/sync/redmine/{id}/projects"))
+                .acting_as(&f.actor)
+                .json(json!({
+                    "project_ids": [7, 8],
+                    "scheduled": true
+                }))
+                .await
+                .assert_ok()
+                .json();
+            assert_eq!(expanded_scope["project_ids"], json!([7, 8]));
+            assert_eq!(expanded_scope["scheduled"], true);
+            assert_eq!(expanded_scope["streams"].as_array().unwrap().len(), 4);
+
+            // Another org cannot edit or delete this connection.
+            s.app
+                .delete(format!("/admin/sync/redmine/{id}"))
+                .acting_as(&other)
+                .await
+                .assert_status(404);
+
+            // Owner deletes the connection cleanly and can reconnect the same Redmine server fresh.
+            let deleted: Value = s
+                .app
+                .delete(format!("/admin/sync/redmine/{id}"))
+                .acting_as(&f.actor)
+                .await
+                .assert_ok()
+                .json();
+            assert_eq!(deleted["deleted"], true);
+            assert_eq!(
+                s.app
+                    .get("/admin/sync/redmine")
+                    .acting_as(&f.actor)
+                    .await
+                    .assert_ok()
+                    .json()["connections"],
+                json!([])
+            );
+            let recreated: Value = s
+                .app
+                .post(API)
+                .acting_as(&f.actor)
+                .json(s.settings(f.installation, None))
+                .await
+                .assert_ok()
+                .json();
+            assert_ne!(recreated["connection_id"].as_i64().unwrap(), id);
+            Ok(())
+        })
+        .await
+}
+
+#[laravel::test]
+async fn manual_scan_auto_chains_batches_until_all_details_complete() -> laravel::Result<()> {
+    let s = Server::start().await;
+    s.set(MANY);
+    s.app
+        .scope(async || {
+            let f = s.approved().await?;
+            // Disable recurring schedule so we prove manual scan still chains batches until complete.
+            let id = f.id;
+            db::query!("UPDATE sync_redmine_connections SET scheduled=false WHERE connection_id={id}")
+                .update()
+                .await?;
+            let result = f.do_action("scan").await;
+            assert_eq!(result["state"], "complete");
+            assert_eq!(s.requests(), 55);
+            for stream in result["streams"].as_array().unwrap() {
+                assert_eq!(stream["entities"], 55);
+                assert!(stream["watermark"].is_string());
+            }
             Ok(())
         })
         .await

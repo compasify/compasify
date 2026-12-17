@@ -67,6 +67,58 @@ pub struct SourceRow {
     pub body: Value,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveJournal {
+    pub id: i64,
+    pub author_id: Option<i64>,
+    pub author_name: Option<String>,
+    pub notes: String,
+    pub private_notes: bool,
+    pub created_on: Option<Timestamp>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveIssue {
+    pub id: i64,
+    pub project_id: i64,
+    pub subject: String,
+    pub status_id: i64,
+    pub lock_version: Option<i64>,
+    pub updated_on: Timestamp,
+    pub journals: Vec<LiveJournal>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LiveIssueUpdate {
+    pub subject: Option<String>,
+    pub status_id: Option<i64>,
+    pub notes: Option<String>,
+    pub lock_version: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WikiPageRow {
+    pub title: String,
+    pub parent_title: Option<String>,
+    pub text: String,
+    pub author_id: Option<i64>,
+    pub author_name: Option<String>,
+    pub updated_on: Option<Timestamp>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimeEntryRow {
+    pub id: i64,
+    pub issue_id: Option<i64>,
+    pub project_id: i64,
+    pub user_id: Option<i64>,
+    pub user_name: Option<String>,
+    pub activity_name: Option<String>,
+    pub hours: f64,
+    pub comments: Option<String>,
+    pub spent_on: Option<String>,
+}
+
 fn positive(v: &Value) -> Result<i64> {
     v.as_i64().filter(|n| *n > 0).ok_or(Failure::InvalidResponse)
 }
@@ -192,6 +244,230 @@ impl Client {
         Ok(row)
     }
 
+    pub async fn live_issue(&self, issue_id: i64) -> Result<LiveIssue> {
+        if issue_id <= 0 {
+            return Err(Failure::Configuration);
+        }
+        let (body, _) = self
+            .json(
+                &format!("issues/{issue_id}.json"),
+                &[("include", "journals".into())],
+            )
+            .await?;
+        let raw = body.get("issue").ok_or(Failure::InvalidResponse)?;
+        let id = positive(&raw["id"])?;
+        if id != issue_id {
+            return Err(Failure::Inconsistent);
+        }
+        let project_id = positive(&raw["project"]["id"])?;
+        let status_id = positive(&raw["status"]["id"])?;
+        let subject = raw["subject"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.chars().count() <= 500)
+            .ok_or(Failure::InvalidResponse)?
+            .to_owned();
+        let updated_on = source_clock(&raw["updated_on"])?;
+        let lock_version = raw.get("lock_version").and_then(Value::as_i64);
+        let mut journals = Vec::new();
+        if let Some(items) = raw.get("journals").and_then(Value::as_array) {
+            for j in items.iter().take(1000) {
+                let Ok(jid) = positive(&j["id"]) else {
+                    continue;
+                };
+                let notes = j["notes"].as_str().map(str::trim).unwrap_or("").to_owned();
+                if notes.is_empty() {
+                    continue;
+                }
+                let private_notes = j["private_notes"].as_bool().unwrap_or(false);
+                let author_id = j.pointer("/user/id").and_then(Value::as_i64).filter(|n| *n > 0);
+                let author_name = j
+                    .pointer("/user/name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let created_on = j.get("created_on").and_then(|v| source_clock(v).ok());
+                journals.push(LiveJournal {
+                    id: jid,
+                    author_id,
+                    author_name,
+                    notes,
+                    private_notes,
+                    created_on,
+                });
+            }
+        }
+        Ok(LiveIssue {
+            id,
+            project_id,
+            subject,
+            status_id,
+            lock_version,
+            updated_on,
+            journals,
+        })
+    }
+
+    pub async fn update_issue(&self, issue_id: i64, update: &LiveIssueUpdate) -> Result<()> {
+        if issue_id <= 0 {
+            return Err(Failure::Configuration);
+        }
+        let mut issue_obj = serde_json::Map::new();
+        if let Some(subject) = &update.subject {
+            let trimmed = subject.trim();
+            if trimmed.is_empty() || trimmed.chars().count() > 255 || trimmed.chars().any(char::is_control) {
+                return Err(Failure::Configuration);
+            }
+            issue_obj.insert("subject".into(), Value::String(trimmed.to_owned()));
+        }
+        if let Some(status_id) = update.status_id {
+            if status_id <= 0 {
+                return Err(Failure::Configuration);
+            }
+            issue_obj.insert("status_id".into(), Value::Number(status_id.into()));
+        }
+        if let Some(notes) = &update.notes {
+            if notes.trim().is_empty() || notes.len() > 65_536 || notes.contains('\0') {
+                return Err(Failure::Configuration);
+            }
+            issue_obj.insert("notes".into(), Value::String(notes.clone()));
+        }
+        if issue_obj.is_empty() {
+            return Err(Failure::Configuration);
+        }
+        if let Some(lock_version) = update.lock_version {
+            issue_obj.insert("lock_version".into(), Value::Number(lock_version.into()));
+        }
+        self.put_json(
+            &format!("issues/{issue_id}.json"),
+            &serde_json::json!({ "issue": Value::Object(issue_obj) }),
+        )
+        .await
+    }
+
+    pub async fn wiki_pages(&self, project_id: i64) -> Result<Vec<WikiPageRow>> {
+        if project_id <= 0 {
+            return Err(Failure::Configuration);
+        }
+        let index = match self.json(&format!("projects/{project_id}/wiki/index.json"), &[]).await {
+            Ok((body, _)) => body,
+            Err(Failure::Missing | Failure::Denied) => return Ok(Vec::new()),
+            Err(err) => return Err(err),
+        };
+        let Some(entries) = index.get("wiki_pages").and_then(Value::as_array) else {
+            return Ok(Vec::new());
+        };
+        let mut pages = Vec::new();
+        for entry in entries.iter().take(500) {
+            let Some(title) = entry["title"]
+                .as_str()
+                .map(str::trim)
+                .filter(|t| !t.is_empty() && t.len() <= 255 && !t.contains('/') && !t.contains('\\') && !t.contains(".."))
+            else {
+                continue;
+            };
+            let encoded = encode_path_segment(title);
+            let Ok((detail, _)) = self
+                .json(&format!("projects/{project_id}/wiki/{encoded}.json"), &[])
+                .await
+            else {
+                continue;
+            };
+            let Some(page) = detail.get("wiki_page") else {
+                continue;
+            };
+            let text = page["text"].as_str().unwrap_or_default();
+            if text.len() > 512 * 1024 {
+                continue;
+            }
+            let parent_title = page
+                .pointer("/parent/title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let author_id = page.pointer("/author/id").and_then(Value::as_i64).filter(|n| *n > 0);
+            let author_name = page
+                .pointer("/author/name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let updated_on = page.get("updated_on").and_then(|v| source_clock(v).ok());
+            pages.push(WikiPageRow {
+                title: title.to_owned(),
+                parent_title,
+                text: text.to_owned(),
+                author_id,
+                author_name,
+                updated_on,
+            });
+        }
+        Ok(pages)
+    }
+
+    pub async fn time_entries(&self, project_id: i64) -> Result<Vec<TimeEntryRow>> {
+        if project_id <= 0 {
+            return Err(Failure::Configuration);
+        }
+        let rows = match self
+            .stable_pages("time_entries", &[("project_id", project_id.to_string())])
+            .await
+        {
+            Ok(rows) => rows,
+            Err(Failure::Missing | Failure::Denied) => return Ok(Vec::new()),
+            Err(err) => return Err(err),
+        };
+        let mut out = Vec::with_capacity(rows.len());
+        for (id, row) in rows {
+            let Some(hours) = row["hours"].as_f64().filter(|h| h.is_finite() && *h > 0.0 && *h <= 10_000.0) else {
+                continue;
+            };
+            let issue_id = row.pointer("/issue/id").and_then(Value::as_i64).filter(|n| *n > 0);
+            let row_project = row
+                .pointer("/project/id")
+                .and_then(Value::as_i64)
+                .filter(|n| *n > 0)
+                .unwrap_or(project_id);
+            let user_id = row.pointer("/user/id").and_then(Value::as_i64).filter(|n| *n > 0);
+            let user_name = row
+                .pointer("/user/name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let activity_name = row
+                .pointer("/activity/name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let comments = row["comments"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            let spent_on = row["spent_on"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            out.push(TimeEntryRow {
+                id,
+                issue_id,
+                project_id: row_project,
+                user_id,
+                user_name,
+                activity_name,
+                hours,
+                comments,
+                spent_on,
+            });
+        }
+        Ok(out)
+    }
+
     async fn stable_pages(&self, resource: &str, params: &[(&str, String)]) -> Result<BTreeMap<i64, Value>> {
         let mut previous = None;
         for _ in 0..MAX_PASSES {
@@ -250,6 +526,18 @@ impl Client {
             }
         }
     }
+}
+
+fn encode_path_segment(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 #[test]

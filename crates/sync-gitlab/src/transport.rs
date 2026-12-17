@@ -102,6 +102,38 @@ impl Http {
             None => request,
         }
     }
+
+    pub(crate) async fn mutate(&self, token: &str, payload: serde_json::Value) -> Result<()> {
+        let mut response = self
+            .http
+            .post(self.url.clone())
+            .header(ACCEPT, "application/json")
+            .header(CONTENT_TYPE, "application/json")
+            .bearer_auth(token)
+            .body(payload.to_string())
+            .send()
+            .await
+            .map_err(network)?;
+        match response.status().as_u16() {
+            200 => (),
+            300..=399 => return Err(Failure::Destination),
+            401 | 403 | 404 => return Err(Failure::Permission),
+            429 | 500..=599 => return Err(Failure::RetryLater),
+            _ => return Err(Failure::Invalid),
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(network)? {
+            if body.len().saturating_add(chunk.len()) > LIMIT {
+                return Err(Failure::Limit);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let parsed: serde_json::Value = serde_json::from_slice(&body).map_err(|_| Failure::Invalid)?;
+        if parsed.get("errors").and_then(|v| v.as_array()).is_some_and(|e| !e.is_empty()) {
+            return Err(Failure::Invalid);
+        }
+        Ok(())
+    }
 }
 
 #[async_trait::async_trait]

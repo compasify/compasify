@@ -126,6 +126,53 @@ impl Client {
             .map_err(|_| Failure::Timeout)?
     }
 
+    /// Outbound bi-directional update for Linear issue state, labels, or comment.
+    pub async fn push_update(
+        &self,
+        gate: &dyn Gate,
+        issue_id: &str,
+        state_id: Option<&str>,
+        label_ids: Option<&[String]>,
+        comment_body: Option<&str>,
+    ) -> Result<()> {
+        if issue_id.trim().is_empty() || issue_id.len() > 128 {
+            return Err(Failure::Configuration);
+        }
+        if state_id.is_some() || label_ids.is_some() {
+            let mut input = serde_json::Map::new();
+            if let Some(st) = state_id {
+                input.insert("stateId".into(), serde_json::Value::String(st.to_owned()));
+            }
+            if let Some(labels) = label_ids {
+                input.insert("labelIds".into(), serde_json::json!(labels));
+            }
+            let payload = serde_json::json!({
+                "query": "mutation UpdateIssue($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }",
+                "variables": { "id": issue_id, "input": input }
+            });
+            let resp = GraphQl.send(self, gate, payload.to_string().into_bytes()).await?;
+            let body: serde_json::Value = serde_json::from_slice(&resp).map_err(|_| Failure::Invalid)?;
+            if body.pointer("/data/issueUpdate/success").and_then(|v| v.as_bool()) != Some(true) {
+                return Err(Failure::Invalid);
+            }
+        }
+        if let Some(comment) = comment_body {
+            if comment.trim().is_empty() || comment.len() > 65_536 {
+                return Err(Failure::Configuration);
+            }
+            let payload = serde_json::json!({
+                "query": "mutation AddComment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }",
+                "variables": { "input": { "issueId": issue_id, "body": comment } }
+            });
+            let resp = GraphQl.send(self, gate, payload.to_string().into_bytes()).await?;
+            let body: serde_json::Value = serde_json::from_slice(&resp).map_err(|_| Failure::Invalid)?;
+            if body.pointer("/data/commentCreate/success").and_then(|v| v.as_bool()) != Some(true) {
+                return Err(Failure::Invalid);
+            }
+        }
+        Ok(())
+    }
+
     async fn acquire(&self, gate: &dyn Gate, transport: &dyn Transport) -> Result<Page> {
         let mut budget = Budget::default();
         let first = self.inventory(gate, transport, &mut budget).await?;

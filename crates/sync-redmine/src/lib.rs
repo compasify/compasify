@@ -8,7 +8,9 @@ pub mod snapshot;
 pub mod staged;
 mod transport;
 
-pub use inventory::{Discovery, Project, SourceRow, Window};
+pub use inventory::{
+    Discovery, LiveIssue, LiveIssueUpdate, LiveJournal, Project, SourceRow, TimeEntryRow, WikiPageRow, Window,
+};
 pub use transport::{Auth, Client, Gate, Operator, Settings};
 
 /// Deliberately static classifications: never log upstream bodies, URLs or headers.

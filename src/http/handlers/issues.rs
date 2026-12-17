@@ -564,12 +564,21 @@ pub async fn legacy_redmine(
     let issue = db::query!(
         "SELECT i.* FROM sync_redmine_issue_redirects r
          JOIN sync_connections c ON c.id=r.connection_id AND c.organization_id={org} AND c.provider='redmine'
-         JOIN external_entity_mappings m ON m.connection_id=c.id AND m.organization_id=c.organization_id
-           AND m.source_entity_type='issue' AND m.source_id=r.source_id
-           AND m.compasify_entity_type='issue' AND m.compasify_entity_id=r.issue_id
          JOIN issues i ON i.id=r.issue_id AND i.organization_id=c.organization_id
          JOIN projects p ON p.id=i.project_id AND p.organization_id=c.organization_id
-         WHERE r.connection_id={connection} AND r.source_id={source} AND i.deleted_at IS NULL"
+         WHERE r.connection_id={connection} AND r.source_id={source} AND i.deleted_at IS NULL
+           AND (
+               EXISTS(
+                   SELECT 1 FROM external_entity_mappings m
+                   WHERE m.connection_id=c.id AND m.organization_id=c.organization_id
+                     AND m.source_entity_type='issue' AND m.source_id=r.source_id
+                     AND m.compasify_entity_type='issue' AND m.compasify_entity_id=r.issue_id
+               )
+               OR EXISTS(
+                   SELECT 1 FROM sync_issue_origins o
+                   WHERE o.connection_id=c.id AND o.source_id=r.source_id AND o.issue_id=r.issue_id
+               )
+           )"
     )
     .select_one_as::<Issue>()
     .await?

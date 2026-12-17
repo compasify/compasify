@@ -1,5 +1,6 @@
-//! Operator-defined, project-visible catalogs. Full scans on every mirror
-//! cycle; only the signed diff is applied. No live return transport is exposed.
+//! Operator-defined and org-managed catalogs. Supports bounded mirror scans
+//! and opt-in bi-directional sync (status/labels/comments) for Linear/GitHub/GitLab.
+pub mod live;
 pub mod rehearsal;
 
 use super::{
@@ -134,8 +135,13 @@ macro_rules! gates {
 gates!(sync_linear, sync_github, sync_gitlab, sync_catalog);
 
 impl Provider {
-    fn supports_rehearsal(self) -> bool {
+    pub fn supports_rehearsal(self) -> bool {
         matches!(self, Self::Linear | Self::GitHub | Self::GitLab)
+    }
+
+    pub fn validate_settings(self, raw: &Value) -> laravel::Result<()> {
+        let _ = self.connect(raw.clone()).map_err(|_| laravel::abort(422))?;
+        Ok(())
     }
 }
 

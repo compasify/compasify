@@ -1,14 +1,19 @@
 import { buildJsonHeaders } from '@/lib/http';
 
-export async function request<T>(path: string, body?: unknown): Promise<T> {
+export async function request<T>(
+    path: string,
+    body?: unknown,
+    method?: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+): Promise<T> {
+    const resolvedMethod = method ?? (body !== undefined ? 'POST' : 'GET');
     const response = await fetch('/admin/sync/' + path, {
-        method: body ? 'POST' : 'GET',
+        method: resolvedMethod,
         headers: buildJsonHeaders(),
         mode: 'same-origin',
         credentials: 'same-origin',
         redirect: 'error',
         cache: 'no-store',
-        body: body ? JSON.stringify(body) : undefined,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     if (
         path !== 'sources' &&

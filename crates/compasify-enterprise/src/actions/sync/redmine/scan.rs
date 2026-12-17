@@ -305,8 +305,7 @@ impl Worker {
 
     async fn finish(&self, done: bool) -> laravel::Result<()> {
         let id = self.id;
-        let state = if done { "complete" } else { "ready" };
-        db::transaction(async |_| {
+        let next_batch = db::transaction(async |_| {
             self.check().await?;
             if done {
                 let upper = self.upper;
@@ -318,35 +317,112 @@ impl Worker {
                      WHERE connection_id={id} AND verified AND source_id IN (
                         SELECT source_id FROM sync_redmine_inventory
                         WHERE connection_id={id} AND verified GROUP BY source_id HAVING count(*)>1)"
-                ).update().await?;
+                )
+                .update()
+                .await?;
                 let missing = db::query!(
                     "SELECT EXISTS(SELECT 1 FROM sync_redmine_inventory
                       WHERE connection_id={id} GROUP BY source_id
                       HAVING count(*) FILTER (WHERE verified AND NOT pending_detail
                           AND detail_cipher IS NOT NULL AND detail_updated_at=source_updated_at) <> 1)"
-                ).scalar::<bool>().await?.or_abort(409)?;
+                )
+                .scalar::<bool>()
+                .await?
+                .or_abort(409)?;
                 if missing {
-                    db::query!("UPDATE sync_redmine_connections SET state='failed', error_code='unverified_ids',
+                    db::query!(
+                        "UPDATE sync_redmine_connections SET state='failed', error_code='unverified_ids',
                         lease_until=NULL,last_full_at=NULL,upper_bound=NULL,due_at=clock_timestamp()+interval '5 minutes'
-                        WHERE connection_id={id}").update().await?;
-                    return Ok(());
+                        WHERE connection_id={id}"
+                    )
+                    .update()
+                    .await?;
+                    return Ok(None);
                 }
                 // All approved projects and all child reads must succeed together.
                 // A later denial must never publish a partially advanced cursor.
                 let streams = db::query!(
                     "UPDATE sync_redmine_streams SET watermark={upper} WHERE connection_id={id}
                        AND (watermark IS NULL OR watermark <= {upper})"
-                ).update().await?;
-                abort_unless(streams as usize == 2 * ids(id).await?.len(),409)?;
+                )
+                .update()
+                .await?;
+                abort_unless(streams as usize == 2 * ids(id).await?.len(), 409)?;
+                db::query!(
+                    "UPDATE sync_redmine_connections SET state='complete', lease_until=NULL,
+                     last_full_at=CASE WHEN full_scan THEN upper_bound ELSE last_full_at END,
+                     upper_bound=NULL,
+                     due_at=clock_timestamp()+interval '5 minutes'
+                     WHERE connection_id={id}"
+                )
+                .update()
+                .await?;
+                return Ok(None);
             }
-            db::query!(
-                "UPDATE sync_redmine_connections SET state={state}, lease_until=NULL,
-                 last_full_at=CASE WHEN {done} AND full_scan THEN upper_bound ELSE last_full_at END,
-                 upper_bound=CASE WHEN {done} THEN NULL ELSE upper_bound END,
-                 due_at=CASE WHEN {done} THEN clock_timestamp()+interval '5 minutes' ELSE clock_timestamp() END
-                 WHERE connection_id={id}"
-            ).update().await?;
-            Ok(())
-        }).await
+
+            // More detail rows remain in this scan window: keep the window pinned and
+            // immediately chain the next bounded batch job if the connection is still eligible.
+            let can_chain = super::super::snapshot::available(id).await.is_ok()
+                && super::super::exchange::inactive(id).await.is_ok();
+            let app_epoch = if can_chain {
+                super::super::apps::current(self.actor, id, "redmine").await.ok()
+            } else {
+                None
+            };
+            if let Some(app_epoch) = app_epoch {
+                let next_generation = db::query!(
+                    "UPDATE sync_redmine_connections
+                     SET generation = generation + 1,
+                         state = 'queued',
+                         error_code = NULL,
+                         lease_until = clock_timestamp() + interval '5 minutes',
+                         due_at = clock_timestamp()
+                     WHERE connection_id = {id}
+                     RETURNING generation"
+                )
+                .scalar::<i64>()
+                .await?
+                .or_abort(409)?;
+                Ok(Some((next_generation, app_epoch)))
+            } else {
+                db::query!(
+                    "UPDATE sync_redmine_connections
+                     SET state = 'ready', lease_until = NULL, due_at = clock_timestamp()
+                     WHERE connection_id = {id}"
+                )
+                .update()
+                .await?;
+                Ok(None)
+            }
+        })
+        .await?;
+
+        if let Some((next_generation, app_epoch)) = next_batch
+            && let Err(err) = Box::pin(async move {
+                ScanRedmine {
+                    app_epoch,
+                    connection_id: id,
+                    generation: next_generation,
+                }
+                .dispatch()
+                .await
+            })
+            .await
+        {
+            let _ = db::transaction(async |_| {
+                db::query!(
+                    "UPDATE sync_redmine_connections
+                     SET state = 'ready', lease_until = NULL
+                     WHERE connection_id = {id} AND generation = {next_generation} AND state = 'queued'"
+                )
+                .update()
+                .await?;
+                Ok(())
+            })
+            .await;
+            return Err(err);
+        }
+
+        Ok(())
     }
 }

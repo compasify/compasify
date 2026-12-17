@@ -89,7 +89,13 @@ function Settings({ status, submit }: { status: SyncStatus; submit: Submit }) {
     }
     return (
         <>
-            <p className="rounded-md bg-amber-500/10 p-3">{t('redmine.sync.testOnly')}</p>
+            {status.transport === 'live' ? (
+                <p className="rounded-md bg-emerald-500/10 p-3 text-emerald-700 dark:text-emerald-300">
+                    {t('redmine.sync.liveReady')}
+                </p>
+            ) : (
+                <p className="rounded-md bg-amber-500/10 p-3">{t('redmine.sync.testOnly')}</p>
+            )}
             <dl className="flex flex-wrap gap-x-5 gap-y-1" role="status">
                 {(['pending', 'uncertain', 'blocked'] as const).map((count) => (
                     <div key={count} className="flex gap-2">

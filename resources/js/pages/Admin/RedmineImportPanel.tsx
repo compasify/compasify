@@ -14,9 +14,11 @@ import {
     Sparkles,
     Users,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -139,18 +141,23 @@ export default function RedmineImportPanel({
     const [newTemplate, setNewTemplate] = useState<'kanban' | 'scrum'>('scrum');
     const [creatingProject, setCreatingProject] = useState(false);
 
+    const [showNewIssueType, setShowNewIssueType] = useState(false);
     const [newIssueTypeName, setNewIssueTypeName] = useState('');
+    const [issueTypeDialogError, setIssueTypeDialogError] = useState('');
     const [creatingIssueType, setCreatingIssueType] = useState(false);
     const [quickCreatingTrackerId, setQuickCreatingTrackerId] = useState<number | null>(null);
 
     const [showNewStatus, setShowNewStatus] = useState(false);
     const [newStatusName, setNewStatusName] = useState('');
     const [newStatusCategory, setNewStatusCategory] = useState<StatusCategory>('in_progress');
-    const [pendingStatusSourceId, setPendingStatusSourceId] = useState<number | null>(null);
+    const [pendingStatusSource, setPendingStatusSource] = useState<NamedId | null>(null);
+    const [statusDialogError, setStatusDialogError] = useState('');
     const [creatingStatus, setCreatingStatus] = useState(false);
 
     const [preview, setPreview] = useState<ImportPreview>();
     const [result, setResult] = useState<ImportResult>();
+    const [stepError, setStepError] = useState('');
+    const resultRef = useRef<HTMLDivElement>(null);
 
     async function loadOptions() {
         setLoading(true);
@@ -286,12 +293,19 @@ export default function RedmineImportPanel({
         }
     }
 
+    function openCreateIssueTypeDialog() {
+        setNewIssueTypeName('');
+        setIssueTypeDialogError('');
+        setShowNewIssueType(true);
+    }
+
     async function handleCreateIssueType(nameInput?: string, bindTrackerId?: number) {
         const trimmed = (nameInput ?? newIssueTypeName).trim();
         if (!trimmed || creatingIssueType) return;
         setCreatingIssueType(true);
         if (bindTrackerId !== undefined) setQuickCreatingTrackerId(bindTrackerId);
         setError('');
+        setIssueTypeDialogError('');
         try {
             const created = await request<{ id: number; name: string }>(`redmine/${connectionId}/import/issue-type`, {
                 name: trimmed,
@@ -322,32 +336,42 @@ export default function RedmineImportPanel({
                     });
                 }
             }
-            if (nameInput === undefined) setNewIssueTypeName('');
+            if (nameInput === undefined) {
+                setNewIssueTypeName('');
+                setShowNewIssueType(false);
+            }
             setPreview(undefined);
         } catch (code) {
-            setError(
+            const message =
                 code === 422
                     ? t('redmine.import.errors.createIssueTypeInvalid')
-                    : t('redmine.import.errors.createIssueTypeForbidden'),
-            );
+                    : t('redmine.import.errors.createIssueTypeForbidden');
+            if (nameInput === undefined) {
+                setIssueTypeDialogError(message);
+            } else {
+                setError(message);
+            }
         } finally {
             setCreatingIssueType(false);
             setQuickCreatingTrackerId(null);
         }
     }
 
-    function openCreateStatusFor(src: NamedId) {
-        setNewStatusName(src.name);
-        setNewStatusCategory(guessStatusCategory(src.name));
-        setPendingStatusSourceId(src.id);
+    function openCreateStatusFor(src?: NamedId) {
+        setNewStatusName(src?.name ?? '');
+        setNewStatusCategory(src ? guessStatusCategory(src.name) : 'in_progress');
+        setPendingStatusSource(src ?? null);
+        setStatusDialogError('');
         setShowNewStatus(true);
     }
 
-    async function handleCreateStatus() {
+    async function handleCreateStatus(event?: FormEvent) {
+        event?.preventDefault();
         const trimmed = newStatusName.trim();
         if (!trimmed || creatingStatus) return;
         setCreatingStatus(true);
         setError('');
+        setStatusDialogError('');
         try {
             const targetProjectIds = Array.from(
                 new Set(
@@ -375,8 +399,8 @@ export default function RedmineImportPanel({
                       }
                     : prev,
             );
-            if (pendingStatusSourceId !== null) {
-                setStatusMap((prev) => ({ ...prev, [String(pendingStatusSourceId)]: String(created.id) }));
+            if (pendingStatusSource !== null) {
+                setStatusMap((prev) => ({ ...prev, [String(pendingStatusSource.id)]: String(created.id) }));
             } else if (options) {
                 const lower = created.name.trim().toLowerCase();
                 const matching = options.source.statuses.filter((s) => s.name.trim().toLowerCase() === lower);
@@ -391,11 +415,11 @@ export default function RedmineImportPanel({
                 }
             }
             setNewStatusName('');
-            setPendingStatusSourceId(null);
+            setPendingStatusSource(null);
             setShowNewStatus(false);
             setPreview(undefined);
         } catch (code) {
-            setError(
+            setStatusDialogError(
                 code === 422
                     ? t('redmine.import.errors.createStatusInvalid')
                     : t('redmine.import.errors.createStatusForbidden'),
@@ -409,6 +433,7 @@ export default function RedmineImportPanel({
         if (!isMappingComplete || submitting) return;
         setSubmitting(true);
         setError('');
+        setStepError('');
         setResult(undefined);
         try {
             const data = await request<ImportPreview>(`redmine/${connectionId}/import/preview`, {
@@ -416,13 +441,15 @@ export default function RedmineImportPanel({
             });
             setPreview(data);
         } catch (code) {
-            setError(
+            const message =
                 code === 403
                     ? t('redmine.import.errors.previewForbidden')
                     : code === 422
                       ? t('redmine.import.errors.previewInvalid')
-                      : t('redmine.import.errors.previewFailed'),
-            );
+                      : t('redmine.import.errors.previewFailed');
+            setError(message);
+            setStepError(message);
+            toast.error(message);
         } finally {
             setSubmitting(false);
         }
@@ -432,6 +459,7 @@ export default function RedmineImportPanel({
         if (!preview || !isMappingComplete || submitting) return;
         setSubmitting(true);
         setError('');
+        setStepError('');
         try {
             const data = await request<ImportResult>(`redmine/${connectionId}/import/apply`, {
                 mapping: mappingPayload(),
@@ -439,15 +467,32 @@ export default function RedmineImportPanel({
             });
             setResult(data);
             setPreview(undefined);
+            toast.success(
+                t('redmine.import.importedToast', {
+                    created: data.created,
+                    skipped: data.skipped,
+                }),
+            );
+            requestAnimationFrame(() => {
+                resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            });
             void loadOptions();
         } catch (code) {
-            setError(
+            const message =
                 code === 409
                     ? t('redmine.import.errors.applyStale')
                     : code === 403
                       ? t('redmine.import.errors.applyForbidden')
-                      : t('redmine.import.errors.applyFailed'),
-            );
+                      : code === 422
+                        ? t('redmine.import.errors.previewInvalid')
+                        : code === 408 || code === 503 || code === 504
+                          ? t('redmine.import.errors.applyTimeout')
+                          : typeof code === 'number'
+                            ? t('redmine.import.errors.applyFailedWithCode', { code })
+                            : t('redmine.import.errors.applyFailed');
+            setError(message);
+            setStepError(message);
+            toast.error(message);
         } finally {
             setSubmitting(false);
         }
@@ -521,7 +566,10 @@ export default function RedmineImportPanel({
                 )}
 
                 {result && (
-                    <div className="space-y-3 rounded-lg border border-[var(--status-done-fg)]/25 bg-[var(--status-done-bg)] p-4 text-[var(--status-done-fg)]">
+                    <div
+                        ref={resultRef}
+                        className="space-y-3 rounded-lg border border-[var(--status-done-fg)]/25 bg-[var(--status-done-bg)] p-4 text-[var(--status-done-fg)]"
+                    >
                         <div className="flex items-center gap-2 text-sm font-semibold">
                             <CheckCircle2 className="size-4 shrink-0" />
                             <span>{t('redmine.import.resultTitle')}</span>
@@ -681,10 +729,21 @@ export default function RedmineImportPanel({
                         {/* Step 2: Field mappings (Many-to-1 allowed) */}
                         <div className="grid gap-4 lg:grid-cols-3">
                             {/* Trackers */}
-                            <div className="space-y-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
-                                <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                    {t('redmine.import.stepTrackers')}
-                                </h4>
+                            <div className="min-w-0 space-y-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
+                                <div className="flex items-center justify-between gap-2">
+                                    <h4 className="truncate text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                        {t('redmine.import.stepTrackers')}
+                                    </h4>
+                                    <button
+                                        type="button"
+                                        onClick={openCreateIssueTypeDialog}
+                                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                                        data-testid="redmine-open-new-type-dialog"
+                                    >
+                                        <Plus className="size-3 text-[var(--accent-fg)]" />
+                                        <span>{t('redmine.import.createNew')}</span>
+                                    </button>
+                                </div>
                                 {options.source.trackers.map((src) => {
                                     const hasExactType = options.targets.issue_types.some(
                                         (t) => t.name.trim().toLowerCase() === src.name.trim().toLowerCase(),
@@ -723,7 +782,7 @@ export default function RedmineImportPanel({
                                                     setPreview(undefined);
                                                 }}
                                             >
-                                                <SelectTrigger className="h-8 w-full text-xs">
+                                                <SelectTrigger className="h-8 w-full min-w-0 text-xs">
                                                     <SelectValue
                                                         placeholder={t('redmine.import.selectTypePlaceholder')}
                                                     />
@@ -739,45 +798,24 @@ export default function RedmineImportPanel({
                                         </div>
                                     );
                                 })}
-                                <details className="group rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)]">
-                                    <summary className="flex cursor-pointer list-none items-center justify-between gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-primary)] select-none hover:bg-[var(--bg-hover)]/50">
-                                        <span className="flex items-center gap-1">
-                                            <Plus className="size-3 text-[var(--accent-fg)]" />
-                                            <span>{t('redmine.import.newIssueTypeToggle')}</span>
-                                        </span>
-                                        <ChevronDown className="size-3 text-[var(--text-muted)] transition-transform group-open:rotate-180" />
-                                    </summary>
-                                    <div className="flex items-center gap-1.5 border-t border-[var(--border-subtle)] p-2">
-                                        <Input
-                                            className="h-7 flex-1 text-xs"
-                                            placeholder={t('redmine.import.newIssueTypePlaceholder')}
-                                            value={newIssueTypeName}
-                                            maxLength={60}
-                                            onChange={(e) => setNewIssueTypeName(e.target.value)}
-                                        />
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            className="h-7 px-2 text-xs"
-                                            disabled={creatingIssueType || !newIssueTypeName.trim()}
-                                            onClick={() => void handleCreateIssueType()}
-                                        >
-                                            {creatingIssueType && quickCreatingTrackerId === null ? (
-                                                <Loader2 className="size-3 animate-spin" />
-                                            ) : (
-                                                t('redmine.import.createButton')
-                                            )}
-                                        </Button>
-                                    </div>
-                                </details>
                             </div>
 
                             {/* Statuses */}
-                            <div className="space-y-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
-                                <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                                    {t('redmine.import.stepStatuses')}
-                                </h4>
+                            <div className="min-w-0 space-y-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
+                                <div className="flex items-center justify-between gap-2">
+                                    <h4 className="truncate text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                                        {t('redmine.import.stepStatuses')}
+                                    </h4>
+                                    <button
+                                        type="button"
+                                        onClick={() => openCreateStatusFor()}
+                                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                                        data-testid="redmine-open-new-status-dialog"
+                                    >
+                                        <Plus className="size-3 text-[var(--accent-fg)]" />
+                                        <span>{t('redmine.import.createNew')}</span>
+                                    </button>
+                                </div>
                                 {options.source.statuses.map((src) => {
                                     const hasExactStatus = options.targets.statuses.some(
                                         (s) => s.name.trim().toLowerCase() === src.name.trim().toLowerCase(),
@@ -811,7 +849,7 @@ export default function RedmineImportPanel({
                                                     setPreview(undefined);
                                                 }}
                                             >
-                                                <SelectTrigger className="h-8 w-full text-xs">
+                                                <SelectTrigger className="h-8 w-full min-w-0 text-xs">
                                                     <SelectValue
                                                         placeholder={t('redmine.import.selectStatusPlaceholder')}
                                                     />
@@ -830,81 +868,10 @@ export default function RedmineImportPanel({
                                         </div>
                                     );
                                 })}
-                                <div className="rounded-md border border-[var(--border-default)] bg-[var(--bg-elevated)]">
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setShowNewStatus((open) => {
-                                                if (open) setPendingStatusSourceId(null);
-                                                return !open;
-                                            });
-                                        }}
-                                        className="flex w-full items-center justify-between gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-primary)] select-none hover:bg-[var(--bg-hover)]/50"
-                                    >
-                                        <span className="flex items-center gap-1">
-                                            <Plus className="size-3 text-[var(--accent-fg)]" />
-                                            <span>{t('redmine.import.newStatusToggle')}</span>
-                                        </span>
-                                        <ChevronDown
-                                            className={`size-3 text-[var(--text-muted)] transition-transform ${showNewStatus ? 'rotate-180' : ''}`}
-                                        />
-                                    </button>
-                                    {showNewStatus && (
-                                        <div className="space-y-2 border-t border-[var(--border-subtle)] p-2.5">
-                                            <Input
-                                                className="h-7 w-full text-xs"
-                                                placeholder={t('redmine.import.newStatusPlaceholder')}
-                                                value={newStatusName}
-                                                maxLength={80}
-                                                onChange={(e) => setNewStatusName(e.target.value)}
-                                            />
-                                            <div className="flex items-center gap-1.5">
-                                                <Select
-                                                    value={newStatusCategory}
-                                                    onValueChange={(v) => setNewStatusCategory(v as StatusCategory)}
-                                                >
-                                                    <SelectTrigger className="h-7 flex-1 text-xs">
-                                                        <SelectValue />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        <SelectItem value="to_do">
-                                                            {t('redmine.import.statusCategoryOptions.to_do')}
-                                                        </SelectItem>
-                                                        <SelectItem value="in_progress">
-                                                            {t('redmine.import.statusCategoryOptions.in_progress')}
-                                                        </SelectItem>
-                                                        <SelectItem value="done">
-                                                            {t('redmine.import.statusCategoryOptions.done')}
-                                                        </SelectItem>
-                                                    </SelectContent>
-                                                </Select>
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    variant="outline"
-                                                    className="h-7 shrink-0 px-2 text-xs"
-                                                    disabled={creatingStatus || !newStatusName.trim()}
-                                                    onClick={() => void handleCreateStatus()}
-                                                >
-                                                    {creatingStatus ? (
-                                                        <Loader2 className="size-3 animate-spin" />
-                                                    ) : pendingStatusSourceId !== null ? (
-                                                        t('redmine.import.createAndSelect')
-                                                    ) : (
-                                                        t('redmine.import.createButton')
-                                                    )}
-                                                </Button>
-                                            </div>
-                                            <p className="text-[11px] leading-snug text-[var(--text-muted)]">
-                                                {t('redmine.import.newStatusHint')}
-                                            </p>
-                                        </div>
-                                    )}
-                                </div>
                             </div>
 
                             {/* Priorities */}
-                            <div className="space-y-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
+                            <div className="min-w-0 space-y-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
                                 <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                                     {t('redmine.import.stepPriorities')}
                                 </h4>
@@ -920,7 +887,7 @@ export default function RedmineImportPanel({
                                                 setPreview(undefined);
                                             }}
                                         >
-                                            <SelectTrigger className="h-8 w-full text-xs">
+                                            <SelectTrigger className="h-8 w-full min-w-0 text-xs">
                                                 <SelectValue
                                                     placeholder={t('redmine.import.selectPriorityPlaceholder')}
                                                 />
@@ -1024,6 +991,15 @@ export default function RedmineImportPanel({
                             })()}
 
                         {/* Step 3: Preview & Apply */}
+                        {stepError && !preview && (
+                            <p
+                                role="alert"
+                                className="flex items-start gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3.5 py-2.5 text-xs text-[var(--danger-fg)]"
+                            >
+                                <ShieldAlert className="mt-0.5 size-4 shrink-0" />
+                                <span>{stepError}</span>
+                            </p>
+                        )}
                         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                             <p className="text-[var(--text-muted)]">{t('redmine.import.manyToOneHint')}</p>
                             <Button
@@ -1080,6 +1056,15 @@ export default function RedmineImportPanel({
                                         </span>
                                     </p>
                                 )}
+                                {stepError && (
+                                    <p
+                                        role="alert"
+                                        className="flex items-start gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]"
+                                    >
+                                        <ShieldAlert className="mt-0.5 size-4 shrink-0" />
+                                        <span>{stepError}</span>
+                                    </p>
+                                )}
                                 <div className="flex justify-end">
                                     <Button
                                         type="button"
@@ -1089,7 +1074,9 @@ export default function RedmineImportPanel({
                                         onClick={() => void handleApply()}
                                     >
                                         {submitting && <Loader2 className="size-3.5 animate-spin" />}
-                                        {t('redmine.import.confirmApplyButton', { count: preview.to_create })}
+                                        {submitting
+                                            ? t('redmine.import.importingButton', { count: preview.to_create })
+                                            : t('redmine.import.confirmApplyButton', { count: preview.to_create })}
                                     </Button>
                                 </div>
                             </div>
@@ -1097,6 +1084,162 @@ export default function RedmineImportPanel({
                     </>
                 )}
             </div>
+
+            {/* Create Issue Type Dialog */}
+            <Dialog
+                open={showNewIssueType}
+                onOpenChange={(open) => {
+                    setShowNewIssueType(open);
+                    if (!open) setIssueTypeDialogError('');
+                }}
+            >
+                <DialogContent className="max-w-md" data-testid="redmine-new-type-dialog">
+                    <DialogHeader>
+                        <DialogTitle>{t('redmine.import.newIssueTypeToggle')}</DialogTitle>
+                        <DialogDescription>{t('redmine.import.newIssueTypeDescription')}</DialogDescription>
+                    </DialogHeader>
+                    <form
+                        className="space-y-4"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            void handleCreateIssueType();
+                        }}
+                    >
+                        {issueTypeDialogError && (
+                            <p
+                                role="alert"
+                                className="flex items-start gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]"
+                            >
+                                <ShieldAlert className="mt-0.5 size-4 shrink-0" />
+                                <span>{issueTypeDialogError}</span>
+                            </p>
+                        )}
+                        <label className="block space-y-1.5">
+                            <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                {t('redmine.import.issueTypeNameLabel')}
+                            </span>
+                            <Input
+                                autoFocus
+                                placeholder={t('redmine.import.newIssueTypePlaceholder')}
+                                value={newIssueTypeName}
+                                maxLength={60}
+                                onChange={(e) => setNewIssueTypeName(e.target.value)}
+                            />
+                        </label>
+                        <div className="flex justify-end gap-2 pt-2">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                disabled={creatingIssueType}
+                                onClick={() => setShowNewIssueType(false)}
+                            >
+                                {t('redmine.cancel')}
+                            </Button>
+                            <Button type="submit" disabled={creatingIssueType || !newIssueTypeName.trim()}>
+                                {creatingIssueType && quickCreatingTrackerId === null && (
+                                    <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+                                )}
+                                {t('redmine.import.createButton')}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            {/* Create Status Dialog */}
+            <Dialog
+                open={showNewStatus}
+                onOpenChange={(open) => {
+                    setShowNewStatus(open);
+                    if (!open) {
+                        setPendingStatusSource(null);
+                        setStatusDialogError('');
+                    }
+                }}
+            >
+                <DialogContent className="max-w-md" data-testid="redmine-new-status-dialog">
+                    <DialogHeader>
+                        <DialogTitle>{t('redmine.import.newStatusToggle')}</DialogTitle>
+                        <DialogDescription>
+                            {pendingStatusSource
+                                ? t('redmine.import.newStatusForSource', { name: pendingStatusSource.name })
+                                : t('redmine.import.newStatusHint')}
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form className="space-y-4" onSubmit={(event) => void handleCreateStatus(event)}>
+                        {statusDialogError && (
+                            <p
+                                role="alert"
+                                className="flex items-start gap-2 rounded-md border border-[var(--danger-fg)]/30 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-fg)]"
+                            >
+                                <ShieldAlert className="mt-0.5 size-4 shrink-0" />
+                                <span>{statusDialogError}</span>
+                            </p>
+                        )}
+                        <label className="block space-y-1.5">
+                            <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                {t('redmine.import.statusNameLabel')}
+                            </span>
+                            <Input
+                                autoFocus
+                                placeholder={t('redmine.import.newStatusPlaceholder')}
+                                value={newStatusName}
+                                maxLength={80}
+                                onChange={(e) => setNewStatusName(e.target.value)}
+                            />
+                        </label>
+                        <div className="space-y-1.5">
+                            <span className="block text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                {t('redmine.import.statusCategoryLabel')}
+                            </span>
+                            <Select
+                                value={newStatusCategory}
+                                onValueChange={(v) => setNewStatusCategory(v as StatusCategory)}
+                            >
+                                <SelectTrigger className="w-full" data-testid="redmine-new-status-category">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent className="z-[60]">
+                                    <SelectItem value="to_do">
+                                        {t('redmine.import.statusCategoryOptions.to_do')}
+                                    </SelectItem>
+                                    <SelectItem value="in_progress">
+                                        {t('redmine.import.statusCategoryOptions.in_progress')}
+                                    </SelectItem>
+                                    <SelectItem value="done">
+                                        {t('redmine.import.statusCategoryOptions.done')}
+                                    </SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        {pendingStatusSource && (
+                            <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                                {t('redmine.import.newStatusHint')}
+                            </p>
+                        )}
+                        <div className="flex justify-end gap-2 pt-2">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                disabled={creatingStatus}
+                                onClick={() => setShowNewStatus(false)}
+                            >
+                                {t('redmine.cancel')}
+                            </Button>
+                            <Button
+                                type="submit"
+                                data-testid="redmine-new-status-submit"
+                                disabled={creatingStatus || !newStatusName.trim()}
+                            >
+                                {creatingStatus && <Loader2 className="mr-1.5 size-3.5 animate-spin" />}
+                                {pendingStatusSource !== null
+                                    ? t('redmine.import.createAndSelect')
+                                    : t('redmine.import.createButton')}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
         </section>
     );
 }

@@ -43,3 +43,6 @@ mod collaboration_sync;
 
 #[path = "project_sync/catalog_sync.rs"]
 mod catalog_sync;
+
+#[path = "project_sync/live_sync.rs"]
+mod live_sync;

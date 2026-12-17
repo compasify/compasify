@@ -7,6 +7,7 @@ pub mod exchange;
 pub mod graph;
 mod item;
 pub mod jira;
+pub mod profiles;
 pub mod redmine;
 pub mod snapshot;
 pub mod wizard;

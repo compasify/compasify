@@ -401,7 +401,10 @@ pub(super) async fn profiles(
         super::collaboration::Provider::parse(provider)?.profiles(config.section::<CollaborationSources>())
     };
     db::transaction(async |_| SyncPolicy::authorize(actor.user, actor.org).await).await?;
-    let routes: Vec<Value> = serde_json::from_str(raw.unwrap_or("[]")).map_err(|_| laravel::abort(503))?;
+    let mut routes: Vec<Value> = serde_json::from_str(raw.unwrap_or("[]")).map_err(|_| laravel::abort(503))?;
+    if let Ok(db_routes) = super::profiles::load_for_actor(actor, provider).await {
+        routes.extend(db_routes);
+    }
     let mut aliases = BTreeSet::new();
     let mut sites = BTreeSet::new();
     let mut selected = vec![];

@@ -80,6 +80,64 @@ impl Client {
             .await
             .map_err(|_| Failure::Timeout)?
     }
+
+    /// Outbound bi-directional update for GitHub issue state, labels, or comment.
+    pub async fn push_update(
+        &self,
+        gate: &dyn Gate,
+        issue_id: &str,
+        state: Option<&str>,
+        label_ids: Option<&[String]>,
+        comment_body: Option<&str>,
+    ) -> Result<()> {
+        use transport::Transport as _;
+        if !valid_id(issue_id) {
+            return Err(Failure::Configuration);
+        }
+        if state.is_some() || label_ids.is_some() {
+            let mut input = serde_json::Map::new();
+            input.insert("id".into(), serde_json::Value::String(issue_id.to_owned()));
+            if let Some(st) = state {
+                let normalized = match st.to_ascii_uppercase().as_str() {
+                    "OPEN" => "OPEN",
+                    "CLOSED" => "CLOSED",
+                    _ => return Err(Failure::Configuration),
+                };
+                input.insert("state".into(), serde_json::Value::String(normalized.to_owned()));
+            }
+            if let Some(labels) = label_ids {
+                input.insert("labelIds".into(), serde_json::json!(labels));
+            }
+            let payload = serde_json::json!({
+                "query": "mutation UpdateIssue($input: UpdateIssueInput!) { updateIssue(input: $input) { issue { id } } }",
+                "variables": { "input": input }
+            });
+            let resp = transport::GitHub
+                .query(self, gate, payload.to_string().into_bytes(), 256 * 1024)
+                .await?;
+            let body: serde_json::Value = serde_json::from_slice(&resp).map_err(|_| Failure::Invalid)?;
+            if body.get("errors").and_then(|v| v.as_array()).is_some_and(|e| !e.is_empty()) {
+                return Err(Failure::Invalid);
+            }
+        }
+        if let Some(comment) = comment_body {
+            if comment.trim().is_empty() || comment.len() > 65_536 {
+                return Err(Failure::Configuration);
+            }
+            let payload = serde_json::json!({
+                "query": "mutation AddComment($input: AddCommentInput!) { addComment(input: $input) { commentEdge { node { id } } } }",
+                "variables": { "input": { "subjectId": issue_id, "body": comment } }
+            });
+            let resp = transport::GitHub
+                .query(self, gate, payload.to_string().into_bytes(), 256 * 1024)
+                .await?;
+            let body: serde_json::Value = serde_json::from_slice(&resp).map_err(|_| Failure::Invalid)?;
+            if body.get("errors").and_then(|v| v.as_array()).is_some_and(|e| !e.is_empty()) {
+                return Err(Failure::Invalid);
+            }
+        }
+        Ok(())
+    }
 }
 
 // Opaque global IDs, not paths, display names or repository-local numbers.

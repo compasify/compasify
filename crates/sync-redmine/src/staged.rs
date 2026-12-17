@@ -29,6 +29,15 @@ pub struct StagedRelation {
     pub delay: Option<i32>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StagedAttachment {
+    pub id: i64,
+    pub filename: String,
+    pub filesize: Option<u64>,
+    pub content_type: Option<String>,
+    pub content_url: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct StagedIssue {
     pub id: i64,
@@ -45,9 +54,11 @@ pub struct StagedIssue {
     pub start_date: Option<String>,
     pub due_date: Option<String>,
     pub estimated_hours: Option<f64>,
+    pub done_ratio: Option<i32>,
     pub has_detail: bool,
     pub journals: Vec<StagedJournal>,
     pub relations: Vec<StagedRelation>,
+    pub attachments: Vec<StagedAttachment>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -68,7 +79,11 @@ fn named_ref(value: Option<&Value>, fallback_id: i64, fallback_name: &str) -> Na
             name: fallback_name.to_owned(),
         };
     };
-    let id = obj.get("id").and_then(Value::as_i64).filter(|n| *n > 0).unwrap_or(fallback_id);
+    let id = obj
+        .get("id")
+        .and_then(Value::as_i64)
+        .filter(|n| *n > 0)
+        .unwrap_or(fallback_id);
     let name = obj
         .get("name")
         .and_then(Value::as_str)
@@ -133,6 +148,11 @@ pub fn parse_staged_issue(body: &Value, fallback_project_id: i64, has_detail: bo
         .get("estimated_hours")
         .and_then(Value::as_f64)
         .filter(|h| h.is_finite() && *h >= 0.0);
+    let done_ratio = body
+        .get("done_ratio")
+        .and_then(Value::as_i64)
+        .and_then(|d| i32::try_from(d).ok())
+        .filter(|d| (0..=100).contains(d));
 
     let mut journals = Vec::new();
     if let Some(items) = body.get("journals").and_then(Value::as_array) {
@@ -182,6 +202,28 @@ pub fn parse_staged_issue(body: &Value, fallback_project_id: i64, has_detail: bo
         }
     }
 
+    let mut attachments = Vec::new();
+    if let Some(items) = body.get("attachments").and_then(Value::as_array) {
+        for att in items.iter().take(200) {
+            let Some(aid) = att.get("id").and_then(Value::as_i64).filter(|n| *n > 0) else {
+                continue;
+            };
+            let Some(filename) = opt_non_empty_str(att.get("filename")) else {
+                continue;
+            };
+            let filesize = att.get("filesize").and_then(Value::as_u64);
+            let content_type = opt_non_empty_str(att.get("content_type"));
+            let content_url = opt_non_empty_str(att.get("content_url"));
+            attachments.push(StagedAttachment {
+                id: aid,
+                filename,
+                filesize,
+                content_type,
+                content_url,
+            });
+        }
+    }
+
     Ok(StagedIssue {
         id,
         project_id,
@@ -197,9 +239,11 @@ pub fn parse_staged_issue(body: &Value, fallback_project_id: i64, has_detail: bo
         start_date,
         due_date,
         estimated_hours,
+        done_ratio,
         has_detail,
         journals,
         relations,
+        attachments,
     })
 }
 
