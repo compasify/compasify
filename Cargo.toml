@@ -54,11 +54,7 @@ name = "app"
 [features]
 wasm-apps = ["compasify-apps/wasm-apps"]
 default = ["agent-runtime"]
-agent-runtime = [
-    "dep:compasify-agent-runtime",
-    "compasify-agents/agent-runtime",
-    "compasify-openapi/agent-runtime",
-]
+agent-runtime = ["dep:compasify-agent-runtime", "compasify-agents/agent-runtime", "compasify-openapi/agent-runtime"]
 
 [dependencies]
 compasify-agents = { path = "crates/compasify-agents", default-features = false }
