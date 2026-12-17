@@ -6,7 +6,7 @@ pub mod audit_logs;
 pub mod auth;
 pub mod backlog;
 pub mod boards;
-pub mod crm;
+pub use compasify_crm::http::handlers::crm;
 pub mod enterprise_compliance;
 pub mod guest_sandbox;
 pub mod itsm_portal;

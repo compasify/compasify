@@ -1,7 +1,14 @@
 use std::collections::HashMap;
 
 use compasify_agents::models::AgentDelivery;
+use compasify_core::services::org_context::ensure_user_has_organization;
 use compasify_docs::models::{Page, PageAccess, PageScope, ProjectPage};
+use compasify_richtext::tiptap;
+use compasify_work_core::actions::projects::create::{CreateProjectParams, create_project};
+use compasify_work_core::models::{
+    CustomerAccount, DefaultAssignee, OrganizationMember, Project, ProjectBlueprint, ProjectBudget, ProjectMemory,
+    ProjectTemplate, User,
+};
 use laravel::http::{Created, Response};
 use laravel::inertia::{self, props};
 use laravel::model::{create, update};
@@ -10,14 +17,10 @@ use laravel::time::{Timestamp, civil::Date};
 use laravel::validation::Sometimes;
 use serde_json::{Value, json};
 
-use crate::actions::organizations::bootstrap::ensure_user_has_organization;
-use crate::actions::projects::create::{CreateProjectParams, create_project};
 use crate::models::{
     CrmActivity, CrmContact, CrmDeal, CrmDealLineItem, CrmLead, CrmPipeline, CrmPipelineStage, CrmProduct,
-    CrmWorkspaceSetting, CustomerAccount, DefaultAssignee, OrganizationMember, Project, ProjectBlueprint,
-    ProjectBudget, ProjectMemory, ProjectTemplate, User,
+    CrmWorkspaceSetting,
 };
-use crate::services::tiptap;
 
 #[laravel::input]
 #[validate(authenticated)]

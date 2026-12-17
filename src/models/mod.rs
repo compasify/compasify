@@ -6,14 +6,16 @@ pub use compasify_automation::models::{
     AutomationRunStatus,
 };
 pub use compasify_core::models::DeferredNotification;
+pub use compasify_crm::models::{
+    CrmActivity, CrmContact, CrmDeal, CrmDealLineItem, CrmLead, CrmPipeline, CrmPipelineStage, CrmProduct,
+    CrmWorkspaceSetting,
+};
 pub use compasify_enterprise::models::*;
 pub use compasify_work_core::models::{
     ActivityType, ApprovalDecision, ApprovalRequest, ApprovalStage, AsyncCheckin, AsyncCheckinResponse,
     AttachmentAnnotation, AttachmentVersion, AutoShiftMode, BlueprintStatus, BoardColumnAxis, BoardPolicy,
     BulkJobStatus, BulkOperationJob, BulkOperationJobPolicy, CalendarFeedScope, CalendarFeedToken,
-    CalendarFeedTokenPolicy, CalendarProvider, CalendarSyncDirection, ChecklistTemplate, CrmActivity, CrmContact,
-    CrmDeal, CrmDealLineItem, CrmLead, CrmPipeline, CrmPipelineStage, CrmProduct, CrmWorkspaceSetting,
-    CustomFieldEntityScope,
+    CalendarFeedTokenPolicy, CalendarProvider, CalendarSyncDirection, ChecklistTemplate, CustomFieldEntityScope,
     CustomFieldOptionBundle, CustomFieldStateMachine, CustomerAccount, CustomerRequest, CustomerTier, DependencyKind,
     DiscoveryIdea, DiscoveryIdeaStatus, DurationUnit, EntityCustomFieldValue, ExternalCalendarConnection,
     ExternalCalendarConnectionPolicy, FieldRuleMode, GovernanceBundle, GovernanceBundleProject,

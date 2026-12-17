@@ -1,7 +1,6 @@
 mod board;
 mod bulk_calendar;
 mod collaboration;
-mod crm;
 mod custom_field;
 mod discovery;
 mod filter;
@@ -38,10 +37,6 @@ pub use collaboration::{
     IssueLink, IssueLinkType, IssueVote, IssueWatcher, LagUnit, Worklog, WorklogFactory, WorklogPolicy,
 };
 pub use compasify_core::models::*;
-pub use crm::{
-    CrmActivity, CrmContact, CrmDeal, CrmDealLineItem, CrmLead, CrmPipeline, CrmPipelineStage, CrmProduct,
-    CrmWorkspaceSetting,
-};
 pub use custom_field::{
     CustomField, CustomFieldContext, CustomFieldEntityScope, CustomFieldFactory, CustomFieldOptionBundle,
     CustomFieldStateMachine, CustomFieldType, EntityCustomFieldValue, FieldScreen, FieldScreenFactory,
