@@ -22,6 +22,8 @@ pub enum CustomFieldType {
     MultiUserPicker,
     Url,
     Labels,
+    Formula,
+    Rollup,
 }
 
 impl From<CustomFieldType> for jql::CustomFieldType {
@@ -40,6 +42,8 @@ impl From<CustomFieldType> for jql::CustomFieldType {
             CustomFieldType::MultiUserPicker => Self::MultiUserPicker,
             CustomFieldType::Url => Self::Url,
             CustomFieldType::Labels => Self::Labels,
+            CustomFieldType::Formula => Self::Formula,
+            CustomFieldType::Rollup => Self::Rollup,
         }
     }
 }
@@ -54,6 +58,10 @@ pub struct CustomField {
     pub description: Option<String>,
     #[default]
     pub options: Value,
+    #[default]
+    pub formula_config: Value,
+    #[default]
+    pub is_computed: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

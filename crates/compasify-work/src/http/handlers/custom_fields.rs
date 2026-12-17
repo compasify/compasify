@@ -8,7 +8,10 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defaults, ensure_user_has_organization};
-use crate::models::{CustomField, CustomFieldContext, CustomFieldType, IssueType, OrganizationPolicy, Project, User};
+use crate::models::{
+    CustomField, CustomFieldContext, CustomFieldType, IssueType, OrganizationPolicy, Project, ProjectPolicy, User,
+};
+use crate::services::formula_engine::{evaluate_formula, recalculate_project_computed_fields};
 
 #[derive(Serialize)]
 pub struct CustomFieldDto {
@@ -19,6 +22,8 @@ pub struct CustomFieldDto {
     pub field_type: CustomFieldType,
     pub description: Option<String>,
     pub options: Value,
+    pub formula_config: Value,
+    pub is_computed: bool,
     pub contexts: Vec<CustomFieldContext>,
     pub created_at: laravel::time::Timestamp,
     pub updated_at: laravel::time::Timestamp,
@@ -46,6 +51,8 @@ pub struct StoreCustomFieldInput {
     pub description: Option<String>,
     #[serde(default = "empty_array")]
     pub options: Value,
+    #[serde(default = "empty_object")]
+    pub formula_config: Value,
     #[serde(default)]
     pub contexts: Vec<CustomFieldContextInput>,
 }
@@ -58,11 +65,16 @@ pub struct UpdateCustomFieldInput {
     #[validate(max_length(500))]
     pub description: Sometimes<Option<String>>,
     pub options: Sometimes<Value>,
+    pub formula_config: Sometimes<Value>,
     pub contexts: Option<Vec<CustomFieldContextInput>>,
 }
 
 fn empty_array() -> Value {
     json!([])
+}
+
+fn empty_object() -> Value {
+    json!({})
 }
 
 pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Page> {
@@ -88,6 +100,8 @@ pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Res
             field_type: f.field_type,
             description: f.description,
             options: f.options,
+            formula_config: f.formula_config,
+            is_computed: f.is_computed || matches!(f.field_type, CustomFieldType::Formula | CustomFieldType::Rollup),
             contexts: f.contexts.to_vec(),
             created_at: f.created_at,
             updated_at: f.updated_at,
@@ -150,6 +164,21 @@ pub async fn store(
         invalid!(field_key => format!("A custom field with key '{base_key}' already exists."));
     }
 
+    let is_computed = matches!(form.field_type, CustomFieldType::Formula | CustomFieldType::Rollup);
+    if form.field_type == CustomFieldType::Formula {
+        let expr = form
+            .formula_config
+            .get("expression")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if expr.trim().is_empty() {
+            invalid!(formula_config => "Formula custom fields require a non-empty expression.");
+        }
+        if let Err(err) = evaluate_formula(expr, &std::collections::HashMap::new()) {
+            invalid!(formula_config => format!("Invalid formula expression: {err}"));
+        }
+    }
+
     let cf = db::transaction(async |_| {
         let cf = create!(CustomField {
             organization_id: org.id,
@@ -158,6 +187,8 @@ pub async fn store(
             field_type: form.field_type,
             description: form.description.as_deref().map(str::trim).filter(|s| !s.is_empty()),
             options: form.options.clone(),
+            formula_config: form.formula_config.clone(),
+            is_computed,
         })
         .await?;
 
@@ -184,6 +215,8 @@ pub async fn store(
             "name": loaded.name,
             "field_key": loaded.field_key,
             "field_type": loaded.field_type,
+            "formula_config": loaded.formula_config,
+            "is_computed": loaded.is_computed,
             "contexts": *loaded.contexts,
         }))
         .into_response());
@@ -217,6 +250,20 @@ pub async fn update(
         }
         if let Sometimes::Present(ref opts) = form.options {
             update!(custom_field { options: opts.clone() }).await?;
+        }
+        if let Sometimes::Present(ref fcfg) = form.formula_config {
+            if custom_field.field_type == CustomFieldType::Formula {
+                let expr = fcfg.get("expression").and_then(Value::as_str).unwrap_or("");
+                if !expr.trim().is_empty()
+                    && let Err(err) = evaluate_formula(expr, &std::collections::HashMap::new())
+                {
+                    invalid!(formula_config => format!("Invalid formula expression: {err}"));
+                }
+            }
+            update!(custom_field {
+                formula_config: fcfg.clone(),
+            })
+            .await?;
         }
         if let Some(ref contexts) = form.contexts {
             let cfid = custom_field.id as i64;
@@ -265,4 +312,17 @@ pub async fn destroy(
 
     inertia::flash("toast", "Custom field deleted.")?;
     Ok(Redirect::back().into_response())
+}
+
+pub async fn recalculate_project(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+) -> laravel::Result<Response> {
+    user.authorize(ProjectPolicy::administer, &project).await?;
+    let updated = recalculate_project_computed_fields(project.organization_id, project.id).await?;
+    Ok(Json(json!({
+        "project_id": project.id,
+        "recalculated_issues": updated,
+    }))
+    .into_response())
 }

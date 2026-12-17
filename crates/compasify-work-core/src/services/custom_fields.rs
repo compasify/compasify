@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use laravel::db;
+use laravel::model::create;
 use laravel::time::civil::{Date, DateTime};
 use laravel::time::{Timestamp, tz::TimeZone};
 use laravel::validation::invalid;
@@ -8,8 +9,8 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::models::{
-    CustomField, CustomFieldContext, CustomFieldType, FieldScreen, FieldScreenScheme, Issue, OrganizationMember,
-    Project,
+    ActivityAction, CustomField, CustomFieldContext, CustomFieldType, FieldScreen, FieldScreenScheme, Issue,
+    IssueActivity, OrganizationMember, Project,
 };
 
 #[derive(Clone, Debug, Serialize)]
@@ -21,6 +22,8 @@ pub struct ResolvedCustomFieldDto {
     pub field_type: CustomFieldType,
     pub description: Option<String>,
     pub options: Vec<String>,
+    pub formula_config: Value,
+    pub is_computed: bool,
     pub is_required: bool,
     pub default_value: Option<Value>,
 }
@@ -73,6 +76,8 @@ impl CustomFieldService {
                     field_type: cf.field_type,
                     description: cf.description,
                     options,
+                    formula_config: cf.formula_config,
+                    is_computed: cf.is_computed || matches!(cf.field_type, CustomFieldType::Formula | CustomFieldType::Rollup),
                     is_required,
                     default_value,
                 });
@@ -208,6 +213,9 @@ impl CustomFieldService {
         let mut prepared = HashMap::new();
 
         for cf in applicable {
+            if cf.is_computed || matches!(cf.field_type, CustomFieldType::Formula | CustomFieldType::Rollup) {
+                continue;
+            }
             if let Some(val) = find_raw_value(raw_values, cf.id, &cf.field_key) {
                 let required = cf.is_required;
                 if val.is_null() {
@@ -315,6 +323,71 @@ impl CustomFieldService {
         }
 
         Ok(next_json)
+    }
+
+    /// Writes per-custom-field `IssueActivity` rows (`field_name = "cf_<id>"`)
+    /// so JQL v2 `WAS` / `WAS NOT` / `CHANGED` history queries work natively on
+    /// every custom field alongside standard fields.
+    pub async fn record_custom_field_activities_in_tx(
+        issue_id: u64,
+        actor_id: Option<u64>,
+        action: ActivityAction,
+        old_json: &Value,
+        updates: &HashMap<u64, NormalizedCustomValue>,
+    ) -> laravel::Result<()> {
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let now = laravel::now();
+        let old_map = old_json.as_object();
+        let mut cf_ids: Vec<u64> = updates.keys().copied().collect();
+        cf_ids.sort_unstable();
+
+        for cf_id in cf_ids {
+            let norm = &updates[&cf_id];
+            let cf_key = format!("cf_{cf_id}");
+            let old_val = old_map.and_then(|m| m.get(&cf_key)).cloned().filter(|v| !v.is_null());
+            let new_val = if norm.is_empty() {
+                None
+            } else {
+                Some(norm.value_json.clone())
+            };
+            if action != ActivityAction::Created && old_val == new_val {
+                continue;
+            }
+            let old_display = old_val.as_ref().and_then(format_cf_display);
+            let new_display = norm
+                .value_text
+                .clone()
+                .or_else(|| new_val.as_ref().and_then(format_cf_display));
+            create!(IssueActivity {
+                issue_id,
+                actor_id,
+                action,
+                field_name: Some(cf_key),
+                old_value: if action == ActivityAction::Created { None } else { old_val },
+                new_value: new_val,
+                old_display: if action == ActivityAction::Created { None } else { old_display },
+                new_display,
+                created_at: &now,
+            })
+            .await?;
+        }
+        Ok(())
+    }
+}
+
+fn format_cf_display(val: &Value) -> Option<String> {
+    match val {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        Value::Bool(b) => Some(b.to_string()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Array(arr) => {
+            let parts: Vec<String> = arr.iter().filter_map(format_cf_display).collect();
+            if parts.is_empty() { None } else { Some(parts.join(", ")) }
+        }
+        Value::Object(_) => Some(val.to_string()),
     }
 }
 
@@ -715,5 +788,6 @@ fn normalize_value(
                 cleared: false,
             })
         }
+        CustomFieldType::Formula | CustomFieldType::Rollup => Ok(NormalizedCustomValue::empty()),
     }
 }

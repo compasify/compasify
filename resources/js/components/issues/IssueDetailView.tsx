@@ -10,7 +10,9 @@ import {
     FileText,
     GitBranch,
     Layers,
+    PauseCircle,
     Plus,
+    Terminal,
     Trash2,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -18,6 +20,7 @@ import { toast } from 'sonner';
 import { TransitionScreenModal, type TransitionSubmitPayload } from '@/components/boards/TransitionScreenModal';
 import { TipTapEditor, TipTapRenderer } from '@/components/editor/TipTapEditor';
 import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
+import { CommandWindowModal } from '@/components/issues/CommandWindowModal';
 import { PluginIssueActionItems, PluginIssueDetailPanels } from '@/components/integrations/PluginUiSlotRenderer';
 import {
     AlertDialog,
@@ -144,6 +147,7 @@ export function IssueDetailView({
     const resolvedPluginSlots = pluginSlots ?? (pageProps.pluginSlots as UiSlotPayload[] | undefined) ?? [];
 
     const [copied, setCopied] = useState(false);
+    const [commandWindowOpen, setCommandWindowOpen] = useState(false);
     const [editingSummary, setEditingSummary] = useState(false);
     const [summaryDraft, setSummaryDraft] = useState(issue.summary);
 
@@ -522,6 +526,33 @@ export function IssueDetailView({
                             <ArrowRightLeft className="h-3.5 w-3.5" />
                             <span>{t('issues.moveIssue')}</span>
                         </Button>
+                    )}
+                    {permissions.canEdit && (
+                        <>
+                            <Button
+                                type="button"
+                                variant={issue.is_on_hold ? 'secondary' : 'ghost'}
+                                size="sm"
+                                onClick={() => patchIssue({ is_on_hold: !issue.is_on_hold })}
+                                data-testid="toggle-on-hold-btn"
+                                className="h-8 gap-1 text-xs"
+                            >
+                                <PauseCircle className="h-3.5 w-3.5" />
+                                <span>{issue.is_on_hold ? t('powerUx.resume') : t('powerUx.onHold')}</span>
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => setCommandWindowOpen(true)}
+                                data-testid="open-command-window-btn"
+                                aria-label={t('powerUx.commandWindowTitle')}
+                                title={`${t('powerUx.commandWindowTitle')} (Ctrl+Alt+J)`}
+                                className="h-8 w-8"
+                            >
+                                <Terminal className="h-4 w-4" />
+                            </Button>
+                        </>
                     )}
                     {permissions.canDelete && (
                         <Button
@@ -1618,6 +1649,13 @@ export function IssueDetailView({
                     </form>
                 </DialogContent>
             </Dialog>
+
+            <CommandWindowModal
+                issueId={issue.id}
+                issueKey={issue.key}
+                open={commandWindowOpen}
+                onOpenChange={setCommandWindowOpen}
+            />
 
             <AlertDialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
                 <AlertDialogContent data-testid="delete-issue-dialog">

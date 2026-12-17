@@ -1291,11 +1291,23 @@ impl WorkflowEngine {
         }
 
         if !prepared_custom_fields.is_empty() {
+            let old_cf = issue.custom_fields.clone();
             let next_cf =
                 CustomFieldService::sync_values_in_tx(issue.id, &issue.custom_fields, &prepared_custom_fields).await?;
             issue.custom_fields = next_cf;
+            CustomFieldService::record_custom_field_activities_in_tx(
+                issue.id,
+                Some(actor_id),
+                crate::models::ActivityAction::Updated,
+                &old_cf,
+                &prepared_custom_fields,
+            )
+            .await?;
             updated_fields.push("custom_fields".to_owned());
         }
+
+        let computed_cf = crate::services::formula_engine::recalculate_issue_computed_fields(&issue).await?;
+        issue.custom_fields = computed_cf;
 
         if let Some(ref c_text) = comment_text {
             let doc = tiptap::plain_text_to_doc(c_text);

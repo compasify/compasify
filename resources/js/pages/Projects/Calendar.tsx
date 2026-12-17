@@ -25,6 +25,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { type BoardFilters, EMPTY_FILTERS, hasAnyFilter } from '@/components/boards/boardView';
 import { BoardToolbar } from '@/components/boards/BoardToolbar';
+import { CalendarSyncDialog } from '@/components/calendar/CalendarSyncDialog';
 import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -560,6 +561,7 @@ function CalendarView({
         });
     };
 
+    const [syncDialogOpen, setSyncDialogOpen] = useState(false);
     const filteredIssues = useMemo(
         () => issues.filter((iss) => matchesCalendarFilters(iss, filters)),
         [issues, filters],
@@ -884,6 +886,17 @@ function CalendarView({
                                 {t('views.calendar.unscheduled')} ({unscheduledIssues.length})
                             </TooltipContent>
                         </Tooltip>
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-8 gap-1.5 text-xs"
+                            onClick={() => setSyncDialogOpen(true)}
+                            data-testid="calendar-sync-btn"
+                        >
+                            <CalendarIcon className="h-3.5 w-3.5" />
+                            <span>{t('calendarSync.button')}</span>
+                        </Button>
                         <ViewSettingsPanel
                             testId="calendar-view-settings-btn"
                             onReset={() => {
@@ -1425,6 +1438,11 @@ function CalendarView({
                     </form>
                 </DialogContent>
             </Dialog>
+            <CalendarSyncDialog
+                open={syncDialogOpen}
+                onOpenChange={setSyncDialogOpen}
+                projectId={project.id}
+            />
         </ProjectLayout>
     );
 }

@@ -168,12 +168,42 @@ impl JqlExecutor {
                     .get(),
                 Version::query().filter(Version::project_id.is_in(&project_ids)).get(),
             )?;
-            for sp in sprints {
+            let mut by_project_future: HashMap<u64, Vec<&Sprint>> = HashMap::new();
+            let mut by_project_closed: HashMap<u64, Vec<&Sprint>> = HashMap::new();
+            for sp in &sprints {
                 match sp.state {
-                    SprintState::Active => ctx.open_sprint_ids.push(sp.id),
-                    SprintState::Future => ctx.future_sprint_ids.push(sp.id),
-                    SprintState::Closed => ctx.closed_sprint_ids.push(sp.id),
+                    SprintState::Active => {
+                        ctx.open_sprint_ids.push(sp.id);
+                        ctx.current_sprint_ids.push(sp.id);
+                    }
+                    SprintState::Future => {
+                        ctx.future_sprint_ids.push(sp.id);
+                        by_project_future.entry(sp.project_id).or_default().push(sp);
+                    }
+                    SprintState::Closed => {
+                        ctx.closed_sprint_ids.push(sp.id);
+                        by_project_closed.entry(sp.project_id).or_default().push(sp);
+                    }
                 }
+            }
+            for (_, mut list) in by_project_future {
+                list.sort_by_key(|s| (s.start_date, s.position, s.id));
+                if let Some(first) = list.first() {
+                    ctx.next_sprint_ids.push(first.id);
+                }
+            }
+            for (_, mut list) in by_project_closed {
+                list.sort_by(|a, b| {
+                    b.closed_at
+                        .cmp(&a.closed_at)
+                        .then_with(|| b.end_date.cmp(&a.end_date))
+                        .then_with(|| b.id.cmp(&a.id))
+                });
+                if let Some(latest) = list.first() {
+                    ctx.previous_sprint_ids.push(latest.id);
+                }
+            }
+            for sp in sprints {
                 lookups.sprints.insert(sp.id, sp);
             }
             for c in components {

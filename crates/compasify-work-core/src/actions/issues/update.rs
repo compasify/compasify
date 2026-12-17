@@ -59,6 +59,8 @@ pub struct UpdateIssueParams {
     pub is_milestone: Sometimes<bool>,
     pub leveling_delay_minutes: Sometimes<i32>,
     pub rollup_progress_mode: Sometimes<RollupProgressMode>,
+    pub is_on_hold: Sometimes<bool>,
+    pub on_hold_reason: Sometimes<Option<String>>,
     pub labels: Sometimes<Vec<String>>,
     pub component_ids: Sometimes<Vec<u64>>,
     pub fix_version_ids: Sometimes<Vec<u64>>,
@@ -1212,13 +1214,38 @@ async fn update_issue_inner(
             updated_fields.push("rollup_progress_mode".into());
         }
 
+        if let Sometimes::Present(is_on_hold) = params.is_on_hold
+            && is_on_hold != issue.is_on_hold
+        {
+            let old = issue.is_on_hold;
+            update!(issue { is_on_hold }).await?;
+            record_activity(
+                issue.id,
+                actor_id,
+                "is_on_hold",
+                Some(json!(old)),
+                Some(json!(is_on_hold)),
+                Some(old.to_string()),
+                Some(is_on_hold.to_string()),
+            )
+            .await?;
+            updated_fields.push("is_on_hold".into());
+        }
+
+        if let Sometimes::Present(on_hold_reason) = params.on_hold_reason {
+            let clean = on_hold_reason
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+            if clean != issue.on_hold_reason {
+                update!(issue { on_hold_reason: clean }).await?;
+                updated_fields.push("on_hold_reason".into());
+            }
+        }
+
         if let Sometimes::Present(label_names) = params.labels {
+            let normalized_labels = crate::services::quick_actions::normalize_scoped_labels(label_names);
             let mut label_ids = Vec::new();
-            for raw in label_names {
-                let name = raw.trim().to_owned();
-                if name.is_empty() {
-                    continue;
-                }
+            for name in normalized_labels {
                 let label = match Label::first_where(Label::organization_id.eq(org_id) & Label::name.eq(&name)).await? {
                     Some(existing) => existing,
                     None => {
@@ -1273,9 +1300,18 @@ async fn update_issue_inner(
         if !prepared_custom_fields.is_empty()
             && (api_transition || !updated_fields.iter().any(|field| field == "custom_fields"))
         {
+            let old_cf = issue.custom_fields.clone();
             let next_cf =
                 CustomFieldService::sync_values_in_tx(issue.id, &issue.custom_fields, &prepared_custom_fields).await?;
             issue.custom_fields = next_cf;
+            CustomFieldService::record_custom_field_activities_in_tx(
+                issue.id,
+                Some(actor_id),
+                ActivityAction::Updated,
+                &old_cf,
+                &prepared_custom_fields,
+            )
+            .await?;
             record_activity(
                 issue.id,
                 actor_id,
@@ -1308,6 +1344,16 @@ async fn update_issue_inner(
             })
         {
             crate::actions::issues::hierarchy::recalculate_ancestor_rollups(issue.parent_id).await?;
+        }
+
+        if !updated_fields.is_empty() {
+            let computed_cf = crate::services::formula_engine::recalculate_issue_computed_fields(&issue).await?;
+            issue.custom_fields = computed_cf;
+            if let Some(pid) = issue.parent_id
+                && let Some(parent_issue) = Issue::find(pid).await?
+            {
+                let _ = crate::services::formula_engine::recalculate_issue_computed_fields(&parent_issue).await?;
+            }
         }
 
         Ok((

@@ -7,10 +7,11 @@ use crate::http::handlers::{
     admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_org_domains, admin_overview,
     admin_user_suspensions, agent_accounts, agent_runtime_settings, api_tokens, app_extensions, audit_logs, auth,
     automation_rules,
-    backlog, board_columns, board_settings, boards, bulk_issues, collaboration_sync, comment_reactions, components,
-    custom_fields, dashboard_gadgets, dashboards, dev_integrations, editor_uploads, enterprise_integrations,
-    field_screens, filter_subscriptions, goal_key_results, goal_links, goals, groups, hierarchy_levels, importer,
-    invitation_accepts, invitations, issue_archives, issue_attachments, issue_checklists, issue_comments,
+    backlog, board_columns, board_settings, boards, bulk_issues, calendar_sync, collaboration_sync, comment_reactions,
+    components, custom_fields, cycle_cadences, dashboard_gadgets, dashboards, dev_integrations, editor_uploads,
+    enterprise_integrations, field_screens, filter_subscriptions, goal_key_results, goal_links, goals, groups,
+    hierarchy_levels, importer, invitation_accepts, invitations, issue_archives, issue_attachments, issue_checklists,
+    issue_commands, issue_comments,
     issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_placements, issue_previews,
     issue_security_schemes, issue_templates, issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues,
     jira_sync, jql_autocomplete, managed_apps, mentions, my_tasks, notification_preferences, notification_schemes,
@@ -39,6 +40,9 @@ pub fn routes(route: &mut Router) {
     route.patch("/profile/locale", profile_locales::update_locale);
     route.patch("/profile/theme", profile_locales::update_theme);
     route.patch("/profile/density", profile_locales::update_density);
+
+    // Public revocable iCalendar (.ics) feeds (token-authenticated)
+    route.get("/feeds/ical/{token}", calendar_sync::serve_ical);
 
     // M9: Unauthenticated public intake forms
     route.get("/intake/{token}", public_forms::show);
@@ -515,6 +519,14 @@ pub fn routes(route: &mut Router) {
 
             route.get("/projects/{project}/reports", reports::index);
             route.get("/projects/{project}/reports/{report_type}", reports::show);
+
+            route.post(
+                "/projects/{project}/custom-fields/recalculate",
+                custom_fields::recalculate_project,
+            );
+            route.get("/projects/{project}/cycle-cadence", cycle_cadences::show);
+            route.put("/projects/{project}/cycle-cadence", cycle_cadences::upsert);
+            route.post("/projects/{project}/cycle-cadence/tick", cycle_cadences::run_tick);
         });
 
         route.get("/search/quick", quick_search::index);
@@ -525,6 +537,22 @@ pub fn routes(route: &mut Router) {
             route.get("/issues/export", issue_navigator::export);
             route.get("/jql/autocomplete", jql_autocomplete::index);
             route.post("/issues/bulk", bulk_issues::store);
+            route.get("/issues/bulk/jobs/{bulk_operation_job}", bulk_issues::show_job);
+            route.post("/issues/{issue}/commands", issue_commands::store);
+
+            route.get("/calendar/feeds", calendar_sync::index_tokens);
+            route.post("/calendar/feeds", calendar_sync::create_token);
+            route.delete("/calendar/feeds/{calendar_feed_token}", calendar_sync::revoke_token);
+            route.get("/calendar/connections", calendar_sync::index_connections);
+            route.post("/calendar/connections", calendar_sync::store_connection);
+            route.post(
+                "/calendar/connections/{external_calendar_connection}/sync",
+                calendar_sync::sync_connection,
+            );
+            route.delete(
+                "/calendar/connections/{external_calendar_connection}",
+                calendar_sync::destroy_connection,
+            );
 
             route.get("/filters", saved_filters::index);
             route.get("/filters/list", saved_filters::list_json);

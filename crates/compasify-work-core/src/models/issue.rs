@@ -151,6 +151,9 @@ pub struct Issue {
     pub security_level_id: Option<u64>,
     #[default]
     pub is_flagged: bool,
+    #[default]
+    pub is_on_hold: bool,
+    pub on_hold_reason: Option<String>,
     pub archived_at: Option<Timestamp>,
     pub archived_by: Option<u64>,
     pub deleted_at: Option<Timestamp>,

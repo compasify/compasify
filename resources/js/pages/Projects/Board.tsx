@@ -1,11 +1,28 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useEchoPresence } from '@laravel/echo-react';
-import { CalendarClock, ChartLine, Ellipsis, Plus, Settings2, SlidersHorizontal, Users, Workflow } from 'lucide-react';
+import {
+    CalendarClock,
+    ChartLine,
+    Ellipsis,
+    Filter,
+    Plus,
+    Settings2,
+    SlidersHorizontal,
+    Users,
+    Workflow,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { ActionBoardView } from '@/components/boards/ActionBoardView';
 import { BoardSidePanel, type BoardPanel } from '@/components/boards/BoardSidePanel';
 import { BoardToolbar } from '@/components/boards/BoardToolbar';
+import {
+    applySliceFilter,
+    EMPTY_SLICE_FILTER,
+    hasActiveSlice,
+    SliceByPanel,
+    type SliceFilterState,
+} from '@/components/boards/SliceByPanel';
 import { useInitialSharedFilters } from '@/hooks/useSharedFilters';
 import { boardQueryNeedsRefresh, sharedFilters, updateBoardFilterEdits } from '@/lib/views/sharedFilters';
 import {
@@ -178,6 +195,9 @@ function BoardView({
     const [columnAxis, setColumnAxis] = useState<'status' | 'assignee' | 'fix_version' | 'priority' | 'parent'>(
         board.column_axis ?? 'status',
     );
+    const [sliceOpen, setSliceOpen] = useState(false);
+    const [sliceFilter, setSliceFilter] = useState<SliceFilterState>(EMPTY_SLICE_FILTER);
+    const slicedIssues = useMemo(() => applySliceFilter(issues, sliceFilter), [issues, sliceFilter]);
     const [newBoardOpen, setNewBoardOpen] = useState(false);
     const [newBoardName, setNewBoardName] = useState('');
     const [newBoardType, setNewBoardType] = useState<'kanban' | 'scrum'>('kanban');
@@ -378,7 +398,7 @@ function BoardView({
             projectName={project.name}
             columns={columns}
             columnsFingerprint={columnsFingerprint}
-            initialIssues={issues}
+            initialIssues={slicedIssues}
             statusTotals={statusTotals}
             querySwimlanes={querySwimlanes}
             metadata={metadata}
@@ -434,6 +454,17 @@ function BoardView({
                         currentUserId={currentUserId}
                         trailing={
                             <>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant={sliceOpen || hasActiveSlice(sliceFilter) ? 'secondary' : 'outline'}
+                                    className="h-7 gap-1 text-xs"
+                                    onClick={() => setSliceOpen((v) => !v)}
+                                    data-testid="board-slice-by-btn"
+                                >
+                                    <Filter className="h-3.5 w-3.5" />
+                                    <span>{t('powerUx.sliceBy')}</span>
+                                </Button>
                                 <VersionFilter versions={metadata.versions} value={version} onChange={changeVersion} />
                                 {activeSprint && (
                                     <span
@@ -668,15 +699,39 @@ function BoardView({
                             />
                         </div>
                     ) : columnAxis !== 'status' ? (
-                        <ActionBoardView
-                            boardId={board.id}
-                            axis={columnAxis}
-                            issues={issues}
-                            metadata={metadata}
-                            canEdit={permissions.canEdit}
-                        />
+                        <div className="flex items-start gap-4">
+                            {sliceOpen && (
+                                <SliceByPanel
+                                    issues={issues}
+                                    value={sliceFilter}
+                                    onChange={setSliceFilter}
+                                    onClose={() => setSliceOpen(false)}
+                                />
+                            )}
+                            <div className="min-w-0 flex-1">
+                                <ActionBoardView
+                                    boardId={board.id}
+                                    axis={columnAxis}
+                                    issues={slicedIssues}
+                                    metadata={metadata}
+                                    canEdit={permissions.canEdit}
+                                />
+                            </div>
+                        </div>
                     ) : (
-                        <div data-density={view.compactCards ? 'compact' : undefined}>{boardElement}</div>
+                        <div className="flex items-start gap-4">
+                            {sliceOpen && (
+                                <SliceByPanel
+                                    issues={issues}
+                                    value={sliceFilter}
+                                    onChange={setSliceFilter}
+                                    onClose={() => setSliceOpen(false)}
+                                />
+                            )}
+                            <div className="min-w-0 flex-1" data-density={view.compactCards ? 'compact' : undefined}>
+                                {boardElement}
+                            </div>
+                        </div>
                     )}
                 </div>
 

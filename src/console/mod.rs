@@ -60,6 +60,15 @@ fn schedule(schedule: &mut Schedule) {
         .call(process_docs_stale_pages)
         .name("process-docs-stale-pages")
         .hourly();
+    schedule
+        .call(process_automated_cycle_cadences)
+        .name("process-automated-cycle-cadences")
+        .hourly();
+}
+
+pub async fn process_automated_cycle_cadences() -> laravel::Result<()> {
+    let _ = crate::actions::sprints::cadence::process_cycle_cadences(None).await?;
+    Ok(())
 }
 
 pub async fn process_docs_verification_expiry() -> laravel::Result<()> {

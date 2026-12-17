@@ -1,7 +1,7 @@
 use laravel::auth::{Access, policy};
 use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::prelude::*;
-use laravel::time::Timestamp;
+use laravel::time::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 
 use crate::models::{Issue, Project, ProjectPermission, User};
@@ -34,6 +34,9 @@ pub struct Sprint {
     pub state: SprintState,
     #[default]
     pub position: i32,
+    #[default]
+    pub is_cooldown: bool,
+    pub cycle_number: Option<i32>,
     pub start_date: Option<Timestamp>,
     pub end_date: Option<Timestamp>,
     pub started_at: Option<Timestamp>,
@@ -85,6 +88,33 @@ impl SprintPolicy {
         };
         PermissionService::authorize_project(user, &project, ProjectPermission::ManageSprints).await
     }
+}
+
+#[model]
+pub struct ProjectCycleCadence {
+    pub id: u64,
+    pub organization_id: u64,
+    pub project_id: u64,
+    #[default]
+    pub enabled: bool,
+    #[default]
+    pub duration_days: i32,
+    #[default]
+    pub cooldown_days: i32,
+    #[default]
+    pub upcoming_count: i32,
+    #[default]
+    pub auto_rollover: bool,
+    #[default]
+    pub name_prefix: String,
+    #[default]
+    pub next_cycle_number: i32,
+    pub anchor_start_date: Option<Date>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub project: BelongsTo<Project>,
 }
 
 #[factory(Sprint)]

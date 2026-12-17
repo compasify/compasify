@@ -6,9 +6,12 @@ pub use compasify_automation::models::{
 };
 pub use compasify_enterprise::models::*;
 pub use compasify_work_core::models::{
-    AutoShiftMode, BoardColumnAxis, BoardPolicy, DependencyKind, DurationUnit, IssueProjectPlacement, LagUnit,
-    OrganizationHierarchyLevel, PercentCompleteMode, ProjectSchedulingConfig, RollupProgressMode, ScheduleCommitBatch,
-    ScheduleCommitSource, ScheduleConstraintType, ScheduleImportRun, ScheduleTaskType, SchedulingMode, TimeBasis,
+    AutoShiftMode, BoardColumnAxis, BoardPolicy, BulkJobStatus, BulkOperationJob, BulkOperationJobPolicy,
+    CalendarFeedScope, CalendarFeedToken, CalendarFeedTokenPolicy, CalendarProvider, CalendarSyncDirection,
+    DependencyKind, DurationUnit, ExternalCalendarConnection, ExternalCalendarConnectionPolicy, IssueProjectPlacement,
+    LagUnit, OrganizationHierarchyLevel, PercentCompleteMode, ProjectCycleCadence, ProjectSchedulingConfig,
+    RollupProgressMode, ScheduleCommitBatch, ScheduleCommitSource, ScheduleConstraintType, ScheduleImportRun,
+    ScheduleTaskType, SchedulingMode, TimeBasis,
 };
 pub use compasify_work::models::{
     Dashboard, DashboardFactory, DashboardGadget, DashboardGadgetFactory, DashboardLayout, DashboardPolicy,

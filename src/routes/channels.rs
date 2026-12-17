@@ -3,8 +3,9 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::models::{
-    ImportJob, ImportJobPolicy, Issue, IssuePolicy, Page, PageChangeRequest, PageChangeRequestPolicy, PageImportBatch,
-    PageImportBatchPolicy, PagePolicy, PageSpace, PageSpacePolicy, Project, ProjectPolicy, User,
+    BulkOperationJob, BulkOperationJobPolicy, ImportJob, ImportJobPolicy, Issue, IssuePolicy, Page, PageChangeRequest,
+    PageChangeRequestPolicy, PageImportBatch, PageImportBatchPolicy, PagePolicy, PageSpace, PageSpacePolicy, Project,
+    ProjectPolicy, User,
 };
 
 pub fn routes(channel: &mut Channels) {
@@ -19,6 +20,7 @@ pub fn routes(channel: &mut Channels) {
     channel.presence("projects.{project}.board", board_presence);
     channel.private("projects.{project}.board", board_private);
     channel.private("imports.{import_job}", import_private);
+    channel.private("bulk-jobs.{bulk_operation_job}", bulk_job_private);
 }
 
 async fn issue_presence(issue: Issue, user: Authenticated<User>) -> laravel::Result<Option<Member>> {
@@ -84,6 +86,10 @@ async fn board_private(project: Project, user: Authenticated<User>) -> laravel::
 
 async fn import_private(import: ImportJob, user: Authenticated<User>) -> laravel::Result<bool> {
     user.can(ImportJobPolicy::view, &import).await
+}
+
+async fn bulk_job_private(bulk_job: BulkOperationJob, user: Authenticated<User>) -> laravel::Result<bool> {
+    user.can(BulkOperationJobPolicy::view, &bulk_job).await
 }
 
 async fn doc_import_private(page_import_batch: PageImportBatch, user: Authenticated<User>) -> laravel::Result<bool> {

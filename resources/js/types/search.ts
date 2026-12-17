@@ -16,7 +16,9 @@ export type CustomFieldType =
     | 'user_picker'
     | 'multi_user_picker'
     | 'url'
-    | 'labels';
+    | 'labels'
+    | 'formula'
+    | 'rollup';
 
 export interface CustomFieldContextDto {
     id: number;
@@ -35,6 +37,8 @@ export interface CustomFieldDto {
     field_type: CustomFieldType;
     description: string | null;
     options: string[];
+    formula_config?: Record<string, unknown>;
+    is_computed?: boolean;
     contexts?: CustomFieldContextDto[];
     is_required?: boolean;
     default_value?: unknown;

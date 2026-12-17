@@ -179,6 +179,8 @@ export interface BoardIssueDto {
     epic: EpicSummaryMini | null;
     is_blocked: boolean;
     is_flagged: boolean;
+    is_on_hold?: boolean;
+    on_hold_reason?: string | null;
     subtask_count: number;
     dev_links?: IssueDevLinkDto[];
     custom_fields?: Record<string, unknown>;

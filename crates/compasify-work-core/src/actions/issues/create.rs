@@ -589,18 +589,24 @@ async fn create_issue_with_options_inner(
         .await?;
 
         if !prepared_custom_fields.is_empty() {
+            let old_cf = issue.custom_fields.clone();
             let next_cf =
                 CustomFieldService::sync_values_in_tx(issue.id, &issue.custom_fields, &prepared_custom_fields).await?;
             issue.custom_fields = next_cf;
+            CustomFieldService::record_custom_field_activities_in_tx(
+                issue.id,
+                actor.map(|u| u.id),
+                ActivityAction::Created,
+                &old_cf,
+                &prepared_custom_fields,
+            )
+            .await?;
         }
 
         if !params.labels.is_empty() {
+            let normalized_labels = crate::services::quick_actions::normalize_scoped_labels(params.labels.clone());
             let mut label_ids = Vec::new();
-            for raw_name in &params.labels {
-                let name = raw_name.trim();
-                if name.is_empty() {
-                    continue;
-                }
+            for name in &normalized_labels {
                 let label = match Label::first_where(Label::organization_id.eq(org_id) & Label::name.eq(name)).await? {
                     Some(existing) => existing,
                     None => {
@@ -730,6 +736,14 @@ async fn create_issue_with_options_inner(
 
         if let Some(pid) = issue.parent_id {
             crate::actions::issues::hierarchy::recalculate_ancestor_rollups(Some(pid)).await?;
+        }
+
+        let computed_cf = crate::services::formula_engine::recalculate_issue_computed_fields(&issue).await?;
+        issue.custom_fields = computed_cf;
+        if let Some(pid) = issue.parent_id
+            && let Some(parent_issue) = Issue::find(pid).await?
+        {
+            let _ = crate::services::formula_engine::recalculate_issue_computed_fields(&parent_issue).await?;
         }
 
         Ok(issue)

@@ -280,6 +280,9 @@ pub async fn export(
     wtr.write_record(&headers)
         .map_err(|e| laravel::Error::msg(e.to_string()))?;
 
+    let mut all_rows: Vec<Vec<String>> = Vec::with_capacity(items.len() + 1);
+    all_rows.push(headers.clone());
+
     for item in &items {
         let labels_str = item
             .labels
@@ -313,13 +316,120 @@ pub async fn export(
             row.push(cell);
         }
 
-        wtr.write_record(&row).map_err(|e| laravel::Error::msg(e.to_string()))?;
+        if format != "xlsx" {
+            wtr.write_record(&row).map_err(|e| laravel::Error::msg(e.to_string()))?;
+        }
+        all_rows.push(row);
+    }
+
+    if format == "xlsx" {
+        let xlsx_bytes = build_xlsx_workbook(&all_rows).map_err(laravel::Error::msg)?;
+        return Ok(Response::new(xlsx_bytes)
+            .with_header(
+                "content-type",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+            .with_header("content-disposition", "attachment; filename=\"issues-export.xlsx\""));
     }
 
     let bytes = wtr.into_inner().map_err(|e| laravel::Error::msg(e.to_string()))?;
     Ok(Response::new(bytes)
         .with_header("content-type", "text/csv; charset=utf-8")
         .with_header("content-disposition", "attachment; filename=\"issues-export.csv\""))
+}
+
+fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c if c.is_control() && !matches!(c, '\t' | '\n' | '\r') => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn xlsx_col_ref(col_idx: usize) -> String {
+    let mut n = col_idx + 1;
+    let mut s = String::new();
+    while n > 0 {
+        let rem = (n - 1) % 26;
+        s.insert(0, (b'A' + rem as u8) as char);
+        n = (n - 1) / 26;
+    }
+    s
+}
+
+fn build_xlsx_workbook(rows: &[Vec<String>]) -> Result<Vec<u8>, String> {
+    use std::io::{Cursor, Write};
+    use zip::write::SimpleFileOptions;
+
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zip = zip::ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+
+        let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>"#;
+
+        let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#;
+
+        let workbook = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Issues" sheetId="1" r:id="rId1"/>
+  </sheets>
+</workbook>"#;
+
+        let wb_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>"#;
+
+        let mut sheet = String::from(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+        );
+        for (r_idx, row) in rows.iter().enumerate() {
+            let row_num = r_idx + 1;
+            sheet.push_str(&format!("<row r=\"{row_num}\">"));
+            for (c_idx, val) in row.iter().enumerate() {
+                let cell_ref = format!("{}{}", xlsx_col_ref(c_idx), row_num);
+                sheet.push_str(&format!(
+                    "<c r=\"{cell_ref}\" t=\"inlineStr\"><is><t>{}</t></is></c>",
+                    xml_escape(val)
+                ));
+            }
+            sheet.push_str("</row>");
+        }
+        sheet.push_str("</sheetData></worksheet>");
+
+        for (name, content) in [
+            ("[Content_Types].xml", content_types),
+            ("_rels/.rels", root_rels),
+            ("xl/workbook.xml", workbook),
+            ("xl/_rels/workbook.xml.rels", wb_rels),
+            ("xl/worksheets/sheet1.xml", sheet.as_str()),
+        ] {
+            zip.start_file(name, opts).map_err(|e| e.to_string())?;
+            zip.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+        }
+        zip.finish().map_err(|e| e.to_string())?;
+    }
+    Ok(cursor.into_inner())
 }
 
 fn format_custom_field_csv(val: Option<&serde_json::Value>, users: &HashMap<u64, String>) -> String {

@@ -23,6 +23,7 @@ import {
 } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Suggestion, { type SuggestionOptions, type SuggestionProps } from '@tiptap/suggestion';
+import { EmbeddedJqlTable } from './EmbeddedJqlTable';
 import { common, createLowlight } from 'lowlight';
 import {
     Activity,
@@ -1491,20 +1492,24 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
             );
         }
         case 'jqlIssuesBlock': {
-            const label =
-                typeof node.attrs?.saved_filter_name === 'string' && node.attrs.saved_filter_name
-                    ? node.attrs.saved_filter_name
-                    : typeof node.attrs?.jql === 'string' && node.attrs.jql
-                      ? node.attrs.jql
-                      : 'JQL Issues';
+            const jql = typeof node.attrs?.jql === 'string' ? node.attrs.jql : undefined;
+            const savedFilterId =
+                typeof node.attrs?.saved_filter_id === 'number' ? node.attrs.saved_filter_id : null;
+            const savedFilterName =
+                typeof node.attrs?.saved_filter_name === 'string' ? node.attrs.saved_filter_name : undefined;
+            const columns = Array.isArray(node.attrs?.columns)
+                ? node.attrs.columns.filter((c): c is string => typeof c === 'string')
+                : undefined;
+            const limit = typeof node.attrs?.limit === 'number' ? node.attrs.limit : 25;
             return (
-                <div
+                <EmbeddedJqlTable
                     key={idx}
-                    data-testid="doc-jql-issues-block"
-                    className="macro-jql-issues-block my-3 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]"
-                >
-                    {label}
-                </div>
+                    jql={jql}
+                    savedFilterId={savedFilterId}
+                    savedFilterName={savedFilterName}
+                    columns={columns}
+                    limit={limit}
+                />
             );
         }
         case 'inlineDatabase': {

@@ -25,6 +25,8 @@ pub enum CustomFieldType {
     MultiUserPicker,
     Url,
     Labels,
+    Formula,
+    Rollup,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +55,12 @@ pub struct JqlContext {
     pub open_sprint_ids: Vec<u64>,
     pub future_sprint_ids: Vec<u64>,
     pub closed_sprint_ids: Vec<u64>,
+    #[serde(default)]
+    pub current_sprint_ids: Vec<u64>,
+    #[serde(default)]
+    pub next_sprint_ids: Vec<u64>,
+    #[serde(default)]
+    pub previous_sprint_ids: Vec<u64>,
     pub statuses: HashMap<String, u64>,
     pub priorities: HashMap<String, u64>,
     pub issue_types: HashMap<String, u64>,
@@ -82,6 +90,9 @@ impl Default for JqlContext {
             open_sprint_ids: Vec::new(),
             future_sprint_ids: Vec::new(),
             closed_sprint_ids: Vec::new(),
+            current_sprint_ids: Vec::new(),
+            next_sprint_ids: Vec::new(),
+            previous_sprint_ids: Vec::new(),
             statuses: HashMap::new(),
             priorities: HashMap::new(),
             issue_types: HashMap::new(),
@@ -203,17 +214,18 @@ enum ResolvedField {
 }
 
 impl ResolvedField {
-    fn history_field_name(&self) -> Option<&'static str> {
+    fn history_field_name(&self) -> Option<String> {
         match self {
-            Self::Status => Some("status_id"),
-            Self::Assignee => Some("assignee_id"),
-            Self::Priority => Some("priority_id"),
-            Self::Resolution => Some("resolution_id"),
-            Self::IssueType => Some("issue_type_id"),
-            Self::Sprint => Some("sprint_id"),
-            Self::Epic => Some("epic_id"),
-            Self::StoryPoints => Some("story_points"),
-            Self::Summary => Some("summary"),
+            Self::Status => Some("status_id".into()),
+            Self::Assignee => Some("assignee_id".into()),
+            Self::Priority => Some("priority_id".into()),
+            Self::Resolution => Some("resolution_id".into()),
+            Self::IssueType => Some("issue_type_id".into()),
+            Self::Sprint => Some("sprint_id".into()),
+            Self::Epic => Some("epic_id".into()),
+            Self::StoryPoints => Some("story_points".into()),
+            Self::Summary => Some("summary".into()),
+            Self::Custom(cf_id, _) => Some(format!("cf_{cf_id}")),
             _ => None,
         }
     }
@@ -285,7 +297,7 @@ impl<'a> Compiler<'a> {
                     "sprint" => ResolvedField::Sprint,
                     "epic" | "epic link" | "epic_link" => ResolvedField::Epic,
                     "parent" => ResolvedField::Parent,
-                    "key" | "issuekey" | "issue_key" => ResolvedField::Key,
+                    "key" | "issue" | "issuekey" | "issue_key" => ResolvedField::Key,
                     "id" | "issueid" => ResolvedField::Id,
                     "summary" => ResolvedField::Summary,
                     "description" => ResolvedField::Description,
@@ -874,6 +886,31 @@ impl<'a> Compiler<'a> {
                 Ok(format!("i.sprint_id {sql_op} {p}"))
             }
             Value::Literal(Literal::String(s)) => {
+                let lower = s.trim().to_ascii_lowercase();
+                if lower == "@current" {
+                    let ids = if !self.ctx.current_sprint_ids.is_empty() {
+                        self.ctx.current_sprint_ids.clone()
+                    } else {
+                        self.ctx.open_sprint_ids.clone()
+                    };
+                    return self.compile_id_list_predicate("i.sprint_id", &ids, op == ComparisonOp::Ne);
+                }
+                if lower == "@next" {
+                    let ids = if !self.ctx.next_sprint_ids.is_empty() {
+                        self.ctx.next_sprint_ids.clone()
+                    } else {
+                        self.ctx.future_sprint_ids.first().copied().into_iter().collect()
+                    };
+                    return self.compile_id_list_predicate("i.sprint_id", &ids, op == ComparisonOp::Ne);
+                }
+                if lower == "@previous" {
+                    let ids = if !self.ctx.previous_sprint_ids.is_empty() {
+                        self.ctx.previous_sprint_ids.clone()
+                    } else {
+                        self.ctx.closed_sprint_ids.first().copied().into_iter().collect()
+                    };
+                    return self.compile_id_list_predicate("i.sprint_id", &ids, op == ComparisonOp::Ne);
+                }
                 if let Ok(id) = s.parse::<u64>() {
                     let p = self.bind(JqlParam::U64(id));
                     let sql_op = if op == ComparisonOp::Eq { "=" } else { "<>" };
@@ -950,6 +987,65 @@ impl<'a> Compiler<'a> {
     }
 
     fn compile_key_comparison(&mut self, op: ComparisonOp, value: &Value, display: &str) -> Result<String, JqlError> {
+        if let Value::FunctionCall(name, args) = value {
+            if !matches!(op, ComparisonOp::Eq | ComparisonOp::Ne) {
+                return Err(JqlError::UnsupportedOperator {
+                    field: display.into(),
+                    operator: op.as_str().into(),
+                });
+            }
+            let lower = name.to_ascii_lowercase();
+            let expr = match lower.as_str() {
+                "linkedissues" => {
+                    if args.is_empty() || args.len() > 2 {
+                        return Err(JqlError::InvalidFunction {
+                            name: name.clone(),
+                            message: "linkedIssues expects 1 or 2 arguments: linkedIssues(issueKey[, linkType])".into(),
+                        });
+                    }
+                    let target_key = args[0].trim();
+                    let p_org = self.bind(JqlParam::U64(self.ctx.organization_id));
+                    let p_key = self.bind(JqlParam::Str(target_key.to_ascii_uppercase()));
+                    if let Some(link_type_arg) = args.get(1) {
+                        let normalized_lt = link_type_arg.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+                        let p_lt = self.bind(JqlParam::Str(normalized_lt));
+                        format!(
+                            "EXISTS (SELECT 1 FROM issue_links il JOIN issues ref_i ON ref_i.organization_id = {p_org} AND UPPER(ref_i.key) = {p_key} WHERE LOWER(il.link_type) = {p_lt} AND ((il.source_issue_id = ref_i.id AND il.target_issue_id = i.id) OR (il.target_issue_id = ref_i.id AND il.source_issue_id = i.id)))"
+                        )
+                    } else {
+                        format!(
+                            "EXISTS (SELECT 1 FROM issue_links il JOIN issues ref_i ON ref_i.organization_id = {p_org} AND UPPER(ref_i.key) = {p_key} WHERE (il.source_issue_id = ref_i.id AND il.target_issue_id = i.id) OR (il.target_issue_id = ref_i.id AND il.source_issue_id = i.id))"
+                        )
+                    }
+                }
+                "childissuesof" => {
+                    if args.len() != 1 {
+                        return Err(JqlError::InvalidFunction {
+                            name: name.clone(),
+                            message: "childIssuesOf expects 1 argument: childIssuesOf(issueKey)".into(),
+                        });
+                    }
+                    let root_key = args[0].trim();
+                    let p_org = self.bind(JqlParam::U64(self.ctx.organization_id));
+                    let p_key = self.bind(JqlParam::Str(root_key.to_ascii_uppercase()));
+                    format!(
+                        "i.id IN (WITH RECURSIVE tree AS (SELECT c.id, ARRAY[c.id] AS visited, 1 AS depth FROM issues c JOIN issues root ON (root.id = c.parent_id OR root.id = c.epic_id) WHERE root.organization_id = {p_org} AND UPPER(root.key) = {p_key} AND c.organization_id = {p_org} AND c.deleted_at IS NULL UNION ALL SELECT nxt.id, tree.visited || nxt.id, tree.depth + 1 FROM issues nxt JOIN tree ON nxt.parent_id = tree.id WHERE nxt.organization_id = {p_org} AND nxt.deleted_at IS NULL AND tree.depth < 8 AND NOT (nxt.id = ANY(tree.visited))) SELECT id FROM tree)"
+                    )
+                }
+                _ => {
+                    return Err(JqlError::InvalidFunction {
+                        name: name.clone(),
+                        message: "Expected linkedIssues(issueKey[, linkType]) or childIssuesOf(issueKey)".into(),
+                    });
+                }
+            };
+            return Ok(if op == ComparisonOp::Ne {
+                format!("NOT ({expr})")
+            } else {
+                expr
+            });
+        }
+
         let s = self.eval_string_value(value, display)?;
         match op {
             ComparisonOp::Eq => {
@@ -1366,6 +1462,30 @@ impl<'a> Compiler<'a> {
                             display,
                         ),
                     },
+                    CustomFieldType::Formula | CustomFieldType::Rollup => match value {
+                        Value::Literal(Literal::Int(_) | Literal::Float(_)) => {
+                            let n = self.eval_f64_value(value, display)?;
+                            let p_id = self.bind(JqlParam::U64(cf_id));
+                            let p_val = self.bind(JqlParam::F64(n));
+                            let sql_op = if op == ComparisonOp::Eq { "=" } else { "<>" };
+                            Ok(format!(
+                                "EXISTS (SELECT 1 FROM issue_custom_field_values cfv WHERE cfv.issue_id = i.id AND cfv.custom_field_id = {p_id} AND cfv.value_number {sql_op} {p_val})"
+                            ))
+                        }
+                        _ => {
+                            let s = self.eval_string_value(value, display)?;
+                            let p_id = self.bind(JqlParam::U64(cf_id));
+                            let p_val = self.bind(JqlParam::Str(s));
+                            let exists = format!(
+                                "EXISTS (SELECT 1 FROM issue_custom_field_values cfv WHERE cfv.issue_id = i.id AND cfv.custom_field_id = {p_id} AND LOWER(cfv.value_text) = LOWER({p_val}))"
+                            );
+                            if op == ComparisonOp::Eq {
+                                Ok(exists)
+                            } else {
+                                Ok(format!("NOT {exists}"))
+                            }
+                        }
+                    },
                     CustomFieldType::ShortText
                     | CustomFieldType::Paragraph
                     | CustomFieldType::SingleSelect
@@ -1629,6 +1749,65 @@ impl<'a> Compiler<'a> {
                 let p = self.bind(JqlParam::Json(json!(s)));
                 Ok(format!("{json_col} = {p}"))
             }
+            ResolvedField::Custom(_, meta) => {
+                let cf_type = meta.as_ref().map(|m| m.field_type);
+                match cf_type {
+                    Some(CustomFieldType::Number) => {
+                        let n = self.eval_f64_value(value, display)?;
+                        let p = self.bind(JqlParam::Json(json!(n)));
+                        Ok(format!("{json_col} = {p}"))
+                    }
+                    Some(CustomFieldType::Checkbox) => {
+                        let json_val = match value {
+                            Value::Literal(Literal::String(s)) if s.eq_ignore_ascii_case("true") => json!(true),
+                            Value::Literal(Literal::String(s)) if s.eq_ignore_ascii_case("false") => json!(false),
+                            _ => json!(self.eval_string_value(value, display)?),
+                        };
+                        let p = self.bind(JqlParam::Json(json_val));
+                        Ok(format!("{json_col} = {p}"))
+                    }
+                    Some(CustomFieldType::UserPicker) => match self.resolve_user_target(value, display)? {
+                        LookupTarget::Null => Ok(format!("({json_col} IS NULL OR {json_col} = 'null'::jsonb)")),
+                        LookupTarget::Id(id) => {
+                            let p = self.bind(JqlParam::Json(json!(id)));
+                            Ok(format!("{json_col} = {p}"))
+                        }
+                        LookupTarget::Ids(ids) => {
+                            if ids.is_empty() {
+                                return Ok("FALSE".into());
+                            }
+                            let mut branches = Vec::with_capacity(ids.len());
+                            for id in ids {
+                                let p = self.bind(JqlParam::Json(json!(id)));
+                                branches.push(format!("{json_col} = {p}"));
+                            }
+                            Ok(format!("({})", branches.join(" OR ")))
+                        }
+                        LookupTarget::Name(name) => {
+                            let p = self.bind(JqlParam::Str(name));
+                            Ok(format!("LOWER({display_col}) = LOWER({p})"))
+                        }
+                    },
+                    _ => match value {
+                        Value::Literal(Literal::Int(n)) => {
+                            let p_json = self.bind(JqlParam::Json(json!(n)));
+                            let p_str = self.bind(JqlParam::Str(n.to_string()));
+                            Ok(format!("({json_col} = {p_json} OR LOWER({display_col}) = LOWER({p_str}))"))
+                        }
+                        Value::Literal(Literal::Float(f)) => {
+                            let p_json = self.bind(JqlParam::Json(json!(f)));
+                            let p_str = self.bind(JqlParam::Str(f.to_string()));
+                            Ok(format!("({json_col} = {p_json} OR LOWER({display_col}) = LOWER({p_str}))"))
+                        }
+                        _ => {
+                            let s = self.eval_string_value(value, display)?;
+                            let p_json = self.bind(JqlParam::Json(json!(s)));
+                            let p_str = self.bind(JqlParam::Str(s));
+                            Ok(format!("({json_col} = {p_json} OR LOWER({display_col}) = LOWER({p_str}))"))
+                        }
+                    },
+                }
+            }
             ResolvedField::Sprint | ResolvedField::Epic => match value {
                 Value::Literal(Literal::Int(n)) if *n >= 0 => {
                     let p = self.bind(JqlParam::Json(json!(*n as u64)));
@@ -1767,6 +1946,9 @@ impl<'a> Compiler<'a> {
                     let col = match meta.as_ref().map(|m| m.field_type) {
                         Some(CustomFieldType::Number) => "cfv.value_number",
                         Some(CustomFieldType::Date | CustomFieldType::Datetime) => "cfv.value_date",
+                        Some(CustomFieldType::Formula | CustomFieldType::Rollup) => {
+                            "COALESCE(cfv.value_number::text, cfv.value_text)"
+                        }
                         _ => "cfv.value_text",
                     };
                     format!(
@@ -2326,4 +2508,93 @@ fn parse_duration_minutes(raw: &str, display: &str) -> Result<i64, JqlError> {
         total = total.saturating_add(qty.saturating_mul(mult));
     }
     Ok(total.saturating_mul(sign))
+}
+
+#[cfg(test)]
+mod jql_v2_tests {
+    use super::*;
+    use crate::parse_jql;
+
+    fn sample_ctx() -> JqlContext {
+        let mut ctx = JqlContext {
+            organization_id: 7,
+            current_user_id: 42,
+            now: Timestamp::from_second(1_760_000_000).unwrap(),
+            open_sprint_ids: vec![11],
+            future_sprint_ids: vec![12, 13],
+            closed_sprint_ids: vec![10, 9],
+            current_sprint_ids: vec![11],
+            next_sprint_ids: vec![12],
+            previous_sprint_ids: vec![10],
+            ..JqlContext::default()
+        };
+        ctx.custom_fields.insert(
+            "cf[10]".into(),
+            CustomFieldMeta {
+                id: 10,
+                name: "Risk".into(),
+                field_key: "risk".into(),
+                field_type: CustomFieldType::SingleSelect,
+            },
+        );
+        ctx.custom_fields.insert(
+            "cf[20]".into(),
+            CustomFieldMeta {
+                id: 20,
+                name: "Score".into(),
+                field_key: "score".into(),
+                field_type: CustomFieldType::Formula,
+            },
+        );
+        ctx
+    }
+
+    #[test]
+    fn custom_field_history_was_and_changed_compile() {
+        let ctx = sample_ctx();
+        let q1 = parse_jql(r#"cf[10] WAS "High" BEFORE -7d"#).unwrap();
+        let c1 = compile_jql(&q1, &ctx).unwrap();
+        assert!(c1.where_sql.contains("issue_activities a"));
+        assert!(c1.params.iter().any(|p| matches!(p, JqlParam::Str(s) if s == "cf_10")));
+
+        let q2 = parse_jql(r#"cf[10] CHANGED FROM "Low" TO "High" BY currentUser()"#).unwrap();
+        let c2 = compile_jql(&q2, &ctx).unwrap();
+        assert!(c2.where_sql.contains("a.action <> 'created'"));
+        assert!(c2.where_sql.contains("a.actor_id ="));
+    }
+
+    #[test]
+    fn dynamic_sprint_tokens_compile() {
+        let ctx = sample_ctx();
+        let q1 = parse_jql("sprint = @current").unwrap();
+        let c1 = compile_jql(&q1, &ctx).unwrap();
+        assert!(c1.params.contains(&JqlParam::U64(11)));
+
+        let q2 = parse_jql("sprint IN (@next, @previous)").unwrap();
+        let c2 = compile_jql(&q2, &ctx).unwrap();
+        assert!(c2.params.contains(&JqlParam::U64(12)));
+        assert!(c2.params.contains(&JqlParam::U64(10)));
+    }
+
+    #[test]
+    fn graph_functions_linked_issues_and_child_issues_compile() {
+        let ctx = sample_ctx();
+        let q1 = parse_jql(r#"issue IN linkedIssues("ORION-1", "blocks")"#).unwrap();
+        let c1 = compile_jql(&q1, &ctx).unwrap();
+        assert!(c1.where_sql.contains("issue_links il"));
+        assert!(c1.where_sql.contains("LOWER(il.link_type) ="));
+
+        let q2 = parse_jql(r#"issue IN childIssuesOf("ORION-1")"#).unwrap();
+        let c2 = compile_jql(&q2, &ctx).unwrap();
+        assert!(c2.where_sql.contains("WITH RECURSIVE tree AS"));
+    }
+
+    #[test]
+    fn formula_field_comparison_and_order_compile() {
+        let ctx = sample_ctx();
+        let q = parse_jql("cf[20] > 100 ORDER BY cf[20] DESC").unwrap();
+        let c = compile_jql(&q, &ctx).unwrap();
+        assert!(c.where_sql.contains("cfv.value_number >"));
+        assert!(c.order_by_sql.contains("COALESCE(cfv.value_number::text, cfv.value_text)"));
+    }
 }

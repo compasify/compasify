@@ -1,4 +1,5 @@
 mod board;
+mod bulk_calendar;
 mod collaboration;
 mod custom_field;
 mod filter;
@@ -15,6 +16,11 @@ mod workflow;
 pub use board::{
     Board, BoardColumn, BoardColumnAxis, BoardFactory, BoardPolicy, BoardQuickFilter, BoardType, IssueStatusHistory,
     SwimlaneBy,
+};
+pub use bulk_calendar::{
+    BulkJobStatus, BulkOperationJob, BulkOperationJobPolicy, CalendarFeedScope, CalendarFeedToken,
+    CalendarFeedTokenPolicy, CalendarProvider, CalendarSyncDirection, ExternalCalendarConnection,
+    ExternalCalendarConnectionPolicy,
 };
 pub use collaboration::{
     ActivityAction, Attachment, Comment, CommentFactory, CommentPolicy, CommentReaction, DependencyKind, IssueActivity,
@@ -49,7 +55,9 @@ pub use security_scheme::{
     IssueSecurityLevel, IssueSecurityLevelFactory, IssueSecurityLevelMember, IssueSecurityScheme,
     IssueSecuritySchemeFactory, SecurityMemberType,
 };
-pub use sprint::{Sprint, SprintEvent, SprintEventType, SprintFactory, SprintPolicy, SprintState};
+pub use sprint::{
+    ProjectCycleCadence, Sprint, SprintEvent, SprintEventType, SprintFactory, SprintPolicy, SprintState,
+};
 pub use workflow::{
     Workflow, WorkflowFactory, WorkflowScheme, WorkflowSchemeEntry, WorkflowSchemeFactory, WorkflowStatus,
     WorkflowTransition, WorkflowTransitionFactory,

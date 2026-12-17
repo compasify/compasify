@@ -6,11 +6,14 @@ import {
     ArrowLeft,
     ArrowRight,
     CalendarDays,
+    ChevronDown,
+    ChevronRight,
     ChevronsRightLeft,
     CornerDownLeft,
     Ellipsis,
     Gauge,
     LoaderCircle,
+    PauseCircle,
     Pencil,
     Plus,
     Settings2,
@@ -317,6 +320,11 @@ export function BoardColumn({
     cardActions?: IssueCardActions;
     create?: ColumnCreateConfig;
 }) {
+    const { t } = useTranslation();
+    const [onHoldExpanded, setOnHoldExpanded] = useState(true);
+    const activeIssues = issues.filter((i) => !i.is_on_hold);
+    const onHoldIssues = issues.filter((i) => i.is_on_hold);
+
     const { setNodeRef, isOver } = useDroppable({
         id: droppableId,
         data: {
@@ -359,7 +367,7 @@ export function BoardColumn({
                         </span>
                     )}
                     {!collapsed &&
-                        issues.map((issue) => (
+                        activeIssues.map((issue) => (
                             <IssueCard
                                 key={sortableIdFor(issue)}
                                 sortableId={sortableIdFor(issue)}
@@ -370,6 +378,43 @@ export function BoardColumn({
                                 actions={cardActions}
                             />
                         ))}
+                    {!collapsed && onHoldIssues.length > 0 && (
+                        <div
+                            data-testid={`board-column-on-hold-${column.id}`}
+                            className="mt-1 rounded-md border border-amber-500/30 bg-amber-500/5 p-1.5 space-y-1.5"
+                        >
+                            <button
+                                type="button"
+                                onClick={() => setOnHoldExpanded((v) => !v)}
+                                className="flex w-full items-center justify-between text-[11px] font-semibold text-amber-700 dark:text-amber-300 cursor-pointer"
+                            >
+                                <span className="inline-flex items-center gap-1">
+                                    {onHoldExpanded ? (
+                                        <ChevronDown className="h-3 w-3" />
+                                    ) : (
+                                        <ChevronRight className="h-3 w-3" />
+                                    )}
+                                    <PauseCircle className="h-3 w-3" />
+                                    {t('powerUx.onHold')} ({onHoldIssues.length})
+                                </span>
+                            </button>
+                            {onHoldExpanded && (
+                                <div className="flex flex-col gap-1.5">
+                                    {onHoldIssues.map((issue) => (
+                                        <IssueCard
+                                            key={sortableIdFor(issue)}
+                                            sortableId={sortableIdFor(issue)}
+                                            issue={issue}
+                                            layout={cardLayout}
+                                            disabled={!canDrag}
+                                            onSelect={onSelectIssue}
+                                            actions={cardActions}
+                                        />
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
                     {!collapsed && create && column.status_ids.length > 0 && (
                         <ColumnQuickCreate column={column} config={create} />
                     )}

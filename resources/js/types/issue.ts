@@ -175,6 +175,8 @@ export interface IssueDetailDto {
     rollup_children_total?: number;
     rollup_children_done?: number;
     rollup_progress_mode?: RollupProgressMode;
+    is_on_hold?: boolean;
+    on_hold_reason?: string | null;
     placements?: IssuePlacementDto[];
     hierarchy_levels?: OrganizationHierarchyLevelDto[];
     archived_at?: string | null;

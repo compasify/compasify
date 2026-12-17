@@ -8,10 +8,12 @@ import {
     GitBranch,
     GitCommit,
     GitPullRequest,
+    PauseCircle,
     UserRound,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { IssueTypeIcon, PriorityIcon } from '@/components/icons/JiraIcons';
+import { ScopedLabelBadge } from '@/components/issues/ScopedLabelBadge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
@@ -56,6 +58,8 @@ export function IssueCard({
     const { t, locale } = useTranslation();
     const [menuOpen, setMenuOpen] = useState(false);
     const [editing, setEditing] = useState(false);
+    const [peeking, setPeeking] = useState(false);
+    const [hovered, setHovered] = useState(false);
     const [draft, setDraft] = useState(issue.summary);
     const editRef = useRef<HTMLTextAreaElement>(null);
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -73,6 +77,30 @@ export function IssueCard({
             editRef.current?.select();
         }
     }, [editing]);
+
+    useEffect(() => {
+        if (!hovered || editing) {
+            setPeeking(false);
+            return;
+        }
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.code === 'Space' && !e.repeat) {
+                const tag = (e.target as HTMLElement | null)?.tagName;
+                if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement | null)?.isContentEditable) return;
+                e.preventDefault();
+                setPeeking(true);
+            }
+        };
+        const onKeyUp = (e: KeyboardEvent) => {
+            if (e.code === 'Space') setPeeking(false);
+        };
+        window.addEventListener('keydown', onKeyDown);
+        window.addEventListener('keyup', onKeyUp);
+        return () => {
+            window.removeEventListener('keydown', onKeyDown);
+            window.removeEventListener('keyup', onKeyUp);
+        };
+    }, [hovered, editing]);
 
     const handleAction = (action: CardAction) => {
         if (action.type === 'editSummary') {
@@ -112,7 +140,23 @@ export function IssueCard({
 
     const isDone = issue.status.category === 'done';
     const due = showDueDate ? dueState(issue.due_date, isDone) : null;
-    const hasTags = (showEpic && issue.epic) || (showLabels && issue.labels.length > 0) || versions.length > 0;
+    const configuredCustomFieldIds =
+        (layout as ExtendedBoardCardLayout & { custom_field_ids?: number[] }).custom_field_ids ?? [];
+    const visibleCustomFields = configuredCustomFieldIds
+        .map((id) => {
+            const meta = actions?.metadata.customFields?.find((cf) => cf.id === id);
+            const raw = issue.custom_fields?.[`cf_${id}`];
+            if (raw === undefined || raw === null || raw === '') return null;
+            const formatted = Array.isArray(raw) ? raw.join(', ') : String(raw);
+            return { id, label: meta?.name ?? `CF #${id}`, value: formatted };
+        })
+        .filter((x): x is { id: number; label: string; value: string } => x !== null)
+        .slice(0, 3);
+    const hasTags =
+        (showEpic && issue.epic) ||
+        (showLabels && issue.labels.length > 0) ||
+        versions.length > 0 ||
+        Boolean(issue.is_on_hold);
 
     return (
         <div
@@ -120,6 +164,11 @@ export function IssueCard({
             style={style}
             {...attributes}
             {...listeners}
+            onMouseEnter={() => setHovered(true)}
+            onMouseLeave={() => {
+                setHovered(false);
+                setPeeking(false);
+            }}
             onClick={() => {
                 if (!isDragging && !editing && onSelect) onSelect(issue);
             }}
@@ -210,14 +259,23 @@ export function IssueCard({
                             <TooltipContent>{`${issue.epic.key} · ${issue.epic.summary}`}</TooltipContent>
                         </Tooltip>
                     )}
+                    {issue.is_on_hold && (
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <span
+                                    data-testid={`board-card-on-hold-${issue.key}`}
+                                    className="inline-flex items-center gap-1 rounded-sm bg-amber-500/15 px-1.5 py-px text-[10px] font-semibold text-amber-700 dark:text-amber-300"
+                                >
+                                    <PauseCircle className="h-2.5 w-2.5" />
+                                    {t('powerUx.onHold')}
+                                </span>
+                            </TooltipTrigger>
+                            <TooltipContent>{issue.on_hold_reason || t('powerUx.onHold')}</TooltipContent>
+                        </Tooltip>
+                    )}
                     {showLabels &&
                         issue.labels.slice(0, 3).map((label) => (
-                            <span
-                                key={label.id}
-                                className="inline-flex items-center rounded-sm bg-[var(--bg-subtle)] px-1.5 py-px text-[11px] font-medium text-[var(--text-secondary)]"
-                            >
-                                {label.name}
-                            </span>
+                            <ScopedLabelBadge key={label.id} label={label} />
                         ))}
                     {showLabels && issue.labels.length > 3 && (
                         <span className="text-[11px] text-[var(--text-muted)]">+{issue.labels.length - 3}</span>
@@ -233,6 +291,43 @@ export function IssueCard({
                             <TooltipContent>{`${t('issues.fixVersions')}: ${versions.map((version) => version.name).join(', ')}`}</TooltipContent>
                         </Tooltip>
                     )}
+                </div>
+            )}
+
+            {visibleCustomFields.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1" data-testid={`board-card-cf-${issue.key}`}>
+                    {visibleCustomFields.map((cf) => (
+                        <span
+                            key={cf.id}
+                            className="inline-flex max-w-full items-center gap-1 truncate rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-1.5 py-px text-[10px] text-[var(--text-secondary)]"
+                        >
+                            <span className="font-medium text-[var(--text-muted)]">{cf.label}:</span>
+                            <span className="truncate font-mono">{cf.value}</span>
+                        </span>
+                    ))}
+                </div>
+            )}
+
+            {peeking && (
+                <div
+                    data-testid={`board-card-peek-${issue.key}`}
+                    className="absolute left-full top-0 z-50 ml-2 w-72 rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3 shadow-xl pointer-events-none"
+                >
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                        <span className="font-mono font-semibold">{issue.key}</span>
+                        <span>{issue.status.name}</span>
+                    </div>
+                    <p className="mt-1 text-xs font-semibold text-[var(--text-primary)]">{issue.summary}</p>
+                    {issue.description_text && (
+                        <p className="mt-1.5 line-clamp-4 text-[11px] text-[var(--text-secondary)]">
+                            {issue.description_text}
+                        </p>
+                    )}
+                    <div className="mt-2 flex flex-wrap gap-2 text-[10px] text-[var(--text-muted)]">
+                        <span>{priorityLabel}</span>
+                        <span>• {assigneeLabel}</span>
+                        {issue.story_points !== null && <span>• {issue.story_points} pts</span>}
+                    </div>
                 </div>
             )}
 

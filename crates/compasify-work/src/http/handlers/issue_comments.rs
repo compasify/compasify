@@ -9,7 +9,9 @@ use serde_json::{Value, json};
 
 use crate::actions::issues::create::resolve_mentioned_targets;
 use crate::events::{IssueCommented, IssueUpdated};
+use crate::http::handlers::issue_commands::apply_quick_actions;
 use crate::models::{ActivityAction, Comment, CommentPolicy, Issue, IssueActivity, IssuePolicy, IssueWatcher, User};
+use crate::services::quick_actions::parse_quick_actions;
 use crate::services::tiptap;
 
 #[laravel::input]
@@ -41,9 +43,41 @@ pub async fn store(
     user.authorize(IssuePolicy::comment, &issue).await?;
     let (form, request) = input.into_parts();
 
-    let (body_json, body_text) = normalize_comment_body(form.body_json, form.body_text)?;
+    let (mut body_json, mut body_text) = normalize_comment_body(form.body_json, form.body_text)?;
+
+    let today = laravel::now()
+        .timestamp()
+        .in_tz("UTC")
+        .map(|z| z.date())
+        .unwrap_or(laravel::time::civil::Date::ZERO);
+    let parsed_actions = parse_quick_actions(&body_text, today);
+    let mut applied_actions: Vec<String> = Vec::new();
+    let is_silent = parsed_actions.silent;
+
+    if !parsed_actions.commands.is_empty() {
+        let outcome = apply_quick_actions(&user, issue.clone(), &parsed_actions, false).await?;
+        applied_actions = outcome.applied;
+        if parsed_actions.remaining_body.is_empty() {
+            if request.wants_json() && request.header("x-inertia").is_none() {
+                return Ok(Json(json!({
+                    "comment": null,
+                    "applied_actions": applied_actions,
+                    "silent": is_silent,
+                }))
+                .into_response());
+            }
+            return Ok(Redirect::back().into_response());
+        }
+        body_text = parsed_actions.remaining_body;
+        body_json = tiptap::plain_text_to_doc(&body_text);
+    }
+
     let mentions = tiptap::extract_mentions(&body_json);
-    let (mentioned_user_ids, mentioned_team_ids) = resolve_mentioned_targets(issue.organization_id, &mentions).await?;
+    let (mentioned_user_ids, mentioned_team_ids) = if is_silent {
+        (Vec::new(), Vec::new())
+    } else {
+        resolve_mentioned_targets(issue.organization_id, &mentions).await?
+    };
 
     let excerpt: String = body_text.chars().take(180).collect();
 
@@ -80,22 +114,32 @@ pub async fn store(
     })
     .await?;
 
-    let _ = broadcast::event(IssueCommented {
-        issue_id: issue.id,
-        comment_id: comment.id,
-        organization_id: issue.organization_id,
-        project_id: issue.project_id,
-        issue_key: issue.key.clone(),
-        actor_id: user.id,
-        excerpt,
-        mentioned_user_ids,
-        mentioned_team_ids,
-        automation_depth: 0,
-    })
-    .to_others()
-    .await;
+    if !is_silent {
+        let _ = broadcast::event(IssueCommented {
+            issue_id: issue.id,
+            comment_id: comment.id,
+            organization_id: issue.organization_id,
+            project_id: issue.project_id,
+            issue_key: issue.key.clone(),
+            actor_id: user.id,
+            excerpt,
+            mentioned_user_ids,
+            mentioned_team_ids,
+            automation_depth: 0,
+        })
+        .to_others()
+        .await;
+    }
 
     if request.wants_json() && request.header("x-inertia").is_none() {
+        if !applied_actions.is_empty() || is_silent {
+            let mut val = serde_json::to_value(&comment).unwrap_or_else(|_| json!({}));
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert("applied_actions".into(), json!(applied_actions));
+                obj.insert("silent".into(), json!(is_silent));
+            }
+            return Ok(Created(val).into_response());
+        }
         return Ok(Created(comment).into_response());
     }
 

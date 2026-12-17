@@ -247,6 +247,8 @@ pub struct UpdateIssueInput {
     pub is_milestone: Sometimes<bool>,
     pub leveling_delay_minutes: Sometimes<i32>,
     pub rollup_progress_mode: Sometimes<crate::models::RollupProgressMode>,
+    pub is_on_hold: Sometimes<bool>,
+    pub on_hold_reason: Sometimes<Option<String>>,
     pub labels: Sometimes<Vec<String>>,
     pub component_ids: Sometimes<Vec<u64>>,
     pub fix_version_ids: Sometimes<Vec<u64>>,
@@ -1276,6 +1278,8 @@ async fn render_issue_relations(
         obj.insert("rollup_children_total".to_owned(), json!(issue.rollup_children_total));
         obj.insert("rollup_children_done".to_owned(), json!(issue.rollup_children_done));
         obj.insert("rollup_progress_mode".to_owned(), json!(issue.rollup_progress_mode));
+        obj.insert("is_on_hold".to_owned(), json!(issue.is_on_hold));
+        obj.insert("on_hold_reason".to_owned(), json!(issue.on_hold_reason));
         obj.insert("placements".to_owned(), json!(placements_dto));
         obj.insert("hierarchy_levels".to_owned(), json!(hierarchy_levels));
     }
@@ -1611,6 +1615,8 @@ async fn apply_update(user: User, issue: Issue, form: UpdateIssueInput, request:
             is_milestone: form.is_milestone,
             leveling_delay_minutes: form.leveling_delay_minutes,
             rollup_progress_mode: form.rollup_progress_mode,
+            is_on_hold: form.is_on_hold,
+            on_hold_reason: form.on_hold_reason,
             labels: form.labels,
             component_ids: form.component_ids,
             fix_version_ids: form.fix_version_ids,

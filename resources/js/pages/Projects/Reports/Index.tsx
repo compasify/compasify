@@ -35,6 +35,27 @@ export default function ReportsIndex({
             testId: 'report-card-burndown',
         },
         {
+            href: `/projects/${project.id}/reports/burnup`,
+            title: t('agile.reports.burnupTitle'),
+            desc: t('agile.reports.burnupDesc'),
+            icon: TrendingUp,
+            testId: 'report-card-burnup',
+        },
+        {
+            href: `/projects/${project.id}/reports/release-burndown`,
+            title: t('agile.reports.releaseBurndownTitle'),
+            desc: t('agile.reports.releaseBurndownDesc'),
+            icon: Layers,
+            testId: 'report-card-release-burndown',
+        },
+        {
+            href: `/projects/${project.id}/reports/epic-burndown`,
+            title: t('agile.reports.epicBurndownTitle'),
+            desc: t('agile.reports.epicBurndownDesc'),
+            icon: Activity,
+            testId: 'report-card-epic-burndown',
+        },
+        {
             href: `/projects/${project.id}/reports/velocity`,
             title: t('agile.reports.velocityTitle'),
             desc: t('agile.reports.velocityDesc'),

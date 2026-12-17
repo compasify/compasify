@@ -65,3 +65,7 @@ mod bulk_authorization;
 mod scheduling_unlock;
 #[path = "core/hierarchy_placements_and_boards.rs"]
 mod hierarchy_placements_and_boards;
+#[path = "core/formulas_jql_v2_and_cycles.rs"]
+mod formulas_jql_v2_and_cycles;
+#[path = "core/power_ux_bulk_and_calendar.rs"]
+mod power_ux_bulk_and_calendar;
