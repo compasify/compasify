@@ -3,12 +3,15 @@ mod bulk_calendar;
 mod collaboration;
 mod custom_field;
 mod filter;
+mod governance_bundle;
 mod issue;
 mod issue_checklist;
 mod issue_template;
 mod metadata;
 mod notification_preference;
 mod planning;
+mod project_blueprint;
+mod recurring_task;
 mod security_scheme;
 mod sprint;
 mod workflow;
@@ -36,6 +39,9 @@ pub use filter::{
     FilterFavorite, FilterShareScope, FilterSubscription, SavedFilter, SavedFilterFactory, SavedFilterPolicy,
     SavedFilterShareEntry, SubscriptionFrequency, SubscriptionRecipientType,
 };
+pub use governance_bundle::{
+    GovernanceBundle, GovernanceBundleProject, GovernanceBundleSyncRun, GovernanceSyncStatus,
+};
 pub use issue::{
     DurationUnit, Issue, IssueFactory, IssueKeyRedirect, IssuePolicy, IssueProjectPlacement, PercentCompleteMode,
     RollupProgressMode, ScheduleConstraintType, ScheduleTaskType, SchedulingMode, TimeBasis,
@@ -54,6 +60,8 @@ pub use planning::{
     AutoShiftMode, CapacityRate, PortfolioPlan, PortfolioPlanPolicy, ProjectSchedulingConfig, ScheduleBaseline,
     ScheduleCommitBatch, ScheduleCommitSource, ScheduleImportRun,
 };
+pub use project_blueprint::{BlueprintStatus, ProjectBlueprint};
+pub use recurring_task::{RecurrenceScheduleMode, RecurringTaskRule};
 pub use security_scheme::{
     IssueSecurityLevel, IssueSecurityLevelFactory, IssueSecurityLevelMember, IssueSecurityScheme,
     IssueSecuritySchemeFactory, SecurityMemberType,

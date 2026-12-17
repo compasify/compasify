@@ -71,3 +71,5 @@ mod formulas_jql_v2_and_cycles;
 mod power_ux_bulk_and_calendar;
 #[path = "core/redmine_parity_and_field_rules.rs"]
 mod redmine_parity_and_field_rules;
+#[path = "core/automation_v2_recurring_and_governance.rs"]
+mod automation_v2_recurring_and_governance;

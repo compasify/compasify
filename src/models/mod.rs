@@ -2,17 +2,20 @@ pub use compasify_agents::models::{AgentAccount, AgentDelivery, AgentSubscriptio
 #[cfg(feature = "agent-runtime")]
 pub(crate) use compasify_agents::models::AgentRun;
 pub use compasify_automation::models::{
-    AutomationRule, AutomationRuleFactory, AutomationRulePolicy, AutomationRuleRun, AutomationRunStatus,
+    AutomationDelayedStep, AutomationRule, AutomationRuleFactory, AutomationRulePolicy, AutomationRuleRun,
+    AutomationRunStatus,
 };
 pub use compasify_core::models::DeferredNotification;
 pub use compasify_enterprise::models::*;
 pub use compasify_work_core::models::{
-    AutoShiftMode, BoardColumnAxis, BoardPolicy, BulkJobStatus, BulkOperationJob, BulkOperationJobPolicy,
-    CalendarFeedScope, CalendarFeedToken, CalendarFeedTokenPolicy, CalendarProvider, CalendarSyncDirection,
-    ChecklistTemplate, CustomFieldEntityScope, CustomFieldOptionBundle, CustomFieldStateMachine, DependencyKind,
-    DurationUnit, EntityCustomFieldValue, ExternalCalendarConnection, ExternalCalendarConnectionPolicy, FieldRuleMode,
-    IssueProjectPlacement, LagUnit, OrganizationHierarchyLevel, PercentCompleteMode, ProjectCycleCadence,
-    ProjectSchedulingConfig, RollupProgressMode, ScheduleCommitBatch, ScheduleCommitSource, ScheduleConstraintType,
+    AutoShiftMode, BlueprintStatus, BoardColumnAxis, BoardPolicy, BulkJobStatus, BulkOperationJob,
+    BulkOperationJobPolicy, CalendarFeedScope, CalendarFeedToken, CalendarFeedTokenPolicy, CalendarProvider,
+    CalendarSyncDirection, ChecklistTemplate, CustomFieldEntityScope, CustomFieldOptionBundle,
+    CustomFieldStateMachine, DependencyKind, DurationUnit, EntityCustomFieldValue, ExternalCalendarConnection,
+    ExternalCalendarConnectionPolicy, FieldRuleMode, GovernanceBundle, GovernanceBundleProject,
+    GovernanceBundleSyncRun, GovernanceSyncStatus, IssueProjectPlacement, LagUnit, OrganizationHierarchyLevel,
+    PercentCompleteMode, ProjectBlueprint, ProjectCycleCadence, ProjectSchedulingConfig, RecurrenceScheduleMode,
+    RecurringTaskRule, RollupProgressMode, ScheduleCommitBatch, ScheduleCommitSource, ScheduleConstraintType,
     ScheduleImportRun, ScheduleTaskType, SchedulingMode, TimeBasis, VersionSharingScope, WorkflowFieldRule,
 };
 pub use compasify_work::models::{

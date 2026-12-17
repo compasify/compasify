@@ -509,6 +509,9 @@ impl WorkflowEngine {
         let issue = outcome.issue.clone();
         db::after_commit(async move || {
             Self::broadcast_transition_events(&outcome, actor_id, automation_depth).await;
+            if outcome.issue.resolved_at.is_some() {
+                let _ = crate::actions::issues::recurring::trigger_after_completion_recurrence(&outcome.issue).await;
+            }
             let rollup_issue_ids: Vec<_> = outcome.goal_rollup_issue_ids().collect();
             let rollup = crate::host::current()
                 .recalculate_goal_rollups(&rollup_issue_ids, &[outcome.issue.project_id])

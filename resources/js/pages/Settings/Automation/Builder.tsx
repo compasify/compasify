@@ -89,6 +89,9 @@ export default function AutomationBuilder({
     const [docsSpaceId, setDocsSpaceId] = useState(asStr(rule?.trigger_config?.space_id, 'any'));
     const [staleDays, setStaleDays] = useState(asStr(rule?.trigger_config?.days, '90'));
     const [staleCooldownDays, setStaleCooldownDays] = useState(asStr(rule?.trigger_config?.cooldown_days, '7'));
+    const [manualButtonLabel, setManualButtonLabel] = useState(asStr(rule?.trigger_config?.button_label, ''));
+    const [manualPlacement, setManualPlacement] = useState(asStr(rule?.trigger_config?.placement, 'both'));
+    const [manualJqlCondition, setManualJqlCondition] = useState(asStr(rule?.trigger_config?.jql_condition, ''));
     const [conditions, setConditions] = useState<Record<string, unknown>[]>(
         (rule?.rule_tree?.conditions as Record<string, unknown>[]) ?? [],
     );
@@ -110,9 +113,17 @@ export default function AutomationBuilder({
     delete triggerConfig.space_id;
     delete triggerConfig.days;
     delete triggerConfig.cooldown_days;
+    delete triggerConfig.button_label;
+    delete triggerConfig.placement;
+    delete triggerConfig.jql_condition;
     if (triggerType === 'scheduled') {
         triggerConfig.cron = cronExpr;
         if (scheduledJql.trim()) triggerConfig.jql = scheduledJql.trim();
+    }
+    if (triggerType === 'manual_button') {
+        if (manualButtonLabel.trim()) triggerConfig.button_label = manualButtonLabel.trim();
+        triggerConfig.placement = manualPlacement;
+        if (manualJqlCondition.trim()) triggerConfig.jql_condition = manualJqlCondition.trim();
     }
     if (triggerType === 'issue_transitioned' && transitionToStatusId !== 'any') {
         triggerConfig.to_status_id = Number(transitionToStatusId);
@@ -282,6 +293,7 @@ export default function AutomationBuilder({
                                     {td('docsAutomation.trigReleasePublished')}
                                 </SelectItem>
                                 <SelectItem value="scheduled">{t('ui.trigScheduledFull')}</SelectItem>
+                                <SelectItem value="manual_button">{t('automationV2.trigManualButton')}</SelectItem>
                                 <SelectItem value="incoming_webhook">{t('ui.trigWebhook')}</SelectItem>
                                 {DOCS_TRIGGER_TYPES.map((dt) => (
                                     <SelectItem key={dt} value={dt}>
@@ -301,6 +313,42 @@ export default function AutomationBuilder({
                             onCooldownDaysChange={setStaleCooldownDays}
                             spaces={metadata.spaces ?? []}
                         />
+
+                        {triggerType === 'manual_button' && (
+                            <div className="grid gap-3 sm:grid-cols-3">
+                                <div className="space-y-1">
+                                    <Label className="text-xs">{t('automationV2.buttonLabel')}</Label>
+                                    <Input
+                                        value={manualButtonLabel}
+                                        onChange={(e) => setManualButtonLabel(e.target.value)}
+                                        placeholder={t('automationV2.buttonLabelPlaceholder')}
+                                        className="h-8 text-xs"
+                                    />
+                                </div>
+                                <div className="space-y-1">
+                                    <Label className="text-xs">{t('automationV2.placement')}</Label>
+                                    <Select value={manualPlacement} onValueChange={setManualPlacement}>
+                                        <SelectTrigger className="h-8 text-xs">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="both">{t('automationV2.placementBoth')}</SelectItem>
+                                            <SelectItem value="issue_card">{t('automationV2.placementIssueCard')}</SelectItem>
+                                            <SelectItem value="board">{t('automationV2.placementBoard')}</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                                <div className="space-y-1">
+                                    <Label className="text-xs">{t('automationV2.jqlCondition')}</Label>
+                                    <Input
+                                        value={manualJqlCondition}
+                                        onChange={(e) => setManualJqlCondition(e.target.value)}
+                                        placeholder="priority = High"
+                                        className="h-8 font-mono text-xs"
+                                    />
+                                </div>
+                            </div>
+                        )}
 
                         {triggerType === 'issue_transitioned' && (
                             <div className="space-y-1">
@@ -984,10 +1032,32 @@ export default function AutomationBuilder({
                                                                             params: {},
                                                                         };
                                                                     })()
-                                                                  : {
-                                                                        type: 'add_comment',
-                                                                        body: 'Automated comment on {{issue.key}}.',
-                                                                    };
+                                                                  : v === 'delay'
+                                                                    ? { type: 'delay', minutes: 60, hours: 0, days: 0 }
+                                                                    : v === 'lookup_issues'
+                                                                      ? { type: 'lookup_issues', jql: 'statusCategory != Done' }
+                                                                      : v === 'create_issue'
+                                                                        ? {
+                                                                              type: 'create_issue',
+                                                                              summary: 'Follow-up: {{ issue.key }}',
+                                                                              due_date: '{{ issue.due_date.businessDays(2) }}',
+                                                                          }
+                                                                        : v === 'if_else'
+                                                                          ? {
+                                                                                type: 'if_else',
+                                                                                conditions: [],
+                                                                                then_actions: [
+                                                                                    {
+                                                                                        type: 'add_comment',
+                                                                                        body: 'Matched condition on {{ issue.key }}',
+                                                                                    },
+                                                                                ],
+                                                                                else_actions: [],
+                                                                            }
+                                                                          : {
+                                                                                type: 'add_comment',
+                                                                                body: 'Automated comment on {{issue.key}}.',
+                                                                            };
                                             setActions(next);
                                         }}
                                     >
@@ -1013,6 +1083,14 @@ export default function AutomationBuilder({
                                             <SelectItem value="plugin_action">
                                                 {t('integrations.automation.actPluginAction')}
                                             </SelectItem>
+                                            <SelectItem value="delay">{t('automationV2.actDelay')}</SelectItem>
+                                            <SelectItem value="lookup_issues">
+                                                {t('automationV2.actLookupIssues')}
+                                            </SelectItem>
+                                            <SelectItem value="create_issue">
+                                                {t('automationV2.actCreateIssue')}
+                                            </SelectItem>
+                                            <SelectItem value="if_else">{t('automationV2.actIfElse')}</SelectItem>
                                             {DOCS_ACTION_TYPES.map((at) => (
                                                 <SelectItem key={at} value={at}>
                                                     {td(`docsAutomation.act_${at}`)}
@@ -1033,16 +1111,121 @@ export default function AutomationBuilder({
                                 </div>
 
                                 {act.type === 'add_comment' && (
-                                    <Textarea
-                                        rows={2}
-                                        value={asStr(act.body)}
+                                    <div className="space-y-1">
+                                        <Textarea
+                                            rows={2}
+                                            value={asStr(act.body)}
+                                            onChange={(e) => {
+                                                const next = [...actions];
+                                                next[idx] = { ...act, body: e.target.value };
+                                                setActions(next);
+                                            }}
+                                            className="text-xs"
+                                        />
+                                        <p className="text-[11px] text-[var(--text-muted)]">
+                                            {t('automationV2.smartValuesHint')}
+                                        </p>
+                                    </div>
+                                )}
+
+                                {act.type === 'delay' && (
+                                    <div className="grid gap-2 sm:grid-cols-3">
+                                        <div className="space-y-1">
+                                            <Label className="text-[11px]">{t('automationV2.delayDays')}</Label>
+                                            <Input
+                                                type="number"
+                                                min={0}
+                                                value={asStr(act.days, '0')}
+                                                onChange={(e) => {
+                                                    const next = [...actions];
+                                                    next[idx] = { ...act, days: Number(e.target.value) || 0 };
+                                                    setActions(next);
+                                                }}
+                                                className="h-8 text-xs"
+                                            />
+                                        </div>
+                                        <div className="space-y-1">
+                                            <Label className="text-[11px]">{t('automationV2.delayHours')}</Label>
+                                            <Input
+                                                type="number"
+                                                min={0}
+                                                value={asStr(act.hours, '0')}
+                                                onChange={(e) => {
+                                                    const next = [...actions];
+                                                    next[idx] = { ...act, hours: Number(e.target.value) || 0 };
+                                                    setActions(next);
+                                                }}
+                                                className="h-8 text-xs"
+                                            />
+                                        </div>
+                                        <div className="space-y-1">
+                                            <Label className="text-[11px]">{t('automationV2.delayMinutes')}</Label>
+                                            <Input
+                                                type="number"
+                                                min={0}
+                                                value={asStr(act.minutes, '60')}
+                                                onChange={(e) => {
+                                                    const next = [...actions];
+                                                    next[idx] = { ...act, minutes: Number(e.target.value) || 0 };
+                                                    setActions(next);
+                                                }}
+                                                className="h-8 text-xs"
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+
+                                {act.type === 'lookup_issues' && (
+                                    <Input
+                                        value={asStr(act.jql)}
                                         onChange={(e) => {
                                             const next = [...actions];
-                                            next[idx] = { ...act, body: e.target.value };
+                                            next[idx] = { ...act, jql: e.target.value };
                                             setActions(next);
                                         }}
-                                        className="text-xs"
+                                        placeholder={t('automationV2.lookupJqlPlaceholder')}
+                                        className="h-8 font-mono text-xs"
                                     />
+                                )}
+
+                                {act.type === 'create_issue' && (
+                                    <div className="grid gap-2 sm:grid-cols-3">
+                                        <Input
+                                            value={asStr(act.summary)}
+                                            onChange={(e) => {
+                                                const next = [...actions];
+                                                next[idx] = { ...act, summary: e.target.value };
+                                                setActions(next);
+                                            }}
+                                            placeholder={t('automationV2.createIssueSummary')}
+                                            className="h-8 text-xs sm:col-span-2"
+                                        />
+                                        <Input
+                                            type="number"
+                                            value={asStr(act.project_id)}
+                                            onChange={(e) => {
+                                                const next = [...actions];
+                                                const parsed = Number.parseInt(e.target.value, 10);
+                                                next[idx] = {
+                                                    ...act,
+                                                    project_id: Number.isFinite(parsed) && parsed > 0 ? parsed : undefined,
+                                                };
+                                                setActions(next);
+                                            }}
+                                            placeholder={t('automationV2.createIssueProjectId')}
+                                            className="h-8 text-xs"
+                                        />
+                                        <Input
+                                            value={asStr(act.due_date)}
+                                            onChange={(e) => {
+                                                const next = [...actions];
+                                                next[idx] = { ...act, due_date: e.target.value };
+                                                setActions(next);
+                                            }}
+                                            placeholder={t('automationV2.createIssueDueDate')}
+                                            className="h-8 font-mono text-xs sm:col-span-3"
+                                        />
+                                    </div>
                                 )}
 
                                 {act.type === 'transition_issue' && (

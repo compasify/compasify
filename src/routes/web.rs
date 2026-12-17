@@ -10,7 +10,8 @@ use crate::http::handlers::{
     backlog, board_columns, board_settings, boards, bulk_issues, calendar_sync, checklist_templates, collaboration_sync,
     comment_reactions, components, custom_fields, cycle_cadences, dashboard_gadgets, dashboards, dev_integrations,
     editor_uploads, enterprise_integrations, field_screens, filter_subscriptions, goal_key_results, goal_links, goals,
-    groups, hierarchy_levels, importer, invitation_accepts, invitations, issue_archives, issue_attachments,
+    governance_bundles, groups, hierarchy_levels, importer, invitation_accepts, invitations, issue_archives,
+    issue_attachments,
     issue_checklists, issue_commands, issue_comments,
     issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_placements, issue_previews,
     issue_security_schemes, issue_templates, issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues,
@@ -21,10 +22,11 @@ use crate::http::handlers::{
     page_databases, page_exports, page_imports, page_issue_links, page_labels, page_macros, page_openapi,
     page_public_links, page_spaces, page_synced_blocks, page_tree, page_versions, page_watchers, pages,
     permission_schemes, planning, profile, profile_locales, project_apps, project_archived_issues, project_archives,
-    project_boards, project_calendar, project_favorites,
+    project_blueprints, project_boards, project_calendar, project_favorites,
     project_feedback, project_forms, project_memories, project_roles, project_settings, project_shares,
     project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects, public_forms,
-    quick_search, redmine_sync, releases, reports, saved_filters, setup, space_git_sync, space_guests,
+    quick_search, recurring_tasks, redmine_sync, releases, reports, saved_filters, setup, space_git_sync,
+    space_guests,
     sprint_completions, sprint_starts, sprints, sync_wizard, system_branding_assets, system_settings,
     system_test_mail, table_views, teams, trash, webhooks,
     welcome, workflow_field_rules, workflow_schemes, workflows, workspace_trash, your_work,
@@ -1399,6 +1401,62 @@ pub fn routes(route: &mut Router) {
             route.post(
                 "/projects/{project}/forms/{project_form}/submit",
                 project_forms::submit_internal,
+            );
+
+            // Manual Trigger Buttons (Automation v2)
+            route.get("/projects/{project}/automation/buttons", automation_rules::manual_buttons);
+            route.post("/automation-rules/{automation_rule}/trigger", automation_rules::manual_trigger);
+
+            // Native Recurring Tasks
+            route.get("/projects/{project}/recurring-tasks", recurring_tasks::index);
+            route.post("/projects/{project}/recurring-tasks", recurring_tasks::store);
+            route.patch(
+                "/projects/{project}/recurring-tasks/{recurring_task_rule}",
+                recurring_tasks::update_rule,
+            );
+            route.delete(
+                "/projects/{project}/recurring-tasks/{recurring_task_rule}",
+                recurring_tasks::destroy,
+            );
+            route.post("/projects/{project}/recurring-tasks/tick", recurring_tasks::tick);
+
+            // Isolated Blueprints Staging
+            route.get("/blueprints", project_blueprints::index);
+            route.post("/blueprints", project_blueprints::store);
+            route.patch("/blueprints/{project_blueprint}", project_blueprints::update_blueprint);
+            route.delete("/blueprints/{project_blueprint}", project_blueprints::destroy);
+            route.post("/blueprints/{project_blueprint}/launch", project_blueprints::launch);
+
+            // Cross-Project Governance Bundles
+            route.get("/admin/governance-bundles", governance_bundles::index);
+            route.post("/admin/governance-bundles", governance_bundles::store);
+            route.patch(
+                "/admin/governance-bundles/{governance_bundle}",
+                governance_bundles::update_bundle,
+            );
+            route.delete(
+                "/admin/governance-bundles/{governance_bundle}",
+                governance_bundles::destroy,
+            );
+            route.post(
+                "/admin/governance-bundles/{governance_bundle}/projects",
+                governance_bundles::bind_projects,
+            );
+            route.delete(
+                "/admin/governance-bundles/{governance_bundle}/projects/{project}",
+                governance_bundles::unbind_project,
+            );
+            route.post(
+                "/admin/governance-bundles/{governance_bundle}/preview",
+                governance_bundles::preview,
+            );
+            route.post(
+                "/admin/governance-bundles/{governance_bundle}/sync",
+                governance_bundles::sync_bundle,
+            );
+            route.post(
+                "/admin/governance-bundles/{governance_bundle}/rollback/{governance_bundle_sync_run}",
+                governance_bundles::rollback,
             );
         });
     });

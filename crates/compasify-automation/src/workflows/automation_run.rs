@@ -9,22 +9,24 @@ use laravel::mail;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::queue::Queueable;
+use laravel::time::ToSpan;
 use laravel::time::civil::Date;
 use laravel::validation::{Sometimes, invalid};
 use laravel::workflow::{self, Run, RunId, workflow};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::actions::issues::create::{CreateIssueParams, create_automation_subtask};
+use crate::actions::issues::create::{CreateIssueParams, create_automation_subtask, create_issue};
 use crate::actions::issues::update::{UpdateIssueParams, authorize_issue_edit, update_issue_from_automation};
 use crate::events::IssueCommented;
 use crate::listeners::automation_triggers::matches_trigger_config;
 use crate::mail::IssueNotificationMail;
 use crate::models::{
-    ActivityAction, AutomationRule, AutomationRulePolicy, AutomationRuleRun, AutomationRunStatus, ChatConnection,
-    Comment, ConfluenceInstance, Group, GroupMember, Issue, IssueActivity, IssueLink, IssuePolicy, IssueType,
-    IssueWatcher, OrganizationMember, Page, PagePolicy, Priority, Project, ProjectPermission, ProjectPolicy,
-    ProjectRole, ProjectRoleAssignment, Resolution, Sprint, Status, StatusCategory, SubjectType, User, Version,
+    ActivityAction, AutomationDelayedStep, AutomationRule, AutomationRulePolicy, AutomationRuleRun,
+    AutomationRunStatus, ChatConnection, Comment, ConfluenceInstance, Group, GroupMember, Issue, IssueActivity,
+    IssueLink, IssueLinkType, IssuePolicy, IssueType, IssueWatcher, OrganizationMember, Page, PagePolicy, Priority,
+    Project, ProjectPermission, ProjectPolicy, ProjectRole, ProjectRoleAssignment, Resolution, Sprint, Status,
+    StatusCategory, SubjectType, User, Version,
 };
 use crate::services::dev_mailbox;
 use crate::services::docs_automation;
@@ -32,6 +34,7 @@ use crate::services::enterprise_integrations::{ChatOpsService, ConfluenceService
 use crate::services::jql_executor::JqlExecutor;
 use crate::services::permissions::PermissionService;
 use crate::services::plugin_registry::PluginService;
+use crate::services::smart_values::SmartValueContext;
 use crate::services::tiptap;
 use crate::services::workflow_engine::{TransitionInput, WorkflowEngine};
 use crate::support::provenance::{self, ActorType};
@@ -151,6 +154,10 @@ fn validate_rule_nodes(tree: &Value) -> laravel::Result<usize> {
                     | "request_approval"
                     | "send_notification"
                     | "sync_project_memory"
+                    | "delay"
+                    | "if_else"
+                    | "lookup_issues"
+                    | "create_issue"
             )
         ) {
             invalid!(rule_tree => "Unsupported automation action.");
@@ -179,6 +186,18 @@ fn validate_rule_nodes(tree: &Value) -> laravel::Result<usize> {
                 action.get("app_id").is_some_and(nonblank_text)
                     && action.get("tool_name").is_some_and(nonblank_text)
                     && action.get("arguments").is_none_or(Value::is_object)
+            }
+            Some("lookup_issues") => action.get("jql").is_some_and(nonblank_text),
+            Some("create_issue") => action.get("summary").is_some_and(nonblank_text),
+            Some("delay") => {
+                action.get("minutes").is_none_or(|v| v.as_i64().is_some_and(|n| n >= 0))
+                    && action.get("hours").is_none_or(|v| v.as_i64().is_some_and(|n| n >= 0))
+                    && action.get("days").is_none_or(|v| v.as_i64().is_some_and(|n| n >= 0))
+            }
+            Some("if_else") => {
+                action.get("conditions").is_none_or(Value::is_array)
+                    && action.get("then_actions").is_none_or(Value::is_array)
+                    && action.get("else_actions").is_none_or(Value::is_array)
             }
             _ => true,
         };
@@ -380,6 +399,8 @@ struct StepResultLog {
     target_page_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     created_page_ids: Option<Vec<u64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lookup_issues: Option<Vec<Value>>,
     status: String,
     duration_ms: i64,
     attempts: i32,
@@ -407,11 +428,18 @@ impl AutomationRunWorkflow {
         let mut had_failure = false;
         let mut max_attempts = 1_i32;
         let mut active_created_page_id: Option<u64> = None;
+        let mut lookup_issues_ctx: Vec<Value> = Vec::new();
+        let all_steps = plan.steps;
 
-        for item in plan.steps {
-            let mut step_item = item;
+        for (step_pos, item) in all_steps.iter().enumerate() {
+            let mut step_item = item.clone();
             if step_item.target_page_id.is_none() && active_created_page_id.is_some() {
                 step_item.target_page_id = active_created_page_id;
+            }
+            if !lookup_issues_ctx.is_empty()
+                && let Some(obj) = step_item.action.as_object_mut()
+            {
+                obj.insert("_lookup_issues".to_owned(), Value::Array(lookup_issues_ctx.clone()));
             }
             let action_type = step_item
                 .action
@@ -420,6 +448,18 @@ impl AutomationRunWorkflow {
                 .unwrap_or("unknown")
                 .to_owned();
             let step_name = format!("action_{}_{}", step_item.index, action_type);
+
+            if action_type == "delay" {
+                let remaining: Vec<PlannedAction> = all_steps[step_pos + 1..].to_vec();
+                let delay_log = run
+                    .step(
+                        &step_name,
+                        Box::pin(self.schedule_delay_step(&step_item, remaining, lookup_issues_ctx.clone())),
+                    )
+                    .await?;
+                logs.push(serde_json::to_value(delay_log).unwrap_or_else(|_| json!({})));
+                break;
+            }
 
             let res = run
                 .step(&step_name, Box::pin(self.execute_action_step(&step_item)))
@@ -432,6 +472,9 @@ impl AutomationRunWorkflow {
                     max_attempts = max_attempts.max(log.attempts);
                     if log.status == "failed" {
                         had_failure = true;
+                    }
+                    if let Some(found) = log.lookup_issues.clone() {
+                        lookup_issues_ctx = found;
                     }
                     if let Some(created_id) = log
                         .created_page_ids
@@ -1117,6 +1160,13 @@ impl AutomationRunWorkflow {
             .unwrap_or_else(provenance::generate_correlation_id);
         let mut step_target_page_id = target_page.as_ref().map(|p| p.id);
         let mut step_created_page_ids: Option<Vec<u64>> = None;
+        let mut step_lookup_issues: Option<Vec<Value>> = None;
+        let lookup_ctx: Vec<Value> = planned
+            .action
+            .get("_lookup_issues")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
 
         let step_result = provenance::with_provenance(ActorType::Automation, correlation_id, origin_rule_id, async {
             if docs_automation::is_docs_action_type(action_type_for_step.as_str()) {
@@ -1275,6 +1325,45 @@ impl AutomationRunWorkflow {
                         res.get("runtime").and_then(Value::as_str).unwrap_or("app")
                     ))
                 }
+                "lookup_issues" => {
+                    let (detail, found) = Box::pin(execute_lookup_issues(
+                        rule.organization_id,
+                        &actor,
+                        target_issue.as_ref(),
+                        &planned.action,
+                        &self.trigger_payload,
+                        &lookup_ctx,
+                    ))
+                    .await?;
+                    step_lookup_issues = Some(found);
+                    Ok(detail)
+                }
+                "create_issue" => {
+                    Box::pin(execute_create_issue(
+                        &rule,
+                        &actor,
+                        target_issue.as_ref(),
+                        &planned.action,
+                        &self.trigger_payload,
+                        &lookup_ctx,
+                        next_depth,
+                    ))
+                    .await
+                }
+                "if_else" => {
+                    Box::pin(execute_if_else(
+                        &rule,
+                        &actor,
+                        target_issue.as_ref(),
+                        target_page.as_ref(),
+                        &planned.action,
+                        &self.trigger_payload,
+                        &lookup_ctx,
+                        next_depth,
+                    ))
+                    .await
+                }
+                "delay" => Ok("Delayed step queued".to_owned()),
                 _ => Err(workflow::fatal(laravel::Error::msg("Unsupported automation action"))),
             }
         })
@@ -1294,6 +1383,7 @@ impl AutomationRunWorkflow {
             target_issue_id: planned.target_issue_id,
             target_page_id: step_target_page_id,
             created_page_ids: step_created_page_ids,
+            lookup_issues: step_lookup_issues,
             status: "success".to_owned(),
             duration_ms: elapsed,
             attempts: attempt,
@@ -1476,7 +1566,21 @@ async fn authorize_action(
         | "send_chat_message"
         | "create_confluence_page"
         | "plugin_action"
-        | "invoke_app_tool" => Ok(()),
+        | "invoke_app_tool"
+        | "delay"
+        | "lookup_issues"
+        | "if_else" => Ok(()),
+        "create_issue" => {
+            let target_pid = action
+                .get("project_id")
+                .and_then(Value::as_u64)
+                .or_else(|| issue.map(|i| i.project_id))
+                .or(project_id)
+                .or_abort(404)?;
+            let target_project = Project::find_or_fail(target_pid).await?;
+            laravel::abort_unless(target_project.organization_id == organization_id, 404)?;
+            actor.authorize(ProjectPolicy::create_issues, &target_project).await
+        }
         _ => {
             let issue = issue.or_abort(404)?;
             match kind {
@@ -2238,7 +2342,12 @@ async fn execute_add_comment(
     next_depth: u8,
 ) -> laravel::Result<String> {
     let raw_body = action.get("body").and_then(Value::as_str).unwrap_or("Automated update");
-    let mut rendered = render_template(raw_body, &issue);
+    let lookup = action
+        .get("_lookup_issues")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let mut rendered = render_template_with_ctx(raw_body, Some(&issue), trigger_payload, lookup);
     if let Some(ev) = trigger_payload.get("event").and_then(Value::as_str) {
         rendered = rendered.replace("{{trigger.event}}", ev);
     }
@@ -2323,19 +2432,24 @@ async fn execute_send_email(
         .and_then(Value::as_str)
         .unwrap_or("An automation rule executed.");
 
+    let lookup = action
+        .get("_lookup_issues")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
     let (issue_key, subject, body, issue_url) = if let Some(iss) = issue {
         let base_url = laravel::config().app.url.trim_end_matches('/').to_owned();
         (
             iss.key.clone(),
-            render_template(raw_subject, iss),
-            render_template(raw_body, iss),
+            render_template_with_ctx(raw_subject, Some(iss), _trigger_payload, lookup),
+            render_template_with_ctx(raw_body, Some(iss), _trigger_payload, lookup),
             format!("{base_url}/browse/{}", iss.key),
         )
     } else {
         (
             "AUTOMATION".to_owned(),
-            raw_subject.to_owned(),
-            raw_body.to_owned(),
+            render_template_with_ctx(raw_subject, None, _trigger_payload, lookup),
+            render_template_with_ctx(raw_body, None, _trigger_payload, lookup),
             laravel::config().app.url.clone(),
         )
     };
@@ -2860,14 +2974,435 @@ async fn execute_create_confluence_page(
 }
 
 fn render_template(template: &str, issue: &Issue) -> String {
-    template
-        .replace("{{issue.key}}", &issue.key)
-        .replace("{{issue.summary}}", &issue.summary)
-        .replace("{{issue.id}}", &issue.id.to_string())
-        .replace(
-            "{{issue.story_points}}",
-            &issue.story_points.map(|p| p.to_string()).unwrap_or_default(),
-        )
+    render_template_with_ctx(template, Some(issue), &json!({}), &[])
+}
+
+fn render_template_with_ctx(
+    template: &str,
+    issue: Option<&Issue>,
+    trigger_payload: &Value,
+    lookup_issues: &[Value],
+) -> String {
+    let now_date = laravel::now().date();
+    let webhook_data = trigger_payload.get("webhook_data").unwrap_or(trigger_payload);
+    let ctx = SmartValueContext::from_issue(issue, None, lookup_issues, Some(webhook_data), now_date);
+    ctx.render(template)
+}
+
+impl AutomationRunWorkflow {
+    async fn schedule_delay_step(
+        &self,
+        planned: &PlannedAction,
+        remaining_steps: Vec<PlannedAction>,
+        lookup_issues: Vec<Value>,
+    ) -> laravel::Result<StepResultLog> {
+        let rule = AutomationRule::find_or_fail(self.rule_id).await?;
+        let minutes = planned.action.get("minutes").and_then(Value::as_i64).unwrap_or(0);
+        let hours = planned.action.get("hours").and_then(Value::as_i64).unwrap_or(0);
+        let days = planned.action.get("days").and_then(Value::as_i64).unwrap_or(0);
+        let total_minutes = (minutes + hours * 60 + days * 24 * 60).max(0);
+        let resume_at = laravel::now()
+            .timestamp()
+            .checked_add(total_minutes.minutes())
+            .unwrap_or_else(|_| laravel::now().timestamp());
+
+        let delayed = create!(AutomationDelayedStep {
+            automation_rule_id: rule.id,
+            automation_rule_run_id: Some(self.run_record_id),
+            organization_id: rule.organization_id,
+            issue_id: planned.target_issue_id.or(self.trigger_issue_id),
+            resume_at,
+            remaining_steps: serde_json::to_value(&remaining_steps).unwrap_or_else(|_| json!([])),
+            context_json: json!({
+                "lookup_issues": lookup_issues,
+                "trigger_payload": self.trigger_payload,
+                "trigger_event": self.trigger_event,
+                "automation_depth": self.automation_depth,
+                "correlation_id": self.correlation_id,
+            }),
+            status: "pending",
+            created_at: laravel::now(),
+        })
+        .await?;
+
+        Ok(StepResultLog {
+            step: format!("action_{}_delay", planned.index),
+            branch: planned.branch_label.clone(),
+            action_type: "delay".to_owned(),
+            target_issue_id: planned.target_issue_id,
+            target_page_id: planned.target_page_id,
+            created_page_ids: None,
+            lookup_issues: None,
+            status: "delayed".to_owned(),
+            duration_ms: 0,
+            attempts: 1,
+            detail: format!("Paused execution (delayed step #{}) until {}", delayed.id, resume_at),
+        })
+    }
+}
+
+async fn execute_lookup_issues(
+    organization_id: u64,
+    actor: &User,
+    issue: Option<&Issue>,
+    action: &Value,
+    trigger_payload: &Value,
+    existing_lookup: &[Value],
+) -> laravel::Result<(String, Vec<Value>)> {
+    let raw_jql = action.get("jql").and_then(Value::as_str).unwrap_or("");
+    let rendered_jql = render_template_with_ctx(raw_jql, issue, trigger_payload, existing_lookup);
+    let max_items = action.get("limit").and_then(Value::as_u64).unwrap_or(50).clamp(1, 200);
+    let page = JqlExecutor::search_paginated(actor, organization_id, &rendered_jql, 1, max_items)
+        .await
+        .map_err(|err| laravel::Error::msg(format!("JQL lookup error: {err:?}")))?;
+    let rows: Vec<Value> = page
+        .items()
+        .iter()
+        .map(|iss| {
+            json!({
+                "id": iss.id,
+                "key": iss.key,
+                "summary": iss.summary,
+                "project_id": iss.project_id,
+                "story_points": iss.story_points,
+                "due_date": iss.due_date.map(|d| d.to_string()),
+            })
+        })
+        .collect();
+    let count = rows.len();
+    Ok((format!("Lookup JQL matched {count} issue(s)"), rows))
+}
+
+async fn execute_create_issue(
+    rule: &AutomationRule,
+    actor: &User,
+    source_issue: Option<&Issue>,
+    action: &Value,
+    trigger_payload: &Value,
+    lookup_ctx: &[Value],
+    next_depth: u8,
+) -> laravel::Result<String> {
+    let target_project_id = action
+        .get("project_id")
+        .and_then(Value::as_u64)
+        .or_else(|| source_issue.map(|i| i.project_id))
+        .or(rule.project_id)
+        .or_abort(404)?;
+    let target_project = Project::find_or_fail(target_project_id).await?;
+    laravel::abort_unless(target_project.organization_id == rule.organization_id, 404)?;
+    actor.authorize(ProjectPolicy::create_issues, &target_project).await?;
+
+    let raw_summary = action.get("summary").and_then(Value::as_str).unwrap_or("Automated Task");
+    let summary = render_template_with_ctx(raw_summary, source_issue, trigger_payload, lookup_ctx);
+    let description_json = action.get("description").and_then(Value::as_str).map(|d| {
+        let rendered = render_template_with_ctx(d, source_issue, trigger_payload, lookup_ctx);
+        tiptap::plain_text_to_doc(&rendered)
+    });
+    let due_date = action.get("due_date").and_then(Value::as_str).and_then(|raw| {
+        let rendered = render_template_with_ctx(raw, source_issue, trigger_payload, lookup_ctx);
+        rendered.trim().parse::<Date>().ok()
+    });
+    let issue_type_id = match action.get("issue_type_id").and_then(Value::as_u64) {
+        Some(id) => id,
+        None => IssueType::query()
+            .filter(IssueType::organization_id.eq(rule.organization_id) & IssueType::is_subtask.eq(false))
+            .order_by(IssueType::id.asc())
+            .first()
+            .await?
+            .or_abort(404)?
+            .id,
+    };
+    let priority_id = action.get("priority_id").and_then(Value::as_u64);
+    let assignee_id = action.get("assignee_id").and_then(Value::as_u64);
+    let labels: Vec<String> = action
+        .get("labels")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(|s| render_template_with_ctx(s, source_issue, trigger_payload, lookup_ctx))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let created = create_issue(CreateIssueParams {
+        project: target_project,
+        reporter: actor.clone(),
+        issue_type_id,
+        status_id: None,
+        priority_id,
+        summary,
+        description_json,
+        assignee_id,
+        team_id: None,
+        parent_id: None,
+        epic_id: None,
+        story_points: action.get("story_points").and_then(Value::as_f64),
+        original_estimate_minutes: None,
+        start_date: None,
+        due_date,
+        labels,
+        component_ids: Vec::new(),
+        fix_version_ids: Vec::new(),
+        affects_version_ids: Vec::new(),
+        automation_depth: next_depth,
+    })
+    .await?;
+
+    if let (Some(src), Some(lt_str)) = (source_issue, action.get("link_type").and_then(Value::as_str)) {
+        let link_type = match lt_str {
+            "blocks" => IssueLinkType::Blocks,
+            "precedes" => IssueLinkType::Precedes,
+            "duplicates" => IssueLinkType::Duplicates,
+            "clones" => IssueLinkType::Clones,
+            "causes" => IssueLinkType::Causes,
+            _ => IssueLinkType::RelatesTo,
+        };
+        let _ = create!(IssueLink {
+            source_issue_id: src.id,
+            target_issue_id: created.id,
+            link_type,
+            created_by: actor.id,
+            created_at: laravel::now(),
+        })
+        .await;
+    }
+
+    Ok(format!("Created cross-project issue {}", created.key))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_if_else(
+    rule: &AutomationRule,
+    actor: &User,
+    target_issue: Option<&Issue>,
+    target_page: Option<&Page>,
+    action: &Value,
+    trigger_payload: &Value,
+    lookup_ctx: &[Value],
+    next_depth: u8,
+) -> laravel::Result<String> {
+    let mut scope = RelatedIssueScope::default();
+    let mut matched = true;
+    if let Some(conds) = action.get("conditions").and_then(Value::as_array) {
+        for cond in conds {
+            if !evaluate_condition(
+                actor,
+                rule.organization_id,
+                target_issue,
+                target_page,
+                trigger_payload,
+                cond,
+                &mut scope,
+            )
+            .await?
+            {
+                matched = false;
+                break;
+            }
+        }
+    }
+    let chosen_key = if matched { "then_actions" } else { "else_actions" };
+    let chosen = action
+        .get(chosen_key)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let mut executed = 0_usize;
+    for mut sub_act in chosen {
+        if !lookup_ctx.is_empty()
+            && let Some(obj) = sub_act.as_object_mut()
+        {
+            obj.insert("_lookup_issues".to_owned(), Value::Array(lookup_ctx.to_vec()));
+        }
+        let kind = sub_act.get("type").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            "add_comment" => {
+                if let Some(iss) = target_issue {
+                    Box::pin(execute_add_comment(
+                        rule.id,
+                        iss.clone(),
+                        actor,
+                        &sub_act,
+                        trigger_payload,
+                        next_depth,
+                    ))
+                    .await?;
+                    executed += 1;
+                }
+            }
+            "edit_issue" => {
+                if let Some(iss) = target_issue {
+                    Box::pin(execute_edit_issue(rule.id, iss.clone(), actor, &sub_act, next_depth)).await?;
+                    executed += 1;
+                }
+            }
+            "create_issue" => {
+                Box::pin(execute_create_issue(
+                    rule,
+                    actor,
+                    target_issue,
+                    &sub_act,
+                    trigger_payload,
+                    lookup_ctx,
+                    next_depth,
+                ))
+                .await?;
+                executed += 1;
+            }
+            "send_email" => {
+                Box::pin(execute_send_email(
+                    rule.organization_id,
+                    target_issue,
+                    actor,
+                    &sub_act,
+                    trigger_payload,
+                ))
+                .await?;
+                executed += 1;
+            }
+            _ => {}
+        }
+    }
+
+    Ok(format!("If/Else branch '{}' executed {} action(s)", chosen_key, executed))
+}
+
+/// Resumes due `automation_delayed_steps` rows (`status = 'pending' AND resume_at <= now`).
+pub async fn process_due_delayed_automation_steps() -> laravel::Result<usize> {
+    let now = laravel::now().timestamp();
+    let due = AutomationDelayedStep::query()
+        .filter(AutomationDelayedStep::status.eq("pending") & AutomationDelayedStep::resume_at.le(now))
+        .order_by(AutomationDelayedStep::resume_at.asc())
+        .limit(50)
+        .get()
+        .await?;
+
+    let mut processed = 0_usize;
+    for mut step_row in due {
+        let result: laravel::Result<()> = async {
+            let rule = AutomationRule::find_or_fail(step_row.automation_rule_id).await?;
+            let actor = User::find_or_fail(rule.actor_user_id).await?;
+            let remaining: Vec<PlannedAction> =
+                serde_json::from_value(step_row.remaining_steps.clone()).unwrap_or_default();
+            let mut lookup_ctx: Vec<Value> = step_row
+                .context_json
+                .get("lookup_issues")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let trigger_payload = step_row
+                .context_json
+                .get("trigger_payload")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let next_depth = step_row
+                .context_json
+                .get("automation_depth")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as u8
+                + 1;
+
+            for mut planned in remaining {
+                if !lookup_ctx.is_empty()
+                    && let Some(obj) = planned.action.as_object_mut()
+                {
+                    obj.insert("_lookup_issues".to_owned(), Value::Array(lookup_ctx.clone()));
+                }
+                let issue = match planned.target_issue_id.or(step_row.issue_id) {
+                    Some(id) => Issue::find(id).await?,
+                    None => None,
+                };
+                let kind = planned.action.get("type").and_then(Value::as_str).unwrap_or("");
+                match kind {
+                    "lookup_issues" => {
+                        let (_, found) = execute_lookup_issues(
+                            rule.organization_id,
+                            &actor,
+                            issue.as_ref(),
+                            &planned.action,
+                            &trigger_payload,
+                            &lookup_ctx,
+                        )
+                        .await?;
+                        lookup_ctx = found;
+                    }
+                    "add_comment" => {
+                        if let Some(iss) = issue {
+                            execute_add_comment(rule.id, iss, &actor, &planned.action, &trigger_payload, next_depth)
+                                .await?;
+                        }
+                    }
+                    "edit_issue" => {
+                        if let Some(iss) = issue {
+                            execute_edit_issue(rule.id, iss, &actor, &planned.action, next_depth).await?;
+                        }
+                    }
+                    "create_issue" => {
+                        execute_create_issue(
+                            &rule,
+                            &actor,
+                            issue.as_ref(),
+                            &planned.action,
+                            &trigger_payload,
+                            &lookup_ctx,
+                            next_depth,
+                        )
+                        .await?;
+                    }
+                    "if_else" => {
+                        execute_if_else(
+                            &rule,
+                            &actor,
+                            issue.as_ref(),
+                            None,
+                            &planned.action,
+                            &trigger_payload,
+                            &lookup_ctx,
+                            next_depth,
+                        )
+                        .await?;
+                    }
+                    "send_email" => {
+                        execute_send_email(
+                            rule.organization_id,
+                            issue.as_ref(),
+                            &actor,
+                            &planned.action,
+                            &trigger_payload,
+                        )
+                        .await?;
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+        .await;
+
+        match result {
+            Ok(()) => {
+                update!(step_row {
+                    status: "executed",
+                    executed_at: Some(laravel::now()),
+                })
+                .await?;
+                processed += 1;
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                update!(step_row {
+                    status: "failed",
+                    executed_at: Some(laravel::now()),
+                    error_message: Some(msg.as_str()),
+                })
+                .await?;
+            }
+        }
+    }
+
+    Ok(processed)
 }
 
 #[cfg(test)]

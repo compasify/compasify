@@ -20,6 +20,7 @@ import { toast } from 'sonner';
 import { TransitionScreenModal, type TransitionSubmitPayload } from '@/components/boards/TransitionScreenModal';
 import { TipTapEditor, TipTapRenderer } from '@/components/editor/TipTapEditor';
 import { IssueTypeIcon, PriorityIcon, StatusBadge } from '@/components/icons/JiraIcons';
+import { ManualTriggerBar } from '@/components/automation/ManualTriggerBar';
 import { CommandWindowModal } from '@/components/issues/CommandWindowModal';
 import { PluginIssueActionItems, PluginIssueDetailPanels } from '@/components/integrations/PluginUiSlotRenderer';
 import {
@@ -527,6 +528,12 @@ export function IssueDetailView({
                             <span>{t('issues.moveIssue')}</span>
                         </Button>
                     )}
+                    <ManualTriggerBar
+                        projectId={issue.project_id}
+                        placement="issue_card"
+                        issueId={issue.id}
+                        onTriggered={() => router.reload()}
+                    />
                     {permissions.canEdit && (
                         <>
                             <Button

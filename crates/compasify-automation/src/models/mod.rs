@@ -1,7 +1,8 @@
 pub mod automation;
 
 pub use automation::{
-    AutomationRule, AutomationRuleFactory, AutomationRulePolicy, AutomationRuleRun, AutomationRunStatus,
+    AutomationDelayedStep, AutomationRule, AutomationRuleFactory, AutomationRulePolicy, AutomationRuleRun,
+    AutomationRunStatus,
 };
 pub use compasify_core::models::*;
 pub use compasify_docs::models::*;

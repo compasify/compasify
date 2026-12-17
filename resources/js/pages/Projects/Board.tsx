@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { ManualTriggerBar } from '@/components/automation/ManualTriggerBar';
 import { ActionBoardView } from '@/components/boards/ActionBoardView';
 import { BoardSidePanel, type BoardPanel } from '@/components/boards/BoardSidePanel';
 import { BoardToolbar } from '@/components/boards/BoardToolbar';
@@ -571,6 +572,11 @@ function BoardView({
                                         </SelectContent>
                                     </Select>
                                 )}
+                                <ManualTriggerBar
+                                    projectId={project.id}
+                                    placement="board"
+                                    onTriggered={() => router.reload()}
+                                />
                                 <button
                                     type="button"
                                     title={t('agile.board.insights')}

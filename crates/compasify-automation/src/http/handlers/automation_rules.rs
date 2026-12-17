@@ -968,3 +968,159 @@ async fn build_builder_metadata(org_id: u64, user: &User) -> laravel::Result<Val
         "pageTemplates": page_templates,
     }))
 }
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ManualTriggerInput {
+    pub issue_id: Option<u64>,
+    #[serde(default)]
+    pub payload: Value,
+}
+
+/// Lists enabled manual-button automation rules applicable to a project (and optionally
+/// filtered by `issue_id` via each rule's `jql_condition`).
+pub async fn manual_buttons(
+    Authenticated(user): Authenticated<User>,
+    project: Project,
+    request: Request,
+) -> laravel::Result<Json<Value>> {
+    user.authorize(ProjectPolicy::browse, &project).await?;
+    let mut placement_filter: Option<String> = None;
+    let mut issue_id_filter: Option<u64> = None;
+    if let Some(qs) = request.uri().query() {
+        for pair in qs.split('&') {
+            if let Some((k, v)) = pair.split_once('=') {
+                if k == "placement" && !v.is_empty() {
+                    placement_filter = Some(v.to_owned());
+                } else if k == "issue_id" {
+                    issue_id_filter = v.parse::<u64>().ok();
+                }
+            }
+        }
+    }
+
+    let rules = AutomationRule::query()
+        .filter(
+            AutomationRule::organization_id.eq(project.organization_id)
+                & AutomationRule::is_enabled.eq(true)
+                & AutomationRule::trigger_type.eq("manual_button")
+                & (AutomationRule::project_id.eq(project.id) | AutomationRule::project_id.is_null()),
+        )
+        .order_by(AutomationRule::id.asc())
+        .get()
+        .await?;
+
+    let mut buttons = Vec::new();
+    for rule in rules {
+        let placement = rule
+            .trigger_config
+            .get("placement")
+            .and_then(Value::as_str)
+            .unwrap_or("both");
+        if let Some(ref wanted) = placement_filter
+            && placement != "both"
+            && placement != wanted
+        {
+            continue;
+        }
+        if let (Some(iid), Some(jql_cond)) = (
+            issue_id_filter,
+            rule.trigger_config
+                .get("jql_condition")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        ) {
+            let scoped_jql = format!("id = {iid} AND ({jql_cond})");
+            let matched = crate::services::jql_executor::JqlExecutor::search_paginated(
+                &user,
+                project.organization_id,
+                &scoped_jql,
+                1,
+                1,
+            )
+            .await
+            .map(|p| p.total() > 0)
+            .unwrap_or(false);
+            if !matched {
+                continue;
+            }
+        }
+        let label = rule
+            .trigger_config
+            .get("button_label")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&rule.name);
+        buttons.push(json!({
+            "id": rule.id,
+            "name": rule.name,
+            "button_label": label,
+            "placement": placement,
+            "project_id": rule.project_id,
+        }));
+    }
+
+    Ok(Json(json!({ "buttons": buttons })))
+}
+
+/// Executes a manual-button automation rule on demand for an issue or project board.
+pub async fn manual_trigger(
+    Authenticated(user): Authenticated<User>,
+    rule: AutomationRule,
+    Valid(input): Valid<ManualTriggerInput>,
+) -> laravel::Result<Json<Value>> {
+    laravel::abort_unless(rule.is_enabled && rule.trigger_type == "manual_button", 422)?;
+    let member_exists = OrganizationMember::query()
+        .filter(
+            OrganizationMember::organization_id.eq(rule.organization_id)
+                & OrganizationMember::user_id.eq(user.id),
+        )
+        .exists()
+        .await?;
+    laravel::abort_unless(member_exists, 403)?;
+
+    let mut payload = if input.payload.is_object() {
+        input.payload
+    } else {
+        json!({})
+    };
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert("actor_id".to_owned(), json!(user.id));
+        obj.insert("event".to_owned(), json!("manual_button"));
+    }
+
+    let issue_id = if let Some(iid) = input.issue_id {
+        let issue = Issue::find_or_fail(iid).await?;
+        laravel::abort_unless(
+            issue.organization_id == rule.organization_id
+                && rule.project_id.is_none_or(|pid| pid == issue.project_id)
+                && IssuePolicy::view(&user, &issue).await? == Access::allow(),
+            404,
+        )?;
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert("project_id".to_owned(), json!(issue.project_id));
+        }
+        Some(issue.id)
+    } else {
+        if let Some(pid) = rule.project_id {
+            let project = Project::find_or_fail(pid).await?;
+            user.authorize(ProjectPolicy::browse, &project).await?;
+        }
+        None
+    };
+
+    let run = crate::listeners::automation_triggers::dispatch_single_automation_rule(
+        &rule,
+        issue_id,
+        "manual_button",
+        payload,
+        0,
+    )
+    .await?;
+
+    Ok(Json(json!({
+        "run_id": run.id,
+        "status": run.status,
+    })))
+}
