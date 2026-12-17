@@ -26,7 +26,12 @@ fn add(hasher: &mut Sha256, base: &Path, file: &str) {
 }
 
 fn main() {
-    println!("cargo::rerun-if-changed=..");
+    // Watch only the registry inputs and each registered native app's release files.
+    // Watching `..` (`crates/`) recursively rebuilds `native-apps` (and its downstream
+    // crates) on every edit to unrelated workspace crates.
+    println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-changed=inputs.rs");
+    println!("cargo::rerun-if-changed=../../Cargo.toml");
     println!("cargo::rerun-if-changed=../../scripts/native-apps-sync.mjs");
     let inputs: &[(&str, &str)] = include!("inputs.rs");
     let mut found = 0;
@@ -44,6 +49,7 @@ fn main() {
         let mut hasher = Sha256::new();
         for file in ["Cargo.toml", "compasify-app.json", "src", "migrations", "ui/dist"] {
             if dir.join(file).exists() {
+                println!("cargo::rerun-if-changed=../{name}/{file}");
                 add(&mut hasher, &dir, file);
             }
         }
