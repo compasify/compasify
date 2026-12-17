@@ -184,9 +184,9 @@ pub async fn store(
 }
 
 #[derive(Default)]
-struct ImportWarnings {
-    count: usize,
-    items: Vec<Value>,
+pub(super) struct ImportWarnings {
+    pub(super) count: usize,
+    pub(super) items: Vec<Value>,
 }
 
 impl ImportWarnings {
@@ -194,6 +194,42 @@ impl ImportWarnings {
         self.count += items.len();
         self.items.extend(items.take(50 - self.items.len()));
     }
+}
+
+pub(super) fn reconstruct_for_import(
+    format_kind: &str,
+    document_b64: &str,
+    day_first: Option<bool>,
+    strict: bool,
+    now: Moment,
+) -> Result<(Schedule, ImportWarnings), &'static str> {
+    if strict && format_kind != "xml" {
+        return Err("Strict validation requires MSPDI XML import.");
+    }
+    let input = Exchange {
+        operation: "import".to_owned(),
+        format: Some(format_kind.to_owned()),
+        document: Some(document_b64.to_owned()),
+        day_first,
+        strict: Some(strict),
+        status: None,
+        postings: None,
+        estimates: None,
+        trials: None,
+        baseline_slot: None,
+    };
+    let mut warnings = ImportWarnings::default();
+    let project = reconstruct(&input, now, &mut warnings)?;
+    let edges = project.tasks.iter().map(|t| t.predecessors.len()).sum::<usize>();
+    let work =
+        edges + project.tasks.len() + project.resources.len() + project.assignments.len() + project.calendars.len();
+    if project.tasks.len() > LIMITS.max_tasks
+        || project.calendars.len() > LIMITS.max_calendars
+        || work > LIMITS.max_work
+    {
+        return Err("Schedule exceeds the exchange limits.");
+    }
+    Ok((project, warnings))
 }
 
 fn reconstruct(input: &Exchange, now: Moment, warnings: &mut ImportWarnings) -> Result<Schedule, &'static str> {

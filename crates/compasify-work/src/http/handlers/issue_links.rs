@@ -1,13 +1,16 @@
 use laravel::broadcast;
 use laravel::db;
 use laravel::http::{Created, Response};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::validation::{ValidRequest, invalid};
+use laravel::validation::{Sometimes, ValidRequest, invalid};
 use serde_json::json;
 
 use crate::events::IssueUpdated;
-use crate::models::{ActivityAction, Issue, IssueActivity, IssueLink, IssueLinkType, IssuePolicy, User};
+use crate::models::{
+    ActivityAction, DependencyKind, Issue, IssueActivity, IssueLink, IssueLinkType, IssuePolicy, LagUnit, TimeBasis,
+    User,
+};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -15,12 +18,49 @@ pub struct StoreIssueLinkInput {
     pub target_issue_id: Option<u64>,
     pub target_key: Option<String>,
     pub link_type: IssueLinkType,
+    pub dependency_type: Option<DependencyKind>,
+    pub lag_value: Option<f64>,
+    pub lag_unit: Option<LagUnit>,
+    pub lag_basis: Option<TimeBasis>,
+    pub delay_days: Option<i32>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateIssueLinkInput {
+    pub dependency_type: Sometimes<DependencyKind>,
+    pub lag_value: Sometimes<f64>,
+    pub lag_unit: Sometimes<LagUnit>,
+    pub lag_basis: Sometimes<TimeBasis>,
+    pub delay_days: Sometimes<i32>,
 }
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct DeleteIssueLinkInput {
     pub link_id: u64,
+}
+
+fn validate_lag(lag_value: f64, lag_unit: LagUnit) -> laravel::Result<i32> {
+    if !lag_value.is_finite() {
+        invalid!(lag_value => "Lag must be a finite number.");
+    }
+    let limit = match lag_unit {
+        LagUnit::Percent => 1000.0,
+        LagUnit::Minute => 525_600.0,
+        LagUnit::Hour => 8_760.0,
+        LagUnit::Day => 3_650.0,
+        LagUnit::Week => 520.0,
+    };
+    if lag_value.abs() > limit {
+        invalid!(lag_value => "Lag exceeds the allowed range for this unit.");
+    }
+    let delay_days = match lag_unit {
+        LagUnit::Day => lag_value.round() as i32,
+        LagUnit::Week => (lag_value * 5.0).round() as i32,
+        _ => 0,
+    };
+    Ok(delay_days)
 }
 
 pub async fn store(
@@ -30,6 +70,35 @@ pub async fn store(
 ) -> laravel::Result<Response> {
     user.authorize(IssuePolicy::link, &issue).await?;
     let (form, request) = input.into_parts();
+
+    let is_schedule_link = matches!(form.link_type, IssueLinkType::Blocks | IssueLinkType::Precedes);
+    let dependency_type = if is_schedule_link {
+        form.dependency_type.unwrap_or(DependencyKind::Fs)
+    } else {
+        DependencyKind::Fs
+    };
+    let lag_unit = if is_schedule_link {
+        form.lag_unit.unwrap_or(LagUnit::Day)
+    } else {
+        LagUnit::Day
+    };
+    let lag_basis = if is_schedule_link {
+        form.lag_basis.unwrap_or(TimeBasis::Working)
+    } else {
+        TimeBasis::Working
+    };
+    let lag_value = if is_schedule_link {
+        form.lag_value
+            .or_else(|| form.delay_days.map(f64::from))
+            .unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    let delay_days = if is_schedule_link {
+        validate_lag(lag_value, lag_unit)?
+    } else {
+        0
+    };
 
     let link = db::transaction(async |_| {
         // Disjoint endpoint pairs can still close the same cross-project cycle.
@@ -67,8 +136,15 @@ pub async fn store(
         if exists {
             invalid!(target_key => "This issue link already exists.");
         }
-        if matches!(form.link_type, IssueLinkType::Blocks | IssueLinkType::Precedes)
-            && crate::actions::issues::dependencies::closes_cycle(&issue, &target, false).await?
+        if is_schedule_link
+            && crate::actions::issues::dependencies::closes_cycle_for_kind(
+                &issue,
+                &target,
+                false,
+                dependency_type,
+                None,
+            )
+            .await?
         {
             invalid!(target_key => "This dependency would create a cycle.");
         }
@@ -77,6 +153,11 @@ pub async fn store(
             source_issue_id: issue.id,
             target_issue_id: target.id,
             link_type: form.link_type,
+            delay_days,
+            dependency_type,
+            lag_value,
+            lag_unit,
+            lag_basis,
             created_by: user.id,
             created_at: laravel::now(),
         })
@@ -87,7 +168,13 @@ pub async fn store(
             actor_id: Some(user.id),
             action: ActivityAction::Linked,
             field_name: Some("link"),
-            new_value: Some(json!(target.key)),
+            new_value: Some(json!({
+                "target": target.key,
+                "dependency_type": dependency_type,
+                "lag_value": lag_value,
+                "lag_unit": lag_unit,
+                "lag_basis": lag_basis,
+            })),
             new_display: Some(format!("{:?} {}", form.link_type, target.key)),
             created_at: laravel::now(),
         })
@@ -115,6 +202,99 @@ pub async fn store(
 
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Created(link).into_response());
+    }
+
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn update_by_id(
+    Authenticated(user): Authenticated<User>,
+    issue: Issue,
+    mut link: IssueLink,
+    input: ValidRequest<UpdateIssueLinkInput>,
+) -> laravel::Result<Response> {
+    user.authorize(IssuePolicy::link, &issue).await?;
+    if link.source_issue_id != issue.id && link.target_issue_id != issue.id {
+        return Err(laravel::abort(404));
+    }
+    if !matches!(link.link_type, IssueLinkType::Blocks | IssueLinkType::Precedes) {
+        invalid!(dependency_type => "Only scheduling dependencies support dependency types and lag.");
+    }
+    let (form, request) = input.into_parts();
+
+    let next_dep = match form.dependency_type {
+        Sometimes::Present(v) => v,
+        Sometimes::Missing => link.dependency_type,
+    };
+    let next_unit = match form.lag_unit {
+        Sometimes::Present(v) => v,
+        Sometimes::Missing => link.lag_unit,
+    };
+    let next_basis = match form.lag_basis {
+        Sometimes::Present(v) => v,
+        Sometimes::Missing => link.lag_basis,
+    };
+    let next_lag = match form.lag_value {
+        Sometimes::Present(v) => v,
+        Sometimes::Missing => match form.delay_days {
+            Sometimes::Present(d) => f64::from(d),
+            Sometimes::Missing => link.lag_value,
+        },
+    };
+    let next_delay_days = validate_lag(next_lag, next_unit)?;
+
+    let updated = db::transaction(async |_| {
+        let org_id = issue.organization_id as i64;
+        db::query!("SELECT id FROM organizations WHERE id = {org_id} FOR NO KEY UPDATE")
+            .scalar::<i64>()
+            .await?
+            .or_abort(404)?;
+
+        let source = Issue::find(link.source_issue_id).await?.or_abort(404)?;
+        let target = Issue::find(link.target_issue_id).await?.or_abort(404)?;
+        if crate::actions::issues::dependencies::closes_cycle_for_kind(
+            &source,
+            &target,
+            false,
+            next_dep,
+            Some(link.id),
+        )
+        .await?
+        {
+            invalid!(dependency_type => "Changing this dependency type would create a cycle.");
+        }
+
+        update!(link {
+            dependency_type: next_dep,
+            lag_value: next_lag,
+            lag_unit: next_unit,
+            lag_basis: next_basis,
+            delay_days: next_delay_days,
+        })
+        .await?;
+
+        Ok(link)
+    })
+    .await?;
+
+    let _ = broadcast::event(IssueUpdated {
+        issue_id: issue.id,
+        organization_id: issue.organization_id,
+        project_id: issue.project_id,
+        issue_key: issue.key.clone(),
+        actor_id: user.id,
+        updated_fields: vec!["links".into()],
+        description_version: issue.description_version,
+        assignee_changed: false,
+        mentioned_user_ids: Vec::new(),
+        mentioned_team_ids: Vec::new(),
+        automation_depth: 0,
+    })
+    .to_others()
+    .await;
+
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(updated).into_response());
     }
 
     Ok(Redirect::back().into_response())

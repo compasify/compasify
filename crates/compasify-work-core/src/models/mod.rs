@@ -14,8 +14,8 @@ mod workflow;
 
 pub use board::{Board, BoardColumn, BoardFactory, BoardQuickFilter, BoardType, IssueStatusHistory, SwimlaneBy};
 pub use collaboration::{
-    ActivityAction, Attachment, Comment, CommentFactory, CommentPolicy, CommentReaction, IssueActivity, IssueLink,
-    IssueLinkType, IssueVote, IssueWatcher, Worklog, WorklogFactory, WorklogPolicy,
+    ActivityAction, Attachment, Comment, CommentFactory, CommentPolicy, CommentReaction, DependencyKind, IssueActivity,
+    IssueLink, IssueLinkType, IssueVote, IssueWatcher, LagUnit, Worklog, WorklogFactory, WorklogPolicy,
 };
 pub use compasify_core::models::*;
 pub use custom_field::{
@@ -26,7 +26,10 @@ pub use filter::{
     FilterFavorite, FilterShareScope, FilterSubscription, SavedFilter, SavedFilterFactory, SavedFilterPolicy,
     SavedFilterShareEntry, SubscriptionFrequency, SubscriptionRecipientType,
 };
-pub use issue::{Issue, IssueFactory, IssueKeyRedirect, IssuePolicy};
+pub use issue::{
+    DurationUnit, Issue, IssueFactory, IssueKeyRedirect, IssuePolicy, PercentCompleteMode, ScheduleConstraintType,
+    ScheduleTaskType, SchedulingMode, TimeBasis,
+};
 pub use issue_checklist::{IssueChecklistItem, IssueChecklistItemFactory, IssueChecklistItemPolicy};
 pub use issue_template::{IssueTemplate, IssueTemplateFactory, IssueTemplatePolicy};
 pub use metadata::{
@@ -34,7 +37,10 @@ pub use metadata::{
     Resolution, ResolutionFactory, Status, StatusCategory, StatusFactory, Version, VersionFactory, VersionStatus,
 };
 pub use notification_preference::NotificationMute;
-pub use planning::{CapacityRate, PortfolioPlan, PortfolioPlanPolicy, ScheduleBaseline};
+pub use planning::{
+    AutoShiftMode, CapacityRate, PortfolioPlan, PortfolioPlanPolicy, ProjectSchedulingConfig, ScheduleBaseline,
+    ScheduleCommitBatch, ScheduleCommitSource, ScheduleImportRun,
+};
 pub use security_scheme::{
     IssueSecurityLevel, IssueSecurityLevelFactory, IssueSecurityLevelMember, IssueSecurityScheme,
     IssueSecuritySchemeFactory, SecurityMemberType,

@@ -61,3 +61,5 @@ mod welcome;
 
 #[path = "core/bulk_authorization.rs"]
 mod bulk_authorization;
+#[path = "core/scheduling_unlock.rs"]
+mod scheduling_unlock;

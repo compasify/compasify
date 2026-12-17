@@ -1,6 +1,8 @@
 use laravel::auth::{Access, policy};
 use laravel::model::{BelongsTo, BelongsToMany, Faker, HasMany, IntoCreate, create, factory, model};
+use laravel::prelude::*;
 use laravel::time::{Timestamp, civil::Date};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::{
@@ -9,6 +11,65 @@ use crate::models::{
 };
 use crate::services::issue_security::IssueSecurityService;
 use crate::services::permissions::{PermissionContext, PermissionService};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum SchedulingMode {
+    #[default]
+    Auto,
+    Manual,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleConstraintType {
+    #[default]
+    Asap,
+    Alap,
+    Mso,
+    Mfo,
+    Snet,
+    Snlt,
+    Fnet,
+    Fnlt,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleTaskType {
+    #[default]
+    FixedUnits,
+    FixedDuration,
+    FixedWork,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum PercentCompleteMode {
+    WorkBased,
+    #[default]
+    StatusBased,
+    Manual,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum DurationUnit {
+    Minute,
+    Hour,
+    #[default]
+    Day,
+    Week,
+    Month,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum TimeBasis {
+    #[default]
+    Working,
+    Elapsed,
+}
 
 #[model]
 pub struct Issue {
@@ -42,6 +103,30 @@ pub struct Issue {
     pub start_date: Option<Date>,
     pub due_date: Option<Date>,
     pub resolved_at: Option<Timestamp>,
+    #[default]
+    pub scheduling_mode: SchedulingMode,
+    #[default]
+    pub constraint_type: ScheduleConstraintType,
+    pub constraint_date: Option<Date>,
+    pub deadline_date: Option<Date>,
+    #[default]
+    pub task_type: ScheduleTaskType,
+    #[default]
+    pub effort_driven: bool,
+    #[default]
+    pub is_inactive: bool,
+    #[default]
+    pub percent_complete_mode: PercentCompleteMode,
+    pub manual_percent_complete: Option<i32>,
+    pub duration_minutes: Option<i32>,
+    #[default]
+    pub duration_unit: DurationUnit,
+    #[default]
+    pub duration_basis: TimeBasis,
+    #[default]
+    pub is_milestone: bool,
+    #[default]
+    pub leveling_delay_minutes: i32,
     #[default]
     pub custom_fields: Value,
     pub security_level_id: Option<u64>,

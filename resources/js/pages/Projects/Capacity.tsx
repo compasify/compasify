@@ -1,6 +1,11 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import {
+    ScheduleCommitDialog,
+    UndoCommitBanner,
+    type ProposedScheduleChange,
+} from '@/components/planning/ScheduleCommitDialog';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -36,6 +41,8 @@ export default function Capacity({ project, capacity }: { project: Project; capa
     const [unit, setUnit] = useState<Unit>('minutes');
     const [busy, setBusy] = useState(false);
     const [preview, setPreview] = useState<Preview>();
+    const [levelCommitOpen, setLevelCommitOpen] = useState(false);
+    const [levelUndo, setLevelUndo] = useState<{ undoToken: string; summary: string } | null>(null);
     const [resource, setResource] = useState('');
     const [date, setDate] = useState(capacity.today);
     const [detail, setDetail] = useState<{ resource: string; date: string }>();
@@ -349,6 +356,21 @@ export default function Capacity({ project, capacity }: { project: Project; capa
                         {preview && (
                             <div className="space-y-2 rounded border p-3">
                                 {preview.changes.length === 0 && <p>{t('planning.noChange')}</p>}
+                                {preview.changes.length > 0 && (
+                                    <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+                                        <span className="text-xs font-medium text-[var(--text-secondary)]">
+                                            {t('planning.applySelected', { n: preview.changes.length })}
+                                        </span>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            className="h-7 text-xs"
+                                            onClick={() => setLevelCommitOpen(true)}
+                                        >
+                                            {t('planning.applyScenario')}
+                                        </Button>
+                                    </div>
+                                )}
                                 {preview.changes.map((c) => (
                                     <p key={c.task}>
                                         {rows[c.task - 1]?.key}: {c.before?.start} – {c.before?.finish} →{' '}
@@ -371,6 +393,45 @@ export default function Capacity({ project, capacity }: { project: Project; capa
                                     </p>
                                 )}
                             </div>
+                        )}
+                        {levelUndo && (
+                            <UndoCommitBanner
+                                projectId={project.id}
+                                undoToken={levelUndo.undoToken}
+                                summary={levelUndo.summary}
+                                onUndone={() => {
+                                    setLevelUndo(null);
+                                    router.reload();
+                                }}
+                            />
+                        )}
+                        {preview && (
+                            <ScheduleCommitDialog
+                                open={levelCommitOpen}
+                                onOpenChange={setLevelCommitOpen}
+                                projectId={project.id}
+                                sourceKind="level_resources"
+                                changes={preview.changes
+                                    .map((c): ProposedScheduleChange | null => {
+                                        const task = rows[c.task - 1];
+                                        if (!task || !task.edit) return null;
+                                        return {
+                                            issueId: task.id,
+                                            key: task.key,
+                                            summary: task.summary,
+                                            beforeStart: task.start,
+                                            beforeEnd: task.end,
+                                            afterStart: c.after?.start?.slice(0, 10) ?? task.start,
+                                            afterEnd: c.after?.finish?.slice(0, 10) ?? task.end,
+                                        };
+                                    })
+                                    .filter((x): x is ProposedScheduleChange => x !== null)}
+                                onApplied={(res) => {
+                                    setLevelUndo({ undoToken: res.undoToken, summary: res.summary });
+                                    setPreview(undefined);
+                                    router.reload();
+                                }}
+                            />
                         )}
                     </>
                 )}

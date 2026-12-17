@@ -34,6 +34,27 @@ pub enum IssueLinkType {
     Causes,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum DependencyKind {
+    #[default]
+    Fs,
+    Ss,
+    Ff,
+    Sf,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum LagUnit {
+    Minute,
+    Hour,
+    #[default]
+    Day,
+    Week,
+    Percent,
+}
+
 #[model]
 pub struct Comment {
     pub id: u64,
@@ -214,6 +235,14 @@ pub struct IssueLink {
     pub link_type: IssueLinkType,
     #[default]
     pub delay_days: i32,
+    #[default]
+    pub dependency_type: DependencyKind,
+    #[default]
+    pub lag_value: f64,
+    #[default]
+    pub lag_unit: LagUnit,
+    #[default]
+    pub lag_basis: crate::models::TimeBasis,
     pub created_by: u64,
     #[default]
     pub created_at: Timestamp,

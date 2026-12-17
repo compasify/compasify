@@ -5,15 +5,18 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::models::{
-    Issue, IssueLink, IssueLinkType, PortfolioPlan, Project, ProjectPolicy, ScheduleBaseline, User, Version,
-    VersionStatus,
+    DependencyKind, Issue, IssueLink, IssueLinkType, LagUnit, PortfolioPlan, Project, ProjectPolicy, ScheduleBaseline,
+    ScheduleCommitBatch, ScheduleImportRun, TimeBasis, User, Version, VersionStatus,
 };
 use crate::services::issue_security::IssueSecurityService;
 
 pub mod baselines;
 pub mod capacity;
+pub mod commits;
+pub mod config;
 pub mod evm;
 pub mod exchange;
+pub mod imports;
 pub mod plans;
 pub mod preview;
 
@@ -68,12 +71,65 @@ async fn timeline(
         {
             for row in snapshot.dates.as_array().into_iter().flatten() {
                 if row["id"].as_u64().is_some_and(|id| project_ids.contains(&id)) {
-                    baselines.push(json!({"slot":snapshot.slot,"id":row["id"],"start":row["start"],"end":row["end"]}));
+                    baselines.push(json!({
+                        "slot": snapshot.slot,
+                        "name": snapshot.name,
+                        "id": row["id"],
+                        "start": row["start"],
+                        "end": row["end"],
+                        "durationMinutes": row.get("duration_minutes").cloned().unwrap_or(Value::Null),
+                        "workMinutes": row.get("work_minutes").cloned().unwrap_or(Value::Null),
+                        "costCents": row.get("cost_cents").cloned().unwrap_or(Value::Null),
+                    }));
                 }
             }
         }
     }
-    let links = links(&ids).await?;
+    let scheduling_config = config::load_or_default(project.id).await?;
+    let links = links_with_hours(&ids, scheduling_config.hours_per_day).await?;
+    let recent_commits = if plan.is_none() {
+        ScheduleCommitBatch::query()
+            .filter(ScheduleCommitBatch::project_id.eq(project.id) & ScheduleCommitBatch::undone_at.is_null())
+            .order_by(ScheduleCommitBatch::id.desc())
+            .limit(5)
+            .get()
+            .await?
+            .into_iter()
+            .map(|b| {
+                json!({
+                    "id": b.id,
+                    "sourceKind": b.source_kind,
+                    "undoToken": b.undo_token,
+                    "summary": b.summary,
+                    "createdAt": b.created_at,
+                })
+            })
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let import_runs = if plan.is_none() {
+        ScheduleImportRun::query()
+            .filter(ScheduleImportRun::project_id.eq(project.id))
+            .order_by(ScheduleImportRun::id.desc())
+            .limit(10)
+            .get()
+            .await?
+            .into_iter()
+            .map(|r| {
+                json!({
+                    "id": r.id,
+                    "sourceFormat": r.source_format,
+                    "filename": r.filename,
+                    "status": r.status,
+                    "report": r.report_json,
+                    "createdAt": r.created_at,
+                })
+            })
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     let portfolio = plan.map(|p| {
         let mut filters = p.filters.clone();
         if let Some(epics) = filters.get_mut("epics").and_then(Value::as_array_mut) {
@@ -89,9 +145,20 @@ async fn timeline(
             "projects":projects.iter().map(|p| &p.name).collect::<Vec<_>>()})
     });
     let can_administer = user.can(ProjectPolicy::administer, project).await?;
-    let data = json!({"engine":preview::template()?,"tasks":tasks,"links":links,"baselines":baselines,"releases":releases,"plan":portfolio,
-        "today":laravel::now().date(),"capture":plan.is_none() && !project.is_archived() && can_administer,
-        "canAnalyzeCosts":plan.is_none() && can_administer});
+    let data = json!({
+        "engine": preview::template()?,
+        "tasks": tasks,
+        "links": links,
+        "baselines": baselines,
+        "releases": releases,
+        "plan": portfolio,
+        "today": laravel::now().date(),
+        "capture": plan.is_none() && !project.is_archived() && can_administer,
+        "canAnalyzeCosts": plan.is_none() && can_administer,
+        "schedulingConfig": scheduling_config,
+        "recentCommits": recent_commits,
+        "importRuns": import_runs,
+    });
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Json(data).into_response());
     }
@@ -114,7 +181,12 @@ async fn timeline(
 }
 
 pub async fn links(ids: &[u64]) -> laravel::Result<Vec<Value>> {
+    links_with_hours(ids, 8).await
+}
+
+pub async fn links_with_hours(ids: &[u64], hours_per_day: i32) -> laravel::Result<Vec<Value>> {
     let mut links = Vec::new();
+    let minutes_per_day = i64::from(hours_per_day.clamp(1, 24)) * 60;
     if !ids.is_empty() {
         for edge in IssueLink::query()
             .filter(
@@ -126,11 +198,43 @@ pub async fn links(ids: &[u64]) -> laravel::Result<Vec<Value>> {
             .get()
             .await?
         {
-            let lag = compasify_sched::working_day_lag(edge.delay_days).map_err(|_| laravel::abort(409))?;
-            links.push(
-                json!({"id":edge.id,"from":edge.source_issue_id,"to":edge.target_issue_id,
-                "kind":edge.link_type,"delayDays":edge.delay_days,"lag":lag}),
-            );
+            let unit_str = match edge.lag_unit {
+                LagUnit::Minute => "minute",
+                LagUnit::Hour => "hour",
+                LagUnit::Day => "day",
+                LagUnit::Week => "week",
+                LagUnit::Percent => "percent",
+            };
+            let basis_str = match edge.lag_basis {
+                TimeBasis::Working => "working",
+                TimeBasis::Elapsed => "elapsed",
+            };
+            let effective_value = if edge.lag_value != 0.0 {
+                edge.lag_value
+            } else {
+                f64::from(edge.delay_days)
+            };
+            let lag = compasify_sched::build_lag(effective_value, unit_str, basis_str, minutes_per_day)
+                .map_err(|_| laravel::abort(409))?;
+            let engine_kind = match edge.dependency_type {
+                DependencyKind::Fs => "finish_to_start",
+                DependencyKind::Ss => "start_to_start",
+                DependencyKind::Ff => "finish_to_finish",
+                DependencyKind::Sf => "start_to_finish",
+            };
+            links.push(json!({
+                "id": edge.id,
+                "from": edge.source_issue_id,
+                "to": edge.target_issue_id,
+                "kind": edge.link_type,
+                "dependencyType": edge.dependency_type,
+                "engineKind": engine_kind,
+                "delayDays": edge.delay_days,
+                "lagValue": effective_value,
+                "lagUnit": edge.lag_unit,
+                "lagBasis": edge.lag_basis,
+                "lag": lag,
+            }));
         }
     }
     Ok(links)
@@ -159,12 +263,42 @@ async fn visible(user: &User, project: &Project) -> laravel::Result<Vec<Issue>> 
 }
 
 fn task_data(i: &Issue, ids: &HashSet<u64>) -> Value {
-    json!({"id":i.id,"key":i.key,"summary":i.summary,"project":i.project_id,
-        "epic":i.issue_type.hierarchy_level >= 2,"parent":i.parent_id.filter(|id| ids.contains(id)).or(i.epic_id.filter(|id| ids.contains(id))),"rank":i.rank,
-        "start":i.start_date,"end":i.due_date,"sprint":i.sprint_id,"priority":i.priority.rank,
-        "minutes":i.remaining_estimate_minutes.or(i.original_estimate_minutes),"points":i.story_points,
-        "done":i.status.category == crate::models::StatusCategory::Done,
-        "member":i.assignee_id,"memberName":i.assignee.as_ref().map(|u| &u.name),
-        "team":i.team_id,"teamName":i.team.as_ref().map(|t| &t.name),
-        "releases":i.fix_versions.iter().filter(|v| v.project_id == i.project_id && v.status != VersionStatus::Archived).map(|v| v.id).collect::<Vec<_>>()})
+    json!({
+        "id": i.id,
+        "key": i.key,
+        "summary": i.summary,
+        "project": i.project_id,
+        "epic": i.issue_type.hierarchy_level >= 2,
+        "parent": i.parent_id.filter(|id| ids.contains(id)).or(i.epic_id.filter(|id| ids.contains(id))),
+        "rank": i.rank,
+        "start": i.start_date,
+        "end": i.due_date,
+        "sprint": i.sprint_id,
+        "priority": i.priority.rank,
+        "minutes": i.remaining_estimate_minutes.or(i.original_estimate_minutes),
+        "originalMinutes": i.original_estimate_minutes,
+        "timeSpentMinutes": i.time_spent_minutes,
+        "points": i.story_points,
+        "statusName": i.status.name,
+        "done": i.status.category == crate::models::StatusCategory::Done,
+        "member": i.assignee_id,
+        "memberName": i.assignee.as_ref().map(|u| &u.name),
+        "team": i.team_id,
+        "teamName": i.team.as_ref().map(|t| &t.name),
+        "releases": i.fix_versions.iter().filter(|v| v.project_id == i.project_id && v.status != VersionStatus::Archived).map(|v| v.id).collect::<Vec<_>>(),
+        "schedulingMode": i.scheduling_mode,
+        "constraintType": i.constraint_type,
+        "constraintDate": i.constraint_date,
+        "deadlineDate": i.deadline_date,
+        "taskType": i.task_type,
+        "effortDriven": i.effort_driven,
+        "isInactive": i.is_inactive,
+        "percentCompleteMode": i.percent_complete_mode,
+        "manualPercentComplete": i.manual_percent_complete,
+        "durationMinutes": i.duration_minutes,
+        "durationUnit": i.duration_unit,
+        "durationBasis": i.duration_basis,
+        "isMilestone": i.is_milestone,
+        "levelingDelayMinutes": i.leveling_delay_minutes,
+    })
 }

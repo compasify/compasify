@@ -727,7 +727,7 @@ fn parse_sched_doc(val: Value) -> Result<compasify_sched::Project, String> {
     if project.tasks.len() > 2000
         || project.tasks.iter().map(|t| t.predecessors.len()).sum::<usize>() > 8000
         || project.assignments.len() > 2000
-        || project.calendars.len() > 3
+        || project.calendars.len() > 64
         || project.resources.len() > 2000
     {
         return Err("Schedule exceeds preview limits.".to_owned());
@@ -811,6 +811,10 @@ pub async fn schedule_preview(
             "explain_date" => {
                 let task = form.task.ok_or("Missing task")?;
                 compasify_sched::explain_date(&doc, TaskUid::new(task)).map(|out| json!(out))
+            }
+            "explain_finish" => {
+                let task = form.task.ok_or("Missing task")?;
+                compasify_sched::explain_finish(&doc, TaskUid::new(task)).map(|out| json!(out))
             }
             _ => Err("Unsupported preview operation or leveling limit exceeded.".to_owned()),
         }

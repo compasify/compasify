@@ -5,6 +5,11 @@ pub use compasify_automation::models::{
     AutomationRule, AutomationRuleFactory, AutomationRulePolicy, AutomationRuleRun, AutomationRunStatus,
 };
 pub use compasify_enterprise::models::*;
+pub use compasify_work_core::models::{
+    AutoShiftMode, DependencyKind, DurationUnit, LagUnit, PercentCompleteMode, ProjectSchedulingConfig,
+    ScheduleCommitBatch, ScheduleCommitSource, ScheduleConstraintType, ScheduleImportRun, ScheduleTaskType,
+    SchedulingMode, TimeBasis,
+};
 pub use compasify_work::models::{
     Dashboard, DashboardFactory, DashboardGadget, DashboardGadgetFactory, DashboardLayout, DashboardPolicy,
     DashboardShareScope, FormChannel, FormSubmission, FormSubmissionFactory, FormSubmissionRoute, GadgetType, Goal,

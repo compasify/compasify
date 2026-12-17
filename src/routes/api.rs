@@ -138,6 +138,10 @@ pub fn routes(route: &mut Router) {
                     route.get("/projects/{project}/calendar", api_v1::forms::calendar_show);
 
                     route.get("/projects/{project}/timeline", api_v1::planning::timeline_show);
+                    route.get(
+                        "/projects/{project}/timeline/journal-snapshot",
+                        crate::http::handlers::planning::commits::journal_snapshot,
+                    );
                     route.get("/projects/{project}/plans", api_v1::planning::plans_index);
                     route.get(
                         "/projects/{project}/plans/{portfolio_plan}",
@@ -193,6 +197,22 @@ pub fn routes(route: &mut Router) {
                         api_v1::planning::plans_destroy,
                     );
                     route.post("/projects/{project}/baselines", api_v1::planning::baselines_store);
+                    route.patch(
+                        "/projects/{project}/scheduling-config",
+                        crate::http::handlers::planning::config::update,
+                    );
+                    route.post(
+                        "/projects/{project}/schedule-commits",
+                        crate::http::handlers::planning::commits::store,
+                    );
+                    route.post(
+                        "/projects/{project}/schedule-commits/{undo_token}/undo",
+                        crate::http::handlers::planning::commits::undo,
+                    );
+                    route.post(
+                        "/projects/{project}/schedule-imports",
+                        crate::http::handlers::planning::imports::store,
+                    );
                     route.post(
                         "/projects/{project}/capacity/rates",
                         api_v1::planning::capacity_rates_store,

@@ -34,14 +34,51 @@ impl std::ops::Deref for Scheduled {
 /// Convert a signed, whole-day finish-to-start delay into a validated engine
 /// lag. The planning document models one working day as 480 working minutes.
 pub fn working_day_lag(days: i32) -> Result<core::Lag, String> {
-    core::Lag::new(
-        core::TimeBasis::Working,
-        core::LagValue::Time {
-            minutes: core::Minutes::new(i64::from(days) * 480),
+    build_lag(f64::from(days), "day", "working", 480)
+}
+
+/// Build a validated engine lag from a signed value, unit (`minute`, `hour`,
+/// `day`, `week`, `percent`), and basis (`working`, `elapsed`).
+pub fn build_lag(value: f64, unit: &str, basis: &str, minutes_per_day: i64) -> Result<core::Lag, String> {
+    if !value.is_finite() {
+        return Err("Lag must be a finite number.".into());
+    }
+    let time_basis = match basis {
+        "elapsed" => core::TimeBasis::Elapsed,
+        _ => core::TimeBasis::Working,
+    };
+    let day_minutes = if time_basis == core::TimeBasis::Elapsed {
+        1_440
+    } else {
+        minutes_per_day.clamp(60, 1_440)
+    };
+    let lag_value = match unit {
+        "percent" => {
+            let ten_thousandths = (value * 100.0).round() as i64;
+            let pct = core::SignedPercent::new(ten_thousandths).map_err(|e| e.to_string())?;
+            core::LagValue::Percent { percent: pct }
+        }
+        "minute" => core::LagValue::Time {
+            minutes: core::Minutes::new(value.round() as i64),
+            unit: core::DurationUnit::Minute,
+        },
+        "hour" => core::LagValue::Time {
+            minutes: core::Minutes::new((value * 60.0).round() as i64),
+            unit: core::DurationUnit::Hour,
+        },
+        "week" => {
+            let days_per_week = if time_basis == core::TimeBasis::Elapsed { 7 } else { 5 };
+            core::LagValue::Time {
+                minutes: core::Minutes::new((value * (day_minutes * days_per_week) as f64).round() as i64),
+                unit: core::DurationUnit::Week,
+            }
+        }
+        _ => core::LagValue::Time {
+            minutes: core::Minutes::new((value * day_minutes as f64).round() as i64),
             unit: core::DurationUnit::Day,
         },
-    )
-    .map_err(|e| e.to_string())
+    };
+    core::Lag::new(time_basis, lag_value).map_err(|e| e.to_string())
 }
 
 /// Reject invalid model references and calculation errors (including dependency cycles).

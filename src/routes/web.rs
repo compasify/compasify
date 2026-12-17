@@ -392,6 +392,7 @@ pub fn routes(route: &mut Router) {
             route.delete("/issues/{issue}/votes", issue_votes::destroy);
 
             route.post("/issues/{issue}/links", issue_links::store);
+            route.patch("/issues/{issue}/links/{issue_link}", issue_links::update_by_id);
             route.delete("/issues/{issue}/links", issue_links::destroy);
             route.delete("/issues/{issue}/links/{issue_link}", issue_links::destroy_by_id);
 
@@ -1240,6 +1241,19 @@ pub fn routes(route: &mut Router) {
 
             route.get("/projects/{project}/calendar", project_calendar::show);
             route.get("/projects/{project}/timeline", planning::show);
+            route.get(
+                "/projects/{project}/timeline/journal-snapshot",
+                planning::commits::journal_snapshot,
+            );
+            route.patch("/projects/{project}/scheduling-config", planning::config::update);
+            route.post("/projects/{project}/schedule-commits", planning::commits::store);
+            route.post(
+                "/projects/{project}/schedule-commits/{undo_token}/undo",
+                planning::commits::undo,
+            );
+            route
+                .post("/projects/{project}/schedule-imports", planning::imports::store)
+                .middleware(Throttle::per_minute(10).bucket("schedule-imports"));
             route
                 .post("/projects/{project}/schedule-preview", planning::preview::store)
                 .middleware(Throttle::per_minute(90).bucket("schedule-preview"));

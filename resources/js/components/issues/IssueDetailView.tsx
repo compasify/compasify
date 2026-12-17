@@ -1172,6 +1172,136 @@ export function IssueDetailView({
                                 </div>
                             </div>
 
+                            <details className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/50 px-2.5 py-2">
+                                <summary className="cursor-pointer text-[11px] font-semibold text-[var(--text-secondary)]">
+                                    {t('planning.advancedScheduling')}
+                                </summary>
+                                <div className="mt-2.5 space-y-2.5 text-xs">
+                                    <div className="grid grid-cols-3 items-center gap-2">
+                                        <span className="text-[var(--text-muted)]">{t('planning.schedulingMode')}</span>
+                                        <div className="col-span-2">
+                                            <Select
+                                                disabled={!permissions.canEdit}
+                                                value={issue.scheduling_mode ?? 'auto'}
+                                                onValueChange={(val) => patchIssue({ scheduling_mode: val })}
+                                            >
+                                                <SelectTrigger className="h-7 text-xs">
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="auto">{t('planning.modeAuto')}</SelectItem>
+                                                    <SelectItem value="manual">{t('planning.modeManual')}</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                    </div>
+                                    <div className="grid grid-cols-3 items-center gap-2">
+                                        <span className="text-[var(--text-muted)]">{t('planning.constraintType')}</span>
+                                        <div className="col-span-2">
+                                            <Select
+                                                disabled={!permissions.canEdit}
+                                                value={issue.constraint_type ?? 'asap'}
+                                                onValueChange={(val) => patchIssue({ constraint_type: val })}
+                                            >
+                                                <SelectTrigger className="h-7 text-xs">
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="asap">ASAP</SelectItem>
+                                                    <SelectItem value="alap">ALAP</SelectItem>
+                                                    <SelectItem value="snet">SNET</SelectItem>
+                                                    <SelectItem value="snlt">SNLT</SelectItem>
+                                                    <SelectItem value="fnet">FNET</SelectItem>
+                                                    <SelectItem value="fnlt">FNLT</SelectItem>
+                                                    <SelectItem value="mso">MSO</SelectItem>
+                                                    <SelectItem value="mfo">MFO</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                    </div>
+                                    {issue.constraint_type &&
+                                        issue.constraint_type !== 'asap' &&
+                                        issue.constraint_type !== 'alap' && (
+                                            <div className="grid grid-cols-3 items-center gap-2">
+                                                <span className="text-[var(--text-muted)]">
+                                                    {t('planning.constraintDate')}
+                                                </span>
+                                                <div className="col-span-2">
+                                                    <Input
+                                                        type="date"
+                                                        disabled={!permissions.canEdit}
+                                                        value={issue.constraint_date ?? ''}
+                                                        onChange={(e) =>
+                                                            patchIssue({ constraint_date: e.target.value || null })
+                                                        }
+                                                        className="h-7 text-xs"
+                                                    />
+                                                </div>
+                                            </div>
+                                        )}
+                                    <div className="grid grid-cols-3 items-center gap-2">
+                                        <span className="text-[var(--text-muted)]">{t('planning.deadlineDate')}</span>
+                                        <div className="col-span-2">
+                                            <Input
+                                                type="date"
+                                                disabled={!permissions.canEdit}
+                                                value={issue.deadline_date ?? ''}
+                                                onChange={(e) => patchIssue({ deadline_date: e.target.value || null })}
+                                                className="h-7 text-xs"
+                                            />
+                                        </div>
+                                    </div>
+                                    <div className="grid grid-cols-3 items-center gap-2">
+                                        <span className="text-[var(--text-muted)]">{t('planning.taskType')}</span>
+                                        <div className="col-span-2">
+                                            <Select
+                                                disabled={!permissions.canEdit}
+                                                value={issue.task_type ?? 'fixed_units'}
+                                                onValueChange={(val) => patchIssue({ task_type: val })}
+                                            >
+                                                <SelectTrigger className="h-7 text-xs">
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="fixed_units">Fixed Units</SelectItem>
+                                                    <SelectItem value="fixed_duration">Fixed Duration</SelectItem>
+                                                    <SelectItem value="fixed_work">Fixed Work</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                    </div>
+                                    <div className="flex flex-wrap gap-3 pt-1">
+                                        <label className="flex items-center gap-1.5 text-[11px]">
+                                            <input
+                                                type="checkbox"
+                                                disabled={!permissions.canEdit}
+                                                checked={Boolean(issue.is_milestone)}
+                                                onChange={(e) => patchIssue({ is_milestone: e.target.checked })}
+                                            />
+                                            {t('planning.milestoneTask')}
+                                        </label>
+                                        <label className="flex items-center gap-1.5 text-[11px]">
+                                            <input
+                                                type="checkbox"
+                                                disabled={!permissions.canEdit}
+                                                checked={Boolean(issue.effort_driven)}
+                                                onChange={(e) => patchIssue({ effort_driven: e.target.checked })}
+                                            />
+                                            {t('planning.effortDriven')}
+                                        </label>
+                                        <label className="flex items-center gap-1.5 text-[11px]">
+                                            <input
+                                                type="checkbox"
+                                                disabled={!permissions.canEdit}
+                                                checked={Boolean(issue.is_inactive)}
+                                                onChange={(e) => patchIssue({ is_inactive: e.target.checked })}
+                                            />
+                                            {t('planning.inactiveTask')}
+                                        </label>
+                                    </div>
+                                </div>
+                            </details>
+
                             {metadata.securityLevels && metadata.securityLevels.length > 0 && (
                                 <div className="grid grid-cols-3 items-center gap-2">
                                     <span className="text-[var(--text-muted)]">{t('search.admin.securityLevel')}</span>

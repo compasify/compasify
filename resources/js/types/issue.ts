@@ -97,6 +97,15 @@ export interface IssueSummaryDto {
     updated_at: string;
 }
 
+export type SchedulingMode = 'auto' | 'manual';
+export type ScheduleConstraintType = 'asap' | 'alap' | 'mso' | 'mfo' | 'snet' | 'snlt' | 'fnet' | 'fnlt';
+export type ScheduleTaskType = 'fixed_units' | 'fixed_duration' | 'fixed_work';
+export type PercentCompleteMode = 'work_based' | 'status_based' | 'manual';
+export type DurationUnit = 'minute' | 'hour' | 'day' | 'week' | 'month';
+export type TimeBasis = 'working' | 'elapsed';
+export type DependencyKind = 'fs' | 'ss' | 'ff' | 'sf';
+export type LagUnit = 'minute' | 'hour' | 'day' | 'week' | 'percent';
+
 export interface IssueDetailDto {
     id: number;
     organization_id: number;
@@ -124,6 +133,20 @@ export interface IssueDetailDto {
     start_date: string | null;
     due_date: string | null;
     resolved_at: string | null;
+    scheduling_mode?: SchedulingMode;
+    constraint_type?: ScheduleConstraintType;
+    constraint_date?: string | null;
+    deadline_date?: string | null;
+    task_type?: ScheduleTaskType;
+    effort_driven?: boolean;
+    is_inactive?: boolean;
+    percent_complete_mode?: PercentCompleteMode;
+    manual_percent_complete?: number | null;
+    duration_minutes?: number | null;
+    duration_unit?: DurationUnit;
+    duration_basis?: TimeBasis;
+    is_milestone?: boolean;
+    leveling_delay_minutes?: number;
     archived_at?: string | null;
     archived_by?: number | null;
     created_at: string;
@@ -197,6 +220,10 @@ export interface IssueLinkDto {
     direction: 'inward' | 'outward';
     link_type: IssueLinkType;
     delay_days?: number;
+    dependency_type?: DependencyKind;
+    lag_value?: number;
+    lag_unit?: LagUnit;
+    lag_basis?: TimeBasis;
     label: string;
     related_issue: IssueSummaryDto;
 }
