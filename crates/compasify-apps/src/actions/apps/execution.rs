@@ -20,6 +20,8 @@ fn token_scope(cap: Capability) -> &'static str {
     match cap {
         IssueRead => "read:issues",
         IssueWrite => "write:issues",
+        DocsRead => "read:docs",
+        DocsWrite => "write:docs",
         SyncRead => "read:sync",
         SyncWrite => "write:sync",
         DatabaseRead => "read:app-database",
@@ -109,8 +111,8 @@ pub async fn authorize_call(
         let allowed = match cap {
             IssueRead => matches!(invocation.resource, Resource::Issue { .. }),
             IssueWrite => matches!(invocation.resource, Resource::Issue { .. }) && can_edit,
-            DatabaseRead | KvRead => true,
-            DatabaseWrite | KvWrite | HttpOutbound => can_edit,
+            DatabaseRead | KvRead | DocsRead => true,
+            DatabaseWrite | KvWrite | DocsWrite | HttpOutbound => can_edit,
             SyncRead | SyncWrite => {
                 admin && matches!(invocation.resource, Resource::Project(_)) && (cap == SyncRead || can_edit)
             }

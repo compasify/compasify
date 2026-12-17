@@ -4,6 +4,8 @@
 mod development;
 #[path = "app_platform/egress.rs"]
 mod egress;
+#[path = "app_platform/extensions.rs"]
+mod extensions;
 #[path = "app_platform/lifecycle.rs"]
 mod lifecycle;
 #[path = "app_platform/package.rs"]

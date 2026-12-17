@@ -2,7 +2,24 @@ export type PluginCategory = 'identity' | 'wiki' | 'scm_cicd' | 'chat_ops' | 'em
 
 export type PluginHealthState = 'healthy' | 'degraded' | 'unhealthy' | 'unknown';
 
-export type UiExtensionSlotKind = 'issue_detail_panel' | 'project_sidebar_tab' | 'issue_action_item';
+export type UiExtensionSlotKind =
+    | 'issue_detail_panel'
+    | 'project_sidebar_tab'
+    | 'issue_action_item'
+    | 'issue_action_menu'
+    | 'dashboard_gadget'
+    | 'custom_field_renderer'
+    | 'global_workspace_page'
+    | 'interactive_tool_ui';
+
+export type ExtensionSlotKind =
+    | 'issue_detail_panel'
+    | 'project_sidebar_tab'
+    | 'issue_action_menu'
+    | 'dashboard_gadget'
+    | 'custom_field_renderer'
+    | 'global_workspace_page'
+    | 'interactive_tool_ui';
 
 export interface UiExtensionSlotDescriptor {
     slot_id: string;

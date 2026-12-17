@@ -527,6 +527,7 @@ fn agent_route_allowed(request: &Request) -> bool {
                 "/issues/{key}/lease"
                     | "/mcp"
                     | "/projects/{project}/memories"
+                    | "/projects/{project}/apps/tools/invoke"
                     | "/projects/{project}/schedule/what-if"
                     | "/projects/{project}/schedule/explain-date"
                     | "/projects/{project}/schedule/evm"

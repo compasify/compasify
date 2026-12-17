@@ -346,6 +346,8 @@ pub async fn project_app_tools_payload(user: &User, project: &Project) -> larave
 
     let mut seen_apps = BTreeSet::new();
     let mut managed_apps = Vec::new();
+    let mut unified_tools = Vec::new();
+    let mut ui_slots = Vec::new();
     for row in managed_rows {
         if !seen_apps.insert(row.app.clone()) {
             continue;
@@ -355,6 +357,29 @@ pub async fn project_app_tools_payload(user: &User, project: &Project) -> larave
         let slot = row.manifest.get("slot").cloned().unwrap_or(Value::Null);
         let contract = row.manifest.get("contract").cloned().unwrap_or(Value::Null);
         let capabilities = row.manifest.get("capabilities").cloned().unwrap_or_else(|| json!([]));
+        if let Some(slot_name) = slot.as_str() {
+            ui_slots.push(json!({ "app_id": row.app, "runtime": row.runtime, "slot": slot_name }));
+        }
+        if let Some(extra_slots) = row.manifest.get("ui_slots").and_then(Value::as_array) {
+            for s in extra_slots {
+                if let Some(name) = s.as_str() {
+                    ui_slots.push(json!({ "app_id": row.app, "runtime": row.runtime, "slot": name }));
+                }
+            }
+        }
+        if let Some(declared_tools) = row.manifest.get("tools").and_then(Value::as_array) {
+            for t in declared_tools {
+                unified_tools.push(json!({
+                    "app_id": row.app,
+                    "runtime": row.runtime,
+                    "name": t["name"],
+                    "description": t["description"],
+                    "input_schema": t.get("input_schema").cloned().unwrap_or_else(|| json!({"type":"object"})),
+                    "ui_resource": t.get("ui_resource").cloned().unwrap_or(Value::Null),
+                    "approval_policy": t.get("approval_policy").cloned().unwrap_or_else(|| json!("auto")),
+                }));
+            }
+        }
         managed_apps.push(json!({
             "installation_id": row.installation_id,
             "app_id": row.app,
@@ -367,6 +392,63 @@ pub async fn project_app_tools_payload(user: &User, project: &Project) -> larave
             "capabilities": capabilities,
             "grants": row.grants,
             "contract": contract,
+        }));
+    }
+
+    #[derive(db::FromRow)]
+    struct CompanionToolRow {
+        id: i64,
+        app_id: String,
+        display_name: String,
+        base_url: String,
+        slots_json: Value,
+        tools_json: Value,
+        capabilities: Value,
+    }
+    let companions = db::query!(
+        "SELECT id, app_id, display_name, base_url, slots_json, tools_json, capabilities
+         FROM remote_companion_apps
+         WHERE organization_id = {org_id} AND status = 'approved'
+         ORDER BY app_id ASC"
+    )
+    .select_as::<CompanionToolRow>()
+    .await?;
+    let mut companion_apps = Vec::new();
+    for comp in companions {
+        if let Some(slots) = comp.slots_json.as_array() {
+            for s in slots {
+                if let Some(name) = s.as_str() {
+                    ui_slots.push(json!({
+                        "app_id": comp.app_id,
+                        "display_name": comp.display_name,
+                        "runtime": "remote_companion",
+                        "slot": name,
+                        "base_url": comp.base_url,
+                    }));
+                }
+            }
+        }
+        if let Some(tools) = comp.tools_json.as_array() {
+            for t in tools {
+                unified_tools.push(json!({
+                    "app_id": comp.app_id,
+                    "display_name": comp.display_name,
+                    "runtime": "remote_companion",
+                    "name": t["name"],
+                    "description": t["description"],
+                    "input_schema": t.get("input_schema").cloned().unwrap_or_else(|| json!({"type":"object"})),
+                    "ui_resource": t.get("ui_resource").cloned().unwrap_or(Value::Null),
+                    "approval_policy": t.get("approval_policy").cloned().unwrap_or_else(|| json!("auto")),
+                }));
+            }
+        }
+        companion_apps.push(json!({
+            "id": comp.id,
+            "app_id": comp.app_id,
+            "display_name": comp.display_name,
+            "base_url": comp.base_url,
+            "capabilities": comp.capabilities,
+            "ui_slots": comp.slots_json,
         }));
     }
 
@@ -395,6 +477,9 @@ pub async fn project_app_tools_payload(user: &User, project: &Project) -> larave
         "project_id": project.id,
         "project_key": project.key,
         "managed_apps": managed_apps,
+        "companion_apps": companion_apps,
+        "tools": unified_tools,
+        "ui_slots": ui_slots,
         "integrations": integrations,
     }))
 }

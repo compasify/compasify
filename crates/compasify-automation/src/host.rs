@@ -14,6 +14,16 @@ pub trait AutomationHost: Send + Sync {
         page_id: Option<u64>,
         payload_json: Value,
     ) -> laravel::Result<()>;
+
+    async fn invoke_app_tool(
+        &self,
+        actor_id: u64,
+        project_id: u64,
+        app_id: String,
+        tool_name: String,
+        arguments: Value,
+        issue_id: Option<u64>,
+    ) -> laravel::Result<Value>;
 }
 
 struct UnregisteredAutomationHost;
@@ -29,6 +39,20 @@ impl AutomationHost for UnregisteredAutomationHost {
         _page_id: Option<u64>,
         _payload_json: Value,
     ) -> laravel::Result<()> {
+        Err(laravel::Error::msg(
+            "compasify-automation: AutomationHost bridge not registered",
+        ))
+    }
+
+    async fn invoke_app_tool(
+        &self,
+        _actor_id: u64,
+        _project_id: u64,
+        _app_id: String,
+        _tool_name: String,
+        _arguments: Value,
+        _issue_id: Option<u64>,
+    ) -> laravel::Result<Value> {
         Err(laravel::Error::msg(
             "compasify-automation: AutomationHost bridge not registered",
         ))

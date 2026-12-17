@@ -128,6 +128,10 @@ pub fn routes(route: &mut Router) {
                     route.get("/projects/{project}/docs", api_v1::docs::project_index);
                     route.get("/projects/{project}/workflows", api_v1::projects::workflows_index);
                     route.get("/projects/{project}/apps/tools", api_v1::projects::app_tools_index);
+                    route.post(
+                        "/projects/{project}/apps/tools/invoke",
+                        crate::http::handlers::app_extensions::invoke_project_tool,
+                    );
                     route.get("/projects/{project}/memories", project_memories::published);
                     route.get("/projects/{project}/context", project_memories::context);
                     route.get("/projects/{project}/forms", api_v1::forms::index);

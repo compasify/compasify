@@ -28,11 +28,12 @@ pub enum Kind {
     ProjectWorkflows,
     IssueDevLinks,
     ProjectAppTools,
+    InvokeAppTool,
     ScheduleEvm,
 }
 
 impl Kind {
-    const ALL: [Self; 21] = [
+    const ALL: [Self; 22] = [
         Self::Start,
         Self::Status,
         Self::Doc,
@@ -53,6 +54,7 @@ impl Kind {
         Self::ProjectWorkflows,
         Self::IssueDevLinks,
         Self::ProjectAppTools,
+        Self::InvokeAppTool,
         Self::ScheduleEvm,
     ];
 
@@ -82,6 +84,7 @@ impl Kind {
             Self::ProjectWorkflows => "project_workflows",
             Self::IssueDevLinks => "issue_dev_links",
             Self::ProjectAppTools => "project_app_tools",
+            Self::InvokeAppTool => "invoke_app_tool",
             Self::ScheduleEvm => "schedule_evm",
         }
     }
@@ -96,6 +99,7 @@ impl Kind {
                 | Self::DocsUpdateSection
                 | Self::DocsComment
                 | Self::DocsProposeChangeRequest
+                | Self::InvokeAppTool
         )
     }
 
@@ -105,7 +109,11 @@ impl Kind {
             && has("read:issues")
             && match self {
                 Self::Doc => has("read:projects") && has("read:docs"),
-                Self::Memory | Self::ProjectWorkflows | Self::ProjectAppTools | Self::ScheduleEvm => {
+                Self::Memory
+                | Self::ProjectWorkflows
+                | Self::ProjectAppTools
+                | Self::InvokeAppTool
+                | Self::ScheduleEvm => {
                     has("read:projects")
                 }
                 Self::Command => has("write:issues"),
@@ -291,6 +299,16 @@ struct ProjectIdArg {
 struct IssueKeyArg {
     key: String,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InvokeAppToolInput {
+    pub project_id: i64,
+    pub app_id: String,
+    pub tool_name: String,
+    pub arguments: Option<Value>,
+    pub issue_id: Option<i64>,
+    pub preview: Option<bool>,
+}
 
 pub enum Call {
     Start(StartInput),
@@ -313,6 +331,7 @@ pub enum Call {
     ProjectWorkflows(i64),
     IssueDevLinks(String),
     ProjectAppTools(i64),
+    InvokeAppTool(InvokeAppToolInput),
     ScheduleEvm(i64),
 }
 
@@ -558,6 +577,20 @@ impl Call {
                 positive(&[v.project_id])?;
                 Ok(Self::ProjectAppTools(v.project_id))
             }
+            Kind::InvokeAppTool => {
+                let v: InvokeAppToolInput = decode(args)?;
+                positive(&[v.project_id])?;
+                if let Some(issue_id) = v.issue_id {
+                    positive(&[issue_id])?;
+                }
+                if !valid_non_empty(&v.app_id, 128) || !valid_non_empty(&v.tool_name, 128) {
+                    return Err("Invalid app tool target");
+                }
+                if v.arguments.as_ref().is_some_and(|arg| !arg.is_object()) {
+                    return Err("Tool arguments must be a JSON object");
+                }
+                Ok(Self::InvokeAppTool(v))
+            }
             Kind::ScheduleEvm => {
                 let v: ProjectIdArg = decode(args)?;
                 positive(&[v.project_id])?;
@@ -665,6 +698,18 @@ impl Call {
             Self::ProjectWorkflows(id) => (format!("projects/{id}/workflows"), None),
             Self::IssueDevLinks(key) => (format!("issues/{key}/dev-links"), None),
             Self::ProjectAppTools(id) => (format!("projects/{id}/apps/tools"), None),
+            Self::InvokeAppTool(v) => {
+                let mut body = json!({
+                    "app_id": v.app_id,
+                    "tool_name": v.tool_name,
+                    "arguments": v.arguments.clone().unwrap_or_else(|| json!({})),
+                    "dry_run": v.preview.unwrap_or(false),
+                });
+                if let Some(issue_id) = v.issue_id {
+                    body["issue_id"] = json!(issue_id);
+                }
+                (format!("projects/{}/apps/tools/invoke", v.project_id), Some(body))
+            }
             Self::ScheduleEvm(id) => (format!("projects/{id}/schedule/evm"), None),
         }
     }
@@ -776,6 +821,18 @@ pub fn tools(scopes: Option<&[String]>, local_preview: bool) -> Vec<Value> {
                 "Discover active managed apps, slots, capabilities, contracts, and integration plugins installed in a project",
                 json!(["project_id"]),
                 json!({"project_id":id}),
+            ),
+            Kind::InvokeAppTool => (
+                "Invoke a declared tool from an active Managed App or Remote Companion App in a project",
+                json!(["project_id", "app_id", "tool_name"]),
+                json!({
+                    "project_id": id,
+                    "app_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                    "tool_name": {"type": "string", "minLength": 1, "maxLength": 128},
+                    "arguments": {"type": "object"},
+                    "issue_id": id,
+                    "preview": {"type": "boolean"}
+                }),
             ),
             Kind::ScheduleEvm => (
                 "Compute project ANSI/EIA-748 Earned Value Management metrics (PV, EV, AC, SPI, CPI, EAC, VAC)",

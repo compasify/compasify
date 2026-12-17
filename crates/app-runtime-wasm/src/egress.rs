@@ -58,7 +58,7 @@ fn link(engine: &Engine, component: &Component) -> Result<engine::Artifact, Faul
 async fn prepare(component: &[u8], expected: &str) -> Result<Prepared, Fault> {
     match engine::compile(component, expected, link).await? {
         engine::Artifact::Http(prepared) => Ok(prepared),
-        engine::Artifact::Panel(_) => Err(Fault::Abi),
+        engine::Artifact::Panel(_) | engine::Artifact::Tool(_) => Err(Fault::Abi),
     }
 }
 

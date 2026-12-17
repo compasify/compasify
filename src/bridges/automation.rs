@@ -36,4 +36,30 @@ impl AutomationHost for AppAutomationHost {
         .await;
         Ok(())
     }
+
+    async fn invoke_app_tool(
+        &self,
+        actor_id: u64,
+        project_id: u64,
+        app_id: String,
+        tool_name: String,
+        arguments: Value,
+        issue_id: Option<u64>,
+    ) -> laravel::Result<Value> {
+        let user = crate::models::User::find_or_fail(actor_id).await?;
+        let project = crate::models::Project::find_or_fail(project_id).await?;
+        compasify_apps::actions::apps::tool_registry::invoke_tool(
+            &user,
+            &project,
+            compasify_apps::actions::apps::tool_registry::InvokeToolInput {
+                app_id,
+                tool_name,
+                arguments,
+                dry_run: false,
+                issue_id,
+                caller_source: "automation".to_owned(),
+            },
+        )
+        .await
+    }
 }

@@ -144,6 +144,7 @@ fn validate_rule_nodes(tree: &Value) -> laravel::Result<usize> {
                     | "send_chat_message"
                     | "create_confluence_page"
                     | "plugin_action"
+                    | "invoke_app_tool"
                     | "create_doc_from_template"
                     | "attach_label"
                     | "move_to_archive"
@@ -173,6 +174,11 @@ fn validate_rule_nodes(tree: &Value) -> laravel::Result<usize> {
                 action.get("plugin_id").is_some_and(nonblank_text)
                     && action.get("action_id").is_some_and(nonblank_text)
                     && action.get("params").is_none_or(Value::is_object)
+            }
+            Some("invoke_app_tool") => {
+                action.get("app_id").is_some_and(nonblank_text)
+                    && action.get("tool_name").is_some_and(nonblank_text)
+                    && action.get("arguments").is_none_or(Value::is_object)
             }
             _ => true,
         };
@@ -1231,6 +1237,44 @@ impl AutomationRunWorkflow {
                     .await
                 }
                 "plugin_action" => Box::pin(execute_plugin_action(&rule, target_issue.as_ref(), &planned.action)).await,
+                "invoke_app_tool" => {
+                    let app_id = planned
+                        .action
+                        .get("app_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let tool_name = planned
+                        .action
+                        .get("tool_name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let arguments = planned
+                        .action
+                        .get("arguments")
+                        .cloned()
+                        .unwrap_or_else(|| json!({}));
+                    let project_id = target_issue
+                        .as_ref()
+                        .map(|i| i.project_id)
+                        .or(rule.project_id)
+                        .ok_or_else(|| workflow::fatal(laravel::Error::msg("Missing project_id for invoke_app_tool")))?;
+                    let res = crate::host::current()
+                        .invoke_app_tool(
+                            actor.id,
+                            project_id,
+                            app_id.clone(),
+                            tool_name.clone(),
+                            arguments,
+                            target_issue.as_ref().map(|i| i.id),
+                        )
+                        .await?;
+                    Ok(format!(
+                        "Invoked app tool {app_id}:{tool_name} ({})",
+                        res.get("runtime").and_then(Value::as_str).unwrap_or("app")
+                    ))
+                }
                 _ => Err(workflow::fatal(laravel::Error::msg("Unsupported automation action"))),
             }
         })
@@ -1427,7 +1471,12 @@ async fn authorize_action(
         return docs_automation::authorize_docs_action(organization_id, project_id, actor, kind, action, page).await;
     }
     match kind {
-        "send_email" | "send_webhook" | "send_chat_message" | "create_confluence_page" | "plugin_action" => Ok(()),
+        "send_email"
+        | "send_webhook"
+        | "send_chat_message"
+        | "create_confluence_page"
+        | "plugin_action"
+        | "invoke_app_tool" => Ok(()),
         _ => {
             let issue = issue.or_abort(404)?;
             match kind {

@@ -1,12 +1,15 @@
 //! Server boundaries for new apps. Existing M6/M7 plugins keep their own
 //! installation resolution, JSON descriptors and default behavior.
 pub mod catalog;
+pub mod companions;
 pub mod development;
 pub mod egress;
 mod execution;
 pub mod host;
+pub mod kv;
 pub mod namespace;
 pub mod packages;
+pub mod tool_registry;
 pub mod wasm;
 
 use crate::models::{Organization, OrganizationPolicy, PluginInstallation, PluginInstallationPolicy, Project, User};

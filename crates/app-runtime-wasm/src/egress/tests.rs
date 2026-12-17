@@ -30,7 +30,7 @@ fn fixture() -> (State, oneshot::Sender<()>, mpsc::Receiver<Request>) {
 
 #[test]
 fn canonical_manifest_requests_only_the_outbound_destination() {
-    let raw = include_bytes!("../../../../src/actions/apps/host/profiles/http-probe.json");
+    let raw = include_bytes!("../../../compasify-apps/src/actions/apps/host/profiles/http-probe.json");
     let manifest = AppManifest::parse(raw).unwrap();
     assert_eq!(serde_json::to_vec(&manifest).unwrap(), raw);
     assert!(manifest.database.is_none());

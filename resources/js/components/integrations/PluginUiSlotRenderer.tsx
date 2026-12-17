@@ -14,8 +14,9 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
+import { SandboxedAppFrame } from './SandboxedAppFrame';
 import { TestCasesPanel } from './TestCasesPanel';
-import type { UiSlotPayload } from '@/types/integrations';
+import type { ExtensionSlotKind, UiSlotPayload } from '@/types/integrations';
 
 export function PluginIcon({ icon, className = 'h-3.5 w-3.5' }: { icon?: string | null; className?: string }) {
     const key = (icon || '').toLowerCase();
@@ -117,9 +118,40 @@ type IssueContext = {
 };
 
 export function PluginIssueDetailPanels({ slots, context }: { slots: UiSlotPayload[]; context?: IssueContext }) {
+    const sandboxedSlots = slots.filter(
+        (s) =>
+            (s.kind === 'issue_detail_panel' || s.kind === 'interactive_tool_ui') &&
+            typeof s.metadata?.resource_uri === 'string' &&
+            s.metadata.resource_uri.length > 0,
+    );
+    const legacySlots = slots.filter((s) => !sandboxedSlots.includes(s));
+
     return (
         <>
-            <LegacyIssuePanels slots={slots} />
+            <LegacyIssuePanels slots={legacySlots} />
+            {context && sandboxedSlots.length > 0 && (
+                <div className="space-y-3 pt-2" data-testid="sandboxed-issue-detail-panels">
+                    {sandboxedSlots.map((slot) => (
+                        <SandboxedAppFrame
+                            key={`${slot.plugin_id}:${slot.slot_id}`}
+                            appId={slot.plugin_id}
+                            title={slot.title}
+                            slot={slot.kind as ExtensionSlotKind}
+                            resourceUri={
+                                typeof slot.metadata?.resource_uri === 'string' ? slot.metadata.resource_uri : ''
+                            }
+                            srcDoc={typeof slot.metadata?.src_doc === 'string' ? slot.metadata.src_doc : undefined}
+                            context={{
+                                organizationId: context.organization,
+                                projectId: context.project,
+                                issueId: context.issue,
+                                actorId: context.actor,
+                                canEdit: context.canEdit,
+                            }}
+                        />
+                    ))}
+                </div>
+            )}
             {context && (
                 <TestCasesPanel
                     key={[context.organization, context.project, context.issue, context.actor, context.canEdit].join(

@@ -38,12 +38,12 @@ fn run() -> Input {
 fn manifests_match_the_checked_in_migrations_and_sdk_wit() {
     assert_eq!(include_str!("../wit/database.wit"), d::WIT);
     let snapshots = [
-        include_bytes!("../../../src/actions/apps/host/profiles/1.json").as_slice(),
-        include_bytes!("../../../src/actions/apps/host/profiles/2.json").as_slice(),
+        include_bytes!("../../compasify-apps/src/actions/apps/host/profiles/1.json").as_slice(),
+        include_bytes!("../../compasify-apps/src/actions/apps/host/profiles/2.json").as_slice(),
     ];
     for (i, bytes) in [
-        include_bytes!("../../../src/actions/apps/host/profiles/v1.json").as_slice(),
-        include_bytes!("../../../src/actions/apps/host/profiles/v2.json").as_slice(),
+        include_bytes!("../../compasify-apps/src/actions/apps/host/profiles/v1.json").as_slice(),
+        include_bytes!("../../compasify-apps/src/actions/apps/host/profiles/v2.json").as_slice(),
     ]
     .iter()
     .enumerate()

@@ -889,6 +889,26 @@ async fn dispatch(user: &User, who: agent_runs::Principal, digest: &str, call: C
             )?;
             crate::http::handlers::api_v1::projects::project_app_tools_payload(user, &project).await
         }
+        Call::InvokeAppTool(input) => {
+            let (account, project) = resolve_scoped_agent_project(user, who).await?;
+            laravel::abort_unless(
+                input.project_id as u64 == account.project_id && project.archived_at.is_none(),
+                404,
+            )?;
+            Box::pin(compasify_apps::actions::apps::tool_registry::invoke_tool(
+                user,
+                &project,
+                compasify_apps::actions::apps::tool_registry::InvokeToolInput {
+                    app_id: input.app_id,
+                    tool_name: input.tool_name,
+                    arguments: input.arguments.unwrap_or_else(|| json!({})),
+                    caller_source: "mcp".to_owned(),
+                    dry_run: input.preview.unwrap_or(false),
+                    issue_id: input.issue_id.map(|id| id as u64),
+                },
+            ))
+            .await
+        }
         Call::ScheduleEvm(project_id) => {
             let (account, project) = resolve_scoped_agent_project(user, who).await?;
             laravel::abort_unless(

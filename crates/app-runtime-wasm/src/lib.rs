@@ -5,6 +5,7 @@ mod bridge;
 mod cache;
 pub mod egress;
 mod engine;
+pub mod tool;
 mod wire;
 
 pub use compasify_app_sdk::native::{Answer, Call, Case, Command, Input, Output, Request};

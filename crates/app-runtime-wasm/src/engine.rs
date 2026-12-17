@@ -1,7 +1,7 @@
 use crate::{
     Fault, Output, Request,
     bridge::State,
-    cache, egress, panel,
+    cache, egress, panel, tool,
     wit::{TestCases, TestCasesPre},
 };
 use integration_sdk::app_package::digest;
@@ -24,6 +24,7 @@ pub(crate) type Prepared = TestCasesPre<State>;
 pub(crate) enum Artifact {
     Panel(Prepared),
     Http(egress::Prepared),
+    Tool(tool::Prepared),
 }
 
 const IMPORT: &str = "compasify:app/database@1.0.0";
@@ -136,7 +137,7 @@ pub(crate) async fn prepare(bytes: &[u8], expected: &str) -> Result<Prepared, Fa
     .await?
     {
         Artifact::Panel(prepared) => Ok(prepared),
-        Artifact::Http(_) => Err(Fault::Abi),
+        Artifact::Http(_) | Artifact::Tool(_) => Err(Fault::Abi),
     }
 }
 

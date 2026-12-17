@@ -39,6 +39,10 @@ pub enum Capability {
     IssueRead,
     #[serde(rename = "issue:write")]
     IssueWrite,
+    #[serde(rename = "docs:read")]
+    DocsRead,
+    #[serde(rename = "docs:write")]
+    DocsWrite,
     #[serde(rename = "sync:read")]
     SyncRead,
     #[serde(rename = "sync:write")]
@@ -59,6 +63,56 @@ pub enum Capability {
 #[serde(rename_all = "snake_case")]
 pub enum Slot {
     IssueDetailPanel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtensionSlot {
+    IssueDetailPanel,
+    ProjectSidebarTab,
+    IssueActionMenu,
+    DashboardGadget,
+    CustomFieldRenderer,
+    GlobalWorkspacePage,
+    InteractiveToolUi,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolSpec {
+    pub name: String,
+    pub description: String,
+    #[serde(default = "default_tool_schema")]
+    pub input_schema: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_capabilities: Vec<Capability>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_resource: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_policy: Option<String>,
+}
+
+fn default_tool_schema() -> serde_json::Value {
+    serde_json::json!({ "type": "object", "properties": {} })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutomationActionSpec {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default = "default_tool_schema")]
+    pub input_schema: serde_json::Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomFieldTypeSpec {
+    pub id: String,
+    pub name: String,
+    pub value_kind: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,6 +183,16 @@ pub struct AppManifest {
     #[serde(default)]
     pub outbound: Vec<Outbound>,
     pub database: Option<DatabaseSchema>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ui_slots: Vec<ExtensionSlot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<ToolSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automation_actions: Vec<AutomationActionSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_field_types: Vec<CustomFieldTypeSpec>,
 }
 
 /// Derives a readable fallback display name from a canonical app ID when the
@@ -291,6 +355,60 @@ impl AppManifest {
                     .secret_ref
                     .as_ref()
                     .is_some_and(|k| !bound_keys.insert(k) || !self.secrets.iter().any(|s| &s.key == k))
+            {
+                return Err(InvalidConfiguration);
+            }
+        }
+        if self.ui_slots.len() > 7
+            || self.ui_slots.iter().collect::<BTreeSet<_>>().len() != self.ui_slots.len()
+            || self.tools.len() > 32
+            || self.events.len() > 32
+            || self.automation_actions.len() > 32
+            || self.custom_field_types.len() > 16
+        {
+            return Err(InvalidConfiguration);
+        }
+        let mut tool_names = BTreeSet::new();
+        for tool in &self.tools {
+            if !key(&tool.name)
+                || !tool_names.insert(&tool.name)
+                || !valid_label(&tool.description, 256)
+                || !tool.input_schema.is_object()
+                || tool
+                    .ui_resource
+                    .as_deref()
+                    .is_some_and(|u| !u.starts_with("ui://") || u.len() > 160 || u.chars().any(char::is_control))
+                || tool
+                    .approval_policy
+                    .as_deref()
+                    .is_some_and(|p| !matches!(p, "auto" | "dry_run" | "require_approval"))
+                || tool.required_capabilities.iter().any(|c| !caps.contains(c))
+            {
+                return Err(InvalidConfiguration);
+            }
+        }
+        for event in &self.events {
+            if event.is_empty()
+                || event.len() > 64
+                || !event
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'_')
+            {
+                return Err(InvalidConfiguration);
+            }
+        }
+        for action in &self.automation_actions {
+            if !key(&action.id) || !valid_label(&action.name, 80) || !action.input_schema.is_object() {
+                return Err(InvalidConfiguration);
+            }
+        }
+        for field in &self.custom_field_types {
+            if !key(&field.id)
+                || !valid_label(&field.name, 80)
+                || !matches!(
+                    field.value_kind.as_str(),
+                    "text" | "number" | "boolean" | "date" | "select" | "json"
+                )
             {
                 return Err(InvalidConfiguration);
             }

@@ -1,0 +1,28 @@
+package compasify:app@1.0.0;
+
+/// Namespaced key-value storage scoped strictly to (org, app, project).
+interface kv {
+    enum kv-error { forbidden, invalid-key, quota-exceeded, internal }
+    get: func(key: string) -> result<option<string>, kv-error>;
+    set: func(key: string, value-json: string) -> result<_, kv-error>;
+    delete: func(key: string) -> result<bool, kv-error>;
+    list-keys: func(prefix: option<string>, limit: u32) -> result<list<string>, kv-error>;
+}
+
+/// Filtered, permission-checked invocation context supplied by the host.
+interface context {
+    get-context: func() -> string;
+}
+
+/// General-purpose tool entrypoint invoked from UI, Automation Rules, or MCP.
+interface tool {
+    invoke: func(name: string, args-json: string) -> result<string, string>;
+}
+
+/// General sandboxed app tool world: zero ambient WASI/FS/env/sockets.
+world app-tool {
+    import kv;
+    import outbound;
+    import context;
+    export tool;
+}
