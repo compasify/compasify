@@ -71,6 +71,11 @@ pub struct CapacityRate {
     pub minutes: i32,
     pub points: i32,
     pub hourly_cents: Option<i32>,
+    pub cost_rate_cents: Option<i32>,
+    pub bill_rate_cents: Option<i32>,
+    #[default]
+    pub currency_code: String,
+    pub job_role_id: Option<u64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

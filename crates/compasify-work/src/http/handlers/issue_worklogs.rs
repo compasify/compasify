@@ -4,7 +4,9 @@ use laravel::time::Timestamp;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::json;
 
-use crate::actions::issues::worklog::{delete_worklog, log_work, parse_jira_duration};
+use crate::actions::issues::worklog::{
+    LogWorkOptions, delete_worklog, log_work_with_options, parse_jira_duration,
+};
 use crate::models::{Issue, IssuePolicy, User, Worklog, WorklogPolicy};
 
 #[laravel::input]
@@ -17,6 +19,8 @@ pub struct StoreWorklogInput {
     pub description: Option<String>,
     pub remaining_estimate: Option<String>,
     pub remaining_estimate_minutes: Option<i32>,
+    pub activity_type_id: Option<u64>,
+    pub is_billable: Option<bool>,
 }
 
 #[laravel::input]
@@ -47,8 +51,13 @@ pub async fn store(
         .or_else(|| form.remaining_estimate.as_deref().and_then(parse_jira_duration));
 
     let started_at: Timestamp = form.started_at.unwrap_or_else(|| laravel::now().into());
+    let opts = LogWorkOptions {
+        activity_type_id: form.activity_type_id,
+        is_billable: form.is_billable.unwrap_or(true),
+    };
 
-    let (updated_issue, worklog) = log_work(issue, &user, minutes, started_at, form.description, remaining).await?;
+    let (updated_issue, worklog) =
+        log_work_with_options(issue, &user, minutes, started_at, form.description, remaining, opts).await?;
 
     if request.wants_json() && request.header("x-inertia").is_none() {
         return Ok(Created(json!({

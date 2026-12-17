@@ -77,3 +77,5 @@ mod automation_v2_recurring_and_governance;
 mod inbox_triage_and_dynamic_forms;
 #[path = "core/discovery_health_and_public_boards.rs"]
 mod discovery_health_and_public_boards;
+#[path = "core/timesheets_resources_and_financials.rs"]
+mod timesheets_resources_and_financials;

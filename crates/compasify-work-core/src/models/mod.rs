@@ -4,6 +4,7 @@ mod collaboration;
 mod custom_field;
 mod discovery;
 mod filter;
+mod financials;
 mod governance_bundle;
 mod health_pulse;
 mod issue;
@@ -43,6 +44,10 @@ pub use discovery::{CustomerAccount, CustomerRequest, CustomerTier, DiscoveryIde
 pub use filter::{
     FilterFavorite, FilterShareScope, FilterSubscription, SavedFilter, SavedFilterFactory, SavedFilterPolicy,
     SavedFilterShareEntry, SubscriptionFrequency, SubscriptionRecipientType,
+};
+pub use financials::{
+    ActivityType, JobRole, PlaceholderUser, ProjectBudget, ProjectBudgetItem, ResourceBooking, TimesheetPeriod,
+    WorklogTimer, prorate_hourly_cents,
 };
 pub use governance_bundle::{
     GovernanceBundle, GovernanceBundleProject, GovernanceBundleSyncRun, GovernanceSyncStatus,

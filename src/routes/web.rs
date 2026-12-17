@@ -9,7 +9,7 @@ use crate::http::handlers::{
     automation_rules,
     backlog, board_columns, board_settings, boards, bulk_issues, calendar_sync, checklist_templates, collaboration_sync,
     comment_reactions, components, custom_fields, cycle_cadences, dashboard_gadgets, dashboards, dev_integrations,
-    discovery, editor_uploads, enterprise_integrations, field_screens, filter_subscriptions, goal_key_results,
+    discovery, editor_uploads, enterprise_integrations, field_screens, filter_subscriptions, financials, goal_key_results,
     goal_links, goals, governance_bundles, groups, health_pulse, hierarchy_levels, importer, invitation_accepts, invitations, issue_archives,
     issue_attachments,
     issue_checklists, issue_commands, issue_comments,
@@ -25,10 +25,10 @@ use crate::http::handlers::{
     project_blueprints, project_boards, project_calendar, project_favorites,
     project_feedback, project_forms, project_inbox, project_memories, project_roles, project_settings, project_shares,
     project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects, public_boards,
-    public_forms, quick_search, recurring_tasks, redmine_sync, releases, reports, saved_filters, setup, space_git_sync,
+    public_forms, quick_search, recurring_tasks, redmine_sync, releases, reports, resource_planner, saved_filters, setup, space_git_sync,
     space_guests,
     sprint_completions, sprint_starts, sprints, sync_wizard, system_branding_assets, system_settings,
-    system_test_mail, table_views, teams, trash, webhooks,
+    system_test_mail, table_views, teams, timesheets, trash, webhooks,
     welcome, workflow_field_rules, workflow_schemes, workflows, workspace_trash, your_work,
 };
 use crate::http::middleware::block_guest_workspace_routes;
@@ -558,6 +558,35 @@ pub fn routes(route: &mut Router) {
             route.delete("/issues/{issue}/comments/{comment}/resolve", issue_comments::reopen);
 
             route.get("/projects/tree", projects::tree);
+
+            // Timesheets Hub, Live Timer & Approval Locking
+            route.get("/activity-types", timesheets::activity_types_index);
+            route.post("/activity-types", timesheets::activity_types_store);
+            route.get("/timers/active", timesheets::active_timer);
+            route.post("/timers/start", timesheets::start_timer);
+            route.post("/timers/{worklog_timer}/stop", timesheets::stop_timer);
+            route.get("/timesheets", timesheets::index);
+            route.post("/timesheets/entries", timesheets::store_entry);
+            route.post("/timesheets/submit", timesheets::submit_period);
+            route.post("/timesheets/{timesheet_period}/review", timesheets::review_period);
+            route.post("/timesheets/{timesheet_period}/lock", timesheets::lock_period);
+            route.get("/timesheets/export", timesheets::export_csv);
+
+            // Org-Wide Resource Planner, Placeholders & Soft/Hard Bookings
+            route.get("/resource-planner", resource_planner::index);
+            route.post("/job-roles", resource_planner::store_job_role);
+            route.post("/placeholder-users", resource_planner::store_placeholder);
+            route.post("/placeholder-users/{placeholder_user}/swap", resource_planner::swap_placeholder);
+            route.post("/resource-bookings", resource_planner::store_booking);
+            route.patch("/resource-bookings/{resource_booking}", resource_planner::update_booking);
+            route.delete("/resource-bookings/{resource_booking}", resource_planner::destroy_booking);
+
+            // Project Financials, Dual Rate Cards, Budgets, EVM & Portfolio Margin Rollup
+            route.get("/portfolio/financials", financials::portfolio_summary);
+            route.get("/projects/{project}/financials", financials::show);
+            route.post("/projects/{project}/rate-cards", financials::upsert_rate_card);
+            route.post("/projects/{project}/budgets", financials::store_budget);
+            route.post("/projects/{project}/budgets/{project_budget}/items", financials::store_budget_item);
             route.get("/projects/{project}/checklist-templates", checklist_templates::index);
             route.post("/projects/{project}/checklist-templates", checklist_templates::store);
             route.delete("/checklist-templates/{checklist_template}", checklist_templates::destroy);

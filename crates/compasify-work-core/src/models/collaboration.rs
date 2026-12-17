@@ -268,6 +268,16 @@ pub struct Worklog {
     pub time_spent_minutes: i32,
     pub started_at: Timestamp,
     pub description: Option<String>,
+    pub activity_type_id: Option<u64>,
+    #[default]
+    pub is_billable: bool,
+    pub timesheet_period_id: Option<u64>,
+    #[default]
+    pub approval_status: String,
+    pub cost_rate_cents: Option<i32>,
+    pub bill_rate_cents: Option<i32>,
+    #[default]
+    pub currency_code: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
