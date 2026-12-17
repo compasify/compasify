@@ -1122,7 +1122,7 @@ function DocsShowPage({ docs }: { docs: DocsShowPayload }) {
 
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
-            if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+            if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key?.toLowerCase() === 'f') {
                 e.preventDefault();
                 setFocusMode((prev) => !prev);
             }

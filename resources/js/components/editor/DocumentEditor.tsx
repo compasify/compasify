@@ -992,7 +992,7 @@ export function DocumentEditor({
                     'data-testid': 'doc-editor-content',
                 },
                 handleKeyDown: (_view, event) => {
-                    if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'v') {
+                    if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key?.toLowerCase() === 'v') {
                         plainPasteRef.current = true;
                         if (plainPasteTimerRef.current !== null) window.clearTimeout(plainPasteTimerRef.current);
                         plainPasteTimerRef.current = window.setTimeout(() => {
