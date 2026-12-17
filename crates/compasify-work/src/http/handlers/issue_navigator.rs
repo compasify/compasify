@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use laravel::http::{Response, StatusCode};
 use laravel::inertia::{self, Page, props};
@@ -32,6 +32,7 @@ pub struct ExportQuery {
     pub filter: Option<u64>,
     #[default = "csv".to_owned()]
     pub format: String,
+    pub columns: Option<String>,
 }
 
 pub async fn index(
@@ -239,80 +240,46 @@ pub async fn export(
             .with_header("content-disposition", "attachment; filename=\"issues-export.json\""));
     }
 
+    let is_excel_csv = format == "excel_csv";
     let custom_fields = CustomField::query()
         .filter(CustomField::organization_id.eq(org.id))
         .order_by(CustomField::id)
         .get()
         .await?;
 
-    let user_map: HashMap<u64, String> = OrganizationMember::query()
-        .filter(OrganizationMember::organization_id.eq(org.id))
-        .with(OrganizationMember::user)
-        .get()
-        .await?
-        .into_iter()
-        .map(|m| (m.user_id, m.user.name.clone()))
-        .collect();
+    let selected_columns = resolve_export_columns(query.columns.as_deref(), &custom_fields);
+    let needs_custom_fields = selected_columns
+        .iter()
+        .any(|col| matches!(col, ExportColumn::Custom(_)));
 
-    let mut wtr = csv::Writer::from_writer(Vec::new());
-    let mut headers = vec![
-        "Key".to_owned(),
-        "Project".to_owned(),
-        "Issue Type".to_owned(),
-        "Summary".to_owned(),
-        "Status".to_owned(),
-        "Priority".to_owned(),
-        "Resolution".to_owned(),
-        "Assignee".to_owned(),
-        "Reporter".to_owned(),
-        "Team".to_owned(),
-        "Sprint".to_owned(),
-        "Labels".to_owned(),
-        "Story Points".to_owned(),
-        "Due Date".to_owned(),
-        "Created".to_owned(),
-        "Updated".to_owned(),
-        "Resolved".to_owned(),
-    ];
-    for cf in &custom_fields {
-        headers.push(cf.name.clone());
+    let user_map: HashMap<u64, String> = if needs_custom_fields {
+        OrganizationMember::query()
+            .filter(OrganizationMember::organization_id.eq(org.id))
+            .with(OrganizationMember::user)
+            .get()
+            .await?
+            .into_iter()
+            .map(|m| (m.user_id, m.user.name.clone()))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+
+    let mut buffer = Vec::new();
+    if is_excel_csv {
+        buffer.extend_from_slice(b"\xEF\xBB\xBF");
     }
+    let mut wtr = csv::Writer::from_writer(buffer);
+    let headers: Vec<&str> = selected_columns.iter().map(ExportColumn::header).collect();
     wtr.write_record(&headers)
         .map_err(|e| laravel::Error::msg(e.to_string()))?;
 
+    let mut row = Vec::with_capacity(selected_columns.len());
     for item in &items {
-        let labels_str = item
-            .labels
-            .iter()
-            .map(|l| l.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let mut row = vec![
-            item.key.clone(),
-            item.project_key.clone(),
-            item.issue_type.name.clone(),
-            item.summary.clone(),
-            item.status.name.clone(),
-            item.priority.name.clone(),
-            item.resolution.as_ref().map(|r| r.name.clone()).unwrap_or_default(),
-            item.assignee.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
-            item.reporter.name.clone(),
-            item.team.as_ref().map(|t| t.name.clone()).unwrap_or_default(),
-            item.sprint.as_ref().map(|s| s.name.clone()).unwrap_or_default(),
-            labels_str,
-            item.story_points.map(|p| p.to_string()).unwrap_or_default(),
-            item.due_date.map(|d| d.to_string()).unwrap_or_default(),
-            item.created_at.to_string(),
-            item.updated_at.to_string(),
-            item.resolved_at.map(|t| t.to_string()).unwrap_or_default(),
-        ];
-
-        for cf in &custom_fields {
-            let cf_key = format!("cf_{}", cf.id);
-            let cell = format_custom_field_csv(item.custom_fields.get(&cf_key), &user_map);
-            row.push(cell);
+        row.clear();
+        for col in &selected_columns {
+            row.push(col.value(item, &user_map));
         }
-
         wtr.write_record(&row).map_err(|e| laravel::Error::msg(e.to_string()))?;
     }
 
@@ -320,6 +287,212 @@ pub async fn export(
     Ok(Response::new(bytes)
         .with_header("content-type", "text/csv; charset=utf-8")
         .with_header("content-disposition", "attachment; filename=\"issues-export.csv\""))
+}
+
+#[derive(Copy, Clone, Eq, PartialEq, Hash)]
+enum StandardExportColumn {
+    Key,
+    Project,
+    IssueType,
+    Summary,
+    Status,
+    Priority,
+    Resolution,
+    Assignee,
+    Reporter,
+    Team,
+    Sprint,
+    Labels,
+    StoryPoints,
+    OriginalEstimate,
+    RemainingEstimate,
+    TimeSpent,
+    StartDate,
+    DueDate,
+    Created,
+    Updated,
+    Resolved,
+}
+
+impl StandardExportColumn {
+    const DEFAULT_ORDER: &[Self] = &[
+        Self::Key,
+        Self::Project,
+        Self::IssueType,
+        Self::Summary,
+        Self::Status,
+        Self::Priority,
+        Self::Resolution,
+        Self::Assignee,
+        Self::Reporter,
+        Self::Team,
+        Self::Sprint,
+        Self::Labels,
+        Self::StoryPoints,
+        Self::DueDate,
+        Self::Created,
+        Self::Updated,
+        Self::Resolved,
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "key" => Some(Self::Key),
+            "project" | "project_key" => Some(Self::Project),
+            "issue_type" | "issuetype" | "type" => Some(Self::IssueType),
+            "summary" => Some(Self::Summary),
+            "status_id" | "status" => Some(Self::Status),
+            "priority_id" | "priority" => Some(Self::Priority),
+            "resolution_id" | "resolution" => Some(Self::Resolution),
+            "assignee_id" | "assignee" => Some(Self::Assignee),
+            "reporter" | "reporter_id" => Some(Self::Reporter),
+            "team_id" | "team" => Some(Self::Team),
+            "sprint_id" | "sprint" => Some(Self::Sprint),
+            "labels" | "label" => Some(Self::Labels),
+            "story_points" => Some(Self::StoryPoints),
+            "original_estimate_minutes" | "original_estimate" => Some(Self::OriginalEstimate),
+            "remaining_estimate_minutes" | "remaining_estimate" => Some(Self::RemainingEstimate),
+            "time_spent_minutes" | "time_spent" => Some(Self::TimeSpent),
+            "start_date" => Some(Self::StartDate),
+            "due_date" => Some(Self::DueDate),
+            "created_at" | "created" => Some(Self::Created),
+            "updated_at" | "updated" => Some(Self::Updated),
+            "resolved_at" | "resolved" => Some(Self::Resolved),
+            _ => None,
+        }
+    }
+
+    fn header(self) -> &'static str {
+        match self {
+            Self::Key => "Key",
+            Self::Project => "Project",
+            Self::IssueType => "Issue Type",
+            Self::Summary => "Summary",
+            Self::Status => "Status",
+            Self::Priority => "Priority",
+            Self::Resolution => "Resolution",
+            Self::Assignee => "Assignee",
+            Self::Reporter => "Reporter",
+            Self::Team => "Team",
+            Self::Sprint => "Sprint",
+            Self::Labels => "Labels",
+            Self::StoryPoints => "Story Points",
+            Self::OriginalEstimate => "Original Estimate (min)",
+            Self::RemainingEstimate => "Remaining Estimate (min)",
+            Self::TimeSpent => "Time Spent (min)",
+            Self::StartDate => "Start Date",
+            Self::DueDate => "Due Date",
+            Self::Created => "Created",
+            Self::Updated => "Updated",
+            Self::Resolved => "Resolved",
+        }
+    }
+
+    fn value(self, item: &NavigatorIssueDto) -> String {
+        match self {
+            Self::Key => item.key.clone(),
+            Self::Project => item.project_key.clone(),
+            Self::IssueType => item.issue_type.name.clone(),
+            Self::Summary => item.summary.clone(),
+            Self::Status => item.status.name.clone(),
+            Self::Priority => item.priority.name.clone(),
+            Self::Resolution => item.resolution.as_ref().map(|r| r.name.clone()).unwrap_or_default(),
+            Self::Assignee => item.assignee.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
+            Self::Reporter => item.reporter.name.clone(),
+            Self::Team => item.team.as_ref().map(|t| t.name.clone()).unwrap_or_default(),
+            Self::Sprint => item.sprint.as_ref().map(|s| s.name.clone()).unwrap_or_default(),
+            Self::Labels => item
+                .labels
+                .iter()
+                .map(|l| l.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+            Self::StoryPoints => item.story_points.map(|p| p.to_string()).unwrap_or_default(),
+            Self::OriginalEstimate => item.original_estimate_minutes.map(|m| m.to_string()).unwrap_or_default(),
+            Self::RemainingEstimate => item
+                .remaining_estimate_minutes
+                .map(|m| m.to_string())
+                .unwrap_or_default(),
+            Self::TimeSpent => {
+                if item.time_spent_minutes > 0 {
+                    item.time_spent_minutes.to_string()
+                } else {
+                    String::new()
+                }
+            }
+            Self::StartDate => item.start_date.map(|d| d.to_string()).unwrap_or_default(),
+            Self::DueDate => item.due_date.map(|d| d.to_string()).unwrap_or_default(),
+            Self::Created => item.created_at.to_string(),
+            Self::Updated => item.updated_at.to_string(),
+            Self::Resolved => item.resolved_at.map(|t| t.to_string()).unwrap_or_default(),
+        }
+    }
+}
+
+#[derive(Copy, Clone, Eq, PartialEq, Hash)]
+enum ExportColumnKey {
+    Standard(StandardExportColumn),
+    Custom(u64),
+}
+
+enum ExportColumn<'a> {
+    Standard(StandardExportColumn),
+    Custom(&'a CustomField),
+}
+
+impl<'a> ExportColumn<'a> {
+    fn header(&self) -> &str {
+        match self {
+            Self::Standard(col) => col.header(),
+            Self::Custom(cf) => cf.name.as_str(),
+        }
+    }
+
+    fn value(&self, item: &NavigatorIssueDto, users: &HashMap<u64, String>) -> String {
+        match self {
+            Self::Standard(col) => col.value(item),
+            Self::Custom(cf) => {
+                let cf_key = format!("cf_{}", cf.id);
+                format_custom_field_csv(item.custom_fields.get(&cf_key), users)
+            }
+        }
+    }
+}
+
+fn resolve_export_columns<'a>(requested: Option<&str>, custom_fields: &'a [CustomField]) -> Vec<ExportColumn<'a>> {
+    if let Some(raw) = requested {
+        let cf_by_id: HashMap<u64, &CustomField> = custom_fields.iter().map(|cf| (cf.id, cf)).collect();
+        let mut seen = HashSet::new();
+        let mut cols = Vec::new();
+        for part in raw.split(',') {
+            let token = part.trim().to_ascii_lowercase();
+            if token.is_empty() {
+                continue;
+            }
+            if let Some(std_col) = StandardExportColumn::parse(&token) {
+                if seen.insert(ExportColumnKey::Standard(std_col)) {
+                    cols.push(ExportColumn::Standard(std_col));
+                }
+            } else if let Some(id_str) = token.strip_prefix("cf_")
+                && let Ok(id) = id_str.parse::<u64>()
+                && let Some(cf) = cf_by_id.get(&id)
+                && seen.insert(ExportColumnKey::Custom(cf.id))
+            {
+                cols.push(ExportColumn::Custom(cf));
+            }
+        }
+        if !cols.is_empty() {
+            return cols;
+        }
+    }
+
+    let mut defaults: Vec<ExportColumn<'a>> = StandardExportColumn::DEFAULT_ORDER
+        .iter()
+        .copied()
+        .map(ExportColumn::Standard)
+        .collect();
+    defaults.extend(custom_fields.iter().map(ExportColumn::Custom));
+    defaults
 }
 
 fn format_custom_field_csv(val: Option<&serde_json::Value>, users: &HashMap<u64, String>) -> String {

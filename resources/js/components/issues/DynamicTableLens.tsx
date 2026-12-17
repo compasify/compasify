@@ -23,11 +23,17 @@ import {
     ArrowRight,
     ArrowRightLeft,
     ArrowUpRight,
+    BarChart3,
     Clock,
     Copy,
     CopyPlus,
+    Download,
+    ExternalLink,
     Eye,
     EyeOff,
+    FileSpreadsheet,
+    FileUp,
+    Flag,
     Globe,
     KanbanSquare,
     Link2,
@@ -35,6 +41,7 @@ import {
     Paperclip,
     Pin,
     PinOff,
+    Printer,
     Calculator,
     ChevronDown,
     ChevronRight,
@@ -302,6 +309,7 @@ export function DynamicTableLens({
 
     const { density } = useDensity();
     const currentUserId = page.props.auth?.user?.id;
+    const canAccessAdmin = Boolean(page.props.canAccessAdmin);
     const shared = useInitialSharedFilters(project.id);
     const [filters, setFilters] = useState(() => {
         const incoming = new URLSearchParams(page.url.split('?')[1]).get('summaryFilters');
@@ -404,6 +412,9 @@ export function DynamicTableLens({
     const [webLinkSubmitting, setWebLinkSubmitting] = useState(false);
     const [webLinkError, setWebLinkError] = useState('');
     const [toolbarMoreOpen, setToolbarMoreOpen] = useState(false);
+    const [toolbarExportOpen, setToolbarExportOpen] = useState(false);
+    const [hideDone, setHideDone] = useState(false);
+    const [showHierarchy, setShowHierarchy] = useState(true);
     const [toolbarTier, setToolbarTier] = useState<0 | 1 | 2 | 3 | 4>(0);
     const [toolbarWidth, setToolbarWidth] = useState<number | null>(null);
     const toolbarRef = useRef<HTMLDivElement | null>(null);
@@ -577,12 +588,6 @@ export function DynamicTableLens({
         }
     }, [toolbarWidth, toolbarTier, toolbarLayoutKey]);
 
-    useEffect(() => {
-        if (toolbarTier === 0 && toolbarMoreOpen) {
-            setToolbarMoreOpen(false);
-        }
-    }, [toolbarTier, toolbarMoreOpen]);
-
     const openAddChildIssue = useCallback(
         (issue: TableIssueRowDto, toggleKey: string | null) => {
             const isEpic = issue.issue_type.hierarchy_level >= 2;
@@ -615,6 +620,18 @@ export function DynamicTableLens({
             try {
                 await navigator.clipboard.writeText(key);
                 toast.success(t('common.copied'));
+            } catch {
+                toast.error(t('listCells.clipboardFailed'));
+            }
+        },
+        [t],
+    );
+
+    const handleCopyIssueLink = useCallback(
+        async (key: string) => {
+            try {
+                await navigator.clipboard.writeText(`${window.location.origin}/browse/${key}`);
+                toast.success(t('planning.copied'));
             } catch {
                 toast.error(t('listCells.clipboardFailed'));
             }
@@ -666,6 +683,32 @@ export function DynamicTableLens({
                 }
                 setRows((prev) => prev.map((r) => (r.id === issue.id ? { ...r, has_voted: !voted } : r)));
                 toast.success(t(voted ? 'issues.unvote' : 'issues.vote'));
+            } catch {
+                toast.error(t('views.table.cellUpdateFailed'));
+            } finally {
+                setRowActionBusyId(null);
+            }
+        },
+        [rowActionBusyId, t],
+    );
+
+    const handleToggleFlag = useCallback(
+        async (issue: TableIssueRowDto) => {
+            if (rowActionBusyId !== null) return;
+            const flagged = Boolean(issue.is_flagged);
+            setRowActionBusyId(issue.id);
+            try {
+                const res = await fetch(`/issues/${issue.id}/flag`, {
+                    method: flagged ? 'DELETE' : 'POST',
+                    headers: buildJsonHeaders(),
+                });
+                if (!res.ok) {
+                    const err = (await res.json().catch(() => ({}))) as unknown;
+                    toast.error(extractApiError(err, t('views.table.cellUpdateFailed')));
+                    return;
+                }
+                setRows((prev) => prev.map((r) => (r.id === issue.id ? { ...r, is_flagged: !flagged } : r)));
+                toast.success(t(flagged ? 'agile.board.flagRemoved' : 'agile.board.flagAdded', { key: issue.key }));
             } catch {
                 toast.error(t('views.table.cellUpdateFailed'));
             } finally {
@@ -846,10 +889,11 @@ export function DynamicTableLens({
     const filteredRows = useMemo(() => {
         const q = filters.text.trim().toLowerCase();
         const structured = countActiveFilters(filters) > 0;
-        if (!q && !structured) return rows;
+        if (!q && !structured && !hideDone) return rows;
         const fields = { ...filters, text: '' };
         const parents = filters.subtasks === 'has_subtasks' ? new Set(rows.map((row) => row.parent_id)) : null;
         return rows.filter((r) => {
+            if (hideDone && r.status?.category === 'done') return false;
             if (structured && !matchesFilters(parents ? { ...r, subtask_count: parents.has(r.id) ? 1 : 0 } : r, fields))
                 return false;
             if (!q) return true;
@@ -860,7 +904,7 @@ export function DynamicTableLens({
             if (r.labels?.some((l) => l.name.toLowerCase().includes(q))) return true;
             return false;
         });
-    }, [rows, filters]);
+    }, [rows, filters, hideDone]);
 
     useEffect(() => {
         const stopDragging = () => {
@@ -1329,6 +1373,15 @@ export function DynamicTableLens({
                         >
                             {row.original.key}
                         </Link>
+                        {row.original.is_flagged && (
+                            <span
+                                title={t('issues.flaggedBadge')}
+                                aria-label={t('issues.flaggedBadge')}
+                                className="inline-flex shrink-0 items-center text-amber-500"
+                            >
+                                <Flag className="size-3 fill-current" aria-hidden="true" />
+                            </span>
+                        )}
                         <div className="min-w-0 flex-1">
                             <TableCellEditor
                                 issue={row.original}
@@ -1812,8 +1865,11 @@ export function DynamicTableLens({
     );
 
     const flatItems = useMemo(
-        () => buildTableHierarchy(groupedItems, collapsedIssues),
-        [groupedItems, collapsedIssues],
+        () =>
+            showHierarchy
+                ? buildTableHierarchy(groupedItems, collapsedIssues)
+                : groupedItems.map((item) => (item.kind === 'row' ? { ...item, depth: 0, toggleKey: null } : item)),
+        [groupedItems, collapsedIssues, showHierarchy],
     );
     const checkboxColumnWidth = 40;
     const actionsColumnWidth = 40;
@@ -2314,7 +2370,30 @@ export function DynamicTableLens({
     const hasHiddenActiveIndicator =
         (toolbarTier >= 1 && activeConditionalCount > 0) ||
         (toolbarTier >= 2 && activeView !== null) ||
-        (toolbarTier >= 4 && groupBy !== 'none');
+        (toolbarTier >= 4 && groupBy !== 'none') ||
+        hideDone ||
+        !showHierarchy;
+
+    const sharedExportJql = sharedFilterJql(project.id, filters, false);
+    const hasLocalOnlyExportFilters = sharedExportJql === null;
+    const listExportJql = (() => {
+        const base = sharedExportJql ?? `project = ${project.id} ORDER BY updated DESC`;
+        if (!hideDone) return base;
+        return base.replace(/ ORDER BY /i, ' AND statusCategory != "Done" ORDER BY ');
+    })();
+    const buildExportHref = (format: 'excel_csv' | 'csv' | 'json', visibleOnly = false) => {
+        const params = new URLSearchParams();
+        params.set('jql', listExportJql);
+        params.set('format', format);
+        if (visibleOnly) {
+            const visibleCols = table
+                .getVisibleLeafColumns()
+                .map((col) => col.id)
+                .filter((id) => !id.startsWith('formula_') && !id.startsWith('rollup_'));
+            params.set('columns', ['key', ...visibleCols].join(','));
+        }
+        return `/issues/export?${params.toString()}`;
+    };
 
     return (
         <div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="dynamic-table-lens">
@@ -2322,7 +2401,7 @@ export function DynamicTableLens({
             <div
                 ref={toolbarRef}
                 data-testid="dynamic-table-toolbar"
-                className="-my-1 flex shrink-0 flex-nowrap items-center justify-between gap-2 overflow-hidden py-1"
+                className="-my-1 flex shrink-0 flex-nowrap items-center justify-between gap-2 overflow-hidden py-1 print:hidden"
             >
                 <fieldset
                     disabled={bulkBusy}
@@ -2459,200 +2538,401 @@ export function DynamicTableLens({
                         </>
                     )}
 
-                    {toolbarTier > 0 && (
-                        <Popover open={toolbarMoreOpen} onOpenChange={setToolbarMoreOpen}>
-                            <Tooltip delayDuration={200}>
-                                <TooltipTrigger asChild>
-                                    <PopoverTrigger asChild>
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            size="icon"
-                                            className="relative size-8 shrink-0"
-                                            aria-label={t('agile.board.moreActions')}
-                                            data-testid="table-toolbar-more-btn"
-                                        >
-                                            <Ellipsis className="size-4" />
-                                            {hasHiddenActiveIndicator && (
-                                                <span
-                                                    aria-hidden="true"
-                                                    className="absolute top-1 right-1 size-1.5 rounded-full bg-[var(--accent-primary)]"
-                                                />
-                                            )}
-                                        </Button>
-                                    </PopoverTrigger>
-                                </TooltipTrigger>
-                                <TooltipContent>{t('agile.board.moreActions')}</TooltipContent>
-                            </Tooltip>
-                            <PopoverContent align="end" className="w-64 space-y-2 p-2">
-                                {toolbarTier >= 3 && (
-                                    <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-subtle)] pb-2">
-                                        <SavedFiltersPicker
-                                            currentJql={sharedFilterJql(project.id, filters, false) || undefined}
-                                        />
-                                        <IssueModePicker projectId={project.id} showLabel />
-                                        {toolbarTier >= 4 && (
-                                            <TableGrouping
-                                                key={`overflow-${project.id}`}
-                                                projectId={project.id}
-                                                options={groupByOptions}
-                                                value={groupBy}
-                                                onChange={setGroupBy}
+                    <Popover
+                        open={toolbarMoreOpen}
+                        onOpenChange={(open) => {
+                            setToolbarMoreOpen(open);
+                            if (!open) setToolbarExportOpen(false);
+                        }}
+                    >
+                        <Tooltip delayDuration={200}>
+                            <TooltipTrigger asChild>
+                                <PopoverTrigger asChild>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="icon"
+                                        className="relative size-8 shrink-0"
+                                        aria-label={t('agile.board.moreActions')}
+                                        data-testid="table-toolbar-more-btn"
+                                    >
+                                        <Ellipsis className="size-4" />
+                                        {hasHiddenActiveIndicator && (
+                                            <span
+                                                aria-hidden="true"
+                                                className="absolute top-1 right-1 size-1.5 rounded-full bg-[var(--accent-primary)]"
                                             />
                                         )}
-                                    </div>
-                                )}
-
-                                {toolbarTier >= 2 && (
-                                    <div className="space-y-1.5 border-b border-[var(--border-subtle)] pb-2">
-                                        {renderColumnsPopover(true)}
-                                        {renderSavedViewsSelect(true)}
-                                    </div>
-                                )}
-
-                                <div className="space-y-0.5">
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        className="h-8 w-full justify-start gap-2 text-xs"
-                                        data-testid="add-formula-btn"
-                                        onClick={() => {
-                                            setToolbarMoreOpen(false);
-                                            setEditingFormula(null);
-                                            setFormulaModalOpen(true);
-                                        }}
-                                    >
-                                        <Calculator className="size-3.5 shrink-0" />
-                                        <span className="truncate">{t('views.table.addFormulaColumn')}</span>
                                     </Button>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        className="h-8 w-full justify-start gap-2 text-xs"
-                                        data-testid="add-rollup-btn"
-                                        onClick={() => {
-                                            setToolbarMoreOpen(false);
-                                            setEditingRollup(null);
-                                            setRollupModalOpen(true);
-                                        }}
-                                    >
-                                        <Sigma className="size-3.5 shrink-0" />
-                                        <span className="truncate">{t('views.table.addRollupColumn')}</span>
-                                    </Button>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        className="h-8 w-full justify-start gap-2 text-xs"
-                                        data-testid="conditional-formatting-btn"
-                                        onClick={() => {
-                                            setToolbarMoreOpen(false);
-                                            setFormattingModalOpen(true);
-                                        }}
-                                    >
-                                        <Paintbrush className="size-3.5 shrink-0" />
-                                        <span className="truncate">{t('views.table.conditionalFormatting')}</span>
-                                        {activeConditionalCount > 0 && (
-                                            <Badge variant="default" className="ml-auto h-4 px-1 text-[10px]">
-                                                {activeConditionalCount}
-                                            </Badge>
-                                        )}
-                                    </Button>
+                                </PopoverTrigger>
+                            </TooltipTrigger>
+                            <TooltipContent>{t('agile.board.moreActions')}</TooltipContent>
+                        </Tooltip>
+                        <PopoverContent
+                            align="end"
+                            className="max-h-[calc(100vh-8rem)] w-64 space-y-2 overflow-y-auto p-2"
+                        >
+                            {toolbarTier >= 3 && (
+                                <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-subtle)] pb-2">
+                                    <SavedFiltersPicker
+                                        currentJql={sharedFilterJql(project.id, filters, false) || undefined}
+                                    />
+                                    <IssueModePicker projectId={project.id} showLabel />
+                                    {toolbarTier >= 4 && (
+                                        <TableGrouping
+                                            key={`overflow-${project.id}`}
+                                            projectId={project.id}
+                                            options={groupByOptions}
+                                            value={groupBy}
+                                            onChange={setGroupBy}
+                                        />
+                                    )}
                                 </div>
+                            )}
 
-                                <div className="space-y-0.5 border-t border-[var(--border-subtle)] pt-1.5">
-                                    {activeView && (
+                            {toolbarTier >= 2 && (
+                                <div className="space-y-1.5 border-b border-[var(--border-subtle)] pb-2">
+                                    {renderColumnsPopover(true)}
+                                    {renderSavedViewsSelect(true)}
+                                </div>
+                            )}
+
+                            {toolbarTier >= 1 && (
+                                <>
+                                    <div className="space-y-0.5">
                                         <Button
                                             type="button"
                                             variant="ghost"
                                             size="sm"
-                                            disabled={pinningList || bulkBusy}
-                                            aria-pressed={pinnedLists.includes(activeView.id)}
                                             className="h-8 w-full justify-start gap-2 text-xs"
-                                            onClick={() => void handleTogglePinActiveView()}
+                                            data-testid="add-formula-btn"
+                                            onClick={() => {
+                                                setToolbarMoreOpen(false);
+                                                setEditingFormula(null);
+                                                setFormulaModalOpen(true);
+                                            }}
                                         >
-                                            {pinnedLists.includes(activeView.id) ? (
-                                                <PinOff className="size-3.5 shrink-0" />
-                                            ) : (
-                                                <Pin className="size-3.5 shrink-0" />
+                                            <Calculator className="size-3.5 shrink-0" />
+                                            <span className="truncate">{t('views.table.addFormulaColumn')}</span>
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            className="h-8 w-full justify-start gap-2 text-xs"
+                                            data-testid="add-rollup-btn"
+                                            onClick={() => {
+                                                setToolbarMoreOpen(false);
+                                                setEditingRollup(null);
+                                                setRollupModalOpen(true);
+                                            }}
+                                        >
+                                            <Sigma className="size-3.5 shrink-0" />
+                                            <span className="truncate">{t('views.table.addRollupColumn')}</span>
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            className="h-8 w-full justify-start gap-2 text-xs"
+                                            data-testid="conditional-formatting-btn"
+                                            onClick={() => {
+                                                setToolbarMoreOpen(false);
+                                                setFormattingModalOpen(true);
+                                            }}
+                                        >
+                                            <Paintbrush className="size-3.5 shrink-0" />
+                                            <span className="truncate">{t('views.table.conditionalFormatting')}</span>
+                                            {activeConditionalCount > 0 && (
+                                                <Badge variant="default" className="ml-auto h-4 px-1 text-[10px]">
+                                                    {activeConditionalCount}
+                                                </Badge>
                                             )}
-                                            <span className="truncate">
-                                                {t(
-                                                    pinnedLists.includes(activeView.id)
-                                                        ? 'projectUi.remove'
-                                                        : 'projectUi.add',
-                                                )}
-                                            </span>
                                         </Button>
-                                    )}
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        disabled={bulkBusy}
-                                        className="h-8 w-full justify-start gap-2 text-xs"
-                                        onClick={() => {
-                                            setToolbarMoreOpen(false);
-                                            applyViewConfig(activeView);
-                                        }}
-                                    >
-                                        <RotateCcw className="size-3.5 shrink-0" />
-                                        <span className="truncate">{t('projectUi.reset')}</span>
-                                    </Button>
-                                    {activeView && activeView.can_edit !== false && (
+                                    </div>
+
+                                    <div className="space-y-0.5 border-t border-[var(--border-subtle)] pt-1.5">
+                                        {activeView && (
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="sm"
+                                                disabled={pinningList || bulkBusy}
+                                                aria-pressed={pinnedLists.includes(activeView.id)}
+                                                className="h-8 w-full justify-start gap-2 text-xs"
+                                                onClick={() => void handleTogglePinActiveView()}
+                                            >
+                                                {pinnedLists.includes(activeView.id) ? (
+                                                    <PinOff className="size-3.5 shrink-0" />
+                                                ) : (
+                                                    <Pin className="size-3.5 shrink-0" />
+                                                )}
+                                                <span className="truncate">
+                                                    {t(
+                                                        pinnedLists.includes(activeView.id)
+                                                            ? 'projectUi.remove'
+                                                            : 'projectUi.add',
+                                                    )}
+                                                </span>
+                                            </Button>
+                                        )}
                                         <Button
                                             type="button"
                                             variant="ghost"
                                             size="sm"
-                                            disabled={savingView}
-                                            data-testid="save-view-btn"
+                                            disabled={bulkBusy}
                                             className="h-8 w-full justify-start gap-2 text-xs"
                                             onClick={() => {
                                                 setToolbarMoreOpen(false);
-                                                void handleSaveExistingView();
+                                                applyViewConfig(activeView);
                                             }}
                                         >
-                                            <Save className="size-3.5 shrink-0" />
-                                            <span className="truncate">{t('views.table.saveView')}</span>
+                                            <RotateCcw className="size-3.5 shrink-0" />
+                                            <span className="truncate">{t('projectUi.reset')}</span>
                                         </Button>
-                                    )}
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        data-testid="save-new-view-btn"
-                                        className="h-8 w-full justify-start gap-2 text-xs"
-                                        onClick={() => {
-                                            setToolbarMoreOpen(false);
-                                            setNewViewName('');
-                                            setSaveViewOpen(true);
-                                        }}
-                                    >
-                                        <FolderPlus className="size-3.5 shrink-0" />
-                                        <span className="truncate">{t('views.table.saveAsNewView')}</span>
-                                    </Button>
-                                    {activeView && activeView.can_edit !== false && (
+                                        {activeView && activeView.can_edit !== false && (
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="sm"
+                                                disabled={savingView}
+                                                data-testid="save-view-btn"
+                                                className="h-8 w-full justify-start gap-2 text-xs"
+                                                onClick={() => {
+                                                    setToolbarMoreOpen(false);
+                                                    void handleSaveExistingView();
+                                                }}
+                                            >
+                                                <Save className="size-3.5 shrink-0" />
+                                                <span className="truncate">{t('views.table.saveView')}</span>
+                                            </Button>
+                                        )}
                                         <Button
                                             type="button"
                                             variant="ghost"
                                             size="sm"
-                                            data-testid="delete-view-btn"
-                                            className="h-8 w-full justify-start gap-2 text-xs text-[var(--danger-fg)] hover:text-[var(--danger-fg)]"
+                                            data-testid="save-new-view-btn"
+                                            className="h-8 w-full justify-start gap-2 text-xs"
                                             onClick={() => {
                                                 setToolbarMoreOpen(false);
-                                                setDeleteViewOpen(true);
+                                                setNewViewName('');
+                                                setSaveViewOpen(true);
                                             }}
                                         >
-                                            <Trash2 className="size-3.5 shrink-0" />
-                                            <span className="truncate">{t('views.table.deleteView')}</span>
+                                            <FolderPlus className="size-3.5 shrink-0" />
+                                            <span className="truncate">{t('views.table.saveAsNewView')}</span>
                                         </Button>
+                                        {activeView && activeView.can_edit !== false && (
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="sm"
+                                                data-testid="delete-view-btn"
+                                                className="h-8 w-full justify-start gap-2 text-xs text-[var(--danger-fg)] hover:text-[var(--danger-fg)]"
+                                                onClick={() => {
+                                                    setToolbarMoreOpen(false);
+                                                    setDeleteViewOpen(true);
+                                                }}
+                                            >
+                                                <Trash2 className="size-3.5 shrink-0" />
+                                                <span className="truncate">{t('views.table.deleteView')}</span>
+                                            </Button>
+                                        )}
+                                    </div>
+                                </>
+                            )}
+
+                            <div
+                                className={
+                                    toolbarTier >= 1
+                                        ? 'space-y-0.5 border-t border-[var(--border-subtle)] pt-1.5'
+                                        : 'space-y-0.5'
+                                }
+                            >
+                                <label className="flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-xs hover:bg-[var(--bg-hover)]">
+                                    <Checkbox
+                                        checked={hideDone}
+                                        onCheckedChange={(checked) => setHideDone(checked === true)}
+                                        data-testid="table-more-hide-done"
+                                    />
+                                    <span className="truncate">{t('views.table.hideDoneItems')}</span>
+                                </label>
+                                <label className="flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-xs hover:bg-[var(--bg-hover)]">
+                                    <Checkbox
+                                        checked={showHierarchy}
+                                        onCheckedChange={(checked) => setShowHierarchy(checked === true)}
+                                        data-testid="table-more-show-hierarchy"
+                                    />
+                                    <span className="truncate">{t('views.table.showHierarchy')}</span>
+                                </label>
+                            </div>
+
+                            <div className="space-y-0.5 border-t border-[var(--border-subtle)] pt-1.5">
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    aria-expanded={toolbarExportOpen}
+                                    data-testid="table-more-export-toggle"
+                                    className="h-8 w-full justify-start gap-2 text-xs"
+                                    onClick={() => setToolbarExportOpen((prev) => !prev)}
+                                >
+                                    <Download className="size-3.5 shrink-0 text-[var(--text-muted)]" />
+                                    <span className="truncate">{t('issues.exportTo')}</span>
+                                    {toolbarExportOpen ? (
+                                        <ChevronDown className="ml-auto size-3.5 shrink-0 text-[var(--text-muted)]" />
+                                    ) : (
+                                        <ChevronRight className="ml-auto size-3.5 shrink-0 text-[var(--text-muted)]" />
                                     )}
-                                </div>
-                            </PopoverContent>
-                        </Popover>
-                    )}
+                                </Button>
+                                {toolbarExportOpen && (
+                                    <div className="space-y-0.5 pl-4">
+                                        <Button
+                                            asChild
+                                            variant="ghost"
+                                            size="sm"
+                                            className="h-7 w-full justify-start gap-2 text-xs font-normal"
+                                        >
+                                            <a
+                                                href={buildExportHref('excel_csv', true)}
+                                                data-testid="table-export-excel-visible"
+                                                onClick={() => setToolbarMoreOpen(false)}
+                                            >
+                                                <FileSpreadsheet className="size-3.5 shrink-0 text-[var(--text-muted)]" />
+                                                <span className="truncate">{t('views.table.exportExcelVisible')}</span>
+                                            </a>
+                                        </Button>
+                                        <Button
+                                            asChild
+                                            variant="ghost"
+                                            size="sm"
+                                            className="h-7 w-full justify-start gap-2 text-xs font-normal"
+                                        >
+                                            <a
+                                                href={buildExportHref('excel_csv')}
+                                                data-testid="table-export-excel-all"
+                                                onClick={() => setToolbarMoreOpen(false)}
+                                            >
+                                                <FileSpreadsheet className="size-3.5 shrink-0 text-[var(--text-muted)]" />
+                                                <span className="truncate">{t('views.table.exportExcelAll')}</span>
+                                            </a>
+                                        </Button>
+                                        <Button
+                                            asChild
+                                            variant="ghost"
+                                            size="sm"
+                                            className="h-7 w-full justify-start gap-2 text-xs font-normal"
+                                        >
+                                            <a
+                                                href={buildExportHref('csv')}
+                                                data-testid="table-export-csv-all"
+                                                onClick={() => setToolbarMoreOpen(false)}
+                                            >
+                                                <Download className="size-3.5 shrink-0 text-[var(--text-muted)]" />
+                                                <span className="truncate">{t('views.table.exportCsvAll')}</span>
+                                            </a>
+                                        </Button>
+                                        <Button
+                                            asChild
+                                            variant="ghost"
+                                            size="sm"
+                                            className="h-7 w-full justify-start gap-2 text-xs font-normal"
+                                        >
+                                            <a
+                                                href={buildExportHref('json')}
+                                                data-testid="table-export-json"
+                                                onClick={() => setToolbarMoreOpen(false)}
+                                            >
+                                                <Download className="size-3.5 shrink-0 text-[var(--text-muted)]" />
+                                                <span className="truncate">{t('views.table.exportJson')}</span>
+                                            </a>
+                                        </Button>
+                                        {hasLocalOnlyExportFilters && (
+                                            <p className="px-2 py-1 text-[11px] leading-snug text-[var(--text-muted)]">
+                                                {t('views.table.exportLocalFilterHint')}
+                                            </p>
+                                        )}
+                                    </div>
+                                )}
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    data-testid="table-more-print"
+                                    className="h-8 w-full justify-start gap-2 text-xs"
+                                    onClick={() => {
+                                        setToolbarMoreOpen(false);
+                                        setToolbarExportOpen(false);
+                                        window.setTimeout(() => window.print(), 0);
+                                    }}
+                                >
+                                    <Printer className="size-3.5 shrink-0 text-[var(--text-muted)]" />
+                                    <span className="truncate">{t('views.table.printList')}</span>
+                                </Button>
+                            </div>
+
+                            <div className="space-y-0.5 border-t border-[var(--border-subtle)] pt-1.5">
+                                <Button
+                                    asChild
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-8 w-full justify-start gap-2 text-xs"
+                                >
+                                    <Link
+                                        href={`/issues?${new URLSearchParams({ jql: listExportJql }).toString()}`}
+                                        onClick={() => setToolbarMoreOpen(false)}
+                                    >
+                                        <ExternalLink className="size-3.5 shrink-0 text-[var(--text-muted)]" />
+                                        <span className="truncate">{t('views.table.goToAllWork')}</span>
+                                    </Link>
+                                </Button>
+                                <Button
+                                    asChild
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-8 w-full justify-start gap-2 text-xs"
+                                >
+                                    <Link
+                                        href={`/projects/${project.id}/reports`}
+                                        onClick={() => setToolbarMoreOpen(false)}
+                                    >
+                                        <BarChart3 className="size-3.5 shrink-0 text-[var(--text-muted)]" />
+                                        <span className="truncate">{t('views.table.viewReports')}</span>
+                                    </Link>
+                                </Button>
+                                <Button
+                                    asChild
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-8 w-full justify-start gap-2 text-xs"
+                                >
+                                    <Link
+                                        href={`/projects/${project.id}/archived`}
+                                        onClick={() => setToolbarMoreOpen(false)}
+                                    >
+                                        <Archive className="size-3.5 shrink-0 text-[var(--text-muted)]" />
+                                        <span className="truncate">{t('projects.archivedPage.title')}</span>
+                                    </Link>
+                                </Button>
+                                {canAccessAdmin && (
+                                    <Button
+                                        asChild
+                                        variant="ghost"
+                                        size="sm"
+                                        className="h-8 w-full justify-start gap-2 text-xs"
+                                    >
+                                        <Link
+                                            href="/admin/integrations?tab=sync"
+                                            onClick={() => setToolbarMoreOpen(false)}
+                                        >
+                                            <FileUp className="size-3.5 shrink-0 text-[var(--text-muted)]" />
+                                            <span className="truncate">{t('views.table.importCsv')}</span>
+                                        </Link>
+                                    </Button>
+                                )}
+                            </div>
+                        </PopoverContent>
+                    </Popover>
                 </div>
             </div>
 
@@ -2660,10 +2940,10 @@ export function DynamicTableLens({
             <p id={`list-cell-help-${project.id}`} className="sr-only">
                 {t('listCells.help')}
             </p>
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)]">
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-[var(--border-default)] bg-[var(--bg-canvas)] print:overflow-visible print:border-0">
                 <div
                     ref={scrollContainerRef}
-                    className="min-h-0 flex-1 overflow-auto [overflow-anchor:none]"
+                    className="min-h-0 flex-1 overflow-auto [overflow-anchor:none] print:overflow-visible"
                     data-testid="table-virtual-scroll"
                 >
                     <table
@@ -3285,6 +3565,14 @@ export function DynamicTableLens({
                                                                     <Copy className="size-3.5 text-[var(--text-muted)]" />
                                                                     {t('issues.copyKey')}
                                                                 </DropdownMenuItem>
+                                                                <DropdownMenuItem
+                                                                    onSelect={() =>
+                                                                        void handleCopyIssueLink(item.issue.key)
+                                                                    }
+                                                                >
+                                                                    <Link2 className="size-3.5 text-[var(--text-muted)]" />
+                                                                    {t('agile.board.copyLink')}
+                                                                </DropdownMenuItem>
                                                                 <DropdownMenuItem asChild>
                                                                     <Link
                                                                         href={`/projects/${project.id}/board?q=${encodeURIComponent(item.issue.key)}`}
@@ -3453,6 +3741,26 @@ export function DynamicTableLens({
                                                                             : 'issues.vote',
                                                                     )}
                                                                 </DropdownMenuItem>
+                                                                {canEdit && (
+                                                                    <DropdownMenuItem
+                                                                        onSelect={() =>
+                                                                            void handleToggleFlag(item.issue)
+                                                                        }
+                                                                    >
+                                                                        <Flag
+                                                                            className={`size-3.5 ${
+                                                                                item.issue.is_flagged
+                                                                                    ? 'fill-current text-amber-500'
+                                                                                    : 'text-[var(--text-muted)]'
+                                                                            }`}
+                                                                        />
+                                                                        {t(
+                                                                            item.issue.is_flagged
+                                                                                ? 'agile.board.removeFlag'
+                                                                                : 'agile.board.addFlag',
+                                                                        )}
+                                                                    </DropdownMenuItem>
+                                                                )}
 
                                                                 {(canEdit || canDelete) && <DropdownMenuSeparator />}
                                                                 {canEdit && (
@@ -3507,7 +3815,7 @@ export function DynamicTableLens({
                         onClose={() => setInlineCreateOpen(false)}
                     />
                 ) : (
-                    <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">
+                    <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-secondary)] print:hidden">
                         {onOpenCreate && (
                             <Button
                                 type="button"
