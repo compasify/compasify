@@ -83,3 +83,5 @@ mod timesheets_resources_and_financials;
 mod proofing_approvals_and_governance;
 #[path = "core/crm_sales_to_delivery.rs"]
 mod crm_sales_to_delivery;
+#[path = "core/itsm_guests_and_compliance.rs"]
+mod itsm_guests_and_compliance;

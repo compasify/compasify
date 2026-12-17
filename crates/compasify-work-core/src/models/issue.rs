@@ -161,6 +161,10 @@ pub struct Issue {
     pub merged_into_issue_id: Option<u64>,
     #[default]
     pub intake_metadata: Value,
+    #[default]
+    pub client_visible: bool,
+    pub portal_requester_email: Option<String>,
+    pub itsm_kind: Option<String>,
     pub archived_at: Option<Timestamp>,
     pub archived_by: Option<u64>,
     pub deleted_at: Option<Timestamp>,

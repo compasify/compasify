@@ -12,6 +12,7 @@ mod health_pulse;
 mod issue;
 mod issue_checklist;
 mod issue_template;
+mod itsm_enterprise;
 mod metadata;
 mod notification_preference;
 mod planning;
@@ -73,6 +74,11 @@ pub use issue_checklist::{
     ChecklistTemplate, IssueChecklistItem, IssueChecklistItemFactory, IssueChecklistItemPolicy,
 };
 pub use issue_template::{IssueTemplate, IssueTemplateFactory, IssueTemplatePolicy};
+pub use itsm_enterprise::{
+    CloudStorageLink, CmdbAsset, IssueCmdbAsset, IssueSlaTimer, OrgBackupSnapshot, OrgRetentionPolicy, SamlProvider,
+    ScimToken, ServicePortal, ServiceQueue, ServiceRequestType, SiemStream, SlaPolicy, UserPasskey, WorkItemShare,
+    compute_business_minutes,
+};
 pub use metadata::{
     Component, ComponentFactory, IssueType, IssueTypeFactory, Label, LabelFactory, OrganizationHierarchyLevel,
     Priority, PriorityFactory, Resolution, ResolutionFactory, Status, StatusCategory, StatusFactory, Version,

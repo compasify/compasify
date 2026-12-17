@@ -7,6 +7,9 @@ pub mod auth;
 pub mod backlog;
 pub mod boards;
 pub mod crm;
+pub mod enterprise_compliance;
+pub mod guest_sandbox;
+pub mod itsm_portal;
 pub use compasify_agents::http::handlers::{agent_accounts, agent_runtime_settings, project_memories};
 #[cfg(feature = "agent-runtime")]
 pub use compasify_agents::http::handlers::agent_approvals;

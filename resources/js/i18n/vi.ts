@@ -6446,4 +6446,20 @@ export const vi: TranslationDict = {
         generateProposal: 'Tạo Smart Doc',
         markWonHandoff: 'Chốt Won → Tạo Dự án',
     },
+    servicePortalHub: {
+        subtitle: 'Tìm bài viết hướng dẫn hoặc gửi yêu cầu hỗ trợ mới.',
+        summaryPlaceholder: 'Mô tả vấn đề hoặc yêu cầu hỗ trợ của bạn…',
+        emailPlaceholder: 'Email công việc của bạn',
+        suggestedArticles: 'Bài viết hướng dẫn liên quan (KB Deflection)',
+        submitTicket: 'Gửi yêu cầu hỗ trợ',
+        submittedBanner: 'Đã tạo phiếu {key}. Đội ngũ hỗ trợ sẽ phản hồi trong khung SLA.',
+    },
+    complianceHub: {
+        title: 'Định danh & Tuân thủ Doanh nghiệp',
+        subtitle: 'Cấp phát SCIM 2.0, SAML 2.0 SSO, luồng SIEM, chính sách Lưu trữ / Legal Hold và Sao lưu toàn tổ chức có kiểm chứng SHA-256.',
+        createScimToken: 'Tạo token SCIM 2.0',
+        createBackup: 'Tạo bản sao lưu (Snapshot)',
+        verifyChecksum: 'Kiểm chứng toàn vẹn',
+        legalHoldActive: 'Đang bật Legal Hold',
+    },
 };

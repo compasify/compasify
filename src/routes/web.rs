@@ -9,12 +9,12 @@ use crate::http::handlers::{
     automation_rules,
     backlog, board_columns, board_settings, boards, bulk_issues, calendar_sync, checklist_templates, collaboration_sync,
     comment_reactions, components, crm, custom_fields, cycle_cadences, dashboard_gadgets, dashboards, dev_integrations,
-    discovery, editor_uploads, enterprise_integrations, field_screens, filter_subscriptions, financials, goal_key_results,
-    goal_links, goals, governance_bundles, groups, health_pulse, hierarchy_levels, importer, invitation_accepts, invitations, issue_archives,
+    discovery, editor_uploads, enterprise_compliance, enterprise_integrations, field_screens, filter_subscriptions, financials, goal_key_results,
+    goal_links, goals, governance_bundles, groups, guest_sandbox, health_pulse, hierarchy_levels, importer, invitation_accepts, invitations, issue_archives,
     issue_attachments,
     issue_checklists, issue_commands, issue_comments,
     issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_placements, issue_previews,
-    issue_security_schemes, issue_templates, issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues,
+    issue_security_schemes, issue_templates, issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, itsm_portal,
     jira_sync, jql_autocomplete, managed_apps, mentions, my_tasks, notification_preferences, notification_schemes,
     notifications, oauth_server, onboarding_checklists, option_bundles, organization_logos, organization_switches,
     organizations,
@@ -65,6 +65,33 @@ pub fn routes(route: &mut Router) {
         .post("/public/boards/{slug}/intake", public_boards::intake_public)
         .without_middleware::<PreventRequestForgery>()
         .middleware(Throttle::per_minute(30).bucket("public-board-intake"));
+
+    // Branded Helpdesk / Service Portal (unauthenticated unlimited Portal Requesters + KB Deflection)
+    route.get("/portal/{slug}", itsm_portal::show_public_portal);
+    route
+        .post("/portal/{slug}/deflect", itsm_portal::deflect_public_portal)
+        .without_middleware::<PreventRequestForgery>();
+    route
+        .post("/portal/{slug}/tickets", itsm_portal::submit_public_ticket)
+        .without_middleware::<PreventRequestForgery>()
+        .middleware(Throttle::per_minute(30).bucket("public-portal-ticket"));
+
+    // SCIM 2.0 RFC 7643/7644 Provisioning Server (Bearer token auth, no CSRF)
+    route
+        .get("/scim/v2/Users", enterprise_compliance::scim_list_users)
+        .without_middleware::<PreventRequestForgery>();
+    route
+        .post("/scim/v2/Users", enterprise_compliance::scim_create_user)
+        .without_middleware::<PreventRequestForgery>();
+    route
+        .patch("/scim/v2/Users/{id}", enterprise_compliance::scim_patch_user)
+        .without_middleware::<PreventRequestForgery>();
+    route
+        .get("/scim/v2/Groups", enterprise_compliance::scim_list_groups)
+        .without_middleware::<PreventRequestForgery>();
+
+    // SAML 2.0 SP Metadata XML
+    route.get("/auth/saml/{saml_provider}/metadata", enterprise_compliance::saml_sp_metadata);
 
     // Unauthenticated public shared Docs links
     route.get("/public/docs/{token}", page_public_links::show);
@@ -464,6 +491,15 @@ pub fn routes(route: &mut Router) {
         route.post("/notifications/{notification}/read", notifications::mark_read);
         route.post("/notifications/{notification}/unread", notifications::mark_unread);
 
+        // Sandboxed External Guest Collaboration (strict client_visible + Internal Note isolation + Expiring Shares)
+        route.get("/guest/shared-work", guest_sandbox::list_shared_work);
+        route.get("/guest/shared-work/issues/{issue}", guest_sandbox::show_shared_issue);
+        route.post("/guest/shared-work/issues/{issue}/comments", guest_sandbox::comment_shared_issue);
+
+        // Passkeys / WebAuthn Credentials
+        route.get("/profile/passkeys", enterprise_compliance::list_passkeys);
+        route.post("/profile/passkeys", enterprise_compliance::store_passkey);
+
         // M2: Workflows, Backlog, Sprints, Boards, Releases, Components, Reports
         route.middleware(block_guest_workspace_routes).group(|route| {
             route.get("/organizations/workflows", workflows::index);
@@ -645,6 +681,36 @@ pub fn routes(route: &mut Router) {
             route.post("/crm/activities/{crm_activity}/complete", crm::complete_activity);
             route.post("/crm/deals/{crm_deal}/smart-doc", crm::generate_smart_doc);
             route.post("/crm/deals/{crm_deal}/win", crm::win_deal);
+
+            // ITSM Helpdesk, SLA Engine & CMDB Assets
+            route.post("/projects/{project}/service-portals", itsm_portal::store_portal);
+            route.post(
+                "/projects/{project}/service-portals/{service_portal}/request-types",
+                itsm_portal::store_request_type,
+            );
+            route.post("/projects/{project}/sla-policies", itsm_portal::store_sla_policy);
+            route.post("/issues/{issue}/sla/evaluate", itsm_portal::evaluate_issue_sla);
+            route.get("/cmdb/assets", itsm_portal::list_cmdb_assets);
+            route.post("/cmdb/assets", itsm_portal::store_cmdb_asset);
+            route.post("/issues/{issue}/cmdb-assets", itsm_portal::link_cmdb_asset);
+
+            // Guest Sharing Admin & Per-Item Client Visibility Toggle
+            route.post("/projects/{project}/guest-shares", guest_sandbox::store_share);
+            route.delete("/guest-shares/{work_item_share}", guest_sandbox::revoke_share);
+            route.patch("/issues/{issue}/client-visibility", guest_sandbox::toggle_client_visibility);
+
+            // Enterprise Identity (SCIM/SAML) & Compliance (SIEM, Retention/Legal Hold, Full Org Backup/Restore, Cloud Links)
+            route.get("/admin/compliance", enterprise_compliance::overview);
+            route.post("/admin/scim/tokens", enterprise_compliance::create_scim_token);
+            route.post("/admin/saml/providers", enterprise_compliance::store_saml_provider);
+            route.post("/admin/compliance/siem", enterprise_compliance::store_siem_stream);
+            route.put("/admin/compliance/retention", enterprise_compliance::upsert_retention_policy);
+            route.post("/admin/compliance/backups", enterprise_compliance::create_backup_snapshot);
+            route.post(
+                "/admin/compliance/backups/{org_backup_snapshot}/verify-restore",
+                enterprise_compliance::verify_backup_restore,
+            );
+            route.post("/issues/{issue}/cloud-links", enterprise_compliance::store_cloud_link);
             route.get("/projects/{project}/checklist-templates", checklist_templates::index);
             route.post("/projects/{project}/checklist-templates", checklist_templates::store);
             route.delete("/checklist-templates/{checklist_template}", checklist_templates::destroy);

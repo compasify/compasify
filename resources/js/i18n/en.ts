@@ -6441,6 +6441,22 @@ export const en = {
         generateProposal: 'Smart Doc',
         markWonHandoff: 'Mark Won → Delivery',
     },
+    servicePortalHub: {
+        subtitle: 'Search knowledge base articles or submit a support request.',
+        summaryPlaceholder: 'Describe your request or issue…',
+        emailPlaceholder: 'Your work email',
+        suggestedArticles: 'Suggested Knowledge Base Articles',
+        submitTicket: 'Submit request',
+        submittedBanner: 'Ticket {key} created. Our team will respond within your SLA window.',
+    },
+    complianceHub: {
+        title: 'Enterprise Identity & Compliance',
+        subtitle: 'SCIM 2.0 provisioning, SAML 2.0 SSO, SIEM streams, Legal Hold retention policies, and checksum-verified Org Backup snapshots.',
+        createScimToken: 'Generate SCIM token',
+        createBackup: 'Create backup snapshot',
+        verifyChecksum: 'Verify integrity',
+        legalHoldActive: 'Legal Hold active',
+    },
 };
 
 export type TranslationDict = typeof en;
