@@ -1,0 +1,125 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import type { UserSummary } from '@/types/auth';
+import type { ChecklistItemDto } from '@/types/issue';
+
+vi.mock('@inertiajs/react', () => ({
+    Link: ({ href, children, ...rest }: { href: string; children?: React.ReactNode }) => (
+        <a href={href} {...rest}>
+            {children}
+        </a>
+    ),
+}));
+
+vi.mock('@laravel/echo-react', () => ({
+    useConnectionStatus: () => 'connected',
+    useEchoPresence: () => ({ channel: () => null }),
+}));
+
+vi.mock('@/i18n', () => ({
+    useTranslation: () => ({
+        t: (key: string, params?: Record<string, string | number>) =>
+            params ? `${key}:${JSON.stringify(params)}` : key,
+        locale: 'vi',
+    }),
+}));
+
+import { IssueChecklistPanel } from '../IssueChecklistPanel';
+import { PresenceBar } from '../PresenceBar';
+
+function makeUser(id: number, name: string, email: string): UserSummary {
+    return {
+        id,
+        name,
+        email,
+        avatar_url: null,
+        job_title: null,
+        department: null,
+        timezone: 'Asia/Ho_Chi_Minh',
+        locale: 'vi',
+        theme: 'light',
+        email_verified_at: null,
+        active_organization_id: 1,
+        has_password: true,
+        provider: null,
+    };
+}
+
+const users: UserSummary[] = [
+    makeUser(1, 'Luu Van Doanh (HN | ACME)', 'doanh@example.com'),
+    makeUser(2, 'Ada Lovelace', 'ada@example.com'),
+];
+
+const items: ChecklistItemDto[] = [
+    {
+        id: 2,
+        issue_id: 42,
+        title: 'Cái gì cơ',
+        is_completed: false,
+        position: 0,
+        assignee_id: 1,
+        assignee: users[0],
+        converted_issue_id: null,
+        converted_issue: null,
+        created_at: '2026-12-17T00:00:00Z',
+        updated_at: '2026-12-17T00:00:00Z',
+    },
+    {
+        id: 3,
+        issue_id: 42,
+        title: 'Mục chưa giao',
+        is_completed: false,
+        position: 1,
+        assignee_id: null,
+        assignee: null,
+        converted_issue_id: null,
+        converted_issue: null,
+        created_at: '2026-12-17T00:00:00Z',
+        updated_at: '2026-12-17T00:00:00Z',
+    },
+];
+
+describe('PresenceBar', () => {
+    it('renders icon-only realtime badge without visible status text', () => {
+        const html = renderToStaticMarkup(
+            <TooltipProvider>
+                <PresenceBar issueId={42} />
+            </TooltipProvider>,
+        );
+
+        expect(html).toContain('data-testid="realtime-status-badge"');
+        expect(html).toContain('aria-label="issues.liveConnected"');
+        expect(html).not.toContain('>issues.liveConnected<');
+    });
+});
+
+describe('IssueChecklistPanel', () => {
+    it('renders compact count pill next to title without progress bar or ring', () => {
+        const html = renderToStaticMarkup(
+            <TooltipProvider>
+                <IssueChecklistPanel issueId={42} initialItems={items} users={users} canEdit />
+            </TooltipProvider>,
+        );
+
+        expect(html).toContain('data-testid="checklist-progress-label"');
+        expect(html).toContain('0/2');
+        expect(html).not.toContain('role="progressbar"');
+        expect(html).not.toContain('data-testid="checklist-progress-bar"');
+        expect(html).not.toContain('>checklists.progress:');
+    });
+
+    it('renders compact single-row checklist items with avatar/person assignee picker instead of name badge and select row', () => {
+        const html = renderToStaticMarkup(
+            <TooltipProvider>
+                <IssueChecklistPanel issueId={42} initialItems={items} users={users} canEdit />
+            </TooltipProvider>,
+        );
+
+        expect(html).toContain('data-testid="checklist-assignee-btn-2"');
+        expect(html).toContain('aria-label="Luu Van Doanh (HN | ACME)"');
+        expect(html).toContain('data-testid="checklist-assignee-btn-3"');
+        expect(html).toContain('aria-label="checklists.unassigned"');
+        expect(html).not.toContain('>Luu Van Doanh (HN | ACME)<');
+    });
+});

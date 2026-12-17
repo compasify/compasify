@@ -3,6 +3,7 @@ import { Radio } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import type { PresenceMember } from '@/types/issue';
 
@@ -26,6 +27,8 @@ export function PresenceBar({ issueId }: { issueId: number }) {
                 setMembers((prev) => prev.filter((m) => String(m.id) !== String(member.id)));
             });
     }, [channel]);
+
+    const statusLabel = status === 'connected' ? t('issues.liveConnected') : t('issues.liveReconnecting');
 
     return (
         <div className="flex items-center gap-2" data-testid="presence-bar">
@@ -51,14 +54,19 @@ export function PresenceBar({ issueId }: { issueId: number }) {
                 </div>
             )}
 
-            <Badge
-                variant={status === 'connected' ? 'success' : 'outline'}
-                className="gap-1 text-[10px]"
-                data-testid="realtime-status-badge"
-            >
-                <Radio className="h-3 w-3" />
-                <span>{status === 'connected' ? t('issues.liveConnected') : t('issues.liveReconnecting')}</span>
-            </Badge>
+            <Tooltip>
+                <TooltipTrigger asChild>
+                    <Badge
+                        variant={status === 'connected' ? 'success' : 'outline'}
+                        className="size-6 justify-center rounded-full p-0"
+                        data-testid="realtime-status-badge"
+                        aria-label={statusLabel}
+                    >
+                        <Radio className="h-3 w-3" />
+                    </Badge>
+                </TooltipTrigger>
+                <TooltipContent>{statusLabel}</TooltipContent>
+            </Tooltip>
         </div>
     );
 }

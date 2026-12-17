@@ -1,6 +1,6 @@
 import { router } from '@inertiajs/react';
 import { Pencil, SmilePlus, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TipTapEditor, TipTapRenderer } from '@/components/editor/TipTapEditor';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -15,18 +15,23 @@ export function CommentSection({
     comments,
     canComment,
     showComposer = true,
+    hideEmpty = false,
+    openComposerNonce = 0,
     onUpdated,
 }: {
     issueId: number;
     comments: CommentDto[];
     canComment: boolean;
     showComposer?: boolean;
+    hideEmpty?: boolean;
+    openComposerNonce?: number;
     onUpdated?: () => void;
 }) {
     const { t } = useTranslation();
     const [composing, setComposing] = useState(false);
     const [draftJson, setDraftJson] = useState<Record<string, unknown> | null>(null);
     const [submitting, setSubmitting] = useState(false);
+    const composerRef = useRef<HTMLDivElement | null>(null);
 
     const [editingId, setEditingId] = useState<number | null>(null);
     const [editJson, setEditJson] = useState<Record<string, unknown> | null>(null);
@@ -37,6 +42,16 @@ export function CommentSection({
             setHighlightedHash(window.location.hash);
         }
     }, []);
+
+    useEffect(() => {
+        if (!openComposerNonce || !canComment || !showComposer || typeof window === 'undefined') return;
+        setComposing(true);
+        const timer = window.setTimeout(() => {
+            composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            composerRef.current?.querySelector<HTMLElement>('.ProseMirror')?.focus();
+        }, 40);
+        return () => window.clearTimeout(timer);
+    }, [openComposerNonce, canComment, showComposer]);
 
     const submitComment = (e: React.FormEvent) => {
         e.preventDefault();
@@ -86,7 +101,7 @@ export function CommentSection({
     return (
         <div className="space-y-4">
             {showComposer && canComment && (
-                <div>
+                <div ref={composerRef} className="print:hidden">
                     {!composing ? (
                         <button
                             type="button"
@@ -132,7 +147,7 @@ export function CommentSection({
             )}
 
             {comments.length === 0 ? (
-                <p className="py-4 text-xs text-[var(--text-muted)]">{t('issues.noComments')}</p>
+                !hideEmpty && <p className="py-4 text-xs text-[var(--text-muted)]">{t('issues.noComments')}</p>
             ) : (
                 <div className="space-y-4">
                     {comments.map((comment) => {

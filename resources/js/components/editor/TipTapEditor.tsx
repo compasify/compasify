@@ -1162,18 +1162,18 @@ function renderNode(node: TipTapNode, idx: number): React.ReactNode {
             const level = Number(node.attrs?.level ?? 1);
             if (level === 1)
                 return (
-                    <h1 key={idx} className="text-lg font-bold">
+                    <h1 key={idx} className="text-[1.375rem] leading-snug font-bold">
                         {children}
                     </h1>
                 );
             if (level === 2)
                 return (
-                    <h2 key={idx} className="text-base font-bold">
+                    <h2 key={idx} className="text-lg leading-snug font-bold">
                         {children}
                     </h2>
                 );
             return (
-                <h3 key={idx} className="text-sm font-bold">
+                <h3 key={idx} className="text-base leading-snug font-semibold">
                     {children}
                 </h3>
             );

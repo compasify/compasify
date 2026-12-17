@@ -471,6 +471,7 @@ export function IssuePreview({
             <DialogContent
                 data-testid="issue-slide-over"
                 data-mode={effectiveMode}
+                data-issue-preview-dialog=""
                 aria-describedby={undefined}
                 className={dialogClass}
             >

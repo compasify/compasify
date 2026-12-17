@@ -22,8 +22,8 @@ use crate::models::{
     CustomFieldType, DevDeployment, DevPipeline, GitLabInstance, GitLabRepoMapping, Issue, IssueActivity,
     IssueConfluenceLink, IssueDevLink, IssueKeyRedirect, IssueLink, IssueLinkType, IssuePolicy, IssueSecurityLevel,
     IssueType, IssueVote, IssueWatcher, IssueWebLink, Label, NotificationMute, OrganizationMember, Priority, Project,
-    ProjectPermission, ProjectPolicy, Resolution, Sprint, SprintState, Status, Team, User, UserSummary, Version,
-    Worklog,
+    ProjectPermission, ProjectPolicy, Resolution, Sprint, SprintState, Status, StatusCategory, Team, User, UserSummary,
+    Version, Worklog,
 };
 use crate::services::custom_fields::{CustomFieldService, ResolvedCustomFieldDto, parse_string_options};
 use crate::services::enterprise_integrations::{confluence_instance_to_dto, gitlab_repo_mapping_to_dto};
@@ -96,6 +96,30 @@ pub struct IssueSummaryDto {
     pub epic_id: Option<u64>,
     pub archived_at: Option<Timestamp>,
     pub updated_at: Timestamp,
+    pub reporter: Option<UserSummary>,
+    pub sprint: Option<Sprint>,
+    pub description_excerpt: Option<String>,
+    pub rank: String,
+    pub is_flagged: bool,
+    pub due_date: Option<Date>,
+    pub created_at: Timestamp,
+    pub original_estimate_minutes: Option<i32>,
+    pub remaining_estimate_minutes: Option<i32>,
+    pub time_spent_minutes: i32,
+    pub sigma_original_estimate_minutes: i64,
+    pub sigma_remaining_estimate_minutes: i64,
+    pub sigma_time_spent_minutes: i64,
+    pub sigma_progress_pct: Option<u8>,
+    pub subtask_count: usize,
+    pub subtask_done_count: usize,
+    pub comments_count: usize,
+    pub confluence_count: usize,
+    pub dev_links_count: usize,
+    pub linked_issues_count: usize,
+    pub agent_sessions_count: usize,
+    pub components: Vec<Component>,
+    pub fix_versions: Vec<Version>,
+    pub labels: Vec<Label>,
 }
 
 #[derive(Serialize)]
@@ -738,7 +762,7 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
             .await?,
     )
     .await?;
-    let subtasks: Vec<IssueSummaryDto> = subtasks_raw.into_iter().map(to_summary_dto).collect();
+    let subtasks = build_child_summary_dtos(subtasks_raw, issue.organization_id).await?;
 
     let epic_children_raw = visible_related(
         user,
@@ -751,11 +775,11 @@ async fn render_issue_show_inner(user: &User, mut issue: Issue) -> laravel::Resu
             .await?,
     )
     .await?;
-    let epic_children: Vec<IssueSummaryDto> = epic_children_raw
+    let epic_children_filtered: Vec<Issue> = epic_children_raw
         .into_iter()
         .filter(|child| child.parent_id != Some(issue.id) || child.issue_type.hierarchy_level >= 1)
-        .map(to_summary_dto)
         .collect();
+    let epic_children = build_child_summary_dtos(epic_children_filtered, issue.organization_id).await?;
 
     render_issue_relations(user, issue, subtasks, epic_children, parent_dto, epic_dto).await
 }
@@ -1931,7 +1955,340 @@ async fn query_project_table_rows(
     Ok((dtos, total))
 }
 
+#[derive(db::FromRow)]
+struct ChildRollupRow {
+    parent_id: Option<i64>,
+    status_id: i64,
+    original_estimate_minutes: Option<i32>,
+    remaining_estimate_minutes: Option<i32>,
+    time_spent_minutes: i32,
+}
+
+#[derive(db::FromRow)]
+struct IssueComponentLinkRow {
+    issue_id: i64,
+    component_id: i64,
+}
+
+#[derive(db::FromRow)]
+struct IssueVersionLinkRow {
+    issue_id: i64,
+    version_id: i64,
+}
+
+#[derive(db::FromRow)]
+struct SourceIssueIdRow {
+    source_issue_id: i64,
+}
+
+#[derive(db::FromRow)]
+struct TargetIssueIdRow {
+    target_issue_id: i64,
+}
+
+fn excerpt_from_text(text: Option<&str>) -> Option<String> {
+    let trimmed = text?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let single_line = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+    if single_line.chars().count() > 160 {
+        let mut s: String = single_line.chars().take(157).collect();
+        s.push_str("...");
+        Some(s)
+    } else {
+        Some(single_line)
+    }
+}
+
+fn compute_sigma_progress_pct(
+    orig: i64,
+    rem: i64,
+    spent: i64,
+    subtask_count: usize,
+    subtask_done_count: usize,
+) -> Option<u8> {
+    let budget = spent + rem;
+    if budget > 0 {
+        Some(((spent as f64 / budget as f64) * 100.0).round().clamp(0.0, 100.0) as u8)
+    } else if orig > 0 {
+        Some(((spent as f64 / orig as f64) * 100.0).round().clamp(0.0, 100.0) as u8)
+    } else if subtask_count > 0 {
+        Some(((subtask_done_count as f64 / subtask_count as f64) * 100.0).round().clamp(0.0, 100.0) as u8)
+    } else {
+        None
+    }
+}
+
+async fn build_child_summary_dtos(issues: Vec<Issue>, org_id: u64) -> laravel::Result<Vec<IssueSummaryDto>> {
+    if issues.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let child_ids_i64: Vec<i64> = issues.iter().map(|i| i.id as i64).collect();
+    let reporter_ids: Vec<u64> = issues
+        .iter()
+        .map(|i| i.reporter_id)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let sprint_ids: Vec<u64> = issues
+        .iter()
+        .filter_map(|i| i.sprint_id)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+
+    let (
+        org_statuses,
+        reporters,
+        sprints,
+        grandchildren,
+        comment_rows,
+        confluence_rows,
+        dev_link_rows,
+        agent_run_rows,
+        outgoing_link_rows,
+        incoming_link_rows,
+        comp_link_rows,
+        ver_link_rows,
+        label_link_rows,
+    ) = tokio::try_join!(
+        Status::query().filter(Status::organization_id.eq(org_id)).get(),
+        async {
+            if reporter_ids.is_empty() {
+                Ok(Vec::new())
+            } else {
+                User::find_many(reporter_ids).await
+            }
+        },
+        async {
+            if sprint_ids.is_empty() {
+                Ok(Vec::new())
+            } else {
+                Sprint::find_many(sprint_ids).await
+            }
+        },
+        db::table("issues")
+            .select([
+                "parent_id",
+                "status_id",
+                "original_estimate_minutes",
+                "remaining_estimate_minutes",
+                "time_spent_minutes",
+            ])
+            .filter(col("parent_id").is_in(child_ids_i64.clone()) & col("deleted_at").is_null())
+            .get::<ChildRollupRow>(),
+        db::table("comments")
+            .select(["issue_id"])
+            .filter(col("issue_id").is_in(child_ids_i64.clone()))
+            .get::<TableIssueIdRow>(),
+        db::table("issue_confluence_links")
+            .select(["issue_id"])
+            .filter(col("issue_id").is_in(child_ids_i64.clone()))
+            .get::<TableIssueIdRow>(),
+        db::table("issue_dev_links")
+            .select(["issue_id"])
+            .filter(col("issue_id").is_in(child_ids_i64.clone()))
+            .get::<TableIssueIdRow>(),
+        db::table("agent_runs")
+            .select(["issue_id"])
+            .filter(col("issue_id").is_in(child_ids_i64.clone()))
+            .get::<TableIssueIdRow>(),
+        db::table("issue_links")
+            .select(["source_issue_id"])
+            .filter(col("source_issue_id").is_in(child_ids_i64.clone()))
+            .get::<SourceIssueIdRow>(),
+        db::table("issue_links")
+            .select(["target_issue_id"])
+            .filter(col("target_issue_id").is_in(child_ids_i64.clone()))
+            .get::<TargetIssueIdRow>(),
+        db::table("issue_components")
+            .select(["issue_id", "component_id"])
+            .filter(col("issue_id").is_in(child_ids_i64.clone()))
+            .get::<IssueComponentLinkRow>(),
+        db::table("issue_fix_versions")
+            .select(["issue_id", "version_id"])
+            .filter(col("issue_id").is_in(child_ids_i64.clone()))
+            .get::<IssueVersionLinkRow>(),
+        db::table("issue_labels")
+            .select(["issue_id", "label_id"])
+            .filter(col("issue_id").is_in(child_ids_i64))
+            .get::<TableIssueLabelRow>(),
+    )?;
+
+    let done_status_ids: HashSet<u64> = org_statuses
+        .into_iter()
+        .filter(|s| s.category == StatusCategory::Done)
+        .map(|s| s.id)
+        .collect();
+    let reporter_map: HashMap<u64, UserSummary> = reporters.into_iter().map(|u| (u.id, u.to_summary())).collect();
+    let sprint_map: HashMap<u64, Sprint> = sprints.into_iter().map(|s| (s.id, s)).collect();
+
+    let comp_ids: Vec<u64> = comp_link_rows
+        .iter()
+        .map(|r| r.component_id as u64)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let ver_ids: Vec<u64> = ver_link_rows
+        .iter()
+        .map(|r| r.version_id as u64)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let lbl_ids: Vec<u64> = label_link_rows
+        .iter()
+        .map(|r| r.label_id as u64)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+
+    let (comp_list, ver_list, lbl_list) = tokio::try_join!(
+        async {
+            if comp_ids.is_empty() {
+                Ok(Vec::new())
+            } else {
+                Component::find_many(comp_ids).await
+            }
+        },
+        async {
+            if ver_ids.is_empty() {
+                Ok(Vec::new())
+            } else {
+                Version::find_many(ver_ids).await
+            }
+        },
+        async {
+            if lbl_ids.is_empty() {
+                Ok(Vec::new())
+            } else {
+                Label::find_many(lbl_ids).await
+            }
+        },
+    )?;
+
+    let comp_map: HashMap<u64, Component> = comp_list.into_iter().map(|c| (c.id, c)).collect();
+    let ver_map: HashMap<u64, Version> = ver_list.into_iter().map(|v| (v.id, v)).collect();
+    let lbl_map: HashMap<u64, Label> = lbl_list.into_iter().map(|l| (l.id, l)).collect();
+
+    let mut comps_by_issue: HashMap<u64, Vec<Component>> = HashMap::new();
+    for r in comp_link_rows {
+        if let Some(c) = comp_map.get(&(r.component_id as u64)) {
+            comps_by_issue.entry(r.issue_id as u64).or_default().push(c.clone());
+        }
+    }
+    let mut vers_by_issue: HashMap<u64, Vec<Version>> = HashMap::new();
+    for r in ver_link_rows {
+        if let Some(v) = ver_map.get(&(r.version_id as u64)) {
+            vers_by_issue.entry(r.issue_id as u64).or_default().push(v.clone());
+        }
+    }
+    let mut lbls_by_issue: HashMap<u64, Vec<Label>> = HashMap::new();
+    for r in label_link_rows {
+        if let Some(l) = lbl_map.get(&(r.label_id as u64)) {
+            lbls_by_issue.entry(r.issue_id as u64).or_default().push(l.clone());
+        }
+    }
+
+    let mut comments_by_issue: HashMap<u64, usize> = HashMap::new();
+    for r in comment_rows {
+        *comments_by_issue.entry(r.issue_id as u64).or_default() += 1;
+    }
+    let mut confluence_by_issue: HashMap<u64, usize> = HashMap::new();
+    for r in confluence_rows {
+        *confluence_by_issue.entry(r.issue_id as u64).or_default() += 1;
+    }
+    let mut dev_links_by_issue: HashMap<u64, usize> = HashMap::new();
+    for r in dev_link_rows {
+        *dev_links_by_issue.entry(r.issue_id as u64).or_default() += 1;
+    }
+    let mut agent_sessions_by_issue: HashMap<u64, usize> = HashMap::new();
+    for r in agent_run_rows {
+        *agent_sessions_by_issue.entry(r.issue_id as u64).or_default() += 1;
+    }
+    let mut links_by_issue: HashMap<u64, usize> = HashMap::new();
+    for r in outgoing_link_rows {
+        *links_by_issue.entry(r.source_issue_id as u64).or_default() += 1;
+    }
+    for r in incoming_link_rows {
+        *links_by_issue.entry(r.target_issue_id as u64).or_default() += 1;
+    }
+
+    // (orig_sum, rem_sum, spent_sum, count, done_count)
+    let mut rollup_by_parent: HashMap<u64, (i64, i64, i64, usize, usize)> = HashMap::new();
+    for gc in grandchildren {
+        let Some(pid) = gc.parent_id.map(|v| v as u64) else {
+            continue;
+        };
+        let entry = rollup_by_parent.entry(pid).or_insert((0, 0, 0, 0, 0));
+        entry.0 += i64::from(gc.original_estimate_minutes.unwrap_or(0));
+        entry.1 += i64::from(gc.remaining_estimate_minutes.unwrap_or(0));
+        entry.2 += i64::from(gc.time_spent_minutes);
+        entry.3 += 1;
+        if done_status_ids.contains(&(gc.status_id as u64)) {
+            entry.4 += 1;
+        }
+    }
+
+    let mut out = Vec::with_capacity(issues.len());
+    for i in issues {
+        let id = i.id;
+        let (gc_orig, gc_rem, gc_spent, subtask_count, subtask_done_count) =
+            rollup_by_parent.remove(&id).unwrap_or((0, 0, 0, 0, 0));
+        let sigma_orig = i64::from(i.original_estimate_minutes.unwrap_or(0)) + gc_orig;
+        let sigma_rem = i64::from(i.remaining_estimate_minutes.unwrap_or(0)) + gc_rem;
+        let sigma_spent = i64::from(i.time_spent_minutes) + gc_spent;
+        let sigma_progress_pct =
+            compute_sigma_progress_pct(sigma_orig, sigma_rem, sigma_spent, subtask_count, subtask_done_count);
+
+        out.push(IssueSummaryDto {
+            id,
+            key: i.key,
+            summary: i.summary,
+            issue_type: (*i.issue_type).clone(),
+            status: (*i.status).clone(),
+            priority: (*i.priority).clone(),
+            assignee: i.assignee.as_ref().map(User::to_summary),
+            story_points: i.story_points,
+            parent_id: i.parent_id,
+            epic_id: i.epic_id,
+            archived_at: i.archived_at,
+            updated_at: i.updated_at,
+            reporter: reporter_map.get(&i.reporter_id).cloned(),
+            sprint: i.sprint_id.and_then(|sid| sprint_map.get(&sid).cloned()),
+            description_excerpt: excerpt_from_text(i.description_text.as_deref()),
+            rank: i.rank,
+            is_flagged: i.is_flagged,
+            due_date: i.due_date,
+            created_at: i.created_at,
+            original_estimate_minutes: i.original_estimate_minutes,
+            remaining_estimate_minutes: i.remaining_estimate_minutes,
+            time_spent_minutes: i.time_spent_minutes,
+            sigma_original_estimate_minutes: sigma_orig,
+            sigma_remaining_estimate_minutes: sigma_rem,
+            sigma_time_spent_minutes: sigma_spent,
+            sigma_progress_pct,
+            subtask_count,
+            subtask_done_count,
+            comments_count: comments_by_issue.get(&id).copied().unwrap_or(0),
+            confluence_count: confluence_by_issue.get(&id).copied().unwrap_or(0),
+            dev_links_count: dev_links_by_issue.get(&id).copied().unwrap_or(0),
+            linked_issues_count: links_by_issue.get(&id).copied().unwrap_or(0),
+            agent_sessions_count: agent_sessions_by_issue.get(&id).copied().unwrap_or(0),
+            components: comps_by_issue.remove(&id).unwrap_or_default(),
+            fix_versions: vers_by_issue.remove(&id).unwrap_or_default(),
+            labels: lbls_by_issue.remove(&id).unwrap_or_default(),
+        });
+    }
+
+    Ok(out)
+}
+
 fn to_summary_dto(i: Issue) -> IssueSummaryDto {
+    let sigma_orig = i64::from(i.original_estimate_minutes.unwrap_or(0));
+    let sigma_rem = i64::from(i.remaining_estimate_minutes.unwrap_or(0));
+    let sigma_spent = i64::from(i.time_spent_minutes);
     IssueSummaryDto {
         id: i.id,
         key: i.key,
@@ -1945,5 +2302,29 @@ fn to_summary_dto(i: Issue) -> IssueSummaryDto {
         epic_id: i.epic_id,
         archived_at: i.archived_at,
         updated_at: i.updated_at,
+        reporter: None,
+        sprint: None,
+        description_excerpt: excerpt_from_text(i.description_text.as_deref()),
+        rank: i.rank,
+        is_flagged: i.is_flagged,
+        due_date: i.due_date,
+        created_at: i.created_at,
+        original_estimate_minutes: i.original_estimate_minutes,
+        remaining_estimate_minutes: i.remaining_estimate_minutes,
+        time_spent_minutes: i.time_spent_minutes,
+        sigma_original_estimate_minutes: sigma_orig,
+        sigma_remaining_estimate_minutes: sigma_rem,
+        sigma_time_spent_minutes: sigma_spent,
+        sigma_progress_pct: compute_sigma_progress_pct(sigma_orig, sigma_rem, sigma_spent, 0, 0),
+        subtask_count: 0,
+        subtask_done_count: 0,
+        comments_count: 0,
+        confluence_count: 0,
+        dev_links_count: 0,
+        linked_issues_count: 0,
+        agent_sessions_count: 0,
+        components: Vec::new(),
+        fix_versions: Vec::new(),
+        labels: Vec::new(),
     }
 }
