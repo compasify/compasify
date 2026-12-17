@@ -79,3 +79,5 @@ mod inbox_triage_and_dynamic_forms;
 mod discovery_health_and_public_boards;
 #[path = "core/timesheets_resources_and_financials.rs"]
 mod timesheets_resources_and_financials;
+#[path = "core/proofing_approvals_and_governance.rs"]
+mod proofing_approvals_and_governance;

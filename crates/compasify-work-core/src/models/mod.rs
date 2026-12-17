@@ -6,6 +6,7 @@ mod discovery;
 mod filter;
 mod financials;
 mod governance_bundle;
+mod governance_pmo;
 mod health_pulse;
 mod issue;
 mod issue_checklist;
@@ -51,6 +52,10 @@ pub use financials::{
 };
 pub use governance_bundle::{
     GovernanceBundle, GovernanceBundleProject, GovernanceBundleSyncRun, GovernanceSyncStatus,
+};
+pub use governance_pmo::{
+    ApprovalDecision, ApprovalRequest, ApprovalStage, AttachmentAnnotation, AttachmentVersion, MeetingAgendaItem,
+    ProjectLifecycleStage, ProjectMeeting, RaidItem,
 };
 pub use health_pulse::{
     AsyncCheckin, AsyncCheckinResponse, HillChartScope, HillChartSnapshot, ProjectHealthStatus, ProjectHealthUpdate,

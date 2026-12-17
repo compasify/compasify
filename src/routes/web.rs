@@ -21,10 +21,11 @@ use crate::http::handlers::{
     page_ai, page_analytics, page_approvals, page_assets, page_change_requests, page_collab, page_comments,
     page_databases, page_exports, page_imports, page_issue_links, page_labels, page_macros, page_openapi,
     page_public_links, page_spaces, page_synced_blocks, page_tree, page_versions, page_watchers, pages,
-    permission_schemes, planning, profile, profile_locales, project_apps, project_archived_issues, project_archives,
+    permission_schemes, planning, pmo_governance, profile, profile_locales, project_apps, project_archived_issues, project_archives,
     project_blueprints, project_boards, project_calendar, project_favorites,
     project_feedback, project_forms, project_inbox, project_memories, project_roles, project_settings, project_shares,
-    project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects, public_boards,
+    project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects,
+    proofing_approvals, public_boards,
     public_forms, quick_search, recurring_tasks, redmine_sync, releases, reports, resource_planner, saved_filters, setup, space_git_sync,
     space_guests,
     sprint_completions, sprint_starts, sprints, sync_wizard, system_branding_assets, system_settings,
@@ -587,6 +588,48 @@ pub fn routes(route: &mut Router) {
             route.post("/projects/{project}/rate-cards", financials::upsert_rate_card);
             route.post("/projects/{project}/budgets", financials::store_budget);
             route.post("/projects/{project}/budgets/{project_budget}/items", financials::store_budget_item);
+
+            // Visual File Proofing & Multi-Stage Formal Approvals
+            route.get("/attachments/{attachment}/proofing", proofing_approvals::show_proofing);
+            route.post("/attachments/{attachment}/versions", proofing_approvals::store_version);
+            route.post("/attachments/{attachment}/annotations", proofing_approvals::store_annotation);
+            route.patch(
+                "/annotations/{attachment_annotation}/resolve",
+                proofing_approvals::resolve_annotation,
+            );
+            route.post(
+                "/annotations/{attachment_annotation}/convert-subtask",
+                proofing_approvals::convert_annotation_to_subtask,
+            );
+            route.get("/approvals", proofing_approvals::list_approvals);
+            route.post("/approvals", proofing_approvals::store_approval);
+            route.post("/approvals/{approval_request}/decide", proofing_approvals::decide_approval);
+
+            // PMO Governance Suite (Lifecycles/Phase Gates, RAID Log, Meetings, VSA & DORA, Freeform Grid & Pivot)
+            route.get("/projects/{project}/governance", pmo_governance::show_governance);
+            route.post("/projects/{project}/lifecycles", pmo_governance::store_lifecycle_stage);
+            route.patch(
+                "/projects/{project}/lifecycles/{project_lifecycle_stage}",
+                pmo_governance::update_lifecycle_stage,
+            );
+            route.post("/projects/{project}/raid", pmo_governance::store_raid_item);
+            route.patch("/projects/{project}/raid/{raid_item}", pmo_governance::update_raid_item);
+            route.post("/projects/{project}/meetings", pmo_governance::store_meeting);
+            route.post(
+                "/projects/{project}/meetings/{project_meeting}/agenda",
+                pmo_governance::store_agenda_item,
+            );
+            route.post(
+                "/projects/{project}/meetings/{project_meeting}/carryover",
+                pmo_governance::carryover_meeting_backlog,
+            );
+            route.post(
+                "/meeting-agenda/{meeting_agenda_item}/convert-issue",
+                pmo_governance::convert_agenda_to_issue,
+            );
+            route.get("/projects/{project}/vsa-dora", pmo_governance::show_vsa_dora);
+            route.patch("/dashboards/{dashboard}/grid-layout", pmo_governance::update_dashboard_grid);
+            route.post("/reports/pivot", pmo_governance::build_pivot_report);
             route.get("/projects/{project}/checklist-templates", checklist_templates::index);
             route.post("/projects/{project}/checklist-templates", checklist_templates::store);
             route.delete("/checklist-templates/{checklist_template}", checklist_templates::destroy);

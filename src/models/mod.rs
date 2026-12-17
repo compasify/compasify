@@ -8,19 +8,21 @@ pub use compasify_automation::models::{
 pub use compasify_core::models::DeferredNotification;
 pub use compasify_enterprise::models::*;
 pub use compasify_work_core::models::{
-    ActivityType, AsyncCheckin, AsyncCheckinResponse, AutoShiftMode, BlueprintStatus, BoardColumnAxis, BoardPolicy,
+    ActivityType, ApprovalDecision, ApprovalRequest, ApprovalStage, AsyncCheckin, AsyncCheckinResponse,
+    AttachmentAnnotation, AttachmentVersion, AutoShiftMode, BlueprintStatus, BoardColumnAxis, BoardPolicy,
     BulkJobStatus, BulkOperationJob, BulkOperationJobPolicy, CalendarFeedScope, CalendarFeedToken,
     CalendarFeedTokenPolicy, CalendarProvider, CalendarSyncDirection, ChecklistTemplate, CustomFieldEntityScope,
     CustomFieldOptionBundle, CustomFieldStateMachine, CustomerAccount, CustomerRequest, CustomerTier, DependencyKind,
     DiscoveryIdea, DiscoveryIdeaStatus, DurationUnit, EntityCustomFieldValue, ExternalCalendarConnection,
     ExternalCalendarConnectionPolicy, FieldRuleMode, GovernanceBundle, GovernanceBundleProject,
     GovernanceBundleSyncRun, GovernanceSyncStatus, HillChartScope, HillChartSnapshot, IntakeStatus,
-    IssueProjectPlacement, JobRole, LagUnit, OrganizationHierarchyLevel, PercentCompleteMode, PlaceholderUser,
-    ProjectBlueprint, ProjectBudget, ProjectBudgetItem, ProjectCycleCadence, ProjectHealthStatus, ProjectHealthUpdate,
-    ProjectSchedulingConfig, ProjectTriageRule, PublicBoard, PublicBoardInteraction, RecurrenceScheduleMode,
-    RecurringTaskRule, ResourceBooking, RollupProgressMode, ScheduleCommitBatch, ScheduleCommitSource,
-    ScheduleConstraintType, ScheduleImportRun, ScheduleTaskType, SchedulingMode, ScoringModel, TimeBasis,
-    TimesheetPeriod, VersionSharingScope, WorkflowFieldRule, WorklogTimer, prorate_hourly_cents,
+    IssueProjectPlacement, JobRole, LagUnit, MeetingAgendaItem, OrganizationHierarchyLevel, PercentCompleteMode,
+    PlaceholderUser, ProjectBlueprint, ProjectBudget, ProjectBudgetItem, ProjectCycleCadence, ProjectHealthStatus,
+    ProjectHealthUpdate, ProjectLifecycleStage, ProjectMeeting, ProjectSchedulingConfig, ProjectTriageRule,
+    PublicBoard, PublicBoardInteraction, RaidItem, RecurrenceScheduleMode, RecurringTaskRule, ResourceBooking,
+    RollupProgressMode, ScheduleCommitBatch, ScheduleCommitSource, ScheduleConstraintType, ScheduleImportRun,
+    ScheduleTaskType, SchedulingMode, ScoringModel, TimeBasis, TimesheetPeriod, VersionSharingScope,
+    WorkflowFieldRule, WorklogTimer, prorate_hourly_cents,
 };
 pub use compasify_work::models::{
     Dashboard, DashboardFactory, DashboardGadget, DashboardGadgetFactory, DashboardLayout, DashboardPolicy,
