@@ -7,15 +7,16 @@ use crate::http::handlers::{
     admin_apps, admin_directories, admin_oauth_apps, admin_oidc_providers, admin_org_domains, admin_overview,
     admin_user_suspensions, agent_accounts, agent_runtime_settings, api_tokens, app_extensions, audit_logs, auth,
     automation_rules,
-    backlog, board_columns, board_settings, boards, bulk_issues, calendar_sync, collaboration_sync, comment_reactions,
-    components, custom_fields, cycle_cadences, dashboard_gadgets, dashboards, dev_integrations, editor_uploads,
-    enterprise_integrations, field_screens, filter_subscriptions, goal_key_results, goal_links, goals, groups,
-    hierarchy_levels, importer, invitation_accepts, invitations, issue_archives, issue_attachments, issue_checklists,
-    issue_commands, issue_comments,
+    backlog, board_columns, board_settings, boards, bulk_issues, calendar_sync, checklist_templates, collaboration_sync,
+    comment_reactions, components, custom_fields, cycle_cadences, dashboard_gadgets, dashboards, dev_integrations,
+    editor_uploads, enterprise_integrations, field_screens, filter_subscriptions, goal_key_results, goal_links, goals,
+    groups, hierarchy_levels, importer, invitation_accepts, invitations, issue_archives, issue_attachments,
+    issue_checklists, issue_commands, issue_comments,
     issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_placements, issue_previews,
     issue_security_schemes, issue_templates, issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues,
     jira_sync, jql_autocomplete, managed_apps, mentions, my_tasks, notification_preferences, notification_schemes,
-    notifications, oauth_server, onboarding_checklists, organization_logos, organization_switches, organizations,
+    notifications, oauth_server, onboarding_checklists, option_bundles, organization_logos, organization_switches,
+    organizations,
     page_ai, page_analytics, page_approvals, page_assets, page_change_requests, page_collab, page_comments,
     page_databases, page_exports, page_imports, page_issue_links, page_labels, page_macros, page_openapi,
     page_public_links, page_spaces, page_synced_blocks, page_tree, page_versions, page_watchers, pages,
@@ -26,7 +27,7 @@ use crate::http::handlers::{
     quick_search, redmine_sync, releases, reports, saved_filters, setup, space_git_sync, space_guests,
     sprint_completions, sprint_starts, sprints, sync_wizard, system_branding_assets, system_settings,
     system_test_mail, table_views, teams, trash, webhooks,
-    welcome, workflow_schemes, workflows, workspace_trash, your_work,
+    welcome, workflow_field_rules, workflow_schemes, workflows, workspace_trash, your_work,
 };
 use crate::http::middleware::block_guest_workspace_routes;
 
@@ -507,6 +508,7 @@ pub fn routes(route: &mut Router) {
             route.post("/issues/{issue}/transitions", issue_transitions::store);
 
             route.get("/projects/{project}/releases", releases::index);
+            route.get("/projects/{project}/releases/shared", releases::list_shared);
             route.post("/projects/{project}/releases", releases::store);
             route.get("/projects/{project}/releases/{version}", releases::show);
             route.patch("/projects/{project}/releases/{version}", releases::update);
@@ -539,6 +541,50 @@ pub fn routes(route: &mut Router) {
             route.post("/issues/bulk", bulk_issues::store);
             route.get("/issues/bulk/jobs/{bulk_operation_job}", bulk_issues::show_job);
             route.post("/issues/{issue}/commands", issue_commands::store);
+            route.post("/issues/{issue}/comments/{comment}/resolve", issue_comments::resolve);
+            route.delete("/issues/{issue}/comments/{comment}/resolve", issue_comments::reopen);
+
+            route.get("/projects/tree", projects::tree);
+            route.get("/projects/{project}/checklist-templates", checklist_templates::index);
+            route.post("/projects/{project}/checklist-templates", checklist_templates::store);
+            route.delete("/checklist-templates/{checklist_template}", checklist_templates::destroy);
+            route.post("/issues/{issue}/checklists/apply-template", checklist_templates::apply_to_issue);
+
+            route.get("/admin/workflows/{workflow}/field-rules", workflow_field_rules::index_field_rules);
+            route.post("/admin/workflows/{workflow}/field-rules", workflow_field_rules::store_field_rule);
+            route.delete(
+                "/admin/workflows/{workflow}/field-rules/{workflow_field_rule}",
+                workflow_field_rules::destroy_field_rule,
+            );
+            route.get(
+                "/admin/custom-fields/{custom_field}/state-machines",
+                workflow_field_rules::index_state_machines,
+            );
+            route.post(
+                "/admin/custom-fields/{custom_field}/state-machines",
+                workflow_field_rules::store_state_machine,
+            );
+            route.delete(
+                "/admin/custom-fields/{custom_field}/state-machines/{custom_field_state_machine}",
+                workflow_field_rules::destroy_state_machine,
+            );
+            route.get("/admin/custom-field-bundles", option_bundles::index_bundles);
+            route.post("/admin/custom-field-bundles", option_bundles::store_bundle);
+            route.patch(
+                "/admin/custom-field-bundles/{custom_field_option_bundle}",
+                option_bundles::update_bundle,
+            );
+            route.delete(
+                "/admin/custom-field-bundles/{custom_field_option_bundle}",
+                option_bundles::destroy_bundle,
+            );
+            route.post(
+                "/admin/custom-fields/{custom_field}/detach-bundle",
+                option_bundles::detach_bundle,
+            );
+            route.get("/entities/{entity_type}/{entity_id}/custom-fields", option_bundles::show_entity_values);
+            route.put("/entities/{entity_type}/{entity_id}/custom-fields", option_bundles::sync_entity_values);
+            route.put("/profile/availability", profile::update_availability);
 
             route.get("/calendar/feeds", calendar_sync::index_tokens);
             route.post("/calendar/feeds", calendar_sync::create_token);

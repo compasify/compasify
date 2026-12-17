@@ -240,6 +240,26 @@ async fn update_issue_inner(
             if source == IssueEditSource::Api && !params.status_id.is_missing() {
                 actor.authorize(IssuePolicy::transition, &issue).await?;
             }
+            if matches!(source, IssueEditSource::Web | IssueEditSource::Api | IssueEditSource::Bulk) {
+                let mut touched: Vec<String> = Vec::new();
+                if !params.summary.is_missing() { touched.push("summary".into()); }
+                if !params.priority_id.is_missing() { touched.push("priority_id".into()); }
+                if !params.assignee_id.is_missing() { touched.push("assignee_id".into()); }
+                if !params.due_date.is_missing() { touched.push("due_date".into()); }
+                if !params.start_date.is_missing() { touched.push("start_date".into()); }
+                if !params.story_points.is_missing() { touched.push("story_points".into()); }
+                if !params.original_estimate_minutes.is_missing() { touched.push("original_estimate_minutes".into()); }
+                if !params.labels.is_missing() { touched.push("labels".into()); }
+                if let Some(cf_map) = params.custom_fields.present() {
+                    for k in cf_map.keys() {
+                        touched.push(k.clone());
+                    }
+                }
+                if !touched.is_empty() {
+                    let proj = Project::find_or_fail(issue.project_id).await?;
+                    crate::services::field_rules::enforce_field_rules_on_update(actor, &proj, &issue, &touched).await?;
+                }
+            }
         }
         if (source != IssueEditSource::Internal || !params.sprint_id.is_missing()) && issue.project_id != expected.0 {
             return Err(laravel::abort_with(409, "Issue changed projects. Refresh and retry."));
@@ -1300,6 +1320,20 @@ async fn update_issue_inner(
         if !prepared_custom_fields.is_empty()
             && (api_transition || !updated_fields.iter().any(|field| field == "custom_fields"))
         {
+            if let Some(raw_cf) = params.custom_fields.present()
+                && !matches!(source, IssueEditSource::Internal | IssueEditSource::Automation(_))
+            {
+                let proj_for_sm = Project::find_or_fail(issue.project_id).await?;
+                crate::services::field_rules::validate_custom_field_state_machines(
+                    actor,
+                    &proj_for_sm,
+                    &issue,
+                    &issue.custom_fields,
+                    raw_cf,
+                    false,
+                )
+                .await?;
+            }
             let old_cf = issue.custom_fields.clone();
             let next_cf =
                 CustomFieldService::sync_values_in_tx(issue.id, &issue.custom_fields, &prepared_custom_fields).await?;

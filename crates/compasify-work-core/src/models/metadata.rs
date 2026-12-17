@@ -235,6 +235,17 @@ pub struct Component {
     pub lead: BelongsTo<Option<User>>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum VersionSharingScope {
+    #[default]
+    None,
+    Descendants,
+    Hierarchy,
+    Tree,
+    System,
+}
+
 #[model]
 pub struct Version {
     pub id: u64,
@@ -243,6 +254,8 @@ pub struct Version {
     pub description: Option<String>,
     #[default]
     pub status: VersionStatus,
+    #[default]
+    pub sharing_scope: VersionSharingScope,
     pub start_date: Option<Date>,
     pub release_date: Option<Date>,
     pub released_at: Option<Timestamp>,

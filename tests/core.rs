@@ -69,3 +69,5 @@ mod hierarchy_placements_and_boards;
 mod formulas_jql_v2_and_cycles;
 #[path = "core/power_ux_bulk_and_calendar.rs"]
 mod power_ux_bulk_and_calendar;
+#[path = "core/redmine_parity_and_field_rules.rs"]
+mod redmine_parity_and_field_rules;

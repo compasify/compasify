@@ -746,6 +746,45 @@ async fn create_issue_with_options_inner(
             let _ = crate::services::formula_engine::recalculate_issue_computed_fields(&parent_issue).await?;
         }
 
+        // Auto-apply matching checklist templates for this organization / project / issue type
+        let auto_templates = crate::models::ChecklistTemplate::query()
+            .filter(
+                crate::models::ChecklistTemplate::organization_id.eq(org_id)
+                    & crate::models::ChecklistTemplate::auto_apply.eq(true),
+            )
+            .order_by(crate::models::ChecklistTemplate::id.asc())
+            .get()
+            .await?;
+        let mut checklist_pos = 0_i32;
+        for tpl in auto_templates {
+            let proj_ok = tpl.project_id.is_none_or(|pid| pid == issue.project_id);
+            let type_ok = tpl.issue_type_id.is_none_or(|tid| tid == issue.issue_type_id);
+            if !proj_ok || !type_ok {
+                continue;
+            }
+            if let Some(arr) = tpl.items.as_array() {
+                for entry in arr {
+                    let title = entry
+                        .as_str()
+                        .or_else(|| entry.get("title").and_then(Value::as_str))
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    if let Some(t) = title {
+                        create!(crate::models::IssueChecklistItem {
+                            issue_id: issue.id,
+                            title: t,
+                            is_completed: false,
+                            position: checklist_pos,
+                            assignee_id: entry.get("assignee_id").and_then(Value::as_u64),
+                            created_by: actor.map(|u| u.id),
+                        })
+                        .await?;
+                        checklist_pos += 1;
+                    }
+                }
+            }
+        }
+
         Ok(issue)
     })
     .await?;

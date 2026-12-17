@@ -69,12 +69,15 @@ export interface ComponentDto {
     issue_count?: number;
 }
 
+export type VersionSharingScope = 'none' | 'descendants' | 'hierarchy' | 'tree' | 'system';
+
 export interface VersionDto {
     id: number;
     project_id: number;
     name: string;
     description: string | null;
     status: 'unreleased' | 'released' | 'archived';
+    sharing_scope?: VersionSharingScope;
     start_date?: string | null;
     release_date?: string | null;
     released_at?: string | null;
@@ -213,6 +216,10 @@ export interface CommentReactionGroupDto {
 export interface CommentDto {
     id: number;
     issue_id: number;
+    parent_comment_id?: number | null;
+    is_internal?: boolean;
+    resolved_at?: string | null;
+    resolved_by?: number | null;
     author: UserSummary;
     body_json: Record<string, unknown>;
     body_text: string;
@@ -378,6 +385,7 @@ export interface ChecklistItemDto {
     position: number;
     assignee_id: number | null;
     assignee: UserSummary | null;
+    due_date?: string | null;
     converted_issue_id: number | null;
     converted_issue: ConvertedSubtaskDto | null;
     created_at: string;

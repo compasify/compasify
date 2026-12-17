@@ -18,7 +18,12 @@ export type CustomFieldType =
     | 'url'
     | 'labels'
     | 'formula'
-    | 'rollup';
+    | 'rollup'
+    | 'currency'
+    | 'issue_relation'
+    | 'cascading_select'
+    | 'key_value_list'
+    | 'progress_bar';
 
 export interface CustomFieldContextDto {
     id: number;
@@ -37,6 +42,8 @@ export interface CustomFieldDto {
     field_type: CustomFieldType;
     description: string | null;
     options: string[];
+    option_bundle_id?: number | null;
+    entity_scope?: 'issue' | 'project' | 'version' | 'worklog';
     formula_config?: Record<string, unknown>;
     is_computed?: boolean;
     contexts?: CustomFieldContextDto[];

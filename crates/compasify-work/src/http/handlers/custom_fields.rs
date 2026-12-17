@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 
 use crate::actions::organizations::bootstrap::{ensure_organization_metadata_defaults, ensure_user_has_organization};
 use crate::models::{
-    CustomField, CustomFieldContext, CustomFieldType, IssueType, OrganizationPolicy, Project, ProjectPolicy, User,
+    CustomField, CustomFieldContext, CustomFieldEntityScope, CustomFieldType, IssueType, OrganizationPolicy, Project,
+    ProjectPolicy, User,
 };
 use crate::services::formula_engine::{evaluate_formula, recalculate_project_computed_fields};
 
@@ -24,6 +25,8 @@ pub struct CustomFieldDto {
     pub options: Value,
     pub formula_config: Value,
     pub is_computed: bool,
+    pub option_bundle_id: Option<u64>,
+    pub entity_scope: CustomFieldEntityScope,
     pub contexts: Vec<CustomFieldContext>,
     pub created_at: laravel::time::Timestamp,
     pub updated_at: laravel::time::Timestamp,
@@ -53,6 +56,9 @@ pub struct StoreCustomFieldInput {
     pub options: Value,
     #[serde(default = "empty_object")]
     pub formula_config: Value,
+    pub option_bundle_id: Option<u64>,
+    #[serde(default)]
+    pub entity_scope: CustomFieldEntityScope,
     #[serde(default)]
     pub contexts: Vec<CustomFieldContextInput>,
 }
@@ -66,6 +72,7 @@ pub struct UpdateCustomFieldInput {
     pub description: Sometimes<Option<String>>,
     pub options: Sometimes<Value>,
     pub formula_config: Sometimes<Value>,
+    pub option_bundle_id: Sometimes<Option<u64>>,
     pub contexts: Option<Vec<CustomFieldContextInput>>,
 }
 
@@ -102,6 +109,8 @@ pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Res
             options: f.options,
             formula_config: f.formula_config,
             is_computed: f.is_computed || matches!(f.field_type, CustomFieldType::Formula | CustomFieldType::Rollup),
+            option_bundle_id: f.option_bundle_id,
+            entity_scope: f.entity_scope,
             contexts: f.contexts.to_vec(),
             created_at: f.created_at,
             updated_at: f.updated_at,
@@ -189,6 +198,8 @@ pub async fn store(
             options: form.options.clone(),
             formula_config: form.formula_config.clone(),
             is_computed,
+            option_bundle_id: form.option_bundle_id,
+            entity_scope: form.entity_scope,
         })
         .await?;
 
@@ -217,6 +228,8 @@ pub async fn store(
             "field_type": loaded.field_type,
             "formula_config": loaded.formula_config,
             "is_computed": loaded.is_computed,
+            "option_bundle_id": loaded.option_bundle_id,
+            "entity_scope": loaded.entity_scope,
             "contexts": *loaded.contexts,
         }))
         .into_response());
@@ -250,6 +263,12 @@ pub async fn update(
         }
         if let Sometimes::Present(ref opts) = form.options {
             update!(custom_field { options: opts.clone() }).await?;
+        }
+        if let Sometimes::Present(opt_bid) = form.option_bundle_id {
+            update!(custom_field {
+                option_bundle_id: opt_bid,
+            })
+            .await?;
         }
         if let Sometimes::Present(ref fcfg) = form.formula_config {
             if custom_field.field_type == CustomFieldType::Formula {

@@ -29,6 +29,8 @@ use crate::support::project_blueprints;
 #[derive(Serialize)]
 pub struct ProjectListItem {
     pub id: u64,
+    pub parent_project_id: Option<u64>,
+    pub inherit_members: bool,
     pub key: String,
     pub name: String,
     pub description: Option<String>,
@@ -74,6 +76,9 @@ pub struct CreateProjectInput {
     pub permission_scheme_id: Option<u64>,
     pub category_id: Option<u64>,
     pub notification_scheme_id: Option<u64>,
+    pub parent_project_id: Option<u64>,
+    #[serde(default)]
+    pub inherit_members: bool,
 }
 
 fn default_template() -> ProjectTemplate {
@@ -102,6 +107,8 @@ pub struct UpdateProjectSettingsInput {
     pub field_screen_scheme_id: Sometimes<Option<u64>>,
     pub issue_security_scheme_id: Sometimes<Option<u64>>,
     pub issue_type_ids: Sometimes<Option<Vec<u64>>>,
+    pub parent_project_id: Sometimes<Option<u64>>,
+    pub inherit_members: Sometimes<bool>,
     pub background: Sometimes<Option<String>>,
 }
 
@@ -181,15 +188,19 @@ pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Res
         .get()
         .await?;
 
+    let mut browsable_projects = Vec::new();
     let mut items = Vec::new();
     for mut p in projects {
         if !PermissionService::can_project(&user, &p, crate::models::ProjectPermission::BrowseProjects).await? {
             continue;
         }
+        browsable_projects.push(p.clone());
         p.load((Project::lead, Project::category)).await?;
         let avatar_url = p.avatar_url();
         items.push(ProjectListItem {
             id: p.id,
+            parent_project_id: p.parent_project_id,
+            inherit_members: p.inherit_members,
             key: p.key,
             name: p.name,
             description: p.description,
@@ -209,13 +220,41 @@ pub async fn index(Authenticated(mut user): Authenticated<User>) -> laravel::Res
         });
     }
 
+    let rollups = crate::services::project_hierarchy::project_tree_rollups(org.id, &browsable_projects).await?;
+
     Ok(inertia::render(
         "Projects/Index",
         props! {
             "organization" => org,
             "projects" => items,
+            "projectTreeRollups" => rollups,
         },
     ))
+}
+
+pub async fn tree(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Response> {
+    let org = ensure_user_has_organization(&mut user).await?;
+    let browsable = PermissionService::browsable_projects(&user, org.id).await?;
+    let rollups = crate::services::project_hierarchy::project_tree_rollups(org.id, &browsable).await?;
+    let nodes: Vec<serde_json::Value> = browsable
+        .into_iter()
+        .map(|p| {
+            let r = rollups.get(&p.id);
+            serde_json::json!({
+                "id": p.id,
+                "key": p.key,
+                "name": p.name,
+                "parent_project_id": p.parent_project_id,
+                "inherit_members": p.inherit_members,
+                "direct_issue_count": r.map_or(0, |x| x.direct_issue_count),
+                "rolled_up_issue_count": r.map_or(0, |x| x.rolled_up_issue_count),
+                "direct_spent_minutes": r.map_or(0, |x| x.direct_spent_minutes),
+                "rolled_up_spent_minutes": r.map_or(0, |x| x.rolled_up_spent_minutes),
+                "subproject_count": r.map_or(0, |x| x.subproject_count),
+            })
+        })
+        .collect();
+    Ok(Json(serde_json::json!({ "projects": nodes })).into_response())
 }
 
 pub async fn create(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Page> {
@@ -305,7 +344,11 @@ pub async fn store(
         || input.access_level.is_some()
         || input.seed_sample_data == Some(true);
 
-    let project = if use_blueprint {
+    if let Some(ppid) = input.parent_project_id {
+        crate::services::project_hierarchy::validate_parent_project(org.id, None, ppid).await?;
+    }
+
+    let mut project = if use_blueprint {
         let bp_key = input
             .blueprint_key
             .as_deref()
@@ -347,6 +390,14 @@ pub async fn store(
         })
         .await?
     };
+
+    if input.parent_project_id.is_some() || input.inherit_members {
+        update!(project {
+            parent_project_id: input.parent_project_id,
+            inherit_members: input.inherit_members,
+        })
+        .await?;
+    }
 
     let _ = AuditLogger::record(
         org.id,
@@ -608,6 +659,7 @@ pub async fn update(
         Box::pin(apply_settings(&user, project, input)).await
     }))
     .await?;
+
     let _ = AuditLogger::record(
         project.organization_id,
         Some(user.id),
@@ -789,6 +841,27 @@ async fn apply_settings(
             issue_security_scheme_id
         })
         .await?;
+    }
+    if let Sometimes::Present(next_parent_id) = input.parent_project_id
+        && next_parent_id != project.parent_project_id
+    {
+        if let Some(ppid) = next_parent_id {
+            crate::services::project_hierarchy::validate_parent_project(
+                project.organization_id,
+                Some(project.id),
+                ppid,
+            )
+            .await?;
+        }
+        update!(project {
+            parent_project_id: next_parent_id,
+        })
+        .await?;
+    }
+    if let Sometimes::Present(inherit_members) = input.inherit_members
+        && inherit_members != project.inherit_members
+    {
+        update!(project { inherit_members }).await?;
     }
     if let Sometimes::Present(issue_type_ids) = input.issue_type_ids {
         let issue_type_ids = match issue_type_ids {

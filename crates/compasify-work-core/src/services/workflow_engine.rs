@@ -773,6 +773,21 @@ impl WorkflowEngine {
             });
         }
 
+        if let Some(validators_arr) = transition.validators.as_array()
+            && validators_arr
+                .iter()
+                .any(|v| v.get("type").and_then(Value::as_str) == Some("no_unresolved_blockers"))
+            && crate::services::field_rules::has_unresolved_blockers(&issue).await?
+        {
+            return Err(TransitionError::Validation {
+                message: "Cannot complete this transition while unresolved blocking issues remain.".to_owned(),
+                requires_screen: false,
+                requires_comment: false,
+                missing_fields: Vec::new(),
+                transition_fields,
+            });
+        }
+
         let mut missing_fields = Vec::new();
         for tf in &transition_fields {
             if tf.required && !has_field_value(&issue, &input, &tf.field) {
@@ -1417,6 +1432,57 @@ impl WorkflowEngine {
                         return Ok(Some(
                             "You do not hold the required project role for this transition.".to_owned(),
                         ));
+                    }
+                }
+                "no_unresolved_blockers" => {
+                    if crate::services::field_rules::has_unresolved_blockers(issue).await? {
+                        return Ok(Some(
+                            "This issue is blocked by unresolved issues and cannot transition yet.".to_owned(),
+                        ));
+                    }
+                }
+                "jql" => {
+                    if let Some(expr) = cond.get("jql").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                        let matched = crate::services::jql_executor::JqlExecutor::search_ids(
+                            user,
+                            project.organization_id,
+                            Some(&[project.id]),
+                            expr,
+                            500,
+                            0,
+                            false,
+                        )
+                        .await
+                        .map(|(ids, _)| ids)
+                        .unwrap_or_default();
+                        if !matched.contains(&issue.id) {
+                            return Ok(Some(
+                                "This issue does not satisfy the transition JQL condition.".to_owned(),
+                            ));
+                        }
+                    }
+                }
+                "field_value" => {
+                    let field = cond.get("field").and_then(Value::as_str).unwrap_or("");
+                    let op = cond.get("op").and_then(Value::as_str).unwrap_or("eq");
+                    let expected = cond.get("value");
+                    let actual_val: Option<Value> = match field {
+                        "priority_id" => Some(json!(issue.priority_id)),
+                        "story_points" => issue.story_points.map(|p| json!(p)),
+                        "assignee_id" => issue.assignee_id.map(|id| json!(id)),
+                        other if other.starts_with("cf_") => issue.custom_fields.get(other).cloned(),
+                        _ => None,
+                    };
+                    let ok = match op {
+                        "is_empty" => actual_val.is_none() || actual_val.as_ref().is_some_and(Value::is_null),
+                        "not_empty" => actual_val.as_ref().is_some_and(|v| !v.is_null()),
+                        "ne" => actual_val.as_ref() != expected,
+                        _ => actual_val.as_ref() == expected,
+                    };
+                    if !ok {
+                        return Ok(Some(format!(
+                            "Transition condition on field '{field}' was not met."
+                        )));
                     }
                 }
                 _ => {}

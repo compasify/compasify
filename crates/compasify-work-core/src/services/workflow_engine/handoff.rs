@@ -26,7 +26,7 @@ impl HandoffContract {
         let field = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
         for rule in list {
             match rule["type"].as_str() {
-                Some("handoff" | "required_comment" | "require_comment") => (),
+                Some("handoff" | "required_comment" | "require_comment" | "no_unresolved_blockers") => (),
                 Some("required_field") if field(&rule["field"]) => (),
                 Some("required_fields")
                     if rule["fields"]

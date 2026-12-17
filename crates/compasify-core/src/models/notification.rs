@@ -108,6 +108,26 @@ pub struct Notification {
     pub actor: BelongsTo<Option<User>>,
 }
 
+#[model]
+pub struct DeferredNotification {
+    pub id: u64,
+    pub organization_id: u64,
+    pub user_id: u64,
+    pub issue_id: Option<u64>,
+    pub event_type: String,
+    pub title: String,
+    pub body: Option<String>,
+    pub deliver_after: Timestamp,
+    pub delivered_at: Option<Timestamp>,
+    #[default]
+    pub created_at: Timestamp,
+
+    #[belongs_to]
+    pub organization: BelongsTo<Organization>,
+    #[belongs_to]
+    pub user: BelongsTo<User>,
+}
+
 #[factory(NotificationScheme)]
 pub struct NotificationSchemeFactory;
 

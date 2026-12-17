@@ -27,6 +27,7 @@ pub struct VersionSummaryDto {
     pub name: String,
     pub description: Option<String>,
     pub status: VersionStatus,
+    pub sharing_scope: crate::models::VersionSharingScope,
     pub start_date: Option<Date>,
     pub release_date: Option<Date>,
     pub released_at: Option<laravel::time::Timestamp>,
@@ -71,6 +72,8 @@ pub struct StoreReleaseInput {
     pub start_date: Option<Date>,
     pub release_date: Option<Date>,
     pub lead_id: Option<u64>,
+    #[serde(default)]
+    pub sharing_scope: crate::models::VersionSharingScope,
 }
 
 #[laravel::input]
@@ -83,6 +86,7 @@ pub struct UpdateReleaseInput {
     #[validate(max_length(20000))]
     pub release_notes: Sometimes<Option<String>>,
     pub status: Sometimes<VersionStatus>,
+    pub sharing_scope: Sometimes<crate::models::VersionSharingScope>,
     pub start_date: Sometimes<Option<Date>>,
     pub release_date: Sometimes<Option<Date>>,
     pub lead_id: Sometimes<Option<u64>>,
@@ -164,6 +168,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, project: Project) -
                 name: v.name,
                 description: v.description,
                 status: v.status,
+                sharing_scope: v.sharing_scope,
                 start_date: v.start_date,
                 release_date: v.release_date,
                 released_at: v.released_at,
@@ -367,6 +372,7 @@ pub async fn store(
         name: &name,
         description: form.description.as_deref().map(str::trim).filter(|s| !s.is_empty()),
         status: VersionStatus::Unreleased,
+        sharing_scope: form.sharing_scope,
         start_date: form.start_date,
         release_date: form.release_date,
         lead_id: form.lead_id,
@@ -379,6 +385,12 @@ pub async fn store(
 
     inertia::flash("toast", format!("Version '{}' created.", version.name))?;
     Ok(Redirect::back().into_response())
+}
+
+pub async fn list_shared(Authenticated(user): Authenticated<User>, project: Project) -> laravel::Result<Response> {
+    user.authorize(ProjectPolicy::browse, &project).await?;
+    let versions = crate::services::project_hierarchy::shared_versions_for_project(&project).await?;
+    Ok(Json(serde_json::json!({ "versions": versions })).into_response())
 }
 
 pub async fn update(
@@ -419,6 +431,9 @@ pub async fn update(
                 release_notes: notes.as_deref().map(str::trim).filter(|s| !s.is_empty()),
             })
             .await?;
+        }
+        if let Sometimes::Present(sharing_scope) = form.sharing_scope {
+            update!(version { sharing_scope }).await?;
         }
         if let Sometimes::Present(status) = form.status {
             let released_at = if status == VersionStatus::Released {

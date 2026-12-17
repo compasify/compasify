@@ -60,6 +60,11 @@ pub struct Comment {
     pub id: u64,
     pub issue_id: u64,
     pub author_id: u64,
+    pub parent_comment_id: Option<u64>,
+    #[default]
+    pub is_internal: bool,
+    pub resolved_at: Option<Timestamp>,
+    pub resolved_by: Option<u64>,
     pub body_json: Value,
     pub body_text: String,
     pub edited_at: Option<Timestamp>,

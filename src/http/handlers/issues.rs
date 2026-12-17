@@ -107,6 +107,10 @@ pub struct CommentReactionGroupDto {
 pub struct CommentDto {
     pub id: u64,
     pub issue_id: u64,
+    pub parent_comment_id: Option<u64>,
+    pub is_internal: bool,
+    pub resolved_at: Option<Timestamp>,
+    pub resolved_by: Option<u64>,
     pub author: UserSummary,
     pub body_json: Value,
     pub body_text: String,
@@ -783,6 +787,7 @@ pub async fn activity(
 
 async fn load_issue_activity(user: &User, issue: &Issue, project: &Project) -> laravel::Result<IssueActivityPanel> {
     let imported = crate::actions::sync::graph::content::Authors::for_issue(issue).await?;
+    let can_view_internal = user.can(ProjectPolicy::view_internal_notes, project).await?;
     let mut raw_comments = Comment::query()
         .filter(Comment::issue_id.eq(issue.id))
         .with((Comment::author, Comment::reactions))
@@ -790,6 +795,9 @@ async fn load_issue_activity(user: &User, issue: &Issue, project: &Project) -> l
         .order_by(Comment::id)
         .get()
         .await?;
+    if !can_view_internal {
+        raw_comments.retain(|c| !c.is_internal);
+    }
 
     if imported.has_journals() {
         raw_comments.sort_by_cached_key(|c| (c.created_at, imported.source_order("comment", c.id)));
@@ -845,6 +853,10 @@ async fn load_issue_activity(user: &User, issue: &Issue, project: &Project) -> l
             CommentDto {
                 id: c.id,
                 issue_id: c.issue_id,
+                parent_comment_id: c.parent_comment_id,
+                is_internal: c.is_internal,
+                resolved_at: c.resolved_at,
+                resolved_by: c.resolved_by,
                 author: imported.display("comment", c.id, &c.author),
                 body_json: c.body_json,
                 body_text: c.body_text,

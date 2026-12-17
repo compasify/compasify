@@ -1,5 +1,6 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { FolderPlus, Settings, Star } from 'lucide-react';
+import { ChevronDown, ChevronRight, FolderPlus, Settings, Star } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { EmptyState } from '@/components/empty/EmptyState';
 import { ProjectAvatar } from '@/components/icons/JiraIcons';
@@ -21,13 +22,52 @@ export default function ProjectsIndex({
     const { t } = useTranslation();
     const { canCreateProject, starredProjectIds = [] } = usePage<SharedPageProps>().props;
     const starredSet = new Set(starredProjectIds);
+    const [collapsedIds, setCollapsedIds] = useState<Set<number>>(() => new Set());
 
-    const sortedProjects = [...projects].sort((a, b) => {
-        const aStar = starredSet.has(a.id) ? 1 : 0;
-        const bStar = starredSet.has(b.id) ? 1 : 0;
-        if (aStar !== bStar) return bStar - aStar;
-        return a.name.localeCompare(b.name);
-    });
+    const toggleCollapse = (projectId: number) => {
+        setCollapsedIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(projectId)) next.delete(projectId);
+            else next.add(projectId);
+            return next;
+        });
+    };
+
+    const treeRows = useMemo(() => {
+        const byId = new Map<number, ProjectListItem>();
+        const childrenMap = new Map<number | null, ProjectListItem[]>();
+        for (const p of projects) {
+            byId.set(p.id, p);
+        }
+        const compareProjects = (a: ProjectListItem, b: ProjectListItem) => {
+            const aStar = starredSet.has(a.id) ? 1 : 0;
+            const bStar = starredSet.has(b.id) ? 1 : 0;
+            if (aStar !== bStar) return bStar - aStar;
+            return a.name.localeCompare(b.name);
+        };
+        for (const p of projects) {
+            const parentKey = p.parent_project_id && byId.has(p.parent_project_id) ? p.parent_project_id : null;
+            const list = childrenMap.get(parentKey) ?? [];
+            list.push(p);
+            childrenMap.set(parentKey, list);
+        }
+        for (const list of childrenMap.values()) {
+            list.sort(compareProjects);
+        }
+        const rows: { project: ProjectListItem; depth: number; childCount: number }[] = [];
+        const walk = (parentId: number | null, depth: number) => {
+            const children = childrenMap.get(parentId) ?? [];
+            for (const child of children) {
+                const grandChildren = childrenMap.get(child.id) ?? [];
+                rows.push({ project: child, depth, childCount: grandChildren.length });
+                if (grandChildren.length > 0 && !collapsedIds.has(child.id)) {
+                    walk(child.id, depth + 1);
+                }
+            }
+        };
+        walk(null, 0);
+        return rows;
+    }, [projects, starredProjectIds, collapsedIds]);
 
     const toggleStar = (projectId: number, isStarred: boolean) => {
         if (isStarred) {
@@ -89,8 +129,9 @@ export default function ProjectsIndex({
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-[var(--border-subtle)]">
-                                    {sortedProjects.map((p) => {
+                                    {treeRows.map(({ project: p, depth, childCount }) => {
                                         const isStarred = starredSet.has(p.id);
+                                        const isCollapsed = collapsedIds.has(p.id);
                                         return (
                                             <tr key={p.id} className="hover:bg-[var(--bg-surface)]">
                                                 <td
@@ -123,25 +164,62 @@ export default function ProjectsIndex({
                                                     </button>
                                                 </td>
                                                 <td className="px-4" style={{ paddingBlock: 'var(--density-row-py)' }}>
-                                                    <Link
-                                                        href={`/projects/${p.id}/issues`}
-                                                        className="flex items-center gap-2.5 font-medium hover:text-[var(--accent-fg)]"
+                                                    <div
+                                                        className="flex items-center gap-1.5"
+                                                        style={{ paddingLeft: `${depth * 20}px` }}
                                                     >
-                                                        <ProjectAvatar
-                                                            projectId={p.id}
-                                                            projectKey={p.key}
-                                                            name={p.name}
-                                                            color={p.avatar_color}
-                                                            avatarUrl={p.avatar_url}
-                                                            size="sm"
-                                                        />
-                                                        <span>{p.name}</span>
-                                                        {p.archived_at && (
-                                                            <Badge variant="warning" className="text-[10px]">
-                                                                {t('projects.archivedBadge')}
-                                                            </Badge>
-                                                        )}
-                                                    </Link>
+                                                        {childCount > 0 ? (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => toggleCollapse(p.id)}
+                                                                aria-label={
+                                                                    isCollapsed
+                                                                        ? t('projectTree.expandSubprojects')
+                                                                        : t('projectTree.collapseSubprojects')
+                                                                }
+                                                                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                                                            >
+                                                                {isCollapsed ? (
+                                                                    <ChevronRight className="h-3.5 w-3.5" />
+                                                                ) : (
+                                                                    <ChevronDown className="h-3.5 w-3.5" />
+                                                                )}
+                                                            </button>
+                                                        ) : depth > 0 ? (
+                                                            <span className="inline-block w-5 shrink-0 text-center text-[var(--text-muted)]">
+                                                                └
+                                                            </span>
+                                                        ) : null}
+                                                        <Link
+                                                            href={`/projects/${p.id}/issues`}
+                                                            className="flex flex-wrap items-center gap-2 font-medium hover:text-[var(--accent-fg)]"
+                                                        >
+                                                            <ProjectAvatar
+                                                                projectId={p.id}
+                                                                projectKey={p.key}
+                                                                name={p.name}
+                                                                color={p.avatar_color}
+                                                                avatarUrl={p.avatar_url}
+                                                                size="sm"
+                                                            />
+                                                            <span>{p.name}</span>
+                                                            {childCount > 0 && (
+                                                                <Badge variant="outline" className="text-[10px]">
+                                                                    {t('projectTree.subprojectCount', { count: childCount })}
+                                                                </Badge>
+                                                            )}
+                                                            {p.inherit_members && p.parent_project_id && (
+                                                                <Badge variant="default" className="text-[10px]">
+                                                                    {t('projectTree.inheritsMembers')}
+                                                                </Badge>
+                                                            )}
+                                                            {p.archived_at && (
+                                                                <Badge variant="warning" className="text-[10px]">
+                                                                    {t('projects.archivedBadge')}
+                                                                </Badge>
+                                                            )}
+                                                        </Link>
+                                                    </div>
                                                 </td>
                                                 <td
                                                     className="px-4 font-mono text-xs"

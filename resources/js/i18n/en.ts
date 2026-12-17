@@ -6137,6 +6137,41 @@ export const en = {
         syncNow: 'Sync now',
         synced: 'Synced',
     },
+    projectTree: {
+        subprojectCount: '{count} sub-projects',
+        inheritsMembers: 'Inherits members',
+        expandSubprojects: 'Expand sub-projects',
+        collapseSubprojects: 'Collapse sub-projects',
+    },
+    releaseSharing: {
+        label: 'Version sharing',
+        none: 'Not shared',
+        descendants: 'With sub-projects',
+        hierarchy: 'With project hierarchy',
+        tree: 'With project tree',
+        system: 'With all projects',
+    },
+    commentThreads: {
+        internalNote: 'Internal note',
+        internalNoteToggle: 'Mark as internal note (restricted to team)',
+        internalNoteHint: 'Only members with internal note permission can view this comment.',
+        reply: 'Reply',
+        replyPlaceholder: 'Write a reply…',
+        resolve: 'Resolve thread',
+        reopen: 'Reopen thread',
+        resolvedBadge: 'Resolved',
+    },
+    availability: {
+        title: 'Work Can Wait & Out of Office',
+        description: 'Pause off-hours notifications until your next working window or set an out-of-office status.',
+        workCanWaitLabel: 'Enable Work Can Wait (defer off-hours notifications)',
+        workStartHour: 'Workday starts (UTC hour)',
+        workEndHour: 'Workday ends (UTC hour)',
+        oooUntil: 'Out of office until',
+        oooMessage: 'Out of office message',
+        oooPlaceholder: 'e.g. On annual leave — back Monday',
+        savedToast: 'Availability settings saved.',
+    },
 };
 
 export type TranslationDict = typeof en;

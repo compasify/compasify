@@ -10,7 +10,10 @@ use serde_json::{Value, json};
 use crate::actions::issues::create::resolve_mentioned_targets;
 use crate::events::{IssueCommented, IssueUpdated};
 use crate::http::handlers::issue_commands::apply_quick_actions;
-use crate::models::{ActivityAction, Comment, CommentPolicy, Issue, IssueActivity, IssuePolicy, IssueWatcher, User};
+use crate::models::{
+    ActivityAction, Comment, CommentPolicy, Issue, IssueActivity, IssuePolicy, IssueWatcher, Project, ProjectPolicy,
+    User,
+};
 use crate::services::quick_actions::parse_quick_actions;
 use crate::services::tiptap;
 
@@ -19,6 +22,9 @@ use crate::services::tiptap;
 pub struct StoreCommentInput {
     pub body_json: Option<Value>,
     pub body_text: Option<String>,
+    pub parent_comment_id: Option<u64>,
+    #[serde(default)]
+    pub is_internal: bool,
 }
 
 #[laravel::input]
@@ -42,6 +48,20 @@ pub async fn store(
 ) -> laravel::Result<Response> {
     user.authorize(IssuePolicy::comment, &issue).await?;
     let (form, request) = input.into_parts();
+
+    if form.is_internal {
+        let project = Project::find_or_fail(issue.project_id).await?;
+        user.authorize(ProjectPolicy::view_internal_notes, &project).await?;
+    }
+    if let Some(pid) = form.parent_comment_id {
+        let parent = Comment::first_where(Comment::id.eq(pid) & Comment::issue_id.eq(issue.id))
+            .await?
+            .or_abort(404)?;
+        if parent.is_internal {
+            let project = Project::find_or_fail(issue.project_id).await?;
+            user.authorize(ProjectPolicy::view_internal_notes, &project).await?;
+        }
+    }
 
     let (mut body_json, mut body_text) = normalize_comment_body(form.body_json, form.body_text)?;
 
@@ -85,6 +105,8 @@ pub async fn store(
         let comment = create!(Comment {
             issue_id: issue.id,
             author_id: user.id,
+            parent_comment_id: form.parent_comment_id,
+            is_internal: form.is_internal,
             body_json: body_json.clone(),
             body_text: &body_text,
         })
@@ -114,7 +136,7 @@ pub async fn store(
     })
     .await?;
 
-    if !is_silent {
+    if !is_silent && !form.is_internal {
         let _ = broadcast::event(IssueCommented {
             issue_id: issue.id,
             comment_id: comment.id,
@@ -262,6 +284,56 @@ async fn perform_delete(user: User, issue: Issue, comment: Comment, request: &Re
         return Ok(Json(json!({ "deleted": true })).into_response());
     }
 
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn resolve(
+    Authenticated(user): Authenticated<User>,
+    issue: Issue,
+    mut comment: Comment,
+    request: Request,
+) -> laravel::Result<Response> {
+    if comment.issue_id != issue.id {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(IssuePolicy::comment, &issue).await?;
+    if comment.is_internal {
+        let project = Project::find_or_fail(issue.project_id).await?;
+        user.authorize(ProjectPolicy::view_internal_notes, &project).await?;
+    }
+    update!(comment {
+        resolved_at: Some(laravel::now()),
+        resolved_by: Some(user.id),
+    })
+    .await?;
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(comment).into_response());
+    }
+    Ok(Redirect::back().into_response())
+}
+
+pub async fn reopen(
+    Authenticated(user): Authenticated<User>,
+    issue: Issue,
+    mut comment: Comment,
+    request: Request,
+) -> laravel::Result<Response> {
+    if comment.issue_id != issue.id {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(IssuePolicy::comment, &issue).await?;
+    if comment.is_internal {
+        let project = Project::find_or_fail(issue.project_id).await?;
+        user.authorize(ProjectPolicy::view_internal_notes, &project).await?;
+    }
+    update!(comment {
+        resolved_at: None::<laravel::time::Timestamp>,
+        resolved_by: None::<u64>,
+    })
+    .await?;
+    if request.wants_json() && request.header("x-inertia").is_none() {
+        return Ok(Json(comment).into_response());
+    }
     Ok(Redirect::back().into_response())
 }
 

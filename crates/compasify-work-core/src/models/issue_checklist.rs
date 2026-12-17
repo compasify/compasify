@@ -1,8 +1,9 @@
 use laravel::auth::{Access, policy};
 use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
-use laravel::time::Timestamp;
+use laravel::time::{Timestamp, civil::Date};
+use serde_json::Value;
 
-use crate::models::{Issue, IssuePolicy, User};
+use crate::models::{Issue, IssuePolicy, Organization, Project, User};
 
 #[model]
 pub struct IssueChecklistItem {
@@ -14,6 +15,7 @@ pub struct IssueChecklistItem {
     #[default]
     pub position: i32,
     pub assignee_id: Option<u64>,
+    pub due_date: Option<Date>,
     pub converted_issue_id: Option<u64>,
     pub created_by: Option<u64>,
     pub created_at: Timestamp,
@@ -46,6 +48,27 @@ impl IssueChecklistItemPolicy {
         };
         IssuePolicy::update(user, &issue).await
     }
+}
+
+#[model]
+pub struct ChecklistTemplate {
+    pub id: u64,
+    pub organization_id: u64,
+    pub project_id: Option<u64>,
+    pub issue_type_id: Option<u64>,
+    pub name: String,
+    #[default]
+    pub items: Value,
+    #[default]
+    pub auto_apply: bool,
+    pub created_by: Option<u64>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub organization: BelongsTo<Organization>,
+    #[belongs_to(foreign_key = "project_id")]
+    pub project: BelongsTo<Option<Project>>,
 }
 
 #[factory(IssueChecklistItem)]

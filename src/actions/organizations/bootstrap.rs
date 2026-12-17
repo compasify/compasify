@@ -467,6 +467,7 @@ async fn create_organization_with_defaults_inner(
             ProjectPermission::WorkOnIssues,
             ProjectPermission::ManageWatchers,
             ProjectPermission::LinkIssues,
+            ProjectPermission::ViewInternalNotes,
         ];
         for perm in developer_perms {
             create!(PermissionSchemeGrant {

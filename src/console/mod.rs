@@ -64,6 +64,15 @@ fn schedule(schedule: &mut Schedule) {
         .call(process_automated_cycle_cadences)
         .name("process-automated-cycle-cadences")
         .hourly();
+    schedule
+        .call(process_deferred_notifications)
+        .name("process-deferred-notifications")
+        .every_five_minutes();
+}
+
+pub async fn process_deferred_notifications() -> laravel::Result<()> {
+    let _ = crate::services::work_hours::flush_due_deferred_notifications().await?;
+    Ok(())
 }
 
 pub async fn process_automated_cycle_cadences() -> laravel::Result<()> {

@@ -27,6 +27,11 @@ pub enum CustomFieldType {
     Labels,
     Formula,
     Rollup,
+    Currency,
+    IssueRelation,
+    CascadingSelect,
+    KeyValueList,
+    ProgressBar,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1343,7 +1348,7 @@ impl<'a> Compiler<'a> {
             ComparisonOp::Eq | ComparisonOp::Ne => {
                 let cf_key = format!("cf_{cf_id}");
                 match inferred_type {
-                    CustomFieldType::Number => {
+                    CustomFieldType::Number | CustomFieldType::Currency | CustomFieldType::ProgressBar => {
                         let n = self.eval_f64_value(value, display)?;
                         let p_id = self.bind(JqlParam::U64(cf_id));
                         let p_val = self.bind(JqlParam::F64(n));
@@ -1490,7 +1495,10 @@ impl<'a> Compiler<'a> {
                     | CustomFieldType::Paragraph
                     | CustomFieldType::SingleSelect
                     | CustomFieldType::Radio
-                    | CustomFieldType::Url => {
+                    | CustomFieldType::Url
+                    | CustomFieldType::IssueRelation
+                    | CustomFieldType::CascadingSelect
+                    | CustomFieldType::KeyValueList => {
                         let s = self.eval_string_value(value, display)?;
                         let mut obj = serde_json::Map::new();
                         obj.insert(cf_key, json!(s));
@@ -1944,7 +1952,9 @@ impl<'a> Compiler<'a> {
                 ResolvedField::Custom(cf_id, meta) => {
                     let p = self.bind(JqlParam::U64(cf_id));
                     let col = match meta.as_ref().map(|m| m.field_type) {
-                        Some(CustomFieldType::Number) => "cfv.value_number",
+                        Some(CustomFieldType::Number | CustomFieldType::Currency | CustomFieldType::ProgressBar) => {
+                            "cfv.value_number"
+                        }
                         Some(CustomFieldType::Date | CustomFieldType::Datetime) => "cfv.value_date",
                         Some(CustomFieldType::Formula | CustomFieldType::Rollup) => {
                             "COALESCE(cfv.value_number::text, cfv.value_text)"

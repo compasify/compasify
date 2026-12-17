@@ -1,6 +1,7 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
-import { Copy, FolderLock, Key, Link2, ShieldCheck, Trash2, Unlink, Upload } from 'lucide-react';
+import { Clock, Copy, FolderLock, Key, Link2, ShieldCheck, Trash2, Unlink, Upload } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { toast } from 'sonner';
 import { SocialProviderIcon } from '@/components/auth/SocialLoginButtons';
 import { SessionManager } from '@/components/profile/SessionManager';
 import { TwoFactorSettings } from '@/components/profile/TwoFactorSettings';
@@ -13,6 +14,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
 import { useTheme } from '@/hooks/useTheme';
 import { useTranslation } from '@/i18n';
 import { AppShell } from '@/layouts/AppShell';
@@ -37,6 +39,7 @@ const DEFAULT_TWO_FACTOR: TwoFactorStatusDto = {
 
 export default function ProfileSettings({
     profile,
+    workHoursConfig,
     sessions,
     apiTokens,
     twoFactor = DEFAULT_TWO_FACTOR,
@@ -47,6 +50,7 @@ export default function ProfileSettings({
     canDisconnectSocial = true,
 }: {
     profile: UserSummary;
+    workHoursConfig?: UserSummary['work_hours_config'];
     sessions: ActiveSessionRow[];
     apiTokens: PersonalApiToken[];
     twoFactor?: TwoFactorStatusDto;
@@ -89,6 +93,33 @@ export default function ProfileSettings({
         password: '',
         password_confirmation: '',
     });
+
+    const initialWorkCfg = workHoursConfig ?? profile.work_hours_config ?? {};
+    const availabilityForm = useForm({
+        work_can_wait_enabled: Boolean(initialWorkCfg.enabled),
+        start_hour: String(initialWorkCfg.start_hour ?? 9),
+        end_hour: String(initialWorkCfg.end_hour ?? 17),
+        ooo_until: profile.ooo_until ? profile.ooo_until.slice(0, 16) : '',
+        ooo_message: profile.ooo_message ?? '',
+    });
+
+    const submitAvailability = (e: React.FormEvent) => {
+        e.preventDefault();
+        availabilityForm.transform((data) => ({
+            work_hours_config: {
+                enabled: data.work_can_wait_enabled,
+                start_hour: Number.parseInt(data.start_hour, 10) || 9,
+                end_hour: Number.parseInt(data.end_hour, 10) || 17,
+                days: [1, 2, 3, 4, 5],
+            },
+            ooo_until: data.ooo_until ? new Date(data.ooo_until).toISOString() : null,
+            ooo_message: data.ooo_message.trim() || null,
+        }));
+        availabilityForm.put('/profile/availability', {
+            preserveScroll: true,
+            onSuccess: () => toast.success(t('availability.savedToast')),
+        });
+    };
 
     const tokenForm = useForm<{
         name: string;
@@ -328,6 +359,79 @@ export default function ProfileSettings({
                                     </SelectContent>
                                 </Select>
                             </div>
+                        </CardContent>
+                    </Card>
+
+                    <Card>
+                        <CardHeader>
+                            <CardTitle className="flex items-center gap-2">
+                                <Clock className="h-4 w-4 text-[var(--accent-fg)]" />
+                                <span>{t('availability.title')}</span>
+                            </CardTitle>
+                            <CardDescription>{t('availability.description')}</CardDescription>
+                        </CardHeader>
+                        <CardContent>
+                            <form onSubmit={submitAvailability} className="space-y-3.5">
+                                <label className="flex items-center justify-between gap-3 text-sm cursor-pointer">
+                                    <span>{t('availability.workCanWaitLabel')}</span>
+                                    <Switch
+                                        checked={availabilityForm.data.work_can_wait_enabled}
+                                        onCheckedChange={(checked) =>
+                                            availabilityForm.setData('work_can_wait_enabled', checked)
+                                        }
+                                        data-testid="work-can-wait-switch"
+                                    />
+                                </label>
+                                {availabilityForm.data.work_can_wait_enabled && (
+                                    <div className="grid gap-3 sm:grid-cols-2">
+                                        <div className="space-y-1">
+                                            <Label htmlFor="work-start-hour">{t('availability.workStartHour')}</Label>
+                                            <Input
+                                                id="work-start-hour"
+                                                type="number"
+                                                min={0}
+                                                max={23}
+                                                value={availabilityForm.data.start_hour}
+                                                onChange={(e) => availabilityForm.setData('start_hour', e.target.value)}
+                                            />
+                                        </div>
+                                        <div className="space-y-1">
+                                            <Label htmlFor="work-end-hour">{t('availability.workEndHour')}</Label>
+                                            <Input
+                                                id="work-end-hour"
+                                                type="number"
+                                                min={0}
+                                                max={23}
+                                                value={availabilityForm.data.end_hour}
+                                                onChange={(e) => availabilityForm.setData('end_hour', e.target.value)}
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+                                <div className="grid gap-3 sm:grid-cols-2">
+                                    <div className="space-y-1">
+                                        <Label htmlFor="ooo-until">{t('availability.oooUntil')}</Label>
+                                        <Input
+                                            id="ooo-until"
+                                            type="datetime-local"
+                                            value={availabilityForm.data.ooo_until}
+                                            onChange={(e) => availabilityForm.setData('ooo_until', e.target.value)}
+                                        />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <Label htmlFor="ooo-msg">{t('availability.oooMessage')}</Label>
+                                        <Input
+                                            id="ooo-msg"
+                                            value={availabilityForm.data.ooo_message}
+                                            onChange={(e) => availabilityForm.setData('ooo_message', e.target.value)}
+                                            placeholder={t('availability.oooPlaceholder')}
+                                        />
+                                    </div>
+                                </div>
+                                <Button type="submit" size="sm" disabled={availabilityForm.processing}>
+                                    {availabilityForm.processing ? t('common.saving') : t('common.save')}
+                                </Button>
+                            </form>
                         </CardContent>
                     </Card>
 

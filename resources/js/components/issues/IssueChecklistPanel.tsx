@@ -74,6 +74,7 @@ function SortableChecklistRow({
     onToggle,
     onSaveTitle,
     onAssign,
+    onSetDueDate,
     onDelete,
     onMove,
     onConvert,
@@ -89,6 +90,7 @@ function SortableChecklistRow({
     onToggle: (item: ChecklistItemDto, checked: boolean) => void;
     onSaveTitle: (item: ChecklistItemDto, title: string) => Promise<void>;
     onAssign: (item: ChecklistItemDto, assigneeId: number | null) => void;
+    onSetDueDate: (item: ChecklistItemDto, dueDate: string | null) => void;
     onDelete: (item: ChecklistItemDto) => void;
     onMove: (index: number, delta: -1 | 1) => void;
     onConvert: (item: ChecklistItemDto) => void;
@@ -225,27 +227,48 @@ function SortableChecklistRow({
                                 {item.assignee.name}
                             </Badge>
                         )}
+                        {item.due_date && (
+                            <Badge
+                                variant={
+                                    !item.is_completed && item.due_date < new Date().toISOString().slice(0, 10)
+                                        ? 'warning'
+                                        : 'outline'
+                                }
+                                className="h-5 px-1.5 font-mono text-[10px] font-normal"
+                            >
+                                {item.due_date}
+                            </Badge>
+                        )}
                     </div>
                 )}
 
-                {!compact && !editing && canEdit && users.length > 0 && (
-                    <div className="flex items-center gap-2 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                        <Select
-                            value={item.assignee_id ? String(item.assignee_id) : 'unassigned'}
-                            onValueChange={(v) => onAssign(item, v === 'unassigned' ? null : Number(v))}
-                        >
-                            <SelectTrigger className="h-6 w-40 text-[11px]">
-                                <SelectValue placeholder={t('checklists.unassigned')} />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="unassigned">{t('checklists.unassigned')}</SelectItem>
-                                {users.map((u) => (
-                                    <SelectItem key={u.id} value={String(u.id)}>
-                                        {u.name}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                {!compact && !editing && canEdit && (
+                    <div className="flex flex-wrap items-center gap-2 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                        {users.length > 0 && (
+                            <Select
+                                value={item.assignee_id ? String(item.assignee_id) : 'unassigned'}
+                                onValueChange={(v) => onAssign(item, v === 'unassigned' ? null : Number(v))}
+                            >
+                                <SelectTrigger className="h-6 w-40 text-[11px]">
+                                    <SelectValue placeholder={t('checklists.unassigned')} />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="unassigned">{t('checklists.unassigned')}</SelectItem>
+                                    {users.map((u) => (
+                                        <SelectItem key={u.id} value={String(u.id)}>
+                                            {u.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        )}
+                        <Input
+                            type="date"
+                            value={item.due_date ?? ''}
+                            onChange={(e) => onSetDueDate(item, e.target.value || null)}
+                            className="h-6 w-36 text-[11px]"
+                            aria-label={t('issues.dueDate')}
+                        />
                     </div>
                 )}
             </div>
@@ -349,6 +372,7 @@ export function IssueChecklistPanel({
     const [loading, setLoading] = useState(initialItems === undefined);
     const [newTitle, setNewTitle] = useState('');
     const [newAssigneeId, setNewAssigneeId] = useState<string>('unassigned');
+    const [newDueDate, setNewDueDate] = useState<string>('');
     const [submitting, setSubmitting] = useState(false);
     const [busyId, setBusyId] = useState<number | null>(null);
 
@@ -397,6 +421,7 @@ export function IssueChecklistPanel({
                 body: JSON.stringify({
                     title: trimmed,
                     assignee_id: newAssigneeId !== 'unassigned' ? Number(newAssigneeId) : null,
+                    due_date: newDueDate || null,
                 }),
             });
             if (!res.ok) {
@@ -407,6 +432,7 @@ export function IssueChecklistPanel({
             setItems((prev) => [...prev, data.item]);
             setNewTitle('');
             setNewAssigneeId('unassigned');
+            setNewDueDate('');
             toast.success(t('checklists.addedToast'));
         } finally {
             setSubmitting(false);
@@ -461,6 +487,25 @@ export function IssueChecklistPanel({
                 method: 'PATCH',
                 headers: buildJsonHeaders(),
                 body: JSON.stringify({ assignee_id: assigneeId }),
+            });
+            if (!res.ok) {
+                toast.error(t('checklists.errorAction'));
+                return;
+            }
+            const data = (await res.json()) as ChecklistMutateResponse;
+            setItems((prev) => prev.map((row) => (row.id === item.id ? data.item : row)));
+        } finally {
+            setBusyId(null);
+        }
+    };
+
+    const handleSetDueDate = async (item: ChecklistItemDto, dueDate: string | null) => {
+        setBusyId(item.id);
+        try {
+            const res = await fetch(`/issues/${issueId}/checklists/${item.id}`, {
+                method: 'PATCH',
+                headers: buildJsonHeaders(),
+                body: JSON.stringify({ due_date: dueDate }),
             });
             if (!res.ok) {
                 toast.error(t('checklists.errorAction'));
@@ -608,6 +653,7 @@ export function IssueChecklistPanel({
                                     onToggle={(row, checked) => void handleToggle(row, checked)}
                                     onSaveTitle={handleSaveTitle}
                                     onAssign={(row, uid) => void handleAssign(row, uid)}
+                                    onSetDueDate={(row, date) => void handleSetDueDate(row, date)}
                                     onDelete={(row) => void handleDelete(row)}
                                     onMove={handleMove}
                                     onConvert={(row) => void handleConvert(row)}
@@ -641,6 +687,15 @@ export function IssueChecklistPanel({
                                 ))}
                             </SelectContent>
                         </Select>
+                    )}
+                    {!compact && (
+                        <Input
+                            type="date"
+                            value={newDueDate}
+                            onChange={(e) => setNewDueDate(e.target.value)}
+                            className="h-8 w-36 text-xs"
+                            aria-label={t('issues.dueDate')}
+                        />
                     )}
                     <Button
                         type="submit"

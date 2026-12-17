@@ -28,7 +28,8 @@ pub use collaboration::{
 };
 pub use compasify_core::models::*;
 pub use custom_field::{
-    CustomField, CustomFieldContext, CustomFieldFactory, CustomFieldType, FieldScreen, FieldScreenFactory,
+    CustomField, CustomFieldContext, CustomFieldEntityScope, CustomFieldFactory, CustomFieldOptionBundle,
+    CustomFieldStateMachine, CustomFieldType, EntityCustomFieldValue, FieldScreen, FieldScreenFactory,
     FieldScreenScheme, IssueCustomFieldValue,
 };
 pub use filter::{
@@ -39,12 +40,14 @@ pub use issue::{
     DurationUnit, Issue, IssueFactory, IssueKeyRedirect, IssuePolicy, IssueProjectPlacement, PercentCompleteMode,
     RollupProgressMode, ScheduleConstraintType, ScheduleTaskType, SchedulingMode, TimeBasis,
 };
-pub use issue_checklist::{IssueChecklistItem, IssueChecklistItemFactory, IssueChecklistItemPolicy};
+pub use issue_checklist::{
+    ChecklistTemplate, IssueChecklistItem, IssueChecklistItemFactory, IssueChecklistItemPolicy,
+};
 pub use issue_template::{IssueTemplate, IssueTemplateFactory, IssueTemplatePolicy};
 pub use metadata::{
     Component, ComponentFactory, IssueType, IssueTypeFactory, Label, LabelFactory, OrganizationHierarchyLevel,
     Priority, PriorityFactory, Resolution, ResolutionFactory, Status, StatusCategory, StatusFactory, Version,
-    VersionFactory, VersionStatus,
+    VersionFactory, VersionSharingScope, VersionStatus,
 };
 pub use notification_preference::NotificationMute;
 pub use planning::{
@@ -59,6 +62,6 @@ pub use sprint::{
     ProjectCycleCadence, Sprint, SprintEvent, SprintEventType, SprintFactory, SprintPolicy, SprintState,
 };
 pub use workflow::{
-    Workflow, WorkflowFactory, WorkflowScheme, WorkflowSchemeEntry, WorkflowSchemeFactory, WorkflowStatus,
-    WorkflowTransition, WorkflowTransitionFactory,
+    FieldRuleMode, Workflow, WorkflowFactory, WorkflowFieldRule, WorkflowScheme, WorkflowSchemeEntry,
+    WorkflowSchemeFactory, WorkflowStatus, WorkflowTransition, WorkflowTransitionFactory,
 };
