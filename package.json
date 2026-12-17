@@ -5,6 +5,7 @@
         "dev": "concurrently --kill-others --names backend,vite --prefix-colors blue,magenta \"node scripts/dev-backend.mjs default\" \"npm run dev:vite\"",
         "dev:full": "concurrently --kill-others --names backend,vite --prefix-colors blue,magenta \"node scripts/dev-backend.mjs full\" \"npm run dev:vite\"",
         "dev:refresh": "node scripts/dev-backend.mjs refresh",
+        "dev:migrate": "node scripts/dev-backend.mjs migrate",
         "dev:server": "node scripts/dev-backend.mjs server",
         "dev:queue": "node scripts/dev-backend.mjs queue",
         "dev:reverb": "node scripts/dev-backend.mjs reverb",
