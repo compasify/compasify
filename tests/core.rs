@@ -63,3 +63,5 @@ mod welcome;
 mod bulk_authorization;
 #[path = "core/scheduling_unlock.rs"]
 mod scheduling_unlock;
+#[path = "core/hierarchy_placements_and_boards.rs"]
+mod hierarchy_placements_and_boards;

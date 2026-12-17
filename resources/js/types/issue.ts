@@ -106,6 +106,26 @@ export type TimeBasis = 'working' | 'elapsed';
 export type DependencyKind = 'fs' | 'ss' | 'ff' | 'sf';
 export type LagUnit = 'minute' | 'hour' | 'day' | 'week' | 'percent';
 
+export type RollupProgressMode = 'weighted' | 'average';
+
+export interface OrganizationHierarchyLevelDto {
+    id: number;
+    organization_id: number;
+    level: number;
+    name: string;
+    slug: string;
+    is_subtask_level: boolean;
+    color: string;
+}
+
+export interface IssuePlacementDto {
+    id: number;
+    project_id: number;
+    project_key: string;
+    project_name: string;
+    board_column_override?: number | null;
+}
+
 export interface IssueDetailDto {
     id: number;
     organization_id: number;
@@ -147,6 +167,16 @@ export interface IssueDetailDto {
     duration_basis?: TimeBasis;
     is_milestone?: boolean;
     leveling_delay_minutes?: number;
+    rolled_up_start_date?: string | null;
+    rolled_up_due_date?: string | null;
+    rolled_up_estimate_minutes?: number | null;
+    rolled_up_spent_minutes?: number | null;
+    rolled_up_percent_done?: number | null;
+    rollup_children_total?: number;
+    rollup_children_done?: number;
+    rollup_progress_mode?: RollupProgressMode;
+    placements?: IssuePlacementDto[];
+    hierarchy_levels?: OrganizationHierarchyLevelDto[];
     archived_at?: string | null;
     archived_by?: number | null;
     created_at: string;

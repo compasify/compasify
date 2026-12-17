@@ -69,14 +69,22 @@ export interface SwimlaneQueryItem {
     jql?: string | null;
 }
 
+export type BoardColumnAxis = 'status' | 'assignee' | 'fix_version' | 'priority' | 'parent';
+
 export interface BoardDto {
     id: number;
-    project_id: number;
+    organization_id?: number;
+    project_id: number | null;
     name: string;
     board_type: BoardType;
     swimlane_by: BoardSwimlaneBy;
     swimlane_queries: SwimlaneQueryItem[];
     card_layout: ExtendedBoardCardLayout;
+    saved_filter_id?: number | null;
+    filter_jql?: string | null;
+    column_axis?: BoardColumnAxis;
+    is_default?: boolean;
+    position?: number;
 }
 
 export interface BoardColumnDto {

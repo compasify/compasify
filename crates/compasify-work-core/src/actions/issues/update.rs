@@ -19,8 +19,8 @@ use crate::events::{BoardCardMoved, IssueCommented, IssueUpdated};
 use crate::models::{
     ActivityAction, Component, DurationUnit, Issue, IssueActivity, IssuePolicy, IssueSecurityLevel,
     IssueStatusHistory, IssueType, IssueWatcher, Label, OrganizationMember, PercentCompleteMode, Priority, Project,
-    ProjectPolicy, Resolution, ScheduleConstraintType, ScheduleTaskType, SchedulingMode, Sprint, SprintEvent,
-    SprintEventType, SprintState, Team, TimeBasis, User, Version,
+    ProjectPolicy, Resolution, RollupProgressMode, ScheduleConstraintType, ScheduleTaskType, SchedulingMode, Sprint,
+    SprintEvent, SprintEventType, SprintState, Team, TimeBasis, User, Version,
 };
 use crate::services::custom_fields::CustomFieldService;
 use crate::services::permissions::PermissionService;
@@ -58,6 +58,7 @@ pub struct UpdateIssueParams {
     pub duration_basis: Sometimes<TimeBasis>,
     pub is_milestone: Sometimes<bool>,
     pub leveling_delay_minutes: Sometimes<i32>,
+    pub rollup_progress_mode: Sometimes<RollupProgressMode>,
     pub labels: Sometimes<Vec<String>>,
     pub component_ids: Sometimes<Vec<u64>>,
     pub fix_version_ids: Sometimes<Vec<u64>>,
@@ -471,13 +472,22 @@ async fn update_issue_inner(
             if becomes_epic {
                 let requested_parent = params.parent_id.present().copied().flatten();
                 let requested_epic = params.epic_id.present().copied().flatten();
-                let retains_epic = !changes_parent_or_epic && !was_subtask
+                let retains_epic = !changes_parent_or_epic
+                    && !was_subtask
                     && (next_parent.is_some() || next_epic.is_some());
-                if requested_parent.is_some() || requested_epic.is_some() || retains_epic {
+                if let Some(pid) = requested_parent {
+                    crate::actions::issues::hierarchy::check_hierarchy_cycle_and_depth(issue.id, pid, org_id).await?;
+                    let hierarchy_actor = (source != IssueEditSource::Internal).then_some(actor);
+                    Some(resolve_hierarchy(org_id, hierarchy_actor, issue_type, Some(pid), None).await?)
+                } else if requested_epic.is_some() || retains_epic {
                     invalid!(issue_type_id => "Remove the parent Epic before changing this issue to an Epic.");
+                } else {
+                    Some((None, None))
                 }
-                Some((None, None))
             } else if is_subtask && source != IssueEditSource::Internal {
+                if let Some(pid) = next_parent {
+                    crate::actions::issues::hierarchy::check_hierarchy_cycle_and_depth(issue.id, pid, org_id).await?;
+                }
                 Some(resolve_user_subtask_hierarchy(&project, &issue, actor, next_parent, next_security).await?)
             } else if changes_parent_or_epic || leaving_subtask {
                 let hierarchy_actor = (source != IssueEditSource::Internal).then_some(actor);
@@ -487,6 +497,9 @@ async fn update_issue_inner(
                 } else {
                     (next_parent, next_epic)
                 };
+                if let Some(pid) = parent.or(epic) {
+                    crate::actions::issues::hierarchy::check_hierarchy_cycle_and_depth(issue.id, pid, org_id).await?;
+                }
                 Some(resolve_hierarchy(org_id, hierarchy_actor, issue_type, parent, epic).await?)
             } else {
                 None
@@ -1191,6 +1204,14 @@ async fn update_issue_inner(
             }
         }
 
+        if let Sometimes::Present(rollup_progress_mode) = params.rollup_progress_mode
+            && rollup_progress_mode != issue.rollup_progress_mode
+        {
+            update!(issue { rollup_progress_mode }).await?;
+            crate::actions::issues::hierarchy::recalculate_single_parent_rollup(issue.id).await?;
+            updated_fields.push("rollup_progress_mode".into());
+        }
+
         if let Sometimes::Present(label_names) = params.labels {
             let mut label_ids = Vec::new();
             for raw in label_names {
@@ -1268,6 +1289,25 @@ async fn update_issue_inner(
             if !updated_fields.iter().any(|field| field == "custom_fields") {
                 updated_fields.push("custom_fields".into());
             }
+        }
+
+        if old_parent_id != issue.parent_id {
+            crate::actions::issues::hierarchy::recalculate_ancestor_rollups(old_parent_id).await?;
+            crate::actions::issues::hierarchy::recalculate_ancestor_rollups(issue.parent_id).await?;
+        } else if issue.parent_id.is_some()
+            && updated_fields.iter().any(|f| {
+                matches!(
+                    f.as_str(),
+                    "status_id"
+                        | "start_date"
+                        | "due_date"
+                        | "original_estimate_minutes"
+                        | "manual_percent_complete"
+                        | "time_spent_minutes"
+                )
+            })
+        {
+            crate::actions::issues::hierarchy::recalculate_ancestor_rollups(issue.parent_id).await?;
         }
 
         Ok((

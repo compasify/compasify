@@ -12,7 +12,10 @@ mod security_scheme;
 mod sprint;
 mod workflow;
 
-pub use board::{Board, BoardColumn, BoardFactory, BoardQuickFilter, BoardType, IssueStatusHistory, SwimlaneBy};
+pub use board::{
+    Board, BoardColumn, BoardColumnAxis, BoardFactory, BoardPolicy, BoardQuickFilter, BoardType, IssueStatusHistory,
+    SwimlaneBy,
+};
 pub use collaboration::{
     ActivityAction, Attachment, Comment, CommentFactory, CommentPolicy, CommentReaction, DependencyKind, IssueActivity,
     IssueLink, IssueLinkType, IssueVote, IssueWatcher, LagUnit, Worklog, WorklogFactory, WorklogPolicy,
@@ -27,14 +30,15 @@ pub use filter::{
     SavedFilterShareEntry, SubscriptionFrequency, SubscriptionRecipientType,
 };
 pub use issue::{
-    DurationUnit, Issue, IssueFactory, IssueKeyRedirect, IssuePolicy, PercentCompleteMode, ScheduleConstraintType,
-    ScheduleTaskType, SchedulingMode, TimeBasis,
+    DurationUnit, Issue, IssueFactory, IssueKeyRedirect, IssuePolicy, IssueProjectPlacement, PercentCompleteMode,
+    RollupProgressMode, ScheduleConstraintType, ScheduleTaskType, SchedulingMode, TimeBasis,
 };
 pub use issue_checklist::{IssueChecklistItem, IssueChecklistItemFactory, IssueChecklistItemPolicy};
 pub use issue_template::{IssueTemplate, IssueTemplateFactory, IssueTemplatePolicy};
 pub use metadata::{
-    Component, ComponentFactory, IssueType, IssueTypeFactory, Label, LabelFactory, Priority, PriorityFactory,
-    Resolution, ResolutionFactory, Status, StatusCategory, StatusFactory, Version, VersionFactory, VersionStatus,
+    Component, ComponentFactory, IssueType, IssueTypeFactory, Label, LabelFactory, OrganizationHierarchyLevel,
+    Priority, PriorityFactory, Resolution, ResolutionFactory, Status, StatusCategory, StatusFactory, Version,
+    VersionFactory, VersionStatus,
 };
 pub use notification_preference::NotificationMute;
 pub use planning::{

@@ -1,8 +1,9 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useEchoPresence } from '@laravel/echo-react';
-import { CalendarClock, ChartLine, Ellipsis, Settings2, SlidersHorizontal, Users, Workflow } from 'lucide-react';
+import { CalendarClock, ChartLine, Ellipsis, Plus, Settings2, SlidersHorizontal, Users, Workflow } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { ActionBoardView } from '@/components/boards/ActionBoardView';
 import { BoardSidePanel, type BoardPanel } from '@/components/boards/BoardSidePanel';
 import { BoardToolbar } from '@/components/boards/BoardToolbar';
 import { useInitialSharedFilters } from '@/hooks/useSharedFilters';
@@ -95,6 +96,7 @@ export default function ProjectBoard(props: Parameters<typeof BoardView>[0]) {
 function BoardView({
     project,
     board,
+    projectBoards = [],
     columns,
     columnsFingerprint,
     quickFilters,
@@ -116,6 +118,7 @@ function BoardView({
 }: {
     project: Project;
     board: BoardDto;
+    projectBoards?: BoardDto[];
     columns: BoardColumnDto[];
     columnsFingerprint: string;
     quickFilters: BoardQuickFilterDto[];
@@ -172,6 +175,13 @@ function BoardView({
         refreshAttempt.current = attempt;
         router.reload();
     }, [pin, pinnedQuery, quickFilters, activeQuickFilterIds, jqlQuery, searchQuery, url]);
+    const [columnAxis, setColumnAxis] = useState<'status' | 'assignee' | 'fix_version' | 'priority' | 'parent'>(
+        board.column_axis ?? 'status',
+    );
+    const [newBoardOpen, setNewBoardOpen] = useState(false);
+    const [newBoardName, setNewBoardName] = useState('');
+    const [newBoardType, setNewBoardType] = useState<'kanban' | 'scrum'>('kanban');
+    const [newBoardJql, setNewBoardJql] = useState('');
     const [versionChange, setVersionChange] = useState<{ version: VersionSelection; write: Promise<boolean> }>();
     const version = boardVersionSelection(
         versionChange?.version ?? settings.boardVersion,
@@ -482,6 +492,43 @@ function BoardView({
                                         ))}
                                     </div>
                                 )}
+                                <Select
+                                    value={columnAxis}
+                                    onValueChange={(v) =>
+                                        setColumnAxis(v as 'status' | 'assignee' | 'fix_version' | 'priority' | 'parent')
+                                    }
+                                >
+                                    <SelectTrigger className="h-7 w-32 text-xs" aria-label={t('planning.columnAxis')}>
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="status">{t('planning.axisStatus')}</SelectItem>
+                                        <SelectItem value="assignee">{t('planning.axisAssignee')}</SelectItem>
+                                        <SelectItem value="priority">{t('planning.axisPriority')}</SelectItem>
+                                        <SelectItem value="fix_version">{t('planning.axisFixVersion')}</SelectItem>
+                                        <SelectItem value="parent">{t('planning.axisParent')}</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                                {projectBoards.length > 1 && (
+                                    <Select
+                                        value={String(board.id)}
+                                        onValueChange={(id) => router.visit(`/projects/${project.id}/boards/${id}`)}
+                                    >
+                                        <SelectTrigger
+                                            className="h-7 w-36 text-xs"
+                                            aria-label={t('planning.boardSwitcher')}
+                                        >
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {projectBoards.map((pb) => (
+                                                <SelectItem key={pb.id} value={String(pb.id)}>
+                                                    {pb.name}
+                                                </SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                )}
                                 <button
                                     type="button"
                                     title={t('agile.board.insights')}
@@ -538,6 +585,12 @@ function BoardView({
                                             <Users className="h-4 w-4 text-[var(--text-muted)]" />
                                             {t('agile.board.standupMode')}
                                         </DropdownMenuItem>
+                                        {permissions.canAdminister && (
+                                            <DropdownMenuItem onSelect={() => setNewBoardOpen(true)}>
+                                                <Plus className="h-4 w-4 text-[var(--text-muted)]" />
+                                                {t('planning.createBoard')}
+                                            </DropdownMenuItem>
+                                        )}
                                         {permissions.canAdminister && (
                                             <DropdownMenuItem asChild>
                                                 <Link href={`/projects/${project.id}/board/settings#board-columns`}>
@@ -614,6 +667,14 @@ function BoardView({
                                 onAction={canCreateHere ? () => setQuickCreateOpen(true) : undefined}
                             />
                         </div>
+                    ) : columnAxis !== 'status' ? (
+                        <ActionBoardView
+                            boardId={board.id}
+                            axis={columnAxis}
+                            issues={issues}
+                            metadata={metadata}
+                            canEdit={permissions.canEdit}
+                        />
                     ) : (
                         <div data-density={view.compactCards ? 'compact' : undefined}>{boardElement}</div>
                     )}
@@ -692,6 +753,75 @@ function BoardView({
                     }
                 />
             )}
+
+            <Dialog open={newBoardOpen} onOpenChange={setNewBoardOpen}>
+                <DialogContent className="max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>{t('planning.createBoard')}</DialogTitle>
+                    </DialogHeader>
+                    <form
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!newBoardName.trim()) return;
+                            router.post(
+                                `/projects/${project.id}/boards`,
+                                {
+                                    name: newBoardName.trim(),
+                                    board_type: newBoardType,
+                                    filter_jql: newBoardJql.trim() || undefined,
+                                },
+                                {
+                                    onSuccess: () => {
+                                        setNewBoardName('');
+                                        setNewBoardJql('');
+                                        setNewBoardOpen(false);
+                                    },
+                                },
+                            );
+                        }}
+                        className="space-y-3"
+                    >
+                        <div className="space-y-1">
+                            <Label>{t('planning.boardName')}</Label>
+                            <Input
+                                value={newBoardName}
+                                onChange={(e) => setNewBoardName(e.target.value)}
+                                required
+                                className="h-8 text-xs"
+                            />
+                        </div>
+                        <div className="space-y-1">
+                            <Label>Type</Label>
+                            <Select value={newBoardType} onValueChange={(v) => setNewBoardType(v as 'kanban' | 'scrum')}>
+                                <SelectTrigger className="h-8 text-xs">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="kanban">Kanban</SelectItem>
+                                    <SelectItem value="scrum">Scrum</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <div className="space-y-1">
+                            <Label>JQL (optional)</Label>
+                            <Input
+                                value={newBoardJql}
+                                onChange={(e) => setNewBoardJql(e.target.value)}
+                                placeholder="priority = High"
+                                className="h-8 font-mono text-xs"
+                            />
+                        </div>
+                        <div className="flex justify-end gap-2 pt-2">
+                            <Button type="button" variant="outline" size="sm" onClick={() => setNewBoardOpen(false)}>
+                                {t('common.cancel')}
+                            </Button>
+                            <Button type="submit" size="sm">
+                                {t('common.create')}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
 
             <Dialog open={completeOpen} onOpenChange={setCompleteOpen}>
                 <DialogContent className="max-w-md" data-testid="complete-sprint-modal">

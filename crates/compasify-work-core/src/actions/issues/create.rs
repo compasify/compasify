@@ -728,6 +728,10 @@ async fn create_issue_with_options_inner(
             .await?;
         }
 
+        if let Some(pid) = issue.parent_id {
+            crate::actions::issues::hierarchy::recalculate_ancestor_rollups(Some(pid)).await?;
+        }
+
         Ok(issue)
     })
     .await?;
@@ -880,29 +884,38 @@ pub async fn resolve_hierarchy(
         let Some(parent) = Issue::first_where(Issue::id.eq(pid) & Issue::organization_id.eq(org_id)).await? else {
             invalid!(parent_id => "Parent issue not found in this organization.");
         };
+        crate::actions::issues::hierarchy::check_new_child_depth(parent.id, org_id).await?;
         return subtask_hierarchy(&parent).await;
     }
 
-    if issue_type.hierarchy_level >= 2 {
-        return Ok((None, None));
-    }
-
-    // Standard issue (Story / Task / Bug): epic_id or parent_id pointing to an Epic
-    let target_epic = epic_id.or(parent_id);
-    if let Some(eid) = target_epic {
-        let epic = if let Some(actor) = actor {
-            lock_visible_epic(org_id, actor, eid).await?
+    // N-level work item hierarchy (levels 1..=7):
+    // Any item at level L may attach to a parent at level > L (up to depth 8),
+    // including across projects within the same organization when visible.
+    let target_parent = parent_id.or(epic_id);
+    if let Some(pid) = target_parent {
+        let parent = if let Some(actor) = actor {
+            lock_visible_epic(org_id, actor, pid).await?
         } else {
-            let Some(epic) = Issue::first_where(Issue::id.eq(eid) & Issue::organization_id.eq(org_id)).await? else {
-                invalid!(epic_id => "Epic not found in this organization.");
+            let Some(parent) = Issue::first_where(Issue::id.eq(pid) & Issue::organization_id.eq(org_id)).await? else {
+                invalid!(epic_id => "Parent issue not found in this organization.");
             };
-            epic
+            parent
         };
-        let epic_type = IssueType::find(epic.issue_type_id).await?;
-        if !epic_type.is_some_and(|t| t.hierarchy_level >= 2) {
-            invalid!(epic_id => "Target parent/epic must be an Epic issue type.");
+        let parent_type = IssueType::find(parent.issue_type_id).await?;
+        let parent_level = parent_type.as_ref().map_or(0, |t| t.hierarchy_level);
+        if parent_level <= issue_type.hierarchy_level {
+            if issue_type.hierarchy_level == 1 {
+                invalid!(epic_id => "Target parent/epic must be a higher hierarchy level.");
+            }
+            invalid!(parent_id => "Target parent must be at a strictly higher hierarchy level.");
         }
-        return Ok((Some(epic.id), Some(epic.id)));
+        crate::actions::issues::hierarchy::check_new_child_depth(parent.id, org_id).await?;
+        let resolved_epic_id = if issue_type.hierarchy_level == 1 && parent_level >= 2 {
+            Some(parent.id)
+        } else {
+            None
+        };
+        return Ok((Some(parent.id), resolved_epic_id));
     }
 
     Ok((None, None))

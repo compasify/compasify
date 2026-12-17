@@ -142,6 +142,9 @@ pub fn routes(route: &mut Router) {
                         "/projects/{project}/timeline/journal-snapshot",
                         crate::http::handlers::planning::commits::journal_snapshot,
                     );
+                    route.get("/projects/{project}/boards", crate::http::handlers::project_boards::index);
+                    route.get("/boards", crate::http::handlers::project_boards::org_index);
+                    route.get("/organizations/hierarchy-levels", crate::http::handlers::hierarchy_levels::index);
                     route.get("/projects/{project}/plans", api_v1::planning::plans_index);
                     route.get(
                         "/projects/{project}/plans/{portfolio_plan}",
@@ -212,6 +215,24 @@ pub fn routes(route: &mut Router) {
                     route.post(
                         "/projects/{project}/schedule-imports",
                         crate::http::handlers::planning::imports::store,
+                    );
+                    route.post("/projects/{project}/boards", crate::http::handlers::project_boards::store);
+                    route.patch(
+                        "/projects/{project}/boards/{board}",
+                        crate::http::handlers::project_boards::update_board,
+                    );
+                    route.delete(
+                        "/projects/{project}/boards/{board}",
+                        crate::http::handlers::project_boards::destroy,
+                    );
+                    route.post("/boards", crate::http::handlers::project_boards::org_store);
+                    route.post(
+                        "/boards/{board}/cards/{issue}/axis-move",
+                        crate::http::handlers::project_boards::axis_move,
+                    );
+                    route.post(
+                        "/organizations/hierarchy-levels",
+                        crate::http::handlers::hierarchy_levels::store,
                     );
                     route.post(
                         "/projects/{project}/capacity/rates",

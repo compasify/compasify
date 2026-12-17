@@ -110,6 +110,10 @@ pub async fn log_work(
         })
         .await?;
 
+        if issue.parent_id.is_some() {
+            crate::actions::issues::hierarchy::recalculate_ancestor_rollups(issue.parent_id).await?;
+        }
+
         create!(IssueActivity {
             issue_id: issue.id,
             actor_id: Some(author.id),
@@ -166,6 +170,10 @@ pub async fn delete_worklog(mut issue: Issue, worklog: Worklog, actor: &User) ->
             remaining_estimate_minutes: new_remaining,
         })
         .await?;
+
+        if issue.parent_id.is_some() {
+            crate::actions::issues::hierarchy::recalculate_ancestor_rollups(issue.parent_id).await?;
+        }
 
         create!(IssueActivity {
             issue_id: issue.id,

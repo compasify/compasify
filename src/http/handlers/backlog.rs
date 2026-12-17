@@ -19,7 +19,6 @@ use crate::models::{
 };
 use crate::services::board_filters::{BoardFilterContext, eval_jql_matching_ids, matches_filter_spec};
 use crate::services::enterprise_integrations::{confluence_instance_to_dto, confluence_space_mapping_to_dto};
-use crate::services::issue_security::IssueSecurityService;
 use crate::services::jql_executor::{JqlExecError, JqlExecutor};
 use crate::services::workflow_engine::{TransitionError, TransitionInput};
 
@@ -111,15 +110,8 @@ pub async fn index(
         .map(|t| t.id)
         .collect();
 
-    let raw_all_issues = Issue::query()
-        .filter(Issue::project_id.eq(project.id) & Issue::archived_at.is_null() & Issue::deleted_at.is_null())
-        .with((Issue::issue_type, Issue::status, Issue::priority))
-        .order_by(Issue::rank.asc())
-        .order_by(Issue::id.asc())
-        .get()
-        .await?;
     let all_issues =
-        IssueSecurityService::filter_visible_issues(&user, project.organization_id, raw_all_issues).await?;
+        crate::actions::issues::placements::visible_project_issues_with_placements(&user, &project).await?;
 
     let mut epics_map: HashMap<u64, EpicSummaryMini> = HashMap::new();
     let mut epic_stats: HashMap<u64, (usize, usize, f64, f64)> = HashMap::new();

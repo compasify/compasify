@@ -54,8 +54,7 @@ pub async fn boards_show(
     Authenticated(user): Authenticated<User>,
     board: Board,
 ) -> laravel::Result<Json<serde_json::Value>> {
-    let project = Project::find_or_fail(board.project_id).await?;
-    user.authorize(ProjectPolicy::browse, &project).await?;
+    user.authorize(crate::models::BoardPolicy::view, &board).await?;
 
     let columns = BoardColumn::query()
         .filter(BoardColumn::board_id.eq(board.id))

@@ -979,6 +979,106 @@ export function IssueDetailView({
                                 </div>
                             )}
 
+                            {(issue.rollup_children_total ?? 0) > 0 && (
+                                <div className="space-y-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/50 p-2.5 text-xs">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="font-semibold text-[var(--text-secondary)]">
+                                            {t('planning.rollupProgress')} ({issue.rollup_children_done ?? 0}/
+                                            {issue.rollup_children_total})
+                                        </span>
+                                        <span className="font-mono font-semibold text-[var(--accent-fg)]">
+                                            {issue.rolled_up_percent_done ?? 0}%
+                                        </span>
+                                    </div>
+                                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border-default)]">
+                                        <div
+                                            className="h-full bg-[var(--accent-primary)] transition-all"
+                                            style={{ width: `${issue.rolled_up_percent_done ?? 0}%` }}
+                                        />
+                                    </div>
+                                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-[var(--text-muted)]">
+                                        <span>
+                                            {issue.rolled_up_start_date ?? '—'} → {issue.rolled_up_due_date ?? '—'}
+                                        </span>
+                                        {permissions.canEdit && (
+                                            <Select
+                                                value={issue.rollup_progress_mode ?? 'weighted'}
+                                                onValueChange={(val) => patchIssue({ rollup_progress_mode: val })}
+                                            >
+                                                <SelectTrigger className="h-6 w-28 text-[10px]">
+                                                    <SelectValue />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="weighted">{t('planning.rollupWeighted')}</SelectItem>
+                                                    <SelectItem value="average">{t('planning.rollupAverage')}</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+
+                            {metadata.projects.length > 1 && (
+                                <div className="space-y-1.5">
+                                    <span className="text-[var(--text-muted)]">{t('planning.multiHomingProjects')}</span>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        {(issue.placements ?? []).map((pl) => (
+                                            <Badge key={pl.id} variant="outline" className="gap-1 text-[11px]">
+                                                <span>
+                                                    {pl.project_key} · {pl.project_name}
+                                                </span>
+                                                {permissions.canEdit && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            router.delete(`/issues/${issue.id}/placements/${pl.project_id}`, {
+                                                                preserveScroll: true,
+                                                            })
+                                                        }
+                                                        className="cursor-pointer text-[var(--text-muted)] hover:text-[var(--danger-fg)]"
+                                                        aria-label={t('common.remove')}
+                                                    >
+                                                        ×
+                                                    </button>
+                                                )}
+                                            </Badge>
+                                        ))}
+                                        {permissions.canEdit && (
+                                            <Select
+                                                value=""
+                                                onValueChange={(val) => {
+                                                    if (!val) return;
+                                                    router.post(
+                                                        `/issues/${issue.id}/placements`,
+                                                        { project_id: Number(val) },
+                                                        { preserveScroll: true },
+                                                    );
+                                                }}
+                                            >
+                                                <SelectTrigger className="h-7 w-40 text-xs">
+                                                    <SelectValue placeholder={t('planning.addPlacement')} />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    {metadata.projects
+                                                        .filter(
+                                                            (p) =>
+                                                                p.id !== issue.project_id &&
+                                                                !(issue.placements ?? []).some(
+                                                                    (pl) => pl.project_id === p.id,
+                                                                ),
+                                                        )
+                                                        .map((p) => (
+                                                            <SelectItem key={p.id} value={String(p.id)}>
+                                                                {p.key} · {p.name}
+                                                            </SelectItem>
+                                                        ))}
+                                                </SelectContent>
+                                            </Select>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+
                             <div className="grid grid-cols-3 items-center gap-2">
                                 <span className="text-[var(--text-muted)]">{t('issues.storyPoints')}</span>
                                 <div className="col-span-2">

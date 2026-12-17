@@ -177,11 +177,14 @@ async fn create_default_board_for_project_inner(project: &Project) -> laravel::R
     };
     let board_name = format!("{} Board", project.key);
     let board = create!(Board {
-        project_id: project.id,
+        organization_id: project.organization_id,
+        project_id: Some(project.id),
         name: &board_name,
         board_type,
         swimlane_by: SwimlaneBy::None,
         swimlane_queries: json!([]),
+        is_default: true,
+        position: 0,
         card_layout: json!({
             "show_key": true,
             "show_assignee": true,
@@ -261,7 +264,14 @@ async fn create_default_board_for_project_inner(project: &Project) -> laravel::R
 }
 
 pub async fn ensure_project_default_board(project: &Project) -> laravel::Result<Board> {
-    if let Some(board) = Board::first_where(Board::project_id.eq(project.id)).await? {
+    if let Some(board) = Board::query()
+        .filter(Board::project_id.eq(project.id))
+        .order_by(Board::is_default.desc())
+        .order_by(Board::position.asc())
+        .order_by(Board::id.asc())
+        .first()
+        .await?
+    {
         return Ok(board);
     }
     work_host().ensure_organization_metadata_defaults(project.organization_id).await?;

@@ -97,6 +97,9 @@ export function IssueTypesAndCategoriesSection({
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
+                                    <SelectItem value="5">L5 · Initiative</SelectItem>
+                                    <SelectItem value="4">L4 · Theme</SelectItem>
+                                    <SelectItem value="3">L3 · Feature</SelectItem>
                                     <SelectItem value="2">{t('projects.epicLevel')}</SelectItem>
                                     <SelectItem value="1">{t('projects.standardLevel')}</SelectItem>
                                     <SelectItem value="0">{t('projects.subtaskLevel')}</SelectItem>

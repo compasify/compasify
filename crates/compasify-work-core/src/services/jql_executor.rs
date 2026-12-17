@@ -377,7 +377,9 @@ impl JqlExecutor {
         offset: u64,
         with_count: bool,
     ) -> Result<(Vec<u64>, u64, HydrateLookups), JqlExecError> {
-        let mut browsable = PermissionService::browsable_projects(user, organization_id).await?;
+        let all_browsable = PermissionService::browsable_projects(user, organization_id).await?;
+        let all_browsable_ids: Vec<u64> = all_browsable.iter().map(|p| p.id).collect();
+        let mut browsable = all_browsable.clone();
         if let Some(scoped) = scoped_project_ids {
             let set: HashSet<u64> = scoped.iter().copied().collect();
             browsable.retain(|p| set.contains(&p.id));
@@ -388,23 +390,44 @@ impl JqlExecutor {
             return Ok((Vec::new(), 0, HydrateLookups::default()));
         }
 
+        let context_projects = if scoped_project_ids.is_some() {
+            &all_browsable
+        } else {
+            &browsable
+        };
         let ((ctx, lookups), (prefix_sql, prefix_binds, next_idx)) = tokio::try_join!(
-            Self::build_context_with_lookups(user, organization_id, &browsable),
+            Self::build_context_with_lookups(user, organization_id, context_projects),
             async {
-                let mut idx = 2_usize + allowed_ids.len();
-                let mut binds = Vec::with_capacity(1 + allowed_ids.len());
+                let mut binds = Vec::with_capacity(1 + allowed_ids.len() + all_browsable_ids.len());
                 binds.push(DbValue::UnsignedInteger(Some(organization_id)));
+                let mut idx = 2_usize;
                 let mut proj_placeholders = Vec::with_capacity(allowed_ids.len());
-                for (pos, &pid) in allowed_ids.iter().enumerate() {
-                    proj_placeholders.push(format!("${}", 2 + pos));
+                for &pid in &allowed_ids {
+                    proj_placeholders.push(format!("${idx}"));
                     binds.push(DbValue::UnsignedInteger(Some(pid)));
+                    idx += 1;
                 }
+                let scope_clause = if scoped_project_ids.is_some() {
+                    let mut all_placeholders = Vec::with_capacity(all_browsable_ids.len());
+                    for &pid in &all_browsable_ids {
+                        all_placeholders.push(format!("${idx}"));
+                        binds.push(DbValue::UnsignedInteger(Some(pid)));
+                        idx += 1;
+                    }
+                    let scoped_csv = proj_placeholders.join(", ");
+                    let all_csv = all_placeholders.join(", ");
+                    format!(
+                        "(i.project_id IN ({all_csv}) AND (i.project_id IN ({scoped_csv}) OR EXISTS (SELECT 1 FROM issue_project_placements ipp WHERE ipp.issue_id = i.id AND ipp.project_id IN ({scoped_csv}))))"
+                    )
+                } else {
+                    format!("(i.project_id IN ({}))", proj_placeholders.join(", "))
+                };
                 let (sec_sql, sec_binds) =
-                    IssueSecurityService::sql_filter_for_user(user.id, organization_id, &browsable, &mut idx).await?;
+                    IssueSecurityService::sql_filter_for_user(user.id, organization_id, context_projects, &mut idx)
+                        .await?;
                 binds.extend(sec_binds);
                 let prefix_sql = format!(
-                    "(i.organization_id = $1) AND (i.project_id IN ({})) AND {sec_sql} AND (i.archived_at IS NULL) AND (i.deleted_at IS NULL)",
-                    proj_placeholders.join(", ")
+                    "(i.organization_id = $1) AND {scope_clause} AND {sec_sql} AND (i.archived_at IS NULL) AND (i.deleted_at IS NULL)"
                 );
                 Ok::<_, laravel::Error>((prefix_sql, binds, idx))
             }

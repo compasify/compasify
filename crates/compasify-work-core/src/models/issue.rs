@@ -71,6 +71,14 @@ pub enum TimeBasis {
     Elapsed,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum RollupProgressMode {
+    #[default]
+    Weighted,
+    Average,
+}
+
 #[model]
 pub struct Issue {
     pub id: u64,
@@ -127,6 +135,17 @@ pub struct Issue {
     pub is_milestone: bool,
     #[default]
     pub leveling_delay_minutes: i32,
+    pub rolled_up_start_date: Option<Date>,
+    pub rolled_up_due_date: Option<Date>,
+    pub rolled_up_estimate_minutes: Option<i32>,
+    pub rolled_up_spent_minutes: Option<i32>,
+    pub rolled_up_percent_done: Option<i32>,
+    #[default]
+    pub rollup_children_total: i32,
+    #[default]
+    pub rollup_children_done: i32,
+    #[default]
+    pub rollup_progress_mode: RollupProgressMode,
     #[default]
     pub custom_fields: Value,
     pub security_level_id: Option<u64>,
@@ -216,6 +235,22 @@ pub struct IssueKeyRedirect {
     pub organization: BelongsTo<Organization>,
     #[belongs_to]
     pub issue: BelongsTo<Issue>,
+}
+
+#[model]
+pub struct IssueProjectPlacement {
+    pub id: u64,
+    pub issue_id: u64,
+    pub project_id: u64,
+    pub board_column_override: Option<u64>,
+    pub added_by: Option<u64>,
+    #[default]
+    pub created_at: Timestamp,
+
+    #[belongs_to]
+    pub issue: BelongsTo<Issue>,
+    #[belongs_to]
+    pub project: BelongsTo<Project>,
 }
 
 impl Issue {

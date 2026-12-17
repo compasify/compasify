@@ -241,24 +241,58 @@ pub async fn links_with_hours(ids: &[u64], hours_per_day: i32) -> laravel::Resul
 }
 
 async fn visible(user: &User, project: &Project) -> laravel::Result<Vec<Issue>> {
-    let issues = Issue::query()
-        .filter(
-            Issue::project_id.eq(project.id)
-                & Issue::organization_id.eq(project.organization_id)
-                & Issue::archived_at.is_null()
-                & Issue::deleted_at.is_null(),
-        )
-        .with((
-            Issue::issue_type,
-            Issue::priority,
-            Issue::fix_versions,
-            Issue::team,
-            Issue::assignee,
-            Issue::status,
-        ))
-        .order_by(Issue::id.asc())
-        .get()
-        .await?;
+    let placed_ids = crate::actions::issues::placements::placed_issue_ids_for_project(project.id).await?;
+    let browsable_ids: HashSet<u64> = if placed_ids.is_empty() {
+        HashSet::from([project.id])
+    } else {
+        crate::services::permissions::PermissionService::browsable_projects(user, project.organization_id)
+            .await?
+            .into_iter()
+            .map(|p| p.id)
+            .collect()
+    };
+    let issues = if placed_ids.is_empty() {
+        Issue::query()
+            .filter(
+                Issue::project_id.eq(project.id)
+                    & Issue::organization_id.eq(project.organization_id)
+                    & Issue::archived_at.is_null()
+                    & Issue::deleted_at.is_null(),
+            )
+            .with((
+                Issue::issue_type,
+                Issue::priority,
+                Issue::fix_versions,
+                Issue::team,
+                Issue::assignee,
+                Issue::status,
+            ))
+            .order_by(Issue::id.asc())
+            .get()
+            .await?
+    } else {
+        Issue::query()
+            .filter(
+                (Issue::project_id.eq(project.id) | Issue::id.is_in(&placed_ids))
+                    & Issue::organization_id.eq(project.organization_id)
+                    & Issue::archived_at.is_null()
+                    & Issue::deleted_at.is_null(),
+            )
+            .with((
+                Issue::issue_type,
+                Issue::priority,
+                Issue::fix_versions,
+                Issue::team,
+                Issue::assignee,
+                Issue::status,
+            ))
+            .order_by(Issue::id.asc())
+            .get()
+            .await?
+            .into_iter()
+            .filter(|i| browsable_ids.contains(&i.project_id))
+            .collect()
+    };
     IssueSecurityService::filter_visible_issues(user, project.organization_id, issues).await
 }
 

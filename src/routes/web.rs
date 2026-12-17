@@ -9,16 +9,17 @@ use crate::http::handlers::{
     automation_rules,
     backlog, board_columns, board_settings, boards, bulk_issues, collaboration_sync, comment_reactions, components,
     custom_fields, dashboard_gadgets, dashboards, dev_integrations, editor_uploads, enterprise_integrations,
-    field_screens, filter_subscriptions, goal_key_results, goal_links, goals, groups, importer, invitation_accepts,
-    invitations, issue_archives, issue_attachments, issue_checklists, issue_comments, issue_descriptions, issue_flags,
-    issue_links, issue_moves, issue_navigator, issue_previews, issue_security_schemes, issue_templates,
-    issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues, jira_sync, jql_autocomplete, managed_apps,
-    mentions, my_tasks, notification_preferences, notification_schemes, notifications, oauth_server,
-    onboarding_checklists, organization_logos, organization_switches, organizations, page_ai, page_analytics,
-    page_approvals, page_assets, page_change_requests, page_collab, page_comments, page_databases, page_exports,
-    page_imports, page_issue_links, page_labels, page_macros, page_openapi, page_public_links, page_spaces,
-    page_synced_blocks, page_tree, page_versions, page_watchers, pages, permission_schemes, planning, profile,
-    profile_locales, project_apps, project_archived_issues, project_archives, project_calendar, project_favorites,
+    field_screens, filter_subscriptions, goal_key_results, goal_links, goals, groups, hierarchy_levels, importer,
+    invitation_accepts, invitations, issue_archives, issue_attachments, issue_checklists, issue_comments,
+    issue_descriptions, issue_flags, issue_links, issue_moves, issue_navigator, issue_placements, issue_previews,
+    issue_security_schemes, issue_templates, issue_transitions, issue_votes, issue_watchers, issue_worklogs, issues,
+    jira_sync, jql_autocomplete, managed_apps, mentions, my_tasks, notification_preferences, notification_schemes,
+    notifications, oauth_server, onboarding_checklists, organization_logos, organization_switches, organizations,
+    page_ai, page_analytics, page_approvals, page_assets, page_change_requests, page_collab, page_comments,
+    page_databases, page_exports, page_imports, page_issue_links, page_labels, page_macros, page_openapi,
+    page_public_links, page_spaces, page_synced_blocks, page_tree, page_versions, page_watchers, pages,
+    permission_schemes, planning, profile, profile_locales, project_apps, project_archived_issues, project_archives,
+    project_boards, project_calendar, project_favorites,
     project_feedback, project_forms, project_memories, project_roles, project_settings, project_shares,
     project_shortcuts, project_teams, project_templates, project_view_configs, project_views, projects, public_forms,
     quick_search, redmine_sync, releases, reports, saved_filters, setup, space_git_sync, space_guests,
@@ -396,6 +397,21 @@ pub fn routes(route: &mut Router) {
             route.delete("/issues/{issue}/links", issue_links::destroy);
             route.delete("/issues/{issue}/links/{issue_link}", issue_links::destroy_by_id);
 
+            route.get("/issues/{issue}/placements", issue_placements::index);
+            route.post("/issues/{issue}/placements", issue_placements::store);
+            route.delete("/issues/{issue}/placements/{project}", issue_placements::destroy);
+
+            route.get("/organizations/hierarchy-levels", hierarchy_levels::index);
+            route.post("/organizations/hierarchy-levels", hierarchy_levels::store);
+            route.patch(
+                "/organizations/hierarchy-levels/{organization_hierarchy_level}",
+                hierarchy_levels::update_level,
+            );
+            route.delete(
+                "/organizations/hierarchy-levels/{organization_hierarchy_level}",
+                hierarchy_levels::destroy,
+            );
+
             route.post("/issues/{issue}/worklogs", issue_worklogs::store);
             route.delete("/issues/{issue}/worklogs", issue_worklogs::destroy);
             route.delete("/issues/{issue}/worklogs/{worklog}", issue_worklogs::destroy_by_id);
@@ -450,6 +466,16 @@ pub fn routes(route: &mut Router) {
 
             route.get("/projects/{project}/backlog", backlog::index);
             route.get("/projects/{project}/board", boards::show);
+            route.get("/projects/{project}/boards", project_boards::index);
+            route.post("/projects/{project}/boards", project_boards::store);
+            route.get("/projects/{project}/boards/{board}", boards::show_for_board);
+            route.patch("/projects/{project}/boards/{board}", project_boards::update_board);
+            route.delete("/projects/{project}/boards/{board}", project_boards::destroy);
+            route.get("/boards", project_boards::org_index);
+            route.post("/boards", project_boards::org_store);
+            route.get("/boards/{board}", boards::show_cross_project);
+            route.delete("/boards/{board}", project_boards::org_destroy);
+            route.post("/boards/{board}/cards/{issue}/axis-move", project_boards::axis_move);
             route.get("/projects/{project}/board/settings", board_settings::edit);
             route.patch("/projects/{project}/board/settings", board_settings::update);
             route.post("/projects/{project}/board/columns", board_columns::store);

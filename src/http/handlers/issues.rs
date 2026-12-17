@@ -246,6 +246,7 @@ pub struct UpdateIssueInput {
     pub duration_basis: Sometimes<crate::models::TimeBasis>,
     pub is_milestone: Sometimes<bool>,
     pub leveling_delay_minutes: Sometimes<i32>,
+    pub rollup_progress_mode: Sometimes<crate::models::RollupProgressMode>,
     pub labels: Sometimes<Vec<String>>,
     pub component_ids: Sometimes<Vec<u64>>,
     pub fix_version_ids: Sometimes<Vec<u64>>,
@@ -1218,6 +1219,26 @@ async fn render_issue_relations(
         "fix_versions": *issue.fix_versions,
         "affects_versions": *issue.affects_versions,
     });
+    let hierarchy_levels = crate::models::OrganizationHierarchyLevel::ensure_defaults(org_id).await?;
+    let placement_rows = crate::models::IssueProjectPlacement::query()
+        .filter(crate::models::IssueProjectPlacement::issue_id.eq(issue.id))
+        .with(crate::models::IssueProjectPlacement::project)
+        .order_by(crate::models::IssueProjectPlacement::id.asc())
+        .get()
+        .await?;
+    let mut placements_dto = Vec::new();
+    for pr in placement_rows {
+        if user.can(ProjectPolicy::browse, &pr.project).await? {
+            placements_dto.push(json!({
+                "id": pr.id,
+                "project_id": pr.project_id,
+                "project_key": pr.project.key,
+                "project_name": pr.project.name,
+                "board_column_override": pr.board_column_override,
+            }));
+        }
+    }
+
     if let Some(obj) = issue_dto.as_object_mut() {
         obj.insert("sprint_id".to_owned(), json!(issue.sprint_id));
         obj.insert("sprint".to_owned(), json!(*issue.sprint));
@@ -1233,6 +1254,30 @@ async fn render_issue_relations(
                     .and_then(|lid| security_levels.iter().find(|l| l.id == lid).cloned())
             ),
         );
+        obj.insert("scheduling_mode".to_owned(), json!(issue.scheduling_mode));
+        obj.insert("constraint_type".to_owned(), json!(issue.constraint_type));
+        obj.insert("constraint_date".to_owned(), json!(issue.constraint_date));
+        obj.insert("deadline_date".to_owned(), json!(issue.deadline_date));
+        obj.insert("task_type".to_owned(), json!(issue.task_type));
+        obj.insert("effort_driven".to_owned(), json!(issue.effort_driven));
+        obj.insert("is_inactive".to_owned(), json!(issue.is_inactive));
+        obj.insert("percent_complete_mode".to_owned(), json!(issue.percent_complete_mode));
+        obj.insert("manual_percent_complete".to_owned(), json!(issue.manual_percent_complete));
+        obj.insert("duration_minutes".to_owned(), json!(issue.duration_minutes));
+        obj.insert("duration_unit".to_owned(), json!(issue.duration_unit));
+        obj.insert("duration_basis".to_owned(), json!(issue.duration_basis));
+        obj.insert("is_milestone".to_owned(), json!(issue.is_milestone));
+        obj.insert("leveling_delay_minutes".to_owned(), json!(issue.leveling_delay_minutes));
+        obj.insert("rolled_up_start_date".to_owned(), json!(issue.rolled_up_start_date));
+        obj.insert("rolled_up_due_date".to_owned(), json!(issue.rolled_up_due_date));
+        obj.insert("rolled_up_estimate_minutes".to_owned(), json!(issue.rolled_up_estimate_minutes));
+        obj.insert("rolled_up_spent_minutes".to_owned(), json!(issue.rolled_up_spent_minutes));
+        obj.insert("rolled_up_percent_done".to_owned(), json!(issue.rolled_up_percent_done));
+        obj.insert("rollup_children_total".to_owned(), json!(issue.rollup_children_total));
+        obj.insert("rollup_children_done".to_owned(), json!(issue.rollup_children_done));
+        obj.insert("rollup_progress_mode".to_owned(), json!(issue.rollup_progress_mode));
+        obj.insert("placements".to_owned(), json!(placements_dto));
+        obj.insert("hierarchy_levels".to_owned(), json!(hierarchy_levels));
     }
 
     let is_watching = watchers.iter().any(|w| w.id == user.id);
@@ -1565,6 +1610,7 @@ async fn apply_update(user: User, issue: Issue, form: UpdateIssueInput, request:
             duration_basis: form.duration_basis,
             is_milestone: form.is_milestone,
             leveling_delay_minutes: form.leveling_delay_minutes,
+            rollup_progress_mode: form.rollup_progress_mode,
             labels: form.labels,
             component_ids: form.component_ids,
             fix_version_ids: form.fix_version_ids,
@@ -1715,22 +1761,39 @@ async fn query_project_table_rows(
     limit: u64,
     offset: u64,
 ) -> laravel::Result<(Vec<TableIssueRowDto>, u64)> {
+    let placed_ids = crate::actions::issues::placements::placed_issue_ids_for_project(project.id).await?;
     let mut prefix_binds: Vec<DbValue<'static>> = Vec::new();
     prefix_binds.push(DbValue::UnsignedInteger(Some(project.id)));
     prefix_binds.push(DbValue::UnsignedInteger(Some(project.organization_id)));
 
     let mut next_idx = 3_usize;
-    let (sec_sql, sec_binds) = IssueSecurityService::sql_filter_for_user(
-        user.id,
-        project.organization_id,
-        std::slice::from_ref(project),
-        &mut next_idx,
-    )
-    .await?;
+    let (project_scope_sql, sec_projects) = if placed_ids.is_empty() {
+        ("i.project_id = $1".to_owned(), vec![project.clone()])
+    } else {
+        let browsable = PermissionService::browsable_projects(user, project.organization_id).await?;
+        let mut placeholders = Vec::with_capacity(browsable.len());
+        for p in &browsable {
+            placeholders.push(format!("${next_idx}"));
+            prefix_binds.push(DbValue::UnsignedInteger(Some(p.id)));
+            next_idx += 1;
+        }
+        let csv = placeholders.join(", ");
+        let sql = if placeholders.is_empty() {
+            "FALSE".to_owned()
+        } else {
+            format!(
+                "(i.project_id = $1 OR (i.project_id IN ({csv}) AND EXISTS (SELECT 1 FROM issue_project_placements ipp WHERE ipp.issue_id = i.id AND ipp.project_id = $1)))"
+            )
+        };
+        (sql, browsable)
+    };
+    let (sec_sql, sec_binds) =
+        IssueSecurityService::sql_filter_for_user(user.id, project.organization_id, &sec_projects, &mut next_idx)
+            .await?;
     prefix_binds.extend(sec_binds);
 
     let mut where_sql = format!(
-        "i.project_id = $1 AND i.organization_id = $2 AND i.archived_at IS NULL AND i.deleted_at IS NULL AND {sec_sql}"
+        "{project_scope_sql} AND i.organization_id = $2 AND i.archived_at IS NULL AND i.deleted_at IS NULL AND {sec_sql}"
     );
     if let Some(component_id) = filters.component_id {
         where_sql.push_str(&format!(" AND EXISTS (SELECT 1 FROM issue_components ic JOIN components c ON c.id = ic.component_id WHERE ic.issue_id = i.id AND c.project_id = i.project_id AND c.id = ${next_idx})"));
